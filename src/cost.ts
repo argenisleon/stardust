@@ -15,6 +15,8 @@ export interface Estimate {
   lines: CostLine[];
   /** Monthly total per currency; providers bill in different currencies. */
   totals: Record<string, number>;
+  /** Autoscaled pools: what the whole cluster costs at their minimum and maximum size. */
+  range?: { min: number; max: number; currency: string };
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -30,7 +32,7 @@ export function estimate(spec: Spec): Estimate {
     });
   };
 
-  const groups = [{ name: "control plane", ...spec.controlPlane }, ...spec.pools.map((p) => ({ ...p, name: `pool ${p.name}` }))];
+  const groups = [{ name: "control plane", ...spec.controlPlane }, ...spec.pools.map((p) => ({ ...p, name: `pool ${p.name}${p.autoscale ? " (initial size)" : ""}` }))];
   for (const group of groups) {
     const instance = instanceFor(spec.provider, group.size);
     add(`${group.name} (${group.size}: ${instance.type}, ${instance.vcpu} vCPU / ${instance.ramGb} GB)`, spec.provider, group.count, nodeMonthly(spec.provider, group.size, spec.region));
@@ -41,7 +43,16 @@ export function estimate(spec: Spec): Estimate {
 
   const totals: Record<string, number> = {};
   for (const line of lines) totals[line.currency] = round((totals[line.currency] ?? 0) + line.monthly);
-  return { asOf: CATALOG.asOf, lines, totals };
+  const scaled = spec.pools.filter((p) => p.autoscale);
+  if (scaled.length === 0) return { asOf: CATALOG.asOf, lines, totals };
+  const currency = CATALOG.providers[spec.provider].currency;
+  const delta = (pick: (p: (typeof scaled)[number]) => number) =>
+    scaled.reduce((sum, p) => sum + (pick(p) - p.count) * nodeMonthly(spec.provider, p.size, spec.region), 0);
+  const total = totals[currency] ?? 0;
+  return {
+    asOf: CATALOG.asOf, lines, totals,
+    range: { min: round(total + delta((p) => p.autoscale!.min)), max: round(total + delta((p) => p.autoscale!.max)), currency },
+  };
 }
 
 export function formatEstimate(e: Estimate): string {
@@ -53,5 +64,6 @@ export function formatEstimate(e: Estimate): string {
     ...rows,
     "",
     `Estimated total: ${totals} per month (list prices as of ${e.asOf}; traffic, extra disks and taxes not included).`,
+    ...(e.range ? [`With autoscaling the cluster costs between ${e.range.min.toFixed(2)} and ${e.range.max.toFixed(2)} ${e.range.currency} per month, depending on load.`] : []),
   ].join("\n");
 }

@@ -3,9 +3,18 @@
   "version": "0.1.0",
   "description": "Self-managed Kubernetes on Hetzner, Vultr and DigitalOcean (one cluster per provider) from a YAML spec, with an MCP server to design, diagram, cost and scale it.",
   "type": "module",
-  "bin": { "stardust": "dist/cli.js", "stardust-mcp": "dist/mcp.js" },
-  "files": ["dist", "skills", ".claude-plugin"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "stardust": "dist/cli.js",
+    "stardust-mcp": "dist/mcp.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    ".claude-plugin"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p . --noEmit",
@@ -14,6 +23,8 @@
     "mcp": "tsx src/mcp.ts"
   },
   "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "yaml": "^2.6.0",
     "zod": "^3.25.0"

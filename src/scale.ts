@@ -44,6 +44,9 @@ export function scale(spec: Spec, req: ScaleRequest): ScaleResult {
   const oldCount = group.count;
   const oldSize = group.size;
 
+  if (req.count !== undefined && !isCp && (group as Spec["pools"][number]).autoscale) {
+    throw new SpecError(`Pool '${req.target}' is autoscaled: the cluster decides its node count. Change autoscale.min and autoscale.max in the spec instead.`);
+  }
   if (req.count !== undefined && req.count !== oldCount) {
     (group as { count: number }).count = req.count;
     changes.push(`${req.target}: ${oldCount} → ${req.count} nodes (horizontal)`);

@@ -31,6 +31,12 @@ const Pool = z.object({
   size: z.enum(SIZES).default("small"),
   count: z.number().int().min(0).max(100),
   loadBalancer: LoadBalancer.optional(),
+  /**
+   * Lets the cluster add and remove nodes of this pool on its own, within these
+   * bounds, according to the pods waiting for room. `count` is then only the
+   * size at the first deployment.
+   */
+  autoscale: z.object({ min: z.number().int().min(1).max(100), max: z.number().int().min(1).max(100) }).strict().optional(),
 }).strict();
 
 export const SpecSchema = z
@@ -64,6 +70,13 @@ export const SpecSchema = z
         ctx.addIssue({ code: "custom", path: ["pools", i, "name"], message: `duplicate pool name '${pool.name}'` });
       }
       seen.add(pool.name);
+      if (pool.autoscale) {
+        const { min, max } = pool.autoscale;
+        if (min > max) ctx.addIssue({ code: "custom", path: ["pools", i, "autoscale"], message: "min must not be greater than max" });
+        else if (pool.count < min || pool.count > max) {
+          ctx.addIssue({ code: "custom", path: ["pools", i, "count"], message: `count must be between autoscale.min (${min}) and autoscale.max (${max})` });
+        }
+      }
     });
   });
 
@@ -124,14 +137,40 @@ export function makeNode(cluster: string, group: string, place: { provider: Prov
   };
 }
 
-export function expandNodes(spec: Spec): Node[] {
+/** Node numbers that exist in each autoscaled pool, as recorded in the state. */
+export type Members = Record<string, number[]>;
+
+/**
+ * The nodes of a cluster. A fixed pool has nodes 1..count. An autoscaled pool
+ * has whatever nodes the autoscaler left it with, given by `members`; without
+ * that (before the first deployment) it starts with 1..count.
+ */
+export function expandNodes(spec: Spec, members: Members = {}): Node[] {
   const nodes: Node[] = [];
   for (let i = 1; i <= spec.controlPlane.count; i++) nodes.push(makeNode(spec.name, "cp", spec, i, spec.controlPlane.size));
   for (const pool of spec.pools) {
-    for (let i = 1; i <= pool.count; i++) nodes.push(makeNode(spec.name, pool.name, spec, i, pool.size));
+    const known = pool.autoscale ? members[pool.name] : undefined;
+    const indices = known ? [...known].sort((a, b) => a - b) : Array.from({ length: pool.count }, (_, k) => k + 1);
+    for (const i of indices) nodes.push(makeNode(spec.name, pool.name, spec, i, pool.size));
   }
   return nodes;
 }
+
+/** Reads pool membership out of OpenTofu resource addresses such as `hcloud_server.web_3`. */
+export function membersFromState(spec: Spec, addresses: string[]): Members {
+  const members: Members = {};
+  for (const pool of spec.pools.filter((p) => p.autoscale)) {
+    const found = addresses.flatMap((address) => {
+      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet)\.(.+)_(\d+)$/.exec(address.trim());
+      return m && m[2] === ident(pool.name) ? [Number(m[3])] : [];
+    });
+    members[pool.name] = found.sort((a, b) => a - b);
+  }
+  return members;
+}
+
+/** Stable identifier Kubernetes and the autoscaler use for a machine. */
+export const providerId = (cluster: string, nodeName: string) => `stardust://${cluster}/${nodeName}`;
 
 export function expandLbs(spec: Spec): Lb[] {
   const lbs: Lb[] = [];

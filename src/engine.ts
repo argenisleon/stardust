@@ -4,7 +4,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { compile } from "./compile.js";
-import { parseSpec, stringifySpec, type Node, type Spec } from "./spec.js";
+import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
 
 const run = promisify(execFile);
@@ -34,6 +34,24 @@ export async function write(spec: Spec, dir: string, nodes?: Node[]): Promise<st
   const backend = state.backendBlock(spec.name, await state.backendOf(dir));
   await writeFile(file, JSON.stringify(compile(spec, nodes, backend), null, 2) + "\n");
   return file;
+}
+
+/**
+ * Which nodes exist in each autoscaled pool, read from the state. Empty for a
+ * cluster without autoscaled pools or one that was never deployed.
+ */
+export async function loadMembers(spec: Spec, dir: string): Promise<Members> {
+  if (!spec.pools.some((p) => p.autoscale)) return {};
+  let listing: string;
+  try {
+    listing = await tofu(dir, ["state", "list"]);
+  } catch {
+    return {}; // no state yet
+  }
+  const members = membersFromState(spec, listing.split("\n"));
+  // A pool with no machines in the state has not been deployed yet: it starts at `count`.
+  for (const [pool, indices] of Object.entries(members)) if (indices.length === 0) delete members[pool];
+  return members;
 }
 
 /** The spec of the last successful apply or rollout, or undefined if the cluster was never deployed. */
@@ -73,7 +91,10 @@ const hash = async (file: string) => createHash("sha256").update(await readFile(
 export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   await write(spec, dir);
   await tofu(dir, ["init", "-input=false", "-no-color"]);
-  await tofu(dir, ["plan", "-input=false", "-no-color", "-out=plan.bin"]);
+  // Autoscaled pools keep the nodes the autoscaler gave them, not the initial count.
+  const members = await loadMembers(spec, dir);
+  if (Object.keys(members).length) await write(spec, dir, expandNodes(spec, members));
+  await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin"]);
   const shown = JSON.parse(await tofu(dir, ["show", "-json", "plan.bin"])) as {
     resource_changes?: { address: string; change: { actions: string[] } }[];
   };
@@ -149,7 +170,7 @@ export async function apply(dir: string, planId: string): Promise<string> {
   if (actual !== planId) {
     throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Run plan again and review it.`);
   }
-  const out = await tofu(dir, ["apply", "-input=false", "-no-color", "plan.bin"]);
+  const out = await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", "plan.bin"]);
   await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
   return `${out}\n${await settleState(spec, dir)}`;

@@ -29,7 +29,8 @@ export function toMermaid(spec: Spec, highlight: Highlight = {}): string {
   const groups = new Map<string, Node[]>();
   for (const n of nodes) groups.set(n.group, [...(groups.get(n.group) ?? []), n]);
   for (const [group, groupNodes] of groups) {
-    const title = group === "cp" ? "Control plane" : `Pool ${group}`;
+    const scaling = spec.pools.find((p) => p.name === group)?.autoscale;
+    const title = group === "cp" ? "Control plane" : `Pool ${group}${scaling ? ` · autoscales ${scaling.min}–${scaling.max}` : ""}`;
     out.push(`    subgraph group_${group.replace(/-/g, "_")}["${title}"]`);
     for (const n of groupNodes) {
       const t = instanceFor(n.provider, n.size);

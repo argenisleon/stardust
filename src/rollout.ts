@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { promisify } from "node:util";
 import * as engine from "./engine.js";
-import { expandNodes, makeNode, type Node, type Size, type Spec } from "./spec.js";
+import { makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
 /**
  * A rollout moves a running cluster from the applied spec to a new one while
@@ -41,12 +41,13 @@ export interface RolloutPlan {
 interface Group {
   size: Size;
   count: number;
+  autoscale?: { min: number; max: number };
 }
 
 const groupsOf = (spec: Spec): Map<string, Group> =>
   new Map<string, Group>([["cp", spec.controlPlane], ...spec.pools.map((p) => [p.name, p] as [string, Group])]);
 
-export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = {}): RolloutPlan {
+export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = {}, members: Members = {}): RolloutPlan {
   const surge = opts.surge ?? true;
   const blockers: string[] = [];
   const notes: string[] = [];
@@ -69,11 +70,17 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
 
   // Pools that are being removed stay in the working spec until their nodes are gone.
   const working: Spec = { ...target, pools: [...target.pools, ...current.pools.filter((p) => !tgt.has(p.name))] };
-  const sizes = new Map<string, Size[]>([...cur].map(([name, g]) => [name, Array<Size>(g.count).fill(g.size)]));
-  for (const name of tgt.keys()) if (!sizes.has(name)) sizes.set(name, []);
+  // Node number → size, per group. Autoscaled pools can have gaps in their numbering.
+  const sizes = new Map<string, Map<number, Size>>();
+  for (const [name, g] of cur) {
+    const known = g.autoscale ? members[name] : undefined;
+    const indices = known ?? Array.from({ length: g.count }, (_, k) => k + 1);
+    sizes.set(name, new Map(indices.map((i) => [i, g.size])));
+  }
+  for (const name of tgt.keys()) if (!sizes.has(name)) sizes.set(name, new Map());
 
   const layout = (): Node[] =>
-    [...sizes].flatMap(([name, list]) => list.map((size, i) => makeNode(target.name, name, target, i + 1, size)));
+    [...sizes].flatMap(([name, group]) => [...group].sort((x, y) => x[0] - y[0]).map(([i, size]) => makeNode(target.name, name, target, i, size)));
   const nodeName = (group: string, index: number) => makeNode(target.name, group, target, index, "small").name;
   const nodeKey = (group: string, index: number) => makeNode(target.name, group, target, index, "small").key;
   const apply = (title: string, removes: string[] = []) => steps.push({ kind: "apply", title, spec: working, nodes: layout(), removes });
@@ -81,21 +88,35 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
   // Workers first, control plane last, so the API stays stable while pools change.
   const order = [...sizes.keys()].filter((n) => n !== "cp").concat("cp");
   for (const name of order) {
-    const list = sizes.get(name)!;
-    const n = cur.get(name)?.count ?? 0;
-    const m = tgt.get(name)?.count ?? 0;
+    const group = sizes.get(name)!;
+    const existing = [...group.keys()].sort((x, y) => x - y);
+    const n = existing.length;
+    const t = tgt.get(name);
     const from = cur.get(name)?.size;
-    const to = tgt.get(name)?.size ?? from!;
+    const to = t?.size ?? from!;
     const label = name === "cp" ? "control plane" : `pool ${name}`;
+    // The autoscaler owns the node count of its pools; a rollout only brings it back within bounds.
+    const m = !t ? 0 : t.autoscale && cur.has(name) ? Math.min(Math.max(n, t.autoscale.min), t.autoscale.max) : t.count;
+    const next = () => Math.max(0, ...group.keys()) + 1;
+
+    if (t && !t.autoscale && existing.some((index, k) => index !== k + 1)) {
+      blockers.push(`${label} has gaps in its node numbering left by the autoscaler; turning autoscaling off for it is not supported yet.`);
+      continue;
+    }
 
     if (m > n) {
-      for (let i = n; i < m; i++) list.push(to);
+      const added: number[] = [];
+      for (let k = n; k < m; k++) {
+        added.push(next());
+        group.set(added.at(-1)!, to);
+      }
       apply(`Add ${m - n} node(s) to ${label}`);
-      for (let i = n + 1; i <= m; i++) steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: false });
+      for (const i of added) steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: false });
     }
 
     if (from !== undefined && from !== to && n > 0 && m > 0) {
-      const keep = Math.min(n, m);
+      // When the pool also shrinks, the nodes about to go are not worth resizing.
+      const keep = existing.slice(0, Math.min(n, m));
       if (name === "cp" && n === 1) {
         if (!opts.allowControlPlaneOutage) {
           blockers.push("The control plane has a single node: resizing it takes the Kubernetes API offline while it reboots (workloads keep running). Use 3 control plane nodes, or allow the control plane outage explicitly.");
@@ -105,41 +126,41 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
         }
       }
       // Spare capacity already exists when the pool also grows (new nodes) or shrinks (nodes not yet removed).
-      const temp = name !== "cp" && m === n && surge ? n + 1 : undefined;
+      const temp = name !== "cp" && m === n && surge ? next() : undefined;
       if (name !== "cp" && m === n && !surge) {
         if (n === 1) blockers.push(`${label} has a single node and surge is disabled: its workloads would have nowhere to run during the resize.`);
         else notes.push(`${label} runs with one node less while each node is resized (surge is disabled).`);
       }
       if (temp) {
-        list.push(to);
+        group.set(temp, to);
         apply(`Add a temporary node to ${label} to keep capacity during the resize`);
         steps.push({ kind: "waitReady", node: nodeName(name, temp), rebooted: false });
       }
-      for (let i = 1; i <= keep; i++) {
+      for (const i of keep) {
         steps.push({ kind: "drain", node: nodeName(name, i) });
-        list[i - 1] = to;
+        group.set(i, to);
         apply(`Resize ${nodeName(name, i)}: ${from} → ${to}`);
         steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: true }, { kind: "uncordon", node: nodeName(name, i) });
       }
       if (temp) {
         steps.push({ kind: "drain", node: nodeName(name, temp) });
-        list.pop();
+        group.delete(temp);
         apply(`Remove the temporary node from ${label}`, [nodeKey(name, temp)]);
         steps.push({ kind: "forget", node: nodeName(name, temp) });
       }
     }
 
     if (m < n) {
-      for (let i = n; i > m; i--) steps.push({ kind: "drain", node: nodeName(name, i) });
-      const removed = Array.from({ length: n - m }, (_, k) => m + 1 + k);
-      list.length = m;
+      const removed = existing.slice(m);
+      for (const i of [...removed].reverse()) steps.push({ kind: "drain", node: nodeName(name, i) });
+      for (const i of removed) group.delete(i);
       apply(`Remove ${n - m} node(s) from ${label}`, removed.map((i) => nodeKey(name, i)));
       for (const i of removed) steps.push({ kind: "forget", node: nodeName(name, i) });
     }
   }
 
   if (steps.length === 0) notes.push("No node is added, resized or removed; the rollout only applies the remaining differences.");
-  steps.push({ kind: "apply", title: "Converge to the target spec", spec: target, nodes: expandNodes(target), removes: [] });
+  steps.push({ kind: "apply", title: "Converge to the target spec", spec: target, nodes: layout(), removes: [] });
 
   if (blockers.length) return { id: "", steps: [], blockers, notes, apiOutage };
   const id = createHash("sha256").update(JSON.stringify(steps)).digest("hex").slice(0, 16);
@@ -185,6 +206,28 @@ export interface RunOptions {
 }
 
 const MACHINE = /^(hcloud_server|vultr_instance|digitalocean_droplet|hcloud_load_balancer|vultr_load_balancer|digitalocean_loadbalancer)$/;
+/** Waits for the state lock instead of failing when the autoscaler or another rollout holds it. */
+const LOCK = "-lock-timeout=10m";
+
+/**
+ * Plans and applies the configuration on disk, but refuses if OpenTofu would
+ * destroy a machine or load balancer other than `removes` (node keys). The
+ * provider decides whether a change is in place or a replacement, so this is
+ * what stops an unexpected replacement before it happens.
+ */
+export async function applyGuarded(tofu: (args: string[]) => Promise<string>, removes: string[], title: string): Promise<void> {
+  await tofu(["plan", "-input=false", "-no-color", LOCK, "-out=rollout.bin"]);
+  const shown = JSON.parse(await tofu(["show", "-json", "rollout.bin"])) as {
+    resource_changes?: { address: string; type: string; name: string; change: { actions: string[] } }[];
+  };
+  const unexpected = (shown.resource_changes ?? []).filter(
+    (rc) => MACHINE.test(rc.type) && rc.change.actions.includes("delete") && !removes.includes(rc.name),
+  );
+  if (unexpected.length) {
+    throw new RolloutError(`Stopped before '${title}': OpenTofu would destroy ${unexpected.map((u) => u.address).join(", ")}, which this step does not expect. Nothing was applied in this step.`);
+  }
+  await tofu(["apply", "-input=false", "-no-color", LOCK, "rollout.bin"]);
+}
 
 interface NodeStatus {
   ready: boolean;
@@ -232,18 +275,7 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
       case "apply": {
         runner.log(`${prefix} ${step.title}`);
         await engine.write(step.spec, dir, step.nodes);
-        await runner.tofu(["plan", "-input=false", "-no-color", "-out=rollout.bin"]);
-        const shown = JSON.parse(await runner.tofu(["show", "-json", "rollout.bin"])) as {
-          resource_changes?: { address: string; type: string; name: string; change: { actions: string[] } }[];
-        };
-        // The provider decides whether a change is in place or a replacement; stop before anything unexpected is destroyed.
-        const unexpected = (shown.resource_changes ?? []).filter(
-          (rc) => MACHINE.test(rc.type) && rc.change.actions.includes("delete") && !step.removes.includes(rc.name),
-        );
-        if (unexpected.length) {
-          throw new RolloutError(`Stopped before '${step.title}': OpenTofu would destroy ${unexpected.map((u) => u.address).join(", ")}, which this step does not expect. Nothing was applied in this step.`);
-        }
-        await runner.tofu(["apply", "-input=false", "-no-color", "rollout.bin"]);
+        await applyGuarded(runner.tofu, step.removes, step.title);
         break;
       }
       case "drain": {

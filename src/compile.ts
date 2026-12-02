@@ -1,5 +1,5 @@
 import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
-import { expandLbs, expandNodes, type Lb, type Node, type Provider, type Spec } from "./spec.js";
+import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 
 type Obj = Record<string, unknown>;
 
@@ -296,7 +296,14 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
-      config_patches: [JSON.stringify({ machine: { install: { disk: CATALOG.providers[n.provider].installDisk }, network: { hostname: n.name } } })],
+      config_patches: [JSON.stringify({
+        machine: {
+          install: { disk: CATALOG.providers[n.provider].installDisk },
+          network: { hostname: n.name },
+          // Lets the autoscaler match this Kubernetes node to its machine.
+          kubelet: { extraArgs: { "provider-id": providerId(spec.name, n.name) } },
+        },
+      })],
     });
   }
   res("talos_machine_bootstrap", "this", {
