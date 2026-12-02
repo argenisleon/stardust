@@ -83,7 +83,7 @@ pools:
   - { name: web, count: 2, autoscale: { min: 2, max: 4 } }`);
 
   // Install what stardust would install, and run both programs with the permissions it grants.
-  kubectl(["apply", "-f", "-"], { apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, "test-token") });
+  kubectl(["apply", "-f", "-"], { apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, { HCLOUD_TOKEN: "test-token" }) });
   const dir = mkdtempSync(path.join(tmpdir(), "stardust-ca-"));
   const token = kubectl(["create", "token", AUTOSCALER.name, "-n", AUTOSCALER.namespace]).trim();
   const asServiceAccount = path.join(dir, "kubeconfig");

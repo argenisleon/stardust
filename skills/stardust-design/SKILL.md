@@ -1,6 +1,6 @@
 ---
 name: stardust-design
-description: Design, diagram, cost, deploy and scale self-managed Kubernetes clusters (Talos Linux on plain virtual machines) on Hetzner, Vultr and DigitalOcean, one cluster per provider, using the stardust MCP tools. Use when the user wants to design or change cloud infrastructure with stardust, asks for an infrastructure diagram or cost estimate of a stardust spec, or wants to scale a cluster horizontally (more nodes) or vertically (bigger nodes).
+description: Design, diagram, cost, deploy and scale self-managed Kubernetes clusters (Talos Linux on plain virtual machines) on Hetzner, Vultr, DigitalOcean and Google Cloud, one cluster per provider, using the stardust MCP tools. Use when the user wants to design or change cloud infrastructure with stardust, asks for an infrastructure diagram or cost estimate of a stardust spec, or wants to scale a cluster horizontally (more nodes) or vertically (bigger nodes).
 ---
 
 # Designing infrastructure with stardust
@@ -54,7 +54,7 @@ Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not 
 
 ```yaml
 name: demo                       # lowercase, letters digits hyphens
-provider: hetzner                # hetzner | vultr | digitalocean; one provider per cluster
+provider: hetzner                # hetzner | vultr | digitalocean | gcp; one provider per cluster
 region: nbg1
 adminCidrs: ["203.0.113.7/32"]   # who may reach the Talos and Kubernetes APIs; never 0.0.0.0/0
 controlPlane:
@@ -84,4 +84,5 @@ Tell the user what they must prepare; stardust does not do these yet:
 - Provider tokens in the environment of the MCP server: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`.
 - **Hetzner:** a Talos snapshot labelled `os=talos` must exist in the project (Hetzner cannot import an image from a URL).
 - **DigitalOcean:** an SSH key in the account, listed in `providers.digitalocean.sshKeys`.
+- **Google Cloud:** `GOOGLE_CREDENTIALS` and `GOOGLE_PROJECT` in the environment, and the Talos image uploaded once to the project (named `talos-v1-14-7` for Talos v1.14.7, or set `providers.gcp.image`). It costs several times more than the others: the machine, plus a public address and a disk billed per node. Always show `estimate` before proposing it.
 - OpenTofu installed where the MCP server runs, and kubectl for rollouts.

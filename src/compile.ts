@@ -21,12 +21,14 @@ const nodeIp: Record<Provider, (n: Node) => string> = {
   hetzner: (n) => `\${hcloud_server.${n.key}.ipv4_address}`,
   vultr: (n) => `\${vultr_instance.${n.key}.main_ip}`,
   digitalocean: (n) => `\${digitalocean_droplet.${n.key}.ipv4_address}`,
+  gcp: (n) => `\${google_compute_address.${n.key}.address}`,
 };
 
 const lbIp: Record<Provider, (l: Lb) => string> = {
   hetzner: (l) => `\${hcloud_load_balancer.${l.key}.ipv4}`,
   vultr: (l) => `\${vultr_load_balancer.${l.key}.ipv4}`,
   digitalocean: (l) => `\${digitalocean_loadbalancer.${l.key}.ip}`,
+  gcp: (l) => `\${google_compute_global_address.${l.key}.address}`,
 };
 
 const ipOf = (n: Node) => nodeIp[n.provider](n);
@@ -35,10 +37,10 @@ const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
 /**
  * Compiles a spec into an OpenTofu configuration in JSON syntax.
  *
- * Every node gets a public IPv4 and is protected by the provider firewall.
- * Nodes talk to each other over their public IPs, encrypted with Talos
- * KubeSpan (WireGuard). A private network of the provider would avoid public
- * traffic; that is not implemented yet.
+ * Every node gets a public IPv4, for administration, and is protected by the
+ * provider firewall. How nodes talk to each other depends on the provider:
+ * over those public addresses encrypted with Talos KubeSpan (WireGuard), or
+ * over the provider's private network where the catalog says so.
  *
  * `nodes` overrides the node list derived from the spec; a rollout uses it for
  * intermediate states where nodes of one group differ in size. `backend` is
@@ -56,6 +58,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
   const dat = (type: string, name: string, body: Obj) => ((data[type] ??= {})[name] = body);
 
   const apiLb = lbs.find((l) => l.kind === "api");
+  const mesh = CATALOG.providers[spec.provider].network === "mesh";
   const rules: Rule[] = [
     {
       id: "talos_api", note: "Talos API", proto: "tcp", port: 50000,
@@ -70,7 +73,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         ...(apiLb ? [{ kind: "lb", lb: apiLb } as Source] : []),
       ],
     },
-    { id: "kubespan", note: "KubeSpan WireGuard", proto: "udp", port: 51820, sources: [{ kind: "any" }] },
+    ...(mesh ? [{ id: "kubespan", note: "KubeSpan WireGuard", proto: "udp", port: 51820, sources: [{ kind: "any" }] } as Rule] : []),
     ...lbs.filter((l) => l.kind === "pool").flatMap((lb) =>
       lb.ports.map((p): Rule => ({ id: `${lb.key}_${p.target}`, note: `Load balancer ${lb.name}`, proto: "tcp", port: p.target, sources: [{ kind: "lb", lb }] })),
     ),
@@ -260,15 +263,80 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     }
   }
 
+  // ---- Google Cloud --------------------------------------------------------
+  if (used.includes("gcp")) {
+    const zone = spec.providers.gcp?.zone ?? `${spec.region}-a`;
+    // Google only imports images from its own storage, so the Talos image is uploaded once, out of band.
+    const image = spec.providers.gcp?.image ?? `talos-${talosVersion.replace(/\./g, "-")}`;
+    // Where Google's load balancers and their health checks connect from.
+    const fromLoadBalancers = ["35.191.0.0/16", "130.211.0.0/22"];
+    const network = "default";
+
+    // Nodes talk to each other over the private network. Nothing else gets in unless a rule below allows it.
+    res("google_compute_firewall", "internal", {
+      name: `${spec.name}-internal`, network, allow: [{ protocol: "all" }], source_tags: [clusterTag], target_tags: [clusterTag],
+    });
+    for (const r of rulesFor("gcp")) {
+      const ranges = r.sources.flatMap((s) =>
+        s.kind === "any" ? ["0.0.0.0/0"] : s.kind === "cidr" ? [s.cidr] : s.kind === "node" ? [`${ipOf(s.node)}/32`] : fromLoadBalancers,
+      );
+      res("google_compute_firewall", r.id, {
+        name: `${spec.name}-${r.id.replace(/_/g, "-")}`, network,
+        allow: [{ protocol: r.proto, ports: [String(r.port)] }],
+        source_ranges: [...new Set(ranges)],
+        target_tags: [clusterTag],
+        description: r.note,
+      });
+    }
+    for (const n of nodes) {
+      // Reserved, so the address survives the stop and start of a resize.
+      res("google_compute_address", n.key, { name: n.name, region: spec.region });
+      res("google_compute_instance", n.key, {
+        name: n.name,
+        machine_type: instanceFor("gcp", n.size).type,
+        zone,
+        tags: [clusterTag],
+        labels: { "stardust-cluster": spec.name, "stardust-role": n.role, "stardust-group": n.group },
+        // Lets a size change stop and start the machine instead of failing.
+        allow_stopping_for_update: true,
+        boot_disk: [{ initialize_params: [{ image, size: instanceFor("gcp", n.size).diskGb, type: "pd-balanced" }] }],
+        network_interface: [{ network, access_config: [{ nat_ip: ipOf(n) }] }],
+      });
+    }
+    for (const lb of lbs) {
+      // A TCP proxy load balancer, as in the Talos guide for Google Cloud: one backend per port over an unmanaged group.
+      res("google_compute_instance_group", lb.key, {
+        name: lb.name, zone,
+        instances: nodes.filter((x) => x.group === lb.group).map((n) => `\${google_compute_instance.${n.key}.self_link}`),
+        named_port: lb.ports.map((p) => ({ name: `tcp${p.target}`, port: p.target })),
+      });
+      res("google_compute_global_address", lb.key, { name: lb.name });
+      for (const p of lb.ports) {
+        const key = `${lb.key}_${p.listen}`;
+        const name = `${lb.name}-${p.listen}`;
+        res("google_compute_health_check", key, { name, tcp_health_check: [{ port: p.target }] });
+        res("google_compute_backend_service", key, {
+          name, protocol: "TCP", port_name: `tcp${p.target}`, timeout_sec: 300,
+          health_checks: [`\${google_compute_health_check.${key}.id}`],
+          backend: [{ group: `\${google_compute_instance_group.${lb.key}.self_link}` }],
+        });
+        res("google_compute_target_tcp_proxy", key, { name, backend_service: `\${google_compute_backend_service.${key}.id}` });
+        res("google_compute_global_forwarding_rule", key, {
+          name, ip_address: lbIp.gcp(lb), port_range: String(p.listen), target: `\${google_compute_target_tcp_proxy.${key}.id}`,
+        });
+      }
+    }
+  }
+
   // ---- Talos and Kubernetes -----------------------------------------------
   const cps = nodes.filter((n) => n.role === "controlplane");
   const first = cps[0]!;
   const workers = nodes.filter((n) => n.role === "worker");
-  const endpoint = apiLb ? lbIp[apiLb.provider](apiLb) : ipOf(first);
+  const endpoint = `${apiLb ? lbIp[apiLb.provider](apiLb) : ipOf(first)}:${apiLb ? apiLb.ports[0]!.listen : 6443}`;
   const clientConfig = "${talos_machine_secrets.this.client_configuration}";
   const clusterPatch = {
     machine: {
-      network: { kubespan: { enabled: true } },
+      ...(mesh ? { network: { kubespan: { enabled: true } } } : {}),
       // Lets metrics-server reach kubelets over verified TLS.
       kubelet: { extraArgs: { "rotate-server-certificates": "true" } },
     },
@@ -283,7 +351,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
   for (const type of ["controlplane", ...(workers.length ? ["worker"] : [])]) {
     dat("talos_machine_configuration", type, {
       cluster_name: spec.name,
-      cluster_endpoint: `https://${endpoint}:6443`,
+      cluster_endpoint: `https://${endpoint}`,
       machine_type: type,
       machine_secrets: "${talos_machine_secrets.this.machine_secrets}",
       talos_version: talosVersion,
@@ -299,6 +367,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       config_patches: [JSON.stringify({
         machine: {
           install: { disk: CATALOG.providers[n.provider].installDisk },
+          // On a private network the public address is not on the machine, so Talos must be told it answers there.
+          ...(mesh ? {} : { certSANs: [ipOf(n)] }),
           network: { hostname: n.name },
           // Lets the autoscaler match this Kubernetes node to its machine.
           kubelet: { extraArgs: { "provider-id": providerId(spec.name, n.name) } },
@@ -327,6 +397,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     hetzner: { hcloud: { source: "hetznercloud/hcloud", version: "~> 1.70" } },
     vultr: { vultr: { source: "vultr/vultr", version: "~> 2.34" } },
     digitalocean: { digitalocean: { source: "digitalocean/digitalocean", version: "~> 2.109" } },
+    gcp: { google: { source: "hashicorp/google", version: "~> 8.12" } },
   };
   return {
     "//": `Generated by stardust from the spec of cluster '${spec.name}'. Do not edit; change the spec instead.`,
@@ -335,10 +406,12 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       required_version: ">= 1.8.0",
       required_providers: Object.assign({ talos: { source: "siderolabs/talos", version: "~> 0.12" } }, ...used.map((p) => versions[p])),
     },
-    data,
+    // Credentials and project come from the environment; the location comes from the spec.
+    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
+    ...(Object.keys(data).length ? { data } : {}),
     resource,
     output: {
-      api_endpoint: { value: `https://${endpoint}:6443` },
+      api_endpoint: { value: `https://${endpoint}` },
       nodes: { value: Object.fromEntries(nodes.map((n) => [n.name, ipOf(n)])) },
       kubeconfig: { value: "${talos_cluster_kubeconfig.this.kubeconfig_raw}", sensitive: true },
       talosconfig: { value: "${data.talos_client_configuration.this.talos_config}", sensitive: true },

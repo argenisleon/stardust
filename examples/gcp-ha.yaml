@@ -1,0 +1,19 @@
+# Highly available cluster on Google Cloud, on plain virtual machines: three
+# control plane nodes behind a load balancer, and a pool that grows with load.
+# Nodes talk over Google's private network; each has a reserved public address.
+# The Talos image must be uploaded to the project once (see docs/google-cloud.md).
+name: orbit-gcp
+provider: gcp
+region: us-central1
+adminCidrs: ["203.0.113.7/32"]   # replace with your own public IP
+controlPlane:
+  size: small
+  count: 3
+pools:
+  - name: web
+    size: small
+    count: 2
+    autoscale: { min: 2, max: 6 }
+    loadBalancer:
+      ports:
+        - { listen: 443, target: 30443 }

@@ -1,4 +1,3 @@
-import { CATALOG } from "./catalog.js";
 import { stringifySpec, type Spec } from "./spec.js";
 
 /**
@@ -45,11 +44,12 @@ const agentNamespaceRules = [
 ];
 
 /**
- * `token` is the provider API token the agent uses to create machines. It is
- * stored in the cluster as a secret: anyone who can read secrets in
- * kube-system can create and delete machines in that provider account.
+ * `credentials` are the provider credentials the agent uses to create
+ * machines, by environment variable name. They are stored in the cluster as a
+ * secret: anyone who can read secrets in kube-system can create and delete
+ * machines in that provider account.
  */
-export function autoscalerManifests(spec: Spec, token: string): Obj[] {
+export function autoscalerManifests(spec: Spec, credentials: Record<string, string>): Obj[] {
   const { namespace, name } = AUTOSCALER;
   const meta = (n: string, namespaced = true) => ({ name: n, ...(namespaced ? { namespace } : {}), labels: { "app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": "stardust" } });
   const subject = [{ kind: "ServiceAccount", name, namespace }];
@@ -62,7 +62,7 @@ export function autoscalerManifests(spec: Spec, token: string): Obj[] {
     { apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", metadata: meta(name), rules: agentNamespaceRules },
     { apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", metadata: meta(name), roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name }, subjects: subject },
     { apiVersion: "v1", kind: "ConfigMap", metadata: meta(`${name}-spec`), data: { "spec.yaml": stringifySpec(spec), "cloud-config.yaml": `address: "${AUTOSCALER.address}"\n` } },
-    { apiVersion: "v1", kind: "Secret", metadata: meta(`${name}-credentials`), type: "Opaque", stringData: { [CATALOG.providers[spec.provider].tokenEnv]: token } },
+    { apiVersion: "v1", kind: "Secret", metadata: meta(`${name}-credentials`), type: "Opaque", stringData: credentials },
     {
       apiVersion: "apps/v1", kind: "Deployment", metadata: meta(name),
       spec: {

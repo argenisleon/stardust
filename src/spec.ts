@@ -1,7 +1,7 @@
 import YAML from "yaml";
 import { z } from "zod";
 
-export const PROVIDERS = ["hetzner", "vultr", "digitalocean"] as const;
+export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export const SIZES = ["small", "medium", "large"] as const;
@@ -55,6 +55,8 @@ export const SpecSchema = z
       .object({
         hetzner: z.object({ imageSelector: z.string().default("os=talos") }).strict().optional(),
         digitalocean: z.object({ sshKeys: z.array(z.string()).default([]) }).strict().optional(),
+        /** `zone` defaults to `<region>-a`; `image` is the name of the Talos image uploaded to the project. */
+        gcp: z.object({ zone: z.string().optional(), image: z.string().optional() }).strict().optional(),
       })
       .strict()
       .default({}),
@@ -161,7 +163,7 @@ export function membersFromState(spec: Spec, addresses: string[]): Members {
   const members: Members = {};
   for (const pool of spec.pools.filter((p) => p.autoscale)) {
     const found = addresses.flatMap((address) => {
-      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet)\.(.+)_(\d+)$/.exec(address.trim());
+      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\.(.+)_(\d+)$/.exec(address.trim());
       return m && m[2] === ident(pool.name) ? [Number(m[3])] : [];
     });
     members[pool.name] = found.sort((a, b) => a - b);
@@ -172,13 +174,16 @@ export function membersFromState(spec: Spec, addresses: string[]): Members {
 /** Stable identifier Kubernetes and the autoscaler use for a machine. */
 export const providerId = (cluster: string, nodeName: string) => `stardust://${cluster}/${nodeName}`;
 
+/** Google's TCP proxy load balancer only listens on a fixed set of ports, which does not include 6443. */
+const API_LB_PORT: Partial<Record<Provider, number>> = { gcp: 443 };
+
 export function expandLbs(spec: Spec): Lb[] {
   const lbs: Lb[] = [];
   const cp = spec.controlPlane;
   if (cp.count > 1) {
     lbs.push({
       key: "lb_api", name: `${spec.name}-api`, kind: "api", group: "cp",
-      provider: spec.provider, region: spec.region, ports: [{ listen: 6443, target: 6443 }],
+      provider: spec.provider, region: spec.region, ports: [{ listen: API_LB_PORT[spec.provider] ?? 6443, target: 6443 }],
     });
   }
   for (const pool of spec.pools) {

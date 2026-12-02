@@ -22,8 +22,16 @@ export interface ProviderInfo {
   noLoadBalancerRegions?: string[];
   /** Disk Talos installs to. */
   installDisk: string;
-  /** Environment variable the OpenTofu provider reads its token from. */
-  tokenEnv: string;
+  /** Environment variables the OpenTofu provider reads its credentials from. */
+  credentialEnv: string[];
+  /**
+   * How nodes reach each other. "mesh": over public addresses, encrypted with
+   * WireGuard (Talos KubeSpan). "private": over the provider's private network,
+   * for clouds where the public address is not on the machine itself.
+   */
+  network: "mesh" | "private";
+  /** Billed per node on top of the machine. */
+  perNode?: { item: string; monthly: number }[];
 }
 
 /**
@@ -54,7 +62,8 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       loadBalancer: { type: "lb11", monthly: 7.49 },
       regions: ["nbg1", "hel1", "fsn1"],
       installDisk: "/dev/sda",
-      tokenEnv: "HCLOUD_TOKEN",
+      credentialEnv: ["HCLOUD_TOKEN"],
+      network: "mesh",
     },
     vultr: {
       label: "Vultr",
@@ -69,7 +78,8 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       regionPriceFactor: { sao: 1.5 },
       noLoadBalancerRegions: ["sao"],
       installDisk: "/dev/vda",
-      tokenEnv: "VULTR_API_KEY",
+      credentialEnv: ["VULTR_API_KEY"],
+      network: "mesh",
     },
     digitalocean: {
       label: "DigitalOcean",
@@ -82,7 +92,25 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       loadBalancer: { monthly: 12 },
       regions: ["nyc3", "sfo3", "fra1", "ams3", "sgp1", "lon1", "tor1"],
       installDisk: "/dev/vda",
-      tokenEnv: "DIGITALOCEAN_TOKEN",
+      credentialEnv: ["DIGITALOCEAN_TOKEN"],
+      network: "mesh",
+    },
+    gcp: {
+      label: "Google Cloud",
+      currency: "USD",
+      // E2 custom machine types: no predefined E2 type has these shapes.
+      sizes: {
+        small: { type: "e2-custom-2-4096", vcpu: 2, ramGb: 4, diskGb: 50, monthly: 42.4 },
+        medium: { type: "e2-custom-4-8192", vcpu: 4, ramGb: 8, diskGb: 50, monthly: 84.8 },
+        large: { type: "e2-custom-8-16384", vcpu: 8, ramGb: 16, diskGb: 50, monthly: 169.6 },
+      },
+      loadBalancer: { monthly: 18.25 },
+      regions: ["us-central1", "us-east1", "europe-west1", "europe-west3", "southamerica-east1"],
+      regionPriceFactor: { "europe-west1": 1.1, "europe-west3": 1.29, "southamerica-east1": 1.59 },
+      installDisk: "/dev/sda",
+      credentialEnv: ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"],
+      network: "private",
+      perNode: [{ item: "public IPv4 address", monthly: 3.65 }, { item: "50 GB disk", monthly: 5 }],
     },
   },
 };
@@ -91,8 +119,13 @@ export function instanceFor(provider: Provider, size: Size): InstanceType {
   return CATALOG.providers[provider].sizes[size];
 }
 
-/** Monthly list price of one node of this size in this region. */
+/** Monthly list price of one machine of this size in this region. */
 export function nodeMonthly(provider: Provider, size: Size, region: string): number {
   const info = CATALOG.providers[provider];
   return Math.round(info.sizes[size].monthly * (info.regionPriceFactor?.[region] ?? 1) * 100) / 100;
+}
+
+/** What each node costs besides the machine (address, disk), where those are billed apart. */
+export function nodeExtrasMonthly(provider: Provider): number {
+  return (CATALOG.providers[provider].perNode ?? []).reduce((sum, e) => sum + e.monthly, 0);
 }

@@ -1,10 +1,10 @@
 # stardust
 
-Kubernetes propio en Hetzner, Vultr y DigitalOcean (un clúster por proveedor) desde una especificación en YAML, con un servidor MCP para diseñarlo, verlo como diagrama, estimar su costo y escalarlo.
+Kubernetes propio en Hetzner, Vultr, DigitalOcean y Google Cloud (un clúster por proveedor) desde una especificación en YAML, con un servidor MCP para diseñarlo, verlo como diagrama, estimar su costo y escalarlo.
 
 Stardust solo usa primitivas de la nube: máquinas virtuales, firewalls y balanceadores. Kubernetes lo instala y lo controla usted, con [Talos Linux](https://www.talos.dev/). No usa Kubernetes gestionado ni bases de datos gestionadas.
 
-Proveedores en esta versión: **Hetzner Cloud, Vultr y DigitalOcean**.
+Proveedores en esta versión: **Hetzner Cloud, Vultr, DigitalOcean y Google Cloud**. Google Cloud se usa como máquinas planas y tiene su propia guía: [`docs/google-cloud.md`](docs/google-cloud.md).
 
 > **Estado: primera versión.** La configuración generada pasa `tofu validate` contra los proveedores reales, pero todavía no se ha desplegado en ninguna nube. Vea [Qué está verificado](#qué-está-verificado).
 
@@ -75,7 +75,7 @@ Durante la ejecución se detiene si OpenTofu fuera a destruir una máquina que e
 
 ```yaml
 name: demo
-provider: hetzner                # hetzner | vultr | digitalocean
+provider: hetzner                # hetzner | vultr | digitalocean | gcp
 region: nbg1
 adminCidrs: ["203.0.113.7/32"]   # su IP pública: quién puede administrar el clúster
 controlPlane:
@@ -92,11 +92,11 @@ pools:
 
 Hay tres ejemplos en [`examples/`](examples): un clúster pequeño en Hetzner y dos de alta disponibilidad, uno en Vultr y otro en DigitalOcean.
 
-| Tamaño | Hetzner | Vultr | DigitalOcean |
-|---|---|---|---|
-| `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` |
-| `medium` (4 vCPU / 8 GB) | `cx33` | `vc2-4c-8gb` | `s-4vcpu-8gb` |
-| `large` (8 vCPU / 16 GB) | `cx43` | `vc2-6c-16gb` (6 vCPU) | `s-8vcpu-16gb` |
+| Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
+|---|---|---|---|---|
+| `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` |
+| `medium` (4 vCPU / 8 GB) | `cx33` | `vc2-4c-8gb` | `s-4vcpu-8gb` | `e2-custom-4-8192` |
+| `large` (8 vCPU / 16 GB) | `cx43` | `vc2-6c-16gb` (6 vCPU) | `s-8vcpu-16gb` | `e2-custom-8-16384` |
 
 Los precios del catálogo ([`src/catalog.ts`](src/catalog.ts)) son precios de lista de diciembre de 2026 y solo sirven para estimar.
 
@@ -153,8 +153,9 @@ La guía [`docs/primer-despliegue.md`](docs/primer-despliegue.md) lleva paso a p
 
 - **OpenTofu** instalado (o la variable `STARDUST_TOFU` con la ruta al binario).
 - **kubectl** instalado para `rollout` (o la variable `STARDUST_KUBECTL`).
-- **Tokens** en el entorno: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, según los proveedores que use.
+- **Credenciales** en el entorno: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, o `GOOGLE_CREDENTIALS` y `GOOGLE_PROJECT`, según el proveedor.
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no permite importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
+- **Google Cloud:** la imagen de Talos subida una vez al proyecto; vea [`docs/google-cloud.md`](docs/google-cloud.md).
 - **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde la fábrica de imágenes de Talos.
 
@@ -172,7 +173,7 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 
 **Verificado**
 
-- La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean y Talos, para cada proveedor y para cada ejemplo (`npm test`).
+- La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean, Google Cloud y Talos, para cada proveedor y para cada ejemplo (`npm test`).
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
 - Mover el estado al clúster, traerlo de vuelta al disco y restaurarlo desde la copia, contra una API de Kubernetes real (sin nodos) y con un recurso de prueba en lugar de máquinas.
@@ -193,10 +194,10 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 - Reanudar un `rollout` interrumpido desde el paso donde quedó; hoy se vuelve a ejecutar desde el principio (los pasos ya hechos no cambian nada).
 - Progreso en vivo de `rollout_run` por MCP; un despliegue largo puede superar el tiempo de espera del cliente, y entonces conviene la línea de comandos.
 - Escalado vertical automático de pods (instalar VPA).
-- AWS y Google Cloud como proveedores, siempre con máquinas planas.
+- AWS como proveedor, siempre con máquinas planas.
 - Grupos automáticos que bajen a cero nodos.
 - Discos de bloque y DNS.
-- Red privada del proveedor entre los nodos de un clúster. Hoy se comunican por IP pública, cifrado con WireGuard (KubeSpan de Talos).
+- Red privada del proveedor entre los nodos de un clúster. En Hetzner, Vultr y DigitalOcean se comunican por IP pública, cifrado con WireGuard (KubeSpan de Talos); en Google Cloud ya usan la red privada.
 - Operaciones de mantenimiento: actualizaciones de Talos y Kubernetes, respaldos de etcd.
 - Visor interactivo del diagrama, además de Mermaid.
 - Más proveedores (AWS, Google Cloud).

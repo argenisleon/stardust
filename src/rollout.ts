@@ -203,7 +203,7 @@ export interface RunOptions {
   readyTimeoutMs?: number;
 }
 
-const MACHINE = /^(hcloud_server|vultr_instance|digitalocean_droplet|hcloud_load_balancer|vultr_load_balancer|digitalocean_loadbalancer)$/;
+const MACHINE = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance|google_compute_address|hcloud_load_balancer|vultr_load_balancer|digitalocean_loadbalancer|google_compute_global_address|google_compute_global_forwarding_rule)$/;
 /** Waits for the state lock instead of failing when the autoscaler or another rollout holds it. */
 const LOCK = "-lock-timeout=10m";
 

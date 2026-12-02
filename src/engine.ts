@@ -123,7 +123,7 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
     else if (a.includes("update")) summary.update.push(rc.address);
     else if (a.includes("delete")) summary.delete.push(rc.address);
   }
-  const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet)\./;
+  const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\./;
   if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {
     summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time.");
   }
@@ -160,10 +160,13 @@ export async function deployAutoscaler(spec: Spec, dir: string): Promise<string>
     await kubectl(dir, ["delete", "deployment", name, "-n", namespace, "--ignore-not-found"]);
     return "";
   }
-  const tokenEnv = CATALOG.providers[spec.provider].tokenEnv;
-  const token = process.env[tokenEnv];
-  if (!token) throw new EngineError(`${tokenEnv} is not set; the autoscaler needs it to create machines.`);
-  await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, token) }));
+  const credentials: Record<string, string> = {};
+  for (const name of CATALOG.providers[spec.provider].credentialEnv) {
+    const value = process.env[name];
+    if (!value) throw new EngineError(`${name} is not set; the autoscaler needs it to create machines.`);
+    credentials[name] = value;
+  }
+  await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, credentials) }));
   return `Node autoscaling is running in the cluster for: ${spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ")}.`;
 }
 

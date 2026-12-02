@@ -1,4 +1,4 @@
-import { CATALOG, instanceFor, nodeMonthly } from "./catalog.js";
+import { CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
 import { expandLbs, type Provider, type Spec } from "./spec.js";
 
 export interface CostLine {
@@ -37,6 +37,8 @@ export function estimate(spec: Spec): Estimate {
     const instance = instanceFor(spec.provider, group.size);
     add(`${group.name} (${group.size}: ${instance.type}, ${instance.vcpu} vCPU / ${instance.ramGb} GB)`, spec.provider, group.count, nodeMonthly(spec.provider, group.size, spec.region));
   }
+  const nodeCount = groups.reduce((sum, g) => sum + g.count, 0);
+  for (const extra of CATALOG.providers[spec.provider].perNode ?? []) add(`${extra.item}, one per node`, spec.provider, nodeCount, extra.monthly);
   for (const lb of expandLbs(spec)) {
     add(`load balancer ${lb.name}`, lb.provider, 1, CATALOG.providers[lb.provider].loadBalancer.monthly);
   }
@@ -47,7 +49,7 @@ export function estimate(spec: Spec): Estimate {
   if (scaled.length === 0) return { asOf: CATALOG.asOf, lines, totals };
   const currency = CATALOG.providers[spec.provider].currency;
   const delta = (pick: (p: (typeof scaled)[number]) => number) =>
-    scaled.reduce((sum, p) => sum + (pick(p) - p.count) * nodeMonthly(spec.provider, p.size, spec.region), 0);
+    scaled.reduce((sum, p) => sum + (pick(p) - p.count) * (nodeMonthly(spec.provider, p.size, spec.region) + nodeExtrasMonthly(spec.provider)), 0);
   const total = totals[currency] ?? 0;
   return {
     asOf: CATALOG.asOf, lines, totals,

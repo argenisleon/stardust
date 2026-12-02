@@ -92,7 +92,7 @@ test("turning autoscaling off needs gap-free numbering", () => {
 });
 
 test("the in-cluster manifests carry the spec, the token and both programs", () => {
-  const items = autoscalerManifests(auto(), "s3cret") as any[];
+  const items = autoscalerManifests(auto(), { HCLOUD_TOKEN: "s3cret" }) as any[];
   const byKind = (kind: string) => items.filter((i) => i.kind === kind);
   assert.deepEqual(byKind("Secret")[0].stringData, { HCLOUD_TOKEN: "s3cret" });
   assert.match(byKind("ConfigMap")[0].data["spec.yaml"], /autoscale:/);

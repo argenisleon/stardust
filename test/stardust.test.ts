@@ -26,7 +26,7 @@ pools:
   - { name: web-app, count: 2, size: medium, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
 providers: { digitalocean: { sshKeys: ["1"] } }
 `);
-const REGION: Record<Provider, string> = { hetzner: "nbg1", vultr: "ewr", digitalocean: "nyc3" };
+const REGION: Record<Provider, string> = { hetzner: "nbg1", vultr: "ewr", digitalocean: "nyc3", gcp: "us-central1" };
 
 test("rejects invalid specs with a readable message", () => {
   assert.throws(() => parseSpec("name: Bad_Name\nprovider: aws\nregion: x\nadminCidrs: []\ncontrolPlane: {}"), (err: Error) => {
@@ -134,8 +134,36 @@ for (const provider of PROVIDERS) {
     await engine.validate(allOn(provider, REGION[provider]), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
 }
-for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha"]) {
+for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "gcp-ha"]) {
   test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
     await engine.validate(example(name), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
 }
+
+test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {
+  const tf = compile(example("gcp-ha")) as any;
+  assert.deepEqual(tf.provider.google, { region: "us-central1", zone: "us-central1-a" });
+  assert.equal(tf.resource.google_compute_instance.cp_1.machine_type, "e2-custom-2-4096");
+  assert.equal(tf.resource.google_compute_instance.cp_1.boot_disk[0].initialize_params[0].image, "talos-v1-14-7");
+  assert.equal(tf.resource.google_compute_instance.cp_1.network_interface[0].access_config[0].nat_ip, "${google_compute_address.cp_1.address}");
+  assert.equal(tf.resource.google_compute_instance.cp_1.allow_stopping_for_update, true, "a resize must not replace the machine");
+  assert.match(tf.output.api_endpoint.value, /google_compute_global_address\.lb_api\.address}:443$/);
+  assert.equal(tf.resource.google_compute_firewall.kubespan, undefined, "no WireGuard mesh on a private network");
+  for (const cfg of Object.values<any>(tf.data.talos_machine_configuration)) {
+    assert.equal(JSON.parse(cfg.config_patches[0]).machine.network, undefined);
+  }
+  const patch = JSON.parse(tf.resource.talos_machine_configuration_apply.web_1.config_patches[0]);
+  assert.deepEqual(patch.machine.certSANs, ["${google_compute_address.web_1.address}"]);
+  for (const [name, fw] of Object.entries<any>(tf.resource.google_compute_firewall)) {
+    if (name === "talos_api" || name === "kube_api") assert.ok(!fw.source_ranges.includes("0.0.0.0/0"), name);
+  }
+});
+
+test("cost counts what Google bills apart from the machine", () => {
+  const e = estimate(example("gcp-ha"));
+  assert.ok(e.lines.some((l) => /public IPv4 address/.test(l.item) && l.quantity === 5));
+  assert.ok(e.lines.some((l) => /50 GB disk/.test(l.item) && l.quantity === 5));
+  // 5 machines + 5 addresses + 5 disks + 2 load balancers
+  assert.equal(e.totals.USD, Math.round((5 * 42.4 + 5 * 3.65 + 5 * 5 + 2 * 18.25) * 100) / 100);
+  assert.equal(e.range!.max, Math.round((e.totals.USD! + 4 * (42.4 + 3.65 + 5)) * 100) / 100);
+});
