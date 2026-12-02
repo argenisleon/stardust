@@ -153,7 +153,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           protocol: "tcp", listen_port: p.listen, destination_port: p.target,
         });
       }
-      for (const n of mine.filter((x) => x.group === lb.group)) {
+      for (const n of mine.filter((x) => x.group === lb.group && !x.detached)) {
         res("hcloud_load_balancer_target", `${lb.key}_${n.key}`, {
           type: "server",
           load_balancer_id: `\${hcloud_load_balancer.${lb.key}.id}`,
@@ -201,7 +201,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         label: lb.name,
         forwarding_rules: lb.ports.map((p) => ({ frontend_protocol: "tcp", frontend_port: p.listen, backend_protocol: "tcp", backend_port: p.target })),
         health_check: [{ protocol: "tcp", port: lb.ports[0]!.target }],
-        attached_instances: mine.filter((x) => x.group === lb.group).map((n) => `\${vultr_instance.${n.key}.id}`),
+        attached_instances: mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${vultr_instance.${n.key}.id}`),
       });
     }
   }
@@ -265,7 +265,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         region: lb.region,
         forwarding_rule: lb.ports.map((p) => ({ entry_protocol: "tcp", entry_port: p.listen, target_protocol: "tcp", target_port: p.target })),
         healthcheck: [{ protocol: "tcp", port: lb.ports[0]!.target }],
-        droplet_ids: mine.filter((x) => x.group === lb.group).map((n) => `\${digitalocean_droplet.${n.key}.id}`),
+        droplet_ids: mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${digitalocean_droplet.${n.key}.id}`),
         // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
         ...(lb.kind === "api" ? { firewall: [{ allow: [...spec.adminCidrs.map((c) => `cidr:${c}`), ...nodes.map((n) => `ip:${ipOf(n)}`)] }] } : {}),
       });
@@ -316,7 +316,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       // A TCP proxy load balancer, as in the Talos guide for Google Cloud: one backend per port over an unmanaged group.
       res("google_compute_instance_group", lb.key, {
         name: lb.name, zone,
-        instances: nodes.filter((x) => x.group === lb.group).map((n) => `\${google_compute_instance.${n.key}.self_link}`),
+        instances: nodes.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${google_compute_instance.${n.key}.self_link}`),
         named_port: lb.ports.map((p) => ({ name: `tcp${p.target}`, port: p.target })),
       });
       res("google_compute_global_address", lb.key, { name: lb.name });

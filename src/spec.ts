@@ -116,6 +116,8 @@ export interface Node {
   provider: Provider;
   region: string;
   size: Size;
+  /** Kept out of its load balancer, during a rollout, because it is about to go down. */
+  detached?: boolean;
 }
 
 export interface Lb {

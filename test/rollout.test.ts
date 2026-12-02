@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ADDON_DEPLOYMENTS } from "../src/catalog.js";
+import { compile } from "../src/compile.js";
 import * as engine from "../src/engine.js";
 import { formatRollout, planRollout, RolloutError, runRollout, type Runner, type Step } from "../src/rollout.js";
 import { scale } from "../src/scale.js";
-import { parseSpec, type Spec } from "../src/spec.js";
+import { expandNodes, parseSpec, type Spec } from "../src/spec.js";
 
 const spec = (cp: number, web: number, size = "small", extra = "") =>
   parseSpec(`
@@ -22,7 +23,7 @@ pools:
 ${extra}`);
 
 const brief = (steps: Step[]) =>
-  steps.map((s) => (s.kind === "apply" ? `apply[${s.nodes.filter((n) => n.group === "web").map((n) => n.size[0]).join("")}]` : s.kind === "waitEtcd" ? "waitEtcd" : `${s.kind}:${s.node.replace("demo-", "")}`));
+  steps.map((s) => (s.kind === "apply" ? `apply[${s.nodes.filter((n) => n.group === "web").map((n) => n.size[0]).join("")}]${s.nodes.filter((n) => n.detached).map((n) => ` -${n.name.replace("demo-", "")}`).join("")}` : s.kind === "waitEtcd" ? "waitEtcd" : s.kind === "settle" ? `settle:${s.seconds}` : `${s.kind}:${s.node.replace("demo-", "")}`));
 
 /** Lowest number of schedulable web nodes at any point of the rollout. */
 function minCapacity(steps: Step[], initial: number): number {
@@ -48,9 +49,9 @@ test("vertical scaling resizes one drained node at a time behind a temporary nod
   assert.deepEqual(plan.blockers, []);
   assert.deepEqual(brief(plan.steps), [
     "apply[ssl]", "waitReady:web-3",
-    "drain:web-1", "apply[lsl]", "waitReady:web-1", "uncordon:web-1",
-    "drain:web-2", "apply[lll]", "waitReady:web-2", "uncordon:web-2",
-    "drain:web-3", "apply[ll]", "forget:web-3",
+    "drain:web-1", "settle:70", "apply[ssl] -web-1", "settle:30", "apply[lsl] -web-1", "waitReady:web-1", "uncordon:web-1", "apply[lsl]",
+    "drain:web-2", "settle:70", "apply[lsl] -web-2", "settle:30", "apply[lll] -web-2", "waitReady:web-2", "uncordon:web-2", "apply[lll]",
+    "drain:web-3", "settle:70", "apply[lll] -web-3", "settle:30", "apply[ll]", "forget:web-3",
     "apply[ll]",
   ]);
   assert.ok(minCapacity(plan.steps, 2) >= 2, "capacity never drops below the pool size");
@@ -71,9 +72,56 @@ test("horizontal scaling adds before use and drains before removal", () => {
   assert.deepEqual(brief(out.steps), ["apply[ssss]", "waitReady:web-3", "waitReady:web-4", "apply[ssss]"]);
 
   const inn = planRollout(spec(3, 4), spec(3, 2));
-  assert.deepEqual(brief(inn.steps), ["drain:web-4", "drain:web-3", "apply[ss]", "forget:web-3", "forget:web-4", "apply[ss]"]);
-  const removal = inn.steps[2];
+  assert.deepEqual(brief(inn.steps), ["drain:web-4", "drain:web-3", "apply[ssss] -web-3 -web-4", "settle:30", "apply[ss]", "forget:web-3", "forget:web-4", "apply[ss]"]);
+  const removal = inn.steps[4];
   assert.deepEqual(removal?.kind === "apply" && removal.removes, ["web_3", "web_4"]);
+});
+
+test("a load balancer always keeps nodes, and every node returns to it", () => {
+  const changes: [Spec, Spec, number][] = [
+    [spec(3, 1), spec(3, 1, "medium"), 1], [spec(3, 2), spec(3, 2, "medium"), 2], [spec(3, 2), spec(3, 3, "medium"), 2],
+    [spec(3, 4), spec(3, 2, "medium"), 1], [spec(3, 4), spec(3, 1), 1],
+  ];
+  for (const [from, to, min] of changes) {
+    const plan = planRollout(from, to);
+    assert.deepEqual(plan.blockers, []);
+    let down = "";
+    for (const s of plan.steps) {
+      if (s.kind === "apply") {
+        const serving = s.nodes.filter((n) => n.group === "web" && !n.detached).length;
+        assert.ok(serving >= Math.min(min, to.pools[0]!.count), `${s.title}: ${serving}`);
+        if (/^Resize/.test(s.title)) assert.ok(s.nodes.some((n) => n.detached && s.title.includes(n.name)), s.title);
+      }
+      if (s.kind === "drain") down = s.node;
+    }
+    assert.ok(down);
+    const last = plan.steps.at(-1)!;
+    assert.ok(last.kind === "apply" && last.nodes.every((n) => !n.detached));
+  }
+});
+
+test("pools without a load balancer need no extra steps", () => {
+  const plain = (size: string) => parseSpec(`name: demo\nprovider: hetzner\nregion: nbg1\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 2, size: ${size} }]`);
+  assert.ok(!planRollout(plain("small"), plain("medium")).steps.some((s) => s.kind === "settle" || (s.kind === "apply" && s.nodes.some((n) => n.detached))));
+});
+
+test("a detached node leaves the load balancer of every provider but keeps its machine", () => {
+  for (const [provider, region] of [["hetzner", "nbg1"], ["vultr", "ewr"], ["digitalocean", "nyc3"], ["gcp", "us-central1"]] as const) {
+    const s = { ...spec(3, 2), provider, region };
+    const nodes = expandNodes(s).map((n) => (n.key === "web_1" ? { ...n, detached: true } : n));
+    const members = (tf: any) => {
+      const r = tf.resource;
+      return JSON.stringify([
+        r.digitalocean_loadbalancer?.lb_web.droplet_ids, r.vultr_load_balancer?.lb_web.attached_instances,
+        r.google_compute_instance_group?.lb_web.instances, Object.keys(r.hcloud_load_balancer_target ?? {}),
+      ]);
+    };
+    assert.ok(members(compile(s)).includes("web_1"), provider);
+    assert.ok(!members(compile(s, nodes)).includes("web_1"), provider);
+    assert.ok(members(compile(s, nodes)).includes("web_2"), provider);
+    const machines = (compile(s, nodes) as any).resource;
+    assert.ok((machines.hcloud_server ?? machines.vultr_instance ?? machines.digitalocean_droplet ?? machines.google_compute_instance).web_1, provider);
+  }
 });
 
 test("growing and resizing together needs no temporary node", () => {
@@ -104,9 +152,13 @@ test("a highly available control plane is resized one node at a time", () => {
   const target = scale(spec(3, 2), { target: "controlPlane", size: "medium" }).spec;
   const plan = planRollout(spec(3, 2), target);
   assert.deepEqual(plan.blockers, []);
-  const cpSteps = plan.steps.filter((s) => s.kind !== "apply").map((s) => (s.kind === "waitEtcd" ? `etcd:${s.nodes.length}` : `${s.kind}:${(s as { node: string }).node}`));
+  const cpSteps = plan.steps.filter((s) => s.kind !== "apply" && s.kind !== "settle").map((s) => (s.kind === "waitEtcd" ? `etcd:${s.nodes.length}` : `${s.kind}:${(s as { node: string }).node}`));
   assert.deepEqual(cpSteps.slice(0, 8), ["etcd:3", "drain:demo-cp-1", "waitReady:demo-cp-1", "uncordon:demo-cp-1", "etcd:3", "drain:demo-cp-2", "waitReady:demo-cp-2", "uncordon:demo-cp-2"]);
   assert.equal(cpSteps.at(-1), "etcd:3", "also checked after the last node");
+  const all = brief(plan.steps);
+  const back = all.indexOf("waitEtcd", all.indexOf("uncordon:cp-1"));
+  assert.ok(back > 0 && !all[back + 1]!.includes("-cp-1"), "returned to the API load balancer only after etcd answers");
+  assert.ok(all.slice(all.indexOf("drain:cp-1"), all.indexOf("waitReady:cp-1")).some((x) => x.endsWith("-cp-1")));
 });
 
 // ---- Execution with fake OpenTofu and kubectl --------------------------------
@@ -177,7 +229,7 @@ test("runs the steps in order and records the new spec", async () => {
   const dir = tmp();
   await runRollout(plan, target, dir, runner);
   const order = calls.filter((c) => /drain|uncordon|tofu apply|delete node/.test(c));
-  assert.deepEqual(order.slice(0, 6), ["tofu apply", "kubectl drain demo-web-1 --ignore-daemonsets", "tofu apply", "kubectl uncordon demo-web-1", "kubectl drain demo-web-2 --ignore-daemonsets", "tofu apply"]);
+  assert.deepEqual(order.slice(0, 7), ["tofu apply", "kubectl drain demo-web-1 --ignore-daemonsets", "tofu apply", "tofu apply", "kubectl uncordon demo-web-1", "tofu apply", "kubectl drain demo-web-2 --ignore-daemonsets"]);
   assert.ok(calls.indexOf("kubectl delete node demo-web-3") > calls.lastIndexOf("kubectl drain demo-web-3 --ignore-daemonsets"));
   assert.equal((await engine.loadApplied(dir))?.pools[0]?.size, "medium");
 });

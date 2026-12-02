@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { hasAutoscaling } from "./autoscaler.js";
 import { ADDON_DEPLOYMENTS } from "./catalog.js";
 import * as engine from "./engine.js";
-import { makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
+import { expandLbs, makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
 /**
  * A rollout moves a running cluster from the applied spec to a new one while
@@ -18,6 +18,8 @@ export type Step =
   | { kind: "waitReady"; node: string; rebooted: boolean }
   /** Wait until the API server of every one of these control plane nodes reaches its etcd member. */
   | { kind: "waitEtcd"; nodes: string[] }
+  /** Give a load balancer time to act on a change of its nodes. */
+  | { kind: "settle"; seconds: number; reason: string }
   | { kind: "uncordon"; node: string }
   | { kind: "forget"; node: string };
 
@@ -38,6 +40,11 @@ export interface RolloutPlan {
   /** The Kubernetes API is unreachable during part of the rollout (single control plane node being resized). */
   apiOutage: boolean;
 }
+
+/** Time for a load balancer to check new nodes and send them traffic (DigitalOcean: 5 good checks, 10 s apart). */
+const ATTACH_SECONDS = 70;
+/** Time for a load balancer to stop using the nodes taken out of it. */
+const DETACH_SECONDS = 30;
 
 interface Group {
   size: Size;
@@ -80,11 +87,38 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
   }
   for (const name of tgt.keys()) if (!sizes.has(name)) sizes.set(name, new Map());
 
+  /** Keys of the nodes currently kept out of their load balancer. */
+  const detached = new Set<string>();
   const layout = (): Node[] =>
-    [...sizes].flatMap(([name, group]) => [...group].sort((x, y) => x[0] - y[0]).map(([i, size]) => makeNode(target.name, name, target, i, size)));
+    [...sizes]
+      .flatMap(([name, group]) => [...group].sort((x, y) => x[0] - y[0]).map(([i, size]) => makeNode(target.name, name, target, i, size)))
+      .map((node) => (detached.has(node.key) ? { ...node, detached: true } : node));
   const nodeName = (group: string, index: number) => makeNode(target.name, group, target, index, "small").name;
   const nodeKey = (group: string, index: number) => makeNode(target.name, group, target, index, "small").key;
   const apply = (title: string, removes: string[] = []) => steps.push({ kind: "apply", title, spec: working, nodes: layout(), removes });
+
+  const balanced = new Set(expandLbs(working).map((lb) => lb.group));
+  // Load balancers may still be checking nodes added since the last wait.
+  let checking = false;
+  const detach = (name: string, indices: number[]) => {
+    const serving = [...sizes.get(name)!.keys()].filter((i) => !detached.has(nodeKey(name, i)));
+    // A load balancer is not left empty: when every node goes, so does the service.
+    if (!balanced.has(name) || serving.length <= indices.length) return;
+    if (checking) steps.push({ kind: "settle", seconds: ATTACH_SECONDS, reason: "the load balancer to send traffic to the new nodes" });
+    checking = false;
+    for (const i of indices) detached.add(nodeKey(name, i));
+    apply(`Take ${indices.map((i) => nodeName(name, i)).join(", ")} out of the load balancer`);
+    steps.push({ kind: "settle", seconds: DETACH_SECONDS, reason: "the load balancer to stop using the nodes taken out" });
+  };
+  const attach = (name: string, index: number) => {
+    if (!detached.delete(nodeKey(name, index))) return;
+    apply(`Return ${nodeName(name, index)} to the load balancer`);
+    checking = true;
+  };
+  const gone = (name: string, index: number) => {
+    sizes.get(name)!.delete(index);
+    detached.delete(nodeKey(name, index));
+  };
 
   // Workers first, control plane last, so the API stays stable while pools change.
   const order = [...sizes.keys()].filter((n) => n !== "cp").concat("cp");
@@ -113,6 +147,7 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
       }
       apply(`Add ${m - n} node(s) to ${label}`);
       for (const i of added) steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: false });
+      checking = balanced.has(name);
     }
 
     if (from !== undefined && from !== to && n > 0 && m > 0) {
@@ -136,20 +171,25 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
         group.set(temp, to);
         apply(`Add a temporary node to ${label} to keep capacity during the resize`);
         steps.push({ kind: "waitReady", node: nodeName(name, temp), rebooted: false });
+        checking = balanced.has(name);
       }
       // With several control plane nodes, take one down only while the others hold the etcd quorum.
       const quorum: Step[] = name === "cp" && n > 1 ? [{ kind: "waitEtcd", nodes: existing.map((i) => nodeName(name, i)) }] : [];
+      steps.push(...quorum);
       for (const i of keep) {
-        steps.push(...quorum);
         steps.push({ kind: "drain", node: nodeName(name, i) });
+        detach(name, [i]);
         group.set(i, to);
         apply(`Resize ${nodeName(name, i)}: ${from} → ${to}`);
         steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: true }, { kind: "uncordon", node: nodeName(name, i) });
+        // An API server accepts connections before it reaches etcd, so this comes before it gets traffic.
+        steps.push(...quorum);
+        attach(name, i);
       }
-      steps.push(...quorum);
       if (temp) {
         steps.push({ kind: "drain", node: nodeName(name, temp) });
-        group.delete(temp);
+        detach(name, [temp]);
+        gone(name, temp);
         apply(`Remove the temporary node from ${label}`, [nodeKey(name, temp)]);
         steps.push({ kind: "forget", node: nodeName(name, temp) });
       }
@@ -158,7 +198,8 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
     if (m < n) {
       const removed = existing.slice(m);
       for (const i of [...removed].reverse()) steps.push({ kind: "drain", node: nodeName(name, i) });
-      for (const i of removed) group.delete(i);
+      detach(name, removed);
+      for (const i of removed) gone(name, i);
       apply(`Remove ${n - m} node(s) from ${label}`, removed.map((i) => nodeKey(name, i)));
       for (const i of removed) steps.push({ kind: "forget", node: nodeName(name, i) });
     }
@@ -184,6 +225,7 @@ export function formatRollout(plan: RolloutPlan): string {
         : s.kind === "drain" ? `Drain ${s.node} (move its workloads to other nodes)`
         : s.kind === "waitReady" ? `Wait until ${s.node} is ${s.rebooted ? "back and " : ""}Ready`
         : s.kind === "waitEtcd" ? `Wait until etcd answers on ${s.nodes.join(", ")}`
+        : s.kind === "settle" ? `Wait ${s.seconds} s for ${s.reason}`
         : s.kind === "uncordon" ? `Return ${s.node} to service`
         : `Remove ${s.node} from Kubernetes`;
       lines.push(`${String(i + 1).padStart(2)}. ${text}`);
@@ -344,6 +386,10 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
         }
         break;
       }
+      case "settle":
+        runner.log(`${prefix} Waiting ${step.seconds} s for ${step.reason}`);
+        await runner.sleep(step.seconds * 1000);
+        break;
       case "uncordon":
         runner.log(`${prefix} Returning ${step.node} to service`);
         await runner.kubectl(["uncordon", step.node]);
