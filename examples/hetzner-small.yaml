@@ -1,0 +1,18 @@
+# One control plane and two workers on Hetzner: the cheapest useful cluster.
+name: demo
+adminCidrs: ["203.0.113.7/32"]   # replace with your own public IP
+controlPlane:
+  provider: hetzner
+  region: nbg1
+  size: small
+  count: 1
+pools:
+  - name: web
+    provider: hetzner
+    region: nbg1
+    size: small
+    count: 2
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }

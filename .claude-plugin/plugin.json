@@ -1,0 +1,11 @@
+{
+  "name": "stardust",
+  "version": "0.1.0",
+  "description": "Design, diagram, cost and scale self-managed Kubernetes clusters on Hetzner, Vultr and DigitalOcean from one spec.",
+  "mcpServers": {
+    "stardust": {
+      "command": "npx",
+      "args": ["--prefix", "${CLAUDE_PLUGIN_ROOT}", "tsx", "${CLAUDE_PLUGIN_ROOT}/src/mcp.ts"]
+    }
+  }
+}

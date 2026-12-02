@@ -1,0 +1,26 @@
+# Highly available control plane on Hetzner, workers on Vultr and DigitalOcean,
+# all joined over the WireGuard mesh.
+name: orbit
+adminCidrs: ["203.0.113.7/32"]   # replace with your own public IP
+controlPlane:
+  provider: hetzner
+  region: nbg1
+  size: small
+  count: 3
+pools:
+  - name: latam
+    provider: vultr
+    region: scl
+    size: medium
+    count: 2
+    loadBalancer:
+      ports:
+        - { listen: 443, target: 30443 }
+  - name: us
+    provider: digitalocean
+    region: nyc3
+    size: small
+    count: 2
+providers:
+  digitalocean:
+    sshKeys: ["12345678"]   # any SSH key ID in your account; DigitalOcean requires one

@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { CATALOG } from "./catalog.js";
+import { estimate, formatEstimate } from "./cost.js";
+import { toMermaid } from "./diagram.js";
+import * as engine from "./engine.js";
+import { lint } from "./lint.js";
+import { scale } from "./scale.js";
+import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
+
+const server = new McpServer({ name: "stardust", version: "0.1.0" });
+
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+const fail = (err: unknown) => ({ ...text((err as Error).message), isError: true });
+const specArg = z.string().describe("The cluster spec as YAML text");
+const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+
+function findings(spec: Spec): { report: string; hasErrors: boolean } {
+  const all = lint(spec);
+  return {
+    report: all.length ? all.map((f) => `${f.level}: ${f.message}`).join("\n") : "No findings.",
+    hasErrors: all.some((f) => f.level === "error"),
+  };
+}
+const mermaidBlock = (code: string) => "```mermaid\n" + code + "\n```";
+
+server.registerTool(
+  "catalog",
+  {
+    title: "Provider catalog",
+    description: "Lists the providers stardust supports, the neutral sizes (small, medium, large) mapped to each provider's instance type, regions, and list prices. Call this before writing a spec.",
+    inputSchema: {},
+    annotations: readOnly,
+  },
+  async () => text(JSON.stringify(CATALOG, null, 2)),
+);
+
+server.registerTool(
+  "validate",
+  {
+    title: "Validate spec",
+    description: "Checks a cluster spec against the schema and reports errors and risks (single control plane, open admin access, regions without load balancers).",
+    inputSchema: { spec: specArg },
+    annotations: readOnly,
+  },
+  async ({ spec }) => {
+    try {
+      return text(findings(parseSpec(spec)).report);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "diagram",
+  {
+    title: "Diagram",
+    description: "Renders the cluster described by a spec as a Mermaid flowchart: providers, regions, control plane, pools, load balancers and the WireGuard mesh. Show the result to the user as a mermaid code block.",
+    inputSchema: { spec: specArg },
+    annotations: readOnly,
+  },
+  async ({ spec }) => {
+    try {
+      return text(mermaidBlock(toMermaid(parseSpec(spec))));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "estimate",
+  {
+    title: "Estimate cost",
+    description: "Estimates the monthly cost of a spec from list prices, per item and per currency.",
+    inputSchema: { spec: specArg },
+    annotations: readOnly,
+  },
+  async ({ spec }) => {
+    try {
+      return text(formatEstimate(estimate(parseSpec(spec))));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "scale",
+  {
+    title: "Scale (preview)",
+    description: "Scales a node group horizontally (count) and/or vertically (size) and returns the new spec, the cost before and after, warnings, and a diagram with the affected nodes highlighted. Changes nothing in the cloud: save the returned spec and run plan to see the real changes.",
+    inputSchema: {
+      spec: specArg,
+      target: z.string().describe("Pool name, or 'controlPlane'"),
+      count: z.number().int().min(0).optional().describe("New number of nodes (horizontal scaling)"),
+      size: z.enum(SIZES).optional().describe("New node size (vertical scaling)"),
+    },
+    annotations: readOnly,
+  },
+  async ({ spec, target, count, size }) => {
+    try {
+      const r = scale(parseSpec(spec), { target, count, size });
+      return text(
+        [
+          "## Changes", ...(r.changes.length ? r.changes.map((c) => `- ${c}`) : ["- none"]),
+          "## Warnings", ...(r.warnings.length ? r.warnings.map((w) => `- ${w}`) : ["- none"]),
+          "## Cost before", formatEstimate(r.before),
+          "## Cost after", formatEstimate(r.after),
+          "## Diagram after", mermaidBlock(toMermaid(r.spec, r.affected)),
+          "## New spec", "```yaml\n" + stringifySpec(r.spec) + "```",
+        ].join("\n\n"),
+      );
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "plan",
+  {
+    title: "Plan",
+    description: "Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs provider tokens in the server environment.",
+    inputSchema: { spec: specArg },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ spec }) => {
+    try {
+      const parsed = parseSpec(spec);
+      const f = findings(parsed);
+      if (f.hasErrors) return fail(new Error(f.report));
+      const summary = await engine.plan(parsed, engine.workdir(parsed));
+      return text(JSON.stringify(summary, null, 2));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "apply",
+  {
+    title: "Apply",
+    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money. Only call this after the user has seen the plan and explicitly approved that plan id.",
+    inputSchema: {
+      cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
+      planId: z.string().describe("The id returned by plan"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ cluster, planId }) => {
+    try {
+      return text(await engine.apply(engine.workdir({ name: cluster } as Spec), planId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+await server.connect(new StdioServerTransport());
