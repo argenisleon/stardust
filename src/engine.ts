@@ -194,6 +194,28 @@ export async function settle(spec: Spec, dir: string, previous?: Spec): Promise<
   return messages.filter(Boolean).join("\n");
 }
 
+/**
+ * Waits until a probe of the Kubernetes API succeeds. Right after the bootstrap
+ * the API takes a minute or two to answer. Gives up at once if kubectl is
+ * missing, and after the timeout otherwise: the caller then finds out itself.
+ */
+export async function waitForApi(
+  probe: () => Promise<unknown>,
+  { timeoutMs = 5 * 60_000, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), now = Date.now } = {},
+): Promise<boolean> {
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    try {
+      await probe();
+      return true;
+    } catch (err) {
+      if (err instanceof EngineError && err.message.startsWith("kubectl not found")) return false;
+      if (now() >= deadline) return false;
+    }
+    await sleep(5_000);
+  }
+}
+
 /** After a change: keep the state in the cluster, and a current copy on disk. */
 export async function settleState(spec: Spec, dir: string): Promise<string> {
   if ((await state.backendOf(dir)) !== "local") {
@@ -202,6 +224,7 @@ export async function settleState(spec: Spec, dir: string): Promise<string> {
   }
   try {
     await writeKubeconfig(dir);
+    await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
     await state.moveToCluster(dir, tofu, () => write(spec, dir));
     return "State moved into the cluster (secret tfstate-default-" + spec.name + " in kube-system); a copy stays on disk.";
   } catch (err) {

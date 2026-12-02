@@ -345,7 +345,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     machine: {
       ...(mesh ? {
         // Pod traffic also goes through the mesh. On DigitalOcean flannel announced an internal address of the
-        // public interface and pods on other nodes were unreachable (likely cause; not yet re-tested live).
+        // public interface and pods on other nodes were unreachable; this fixed it on real nodes.
         network: { kubespan: { enabled: true, advertiseKubernetesNetworks: true } },
       } : {}),
       // Lets metrics-server reach kubelets over verified TLS.

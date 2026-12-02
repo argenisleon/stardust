@@ -18,6 +18,22 @@ test("the backend block points at a secret named after the cluster", () => {
   assert.ok((compile(spec, undefined, state.backendBlock("demo", "kubernetes")) as any).terraform.backend.kubernetes);
 });
 
+test("waits for a Kubernetes API that is still starting, but not forever", async () => {
+  let clock = 0;
+  const options = { timeoutMs: 60_000, sleep: async (ms: number) => void (clock += ms), now: () => clock };
+  let calls = 0;
+  assert.equal(await engine.waitForApi(async () => { if (++calls < 4) throw new Error("connection refused"); }, options), true);
+  assert.equal(calls, 4);
+
+  clock = 0;
+  assert.equal(await engine.waitForApi(async () => { throw new Error("connection refused"); }, options), false);
+  assert.ok(clock >= 60_000);
+
+  calls = 0;
+  assert.equal(await engine.waitForApi(async () => { calls++; throw new engine.EngineError("kubectl not found ('kubectl')."); }, options), false);
+  assert.equal(calls, 1, "no point in waiting without kubectl");
+});
+
 // These run against a real Kubernetes API (for example kube-apiserver from envtest).
 const kubeconfig = process.env.STARDUST_TEST_KUBECONFIG;
 const tofuBin = process.env.STARDUST_TOFU ?? "tofu";

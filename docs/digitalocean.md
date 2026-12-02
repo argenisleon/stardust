@@ -4,7 +4,7 @@ Esta guía levanta el clúster de [`examples/digitalocean-small.yaml`](../exampl
 
 Se hace desde su computadora: stardust necesita llegar a los nodos por los puertos 50000 (Talos) y 6443 (Kubernetes).
 
-> **Es la primera prueba real de stardust.** La configuración pasa la validación de OpenTofu, pero nunca se ha desplegado. Si algo falla, guarde la salida completa del comando. Lo más incierto está al final.
+> **Probada completa en una cuenta real el 2 de diciembre de 2026.** Los resultados y lo que falta por probar están al final. Si algo falla, guarde la salida completa del comando.
 
 ## 1. Preparar
 
@@ -37,6 +37,7 @@ curl -s https://ifconfig.me    # su IP pública
 En `stardust.yaml`:
 
 - En `adminCidrs`, ponga su IP pública, por ejemplo `["198.51.100.23/32"]`. Solo esa IP podrá administrar el clúster.
+  Compruebe antes que su IP no cambia: ejecute el `curl` de arriba varias veces. Si su red sale por varias IP, parte de las conexiones se rechazarán. Evite `0.0.0.0/0`: la API de Talos no pide autenticación hasta que cada nodo recibe su configuración.
 - En `providers.digitalocean.sshKeys`, ponga la huella de su llave SSH.
 
 ```bash
@@ -57,7 +58,7 @@ Revise la lista de recursos y copie el `planId`. Después:
 npm run cli -- apply stardust.yaml --plan-id <planId>
 ```
 
-No hay que subir la imagen de Talos a mano: stardust la registra en su cuenta desde la fábrica de imágenes de Talos. Ese paso puede tardar varios minutos; el despliegue completo, entre 10 y 20.
+No hay que subir la imagen de Talos a mano: stardust la registra en su cuenta desde la fábrica de imágenes de Talos. Ese paso tardó entre 1 y 2,5 minutos en las pruebas; el despliegue completo, unos 3.
 
 ## 4. Comprobar
 
@@ -108,14 +109,24 @@ Las máquinas ya creadas se siguen cobrando. `destroy` borra lo que el estado co
 
 ## Lo que ya está comprobado en una cuenta real
 
-- **`plan`.** Calcula los 14 recursos del ejemplo contra la API de DigitalOcean.
-- **Registro de la imagen de Talos.** DigitalOcean la importa directamente desde la fábrica de imágenes de Talos; tardó 2 minutos y 19 segundos y quedó disponible en `nyc3`.
+Con Talos 1.14.7, Kubernetes 1.37.0 y la región `nyc3`:
 
-## Lo más incierto
+| Paso | Resultado | Tiempo |
+|---|---|---|
+| Imagen de Talos | DigitalOcean la importa desde la fábrica de imágenes | 1–2,5 min |
+| Despliegue | 14 recursos, 3 nodos en `Ready` | 1 min 50 s, más el arranque |
+| Red | `kubectl top nodes`, tráfico entre pods de distintos nodos, servicio y DNS | – |
+| Horizontal (2 → 3) | `hello` siempre con 2 pods listos | 1 min 5 s |
+| Vertical (`small` → `medium`) | DigitalOcean redimensiona sin recrear; `hello` nunca bajó de 1 pod listo | 5 min 37 s |
+| `destroy` | 16 de 16 recursos | 28 s |
 
-- **Arranque de Talos.** Los nodos deben arrancar en modo de mantenimiento y aceptar la configuración por el puerto 50000.
-- **Malla WireGuard.** Los nodos se comunican por IP pública cifrada (KubeSpan); es la primera vez que se prueba.
-- **Cambio de tamaño.** Falta confirmar que DigitalOcean redimensiona la máquina sin recrearla. Si la fuera a recrear, `rollout` se detiene antes de aplicar.
+La prueba se hizo con `adminCidrs: ["0.0.0.0/0"]` porque la red de salida alternaba entre dos IP.
+
+## Lo que falta por probar
+
+- **Disponibilidad con tráfico.** Se contaron los pods listos, no peticiones de usuarios.
+- **Alta disponibilidad.** Plano de control de 3 nodos, balanceador y autoescalado.
+- **Paso del estado al clúster tras `apply`.** Falló porque la API de Kubernetes aún arrancaba, y el `rollout` siguiente lo movió. Ahora `apply` espera a la API, pero ese cambio no se ha probado en real.
 
 ## Qué reportar
 
