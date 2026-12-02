@@ -17,7 +17,7 @@ Instale:
 En DigitalOcean:
 
 1. Cree un **proyecto o equipo solo para pruebas**, para que sea fácil ver y borrar lo que stardust cree.
-2. Cree un token de API con permiso de escritura (API → Tokens → Generate New Token).
+2. Cree un token de API (API → Tokens → Generate New Token) con *Full Access*, o con permisos a medida que incluyan todo sobre `droplet`, `image`, `firewall`, `tag` y `load_balancer`, y lectura de `ssh_key`, `regions` y `sizes`. Con menos permisos, `apply` falla con un error 403.
 3. Tenga una llave SSH cargada en la cuenta (Settings → Security → SSH Keys). Talos no usa SSH, pero DigitalOcean la exige para crear máquinas desde una imagen propia. Copie su huella (*fingerprint*).
 
 ```bash
@@ -106,9 +106,13 @@ Después revise en el panel de DigitalOcean que no queden máquinas (*droplets*)
 
 Las máquinas ya creadas se siguen cobrando. `destroy` borra lo que el estado conozca; lo que quede, bórrelo en el panel.
 
+## Lo que ya está comprobado en una cuenta real
+
+- **`plan`.** Calcula los 14 recursos del ejemplo contra la API de DigitalOcean.
+- **Registro de la imagen de Talos.** DigitalOcean la importa directamente desde la fábrica de imágenes de Talos; tardó 2 minutos y 19 segundos y quedó disponible en `nyc3`.
+
 ## Lo más incierto
 
-- **Registro de la imagen.** La URL de la fábrica de Talos existe y entrega la imagen correcta (comprobado), pero redirige a otro servidor y no está documentado que DigitalOcean la importe directamente. Si `apply` falla en `digitalocean_custom_image`, descargue la imagen, súbala a mano (Images → Custom Images → Import via URL o Upload) y avise: habrá que permitir indicar una imagen ya subida.
 - **Arranque de Talos.** Los nodos deben arrancar en modo de mantenimiento y aceptar la configuración por el puerto 50000.
 - **Malla WireGuard.** Los nodos se comunican por IP pública cifrada (KubeSpan); es la primera vez que se prueba.
 - **Cambio de tamaño.** Falta confirmar que DigitalOcean redimensiona la máquina sin recrearla. Si la fuera a recrear, `rollout` se detiene antes de aplicar.

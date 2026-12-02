@@ -176,6 +176,7 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 - La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean, Google Cloud y Talos, para cada proveedor y para cada ejemplo (`npm test`).
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
+- En una cuenta real de DigitalOcean: `plan` calcula los recursos del ejemplo pequeño, y la imagen de Talos se registra directamente desde la fábrica de imágenes (2 minutos y 19 segundos). Las máquinas todavía no se han creado.
 - Mover el estado al clúster, traerlo de vuelta al disco y restaurarlo desde la copia, contra una API de Kubernetes real (sin nodos) y con un recurso de prueba en lugar de máquinas.
 - El escalado automático, con el binario oficial de Cluster Autoscaler (versiones 1.34 y 1.37) contra una API de Kubernetes real y los permisos que instala stardust: sube un grupo de 2 a 4 nodos cuando hay pods en espera y lo baja a 2 cuando se van, conservando los nodos con carga. Las máquinas son simuladas (objetos de Kubernetes sin servidor detrás).
 - El orden de los pasos de `rollout`, que la capacidad no baja durante un cambio de tamaño y que se detiene ante réplicas únicas, destrucciones inesperadas o nodos que no vuelven, están probados con OpenTofu y kubectl simulados.
@@ -185,7 +186,6 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 - El agente nunca ha corrido dentro de un clúster real, y su imagen de contenedor no se ha construido (no había Docker donde se desarrolló). Falta comprobar que desde un pod llega a la API de Talos de los nodos nuevos y que crea máquinas de verdad.
 - Nunca se ha ejecutado `plan`, `apply` ni `rollout` contra una nube real. En particular, falta confirmar que cada proveedor cambia el tamaño de una máquina sin recrearla; si la recreara, `rollout` se detiene antes de aplicar.
 - `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos y las reglas de firewall para balanceadores no se han probado en vivo.
-- En DigitalOcean, registrar la imagen directamente desde la URL de la fábrica de Talos no está documentado.
 - En Hetzner, la página de precios mostraba la línea `cx` como "no disponible" en diciembre de 2026; puede faltar disponibilidad.
 
 ## Pendiente
