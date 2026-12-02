@@ -90,7 +90,7 @@ pools:
         - { listen: 443, target: 30443 }
 ```
 
-Hay tres ejemplos en [`examples/`](examples): un clúster pequeño en Hetzner y dos de alta disponibilidad, uno en Vultr y otro en DigitalOcean.
+Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
 | Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
 |---|---|---|---|---|
@@ -148,7 +148,7 @@ El repositorio es también un plugin de Claude Code: incluye el servidor MCP y e
 
 ## Antes del primer despliegue
 
-La guía [`docs/primer-despliegue.md`](docs/primer-despliegue.md) lleva paso a paso un despliegue de prueba en Hetzner, un escalado sin salir de línea y el borrado.
+Hay guías paso a paso para un primer despliegue de prueba, con escalado sin salir de línea y borrado: [`docs/digitalocean.md`](docs/digitalocean.md) y [`docs/primer-despliegue.md`](docs/primer-despliegue.md) (Hetzner).
 
 
 - **OpenTofu** instalado (o la variable `STARDUST_TOFU` con la ruta al binario).
