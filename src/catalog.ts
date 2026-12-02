@@ -27,6 +27,16 @@ export interface ProviderInfo {
 }
 
 /**
+ * Add-ons installed in every cluster at bootstrap, pinned to a release.
+ * metrics-server feeds CPU and memory usage to the Horizontal and Vertical Pod
+ * Autoscalers; it needs kubelet serving certificates, which the approver signs.
+ */
+export const ADDONS = {
+  kubeletServingCertApprover: "https://raw.githubusercontent.com/alex1989hu/kubelet-serving-cert-approver/v0.12.1/deploy/standalone-install.yaml",
+  metricsServer: "https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml",
+};
+
+/**
  * Neutral sizes mapped to each provider. Prices are list prices used for
  * estimates only; the provider's invoice is the source of truth.
  */

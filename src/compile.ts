@@ -1,4 +1,4 @@
-import { CATALOG, instanceFor } from "./catalog.js";
+import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 
 type Obj = Record<string, unknown>;
@@ -266,8 +266,16 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec)): Obj {
   const endpoint = apiLb ? lbIp[apiLb.provider](apiLb) : ipOf(first);
   const clientConfig = "${talos_machine_secrets.this.client_configuration}";
   const clusterPatch = {
-    machine: { network: { kubespan: { enabled: true } } },
-    cluster: { discovery: { enabled: true }, ...(workers.length === 0 ? { allowSchedulingOnControlPlanes: true } : {}) },
+    machine: {
+      network: { kubespan: { enabled: true } },
+      // Lets metrics-server reach kubelets over verified TLS.
+      kubelet: { extraArgs: { "rotate-server-certificates": "true" } },
+    },
+    cluster: {
+      discovery: { enabled: true },
+      extraManifests: [ADDONS.kubeletServingCertApprover, ADDONS.metricsServer],
+      ...(workers.length === 0 ? { allowSchedulingOnControlPlanes: true } : {}),
+    },
   };
 
   res("talos_machine_secrets", "this", { talos_version: talosVersion });

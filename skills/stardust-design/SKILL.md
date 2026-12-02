@@ -38,7 +38,7 @@ When a rollout is refused, explain the reason and the way out; do not bypass it 
 - **Moving the cluster to another provider or region:** create a new cluster there with its own spec, move the workloads, then remove the old cluster.
 - **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
 
-Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust.
+Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust. Every stardust cluster ships with metrics-server, so a `HorizontalPodAutoscaler` works out of the box; suggest one when the user expects variable load. Pods only spread over nodes that exist: if the autoscaler may need more capacity than the pool has, scale the pool too.
 
 ## Spec format
 

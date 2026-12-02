@@ -111,6 +111,16 @@ test("compile only declares what the spec uses and never opens the Talos API to 
   assert.equal(tf.resource.hcloud_server.cp_1.firewall_ids.length, 1, "firewall is attached at creation");
 });
 
+test("every cluster gets metrics-server so pod autoscaling works from day one", () => {
+  const tf = compile(example("hetzner-small")) as any;
+  for (const cfg of Object.values<any>(tf.data.talos_machine_configuration)) {
+    const patch = JSON.parse(cfg.config_patches[0]);
+    assert.equal(patch.machine.kubelet.extraArgs["rotate-server-certificates"], "true");
+    assert.ok(patch.cluster.extraManifests.some((u: string) => u.includes("metrics-server/releases/download/v")));
+    assert.ok(patch.cluster.extraManifests.some((u: string) => u.includes("kubelet-serving-cert-approver/v")));
+  }
+});
+
 const tofu = process.env.STARDUST_TOFU ?? "tofu";
 let hasTofu = true;
 try {

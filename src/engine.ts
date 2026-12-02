@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { compile } from "./compile.js";
@@ -89,6 +89,13 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
     summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time.");
   }
   return summary;
+}
+
+/** Deletes every machine, load balancer and firewall of the cluster. */
+export async function destroy(dir: string): Promise<string> {
+  const out = await tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+  await rm(path.join(dir, "applied.yaml"), { force: true });
+  return out;
 }
 
 /** Applies a previously reviewed plan and nothing else. */

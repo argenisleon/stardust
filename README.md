@@ -23,7 +23,11 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 
 **Un clúster por proveedor.** Cada clúster vive en un solo proveedor y región. Para estar en varios proveedores se crea un clúster en cada uno (un archivo de especificación por clúster) y el tráfico se reparte entre ellos con DNS o un balanceador delante. Así cada clúster es más simple, no hay latencia entre nubes dentro de un clúster y el diseño es compatible con Cluster API si stardust lo adopta más adelante.
 
-## Escalar sin salir de línea
+## Escalado de pods
+
+Kubernetes escala las aplicaciones: HPA cambia el número de réplicas y VPA los recursos de cada pod. Stardust instala metrics-server en todos los clústeres para que funcionen desde el primer despliegue; usted solo define los `HorizontalPodAutoscaler` de sus aplicaciones. Stardust escala los nodos.
+
+## Escalar nodos sin salir de línea
 
 `rollout` lleva un clúster en marcha a una especificación nueva sin apagarlo:
 
@@ -87,6 +91,9 @@ npm run cli -- apply stardust.yaml --plan-id <id>
 # Cambios sobre un clúster en marcha, sin salir de línea (necesita además kubectl)
 npm run cli -- rollout stardust.yaml                          # muestra los pasos y un identificador
 npm run cli -- rollout stardust.yaml --run --rollout-id <id>
+
+# Borrar el clúster entero (sin vuelta atrás)
+npm run cli -- destroy stardust.yaml --yes
 ```
 
 `scale` imprime la especificación nueva; con `--write` la guarda en el archivo.
@@ -112,6 +119,9 @@ npm run mcp
 El repositorio es también un plugin de Claude Code: incluye el servidor MCP y el skill [`stardust-design`](skills/stardust-design/SKILL.md), que guía el flujo de diseño (requisitos, especificación, diagrama, costo, plan y aprobación).
 
 ## Antes del primer despliegue
+
+La guía [`docs/primer-despliegue.md`](docs/primer-despliegue.md) lleva paso a paso un despliegue de prueba en Hetzner, un escalado sin salir de línea y el borrado.
+
 
 - **OpenTofu** instalado (o la variable `STARDUST_TOFU` con la ruta al binario).
 - **kubectl** instalado para `rollout` (o la variable `STARDUST_KUBECTL`).
