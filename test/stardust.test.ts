@@ -77,7 +77,7 @@ test("scales horizontally and vertically without touching the input", () => {
   assert.deepEqual(up.affected.resized, ["web_1", "web_2"]);
   assert.match(up.warnings.join(" "), /reboots/);
 
-  assert.match(scale(spec, { target: "web", count: 1 }).warnings.join(" "), /Drain/);
+  assert.match(scale(spec, { target: "web", count: 1 }).warnings.join(" "), /drains each node/);
   assert.equal(scale(spec, { target: "controlPlane", count: 3 }).spec.controlPlane.count, 3);
   assert.throws(() => scale(spec, { target: "controlPlane", count: 2 }), SpecError);
   assert.throws(() => scale(spec, { target: "nope", count: 2 }), /Unknown scale target/);

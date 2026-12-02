@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import * as engine from "../src/engine.js";
+import { formatRollout, planRollout, RolloutError, runRollout, type Runner, type Step } from "../src/rollout.js";
+import { scale } from "../src/scale.js";
+import { parseSpec, type Spec } from "../src/spec.js";
+
+const spec = (cp: number, web: number, size = "small", extra = "") =>
+  parseSpec(`
+name: demo
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { provider: hetzner, region: nbg1, count: ${cp} }
+pools:
+  - { name: web, provider: hetzner, region: nbg1, count: ${web}, size: ${size}, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
+${extra}`);
+
+const brief = (steps: Step[]) =>
+  steps.map((s) => (s.kind === "apply" ? `apply[${s.nodes.filter((n) => n.group === "web").map((n) => n.size[0]).join("")}]` : `${s.kind}:${s.node.replace("demo-", "")}`));
+
+/** Lowest number of schedulable web nodes at any point of the rollout. */
+function minCapacity(steps: Step[], initial: number): number {
+  const out = new Set<string>();
+  let present = initial;
+  let min = initial;
+  for (const s of steps) {
+    if (s.kind === "apply") {
+      const names = s.nodes.filter((n) => n.group === "web").map((n) => n.name);
+      present = names.length;
+      for (const gone of [...out].filter((n) => !names.includes(n))) out.delete(gone);
+    }
+    if (s.kind === "drain" && s.node.includes("-web-")) out.add(s.node);
+    if (s.kind === "uncordon") out.delete(s.node);
+    // A node counts once it is Ready; one just added is not counted until then, which only lowers the estimate.
+    min = Math.min(min, present - out.size);
+  }
+  return min;
+}
+
+test("vertical scaling resizes one drained node at a time behind a temporary node", () => {
+  const plan = planRollout(spec(3, 2), spec(3, 2, "large"));
+  assert.deepEqual(plan.blockers, []);
+  assert.deepEqual(brief(plan.steps), [
+    "apply[ssl]", "waitReady:web-3",
+    "drain:web-1", "apply[lsl]", "waitReady:web-1", "uncordon:web-1",
+    "drain:web-2", "apply[lll]", "waitReady:web-2", "uncordon:web-2",
+    "drain:web-3", "apply[ll]", "forget:web-3",
+    "apply[ll]",
+  ]);
+  assert.ok(minCapacity(plan.steps, 2) >= 2, "capacity never drops below the pool size");
+  const removal = plan.steps.find((s) => s.kind === "apply" && s.title.startsWith("Remove the temporary"));
+  assert.deepEqual(removal?.kind === "apply" && removal.removes, ["web_3"]);
+  assert.ok(plan.steps.filter((s) => s.kind === "waitReady" && s.node.endsWith("web-1")).every((s) => s.kind === "waitReady" && s.rebooted));
+});
+
+test("a single-node pool can still be resized online thanks to the temporary node", () => {
+  const plan = planRollout(spec(3, 1), spec(3, 1, "medium"));
+  assert.deepEqual(plan.blockers, []);
+  assert.ok(minCapacity(plan.steps, 1) >= 1);
+  assert.match(planRollout(spec(3, 1), spec(3, 1, "medium"), { surge: false }).blockers.join(" "), /single node and surge is disabled/);
+});
+
+test("horizontal scaling adds before use and drains before removal", () => {
+  const out = planRollout(spec(3, 2), spec(3, 4));
+  assert.deepEqual(brief(out.steps), ["apply[ssss]", "waitReady:web-3", "waitReady:web-4", "apply[ssss]"]);
+
+  const inn = planRollout(spec(3, 4), spec(3, 2));
+  assert.deepEqual(brief(inn.steps), ["drain:web-4", "drain:web-3", "apply[ss]", "forget:web-3", "forget:web-4", "apply[ss]"]);
+  const removal = inn.steps[2];
+  assert.deepEqual(removal?.kind === "apply" && removal.removes, ["web_3", "web_4"]);
+});
+
+test("growing and resizing together needs no temporary node", () => {
+  const plan = planRollout(spec(3, 2), spec(3, 3, "medium"));
+  assert.deepEqual(brief(plan.steps).slice(0, 3), ["apply[ssm]", "waitReady:web-3", "drain:web-1"]);
+  assert.ok(!plan.steps.some((s) => s.kind === "forget"));
+  assert.ok(minCapacity(plan.steps, 2) >= 2);
+});
+
+test("removing a pool drains its nodes first and keeps it in the layout until then", () => {
+  const without = parseSpec('name: demo\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: { provider: hetzner, region: nbg1, count: 3 }');
+  const plan = planRollout(spec(3, 2), without);
+  assert.deepEqual(brief(plan.steps), ["drain:web-2", "drain:web-1", "apply[]", "forget:web-1", "forget:web-2", "apply[]"]);
+});
+
+test("refuses changes that cannot be made online", () => {
+  const block = (a: Spec, b: Spec, opts = {}) => planRollout(a, b, opts).blockers.join(" ");
+  assert.match(block(spec(1, 2), spec(3, 2)), /etcd membership/);
+  assert.match(block(spec(1, 2), scale(spec(1, 2), { target: "controlPlane", size: "medium" }).spec), /single node.*API offline/);
+  assert.equal(block(spec(1, 2), scale(spec(1, 2), { target: "controlPlane", size: "medium" }).spec, { allowControlPlaneOutage: true }), "");
+  assert.match(block(spec(3, 2), parseSpec(readFileSync(new URL("../examples/hetzner-small.yaml", import.meta.url), "utf8").replace("region: nbg1", "region: hel1"))), /another provider or region/);
+  assert.match(block(spec(3, 2), spec(3, 2, "small", "talosVersion: v1.14.6")), /version changes/);
+  assert.match(formatRollout(planRollout(spec(1, 2), spec(3, 2))), /cannot be made online/);
+});
+
+test("a highly available control plane is resized one node at a time", () => {
+  const target = scale(spec(3, 2), { target: "controlPlane", size: "medium" }).spec;
+  const plan = planRollout(spec(3, 2), target);
+  assert.deepEqual(plan.blockers, []);
+  const cpSteps = plan.steps.filter((s) => s.kind !== "apply").map((s) => `${s.kind}:${(s as { node: string }).node}`);
+  assert.deepEqual(cpSteps.slice(0, 6), ["drain:demo-cp-1", "waitReady:demo-cp-1", "uncordon:demo-cp-1", "drain:demo-cp-2", "waitReady:demo-cp-2", "uncordon:demo-cp-2"]);
+});
+
+// ---- Execution with fake OpenTofu and kubectl --------------------------------
+
+interface FakeOptions {
+  singleReplica?: boolean;
+  /** OpenTofu reports this machine as destroyed on every plan. */
+  destroys?: { type: string; name: string };
+  neverReady?: string;
+}
+
+function fakeRunner(opts: FakeOptions = {}) {
+  const calls: string[] = [];
+  const boots = new Map<string, number>();
+  let drained: string | undefined;
+  const runner: Runner = {
+    async tofu(args) {
+      calls.push(`tofu ${args[0]}`);
+      if (args[0] === "show") {
+        const d = opts.destroys;
+        return JSON.stringify({ resource_changes: d ? [{ address: `${d.type}.${d.name}`, type: d.type, name: d.name, change: { actions: ["delete", "create"] } }] : [] });
+      }
+      // Applying right after a drain is the resize: the node reboots.
+      if (args[0] === "apply" && drained) boots.set(drained, (boots.get(drained) ?? 0) + 1);
+      return "";
+    },
+    async kubectl(args) {
+      calls.push(`kubectl ${args.slice(0, 3).join(" ")}`);
+      if (args[0] === "get" && args[1] === "node") {
+        const node = args[2]!;
+        return JSON.stringify({ status: { conditions: [{ type: "Ready", status: node === opts.neverReady ? "False" : "True" }], nodeInfo: { bootID: `boot-${boots.get(node) ?? 0}` } } });
+      }
+      if (args[0] === "get") {
+        return JSON.stringify({ items: opts.singleReplica ? [{ kind: "Deployment", metadata: { namespace: "shop", name: "api" }, spec: { replicas: 1 } }] : [] });
+      }
+      if (args[0] === "drain") drained = args[1];
+      if (args[0] === "uncordon") drained = undefined;
+      return "";
+    },
+    sleep: async () => {},
+    log: () => {},
+  };
+  return { runner, calls };
+}
+
+const tmp = () => mkdtempSync(path.join(tmpdir(), "stardust-rollout-"));
+
+test("runs the steps in order and records the new spec", async () => {
+  const target = spec(3, 2, "medium");
+  const plan = planRollout(spec(3, 2), target);
+  const { runner, calls } = fakeRunner();
+  const dir = tmp();
+  await runRollout(plan, target, dir, runner);
+  const order = calls.filter((c) => /drain|uncordon|tofu apply|delete node/.test(c));
+  assert.deepEqual(order.slice(0, 6), ["tofu apply", "kubectl drain demo-web-1 --ignore-daemonsets", "tofu apply", "kubectl uncordon demo-web-1", "kubectl drain demo-web-2 --ignore-daemonsets", "tofu apply"]);
+  assert.ok(calls.indexOf("kubectl delete node demo-web-3") > calls.lastIndexOf("kubectl drain demo-web-3 --ignore-daemonsets"));
+  assert.equal((await engine.loadApplied(dir))?.pools[0]?.size, "medium");
+});
+
+test("stops before changing anything when a workload has a single replica", async () => {
+  const target = spec(3, 2, "medium");
+  const { runner, calls } = fakeRunner({ singleReplica: true });
+  const dir = tmp();
+  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, dir, runner), /Deployment shop\/api[\s\S]*Nothing was changed/);
+  assert.ok(!calls.some((c) => c.startsWith("tofu") || c.startsWith("kubectl drain")));
+  assert.equal(await engine.loadApplied(dir), undefined);
+
+  const allowed = fakeRunner({ singleReplica: true });
+  await runRollout(planRollout(spec(3, 2), target), target, tmp(), allowed.runner, { allowDisruption: true });
+});
+
+test("stops if OpenTofu would destroy a machine the step does not expect", async () => {
+  const target = spec(3, 2, "medium");
+  const { runner, calls } = fakeRunner({ destroys: { type: "hcloud_server", name: "web_1" } });
+  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), runner), (err: Error) => err instanceof RolloutError && /would destroy hcloud_server\.web_1/.test(err.message));
+  assert.ok(!calls.includes("tofu apply"));
+});
+
+test("stops when a resized node does not come back", async () => {
+  const target = spec(3, 2, "medium");
+  const { runner, calls } = fakeRunner({ neverReady: "demo-web-1" });
+  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), runner, { readyTimeoutMs: 0 }), /demo-web-1 did not become Ready/);
+  assert.ok(!calls.includes("kubectl drain demo-web-2 --ignore-daemonsets"), "the next node is not touched");
+});
+
+test("refuses to run a blocked rollout", async () => {
+  const { runner } = fakeRunner();
+  await assert.rejects(runRollout(planRollout(spec(1, 2), spec(3, 2)), spec(3, 2), tmp(), runner), /Rollout refused/);
+});
+
+const tofuBin = process.env.STARDUST_TOFU ?? "tofu";
+let hasTofu = true;
+try {
+  execFileSync(tofuBin, ["version"], { stdio: "ignore" });
+} catch {
+  hasTofu = false;
+}
+test("an intermediate layout with mixed sizes passes tofu validate", { skip: !hasTofu && "OpenTofu not installed" }, async () => {
+  const plan = planRollout(spec(3, 2), spec(3, 2, "large"));
+  const mixed = plan.steps.find((s) => s.kind === "apply" && s.title.startsWith("Resize demo-web-1"));
+  assert.ok(mixed?.kind === "apply");
+  const dir = tmp();
+  await engine.write(mixed.spec, dir, mixed.nodes);
+  await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
+  await engine.tofu(dir, ["validate", "-no-color"]);
+});

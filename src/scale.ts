@@ -51,7 +51,7 @@ export function scale(spec: Spec, req: ScaleRequest): ScaleResult {
       (req.count > oldCount ? affected.added : affected.removed).push(`${prefix}_${i}`);
     }
     if (req.count < oldCount) {
-      warnings.push("Scaling in deletes machines. Drain those nodes first (kubectl drain) or workloads on them are killed.");
+      warnings.push("Scaling in deletes machines. Use rollout, which drains each node before removing it; a plain apply deletes them with their workloads still running.");
     }
     if (isCp) {
       warnings.push("Changing the control plane count changes etcd membership; do it one step at a time (1 → 3 → 5) and keep a recent etcd snapshot.");
@@ -64,7 +64,7 @@ export function scale(spec: Spec, req: ScaleRequest): ScaleResult {
     const to = instanceFor(group.provider, req.size);
     changes.push(`${req.target}: ${oldSize} (${from.type}) → ${req.size} (${to.type}) (vertical)`);
     for (let i = 1; i <= Math.min(oldCount, group.count); i++) affected.resized.push(`${prefix}_${i}`);
-    warnings.push("Resizing reboots each machine, and OpenTofu resizes all nodes of the group at once. Rolling resize (drain, resize, uncordon, one node at a time) is not automated yet.");
+    warnings.push("Resizing reboots each machine. Use rollout, which resizes one drained node at a time; a plain apply resizes the whole group at once and takes it offline.");
     if (SIZES.indexOf(req.size) < SIZES.indexOf(oldSize)) {
       warnings.push("Downsizing is not supported in place by every provider (disks cannot shrink); the provider may reject it.");
     }

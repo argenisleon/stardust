@@ -5,6 +5,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { lint } from "./lint.js";
+import { formatRollout, planRollout, realRunner, RolloutError, runRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
@@ -18,8 +19,11 @@ Commands that only read the spec:
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
 Commands that run OpenTofu (provider tokens must be in the environment):
-  plan       Save a plan and print its id and changes
+  plan       Save a plan and print its id and changes (first deployment)
   apply      Apply a saved plan: --plan-id <id>
+  rollout    Change a running cluster while keeping it online. Prints the steps;
+             add --run --rollout-id <id> to execute them (also needs kubectl).
+             Options: --no-surge, --allow-control-plane-outage, --allow-disruption
 `;
 
 function check(spec: Spec): void {
@@ -37,6 +41,11 @@ async function main(): Promise<void> {
       size: { type: "string" },
       write: { type: "boolean", default: false },
       "plan-id": { type: "string" },
+      run: { type: "boolean", default: false },
+      "rollout-id": { type: "string" },
+      "no-surge": { type: "boolean", default: false },
+      "allow-control-plane-outage": { type: "boolean", default: false },
+      "allow-disruption": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -90,6 +99,22 @@ async function main(): Promise<void> {
       if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
       console.log(await engine.apply(engine.workdir(spec), values["plan-id"]));
       break;
+    case "rollout": {
+      check(spec);
+      const dir = engine.workdir(spec);
+      const applied = await engine.loadApplied(dir);
+      if (!applied) throw new SpecError(`Cluster '${spec.name}' has not been deployed from this directory; use plan and apply for the first deployment.`);
+      const rollout = planRollout(applied, spec, { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] });
+      if (!values.run) {
+        console.log(formatRollout(rollout));
+        if (rollout.blockers.length) process.exitCode = 1;
+        break;
+      }
+      if (rollout.id !== values["rollout-id"]) throw new SpecError(`--rollout-id does not match the current rollout (${rollout.id || "blocked"}). Review it again without --run.`);
+      await runRollout(rollout, spec, dir, await realRunner(dir, (m) => console.error(m)), { allowDisruption: values["allow-disruption"] });
+      console.log("Rollout complete.");
+      break;
+    }
     default:
       console.error(USAGE);
       process.exitCode = 1;
@@ -97,6 +122,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: Error) => {
-  console.error(err instanceof SpecError || err instanceof engine.EngineError ? err.message : err);
+  console.error(err instanceof SpecError || err instanceof engine.EngineError || err instanceof RolloutError ? err.message : err);
   process.exitCode = 1;
 });

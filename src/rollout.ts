@@ -1,0 +1,311 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import * as engine from "./engine.js";
+import { expandNodes, makeNode, type Node, type Provider, type Size, type Spec } from "./spec.js";
+
+/**
+ * A rollout moves a running cluster from the applied spec to a new one while
+ * keeping it online: nodes are added before any are touched, resized one at a
+ * time after being drained, and drained before being removed.
+ */
+
+export type Step =
+  /** Apply an intermediate layout. `removes` lists the only machines this step may delete. */
+  | { kind: "apply"; title: string; spec: Spec; nodes: Node[]; removes: string[] }
+  | { kind: "drain"; node: string }
+  /** Wait for a node to be Ready; `rebooted` also waits for it to come back from a reboot. */
+  | { kind: "waitReady"; node: string; rebooted: boolean }
+  | { kind: "uncordon"; node: string }
+  | { kind: "forget"; node: string };
+
+export interface RolloutOptions {
+  /** Add a temporary node while resizing a pool so capacity never drops. Default true. */
+  surge?: boolean;
+  /** Allow resizing a single control plane node: workloads keep running, the Kubernetes API does not. */
+  allowControlPlaneOutage?: boolean;
+}
+
+export interface RolloutPlan {
+  /** Hash of the steps; `runRollout` only accepts the plan that was reviewed. */
+  id: string;
+  steps: Step[];
+  /** Reasons the change cannot be made online. A plan with blockers must not run. */
+  blockers: string[];
+  notes: string[];
+}
+
+interface Group {
+  provider: Provider;
+  region: string;
+  size: Size;
+  count: number;
+}
+
+const groupsOf = (spec: Spec): Map<string, Group> =>
+  new Map<string, Group>([["cp", spec.controlPlane], ...spec.pools.map((p) => [p.name, p] as [string, Group])]);
+
+export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = {}): RolloutPlan {
+  const surge = opts.surge ?? true;
+  const blockers: string[] = [];
+  const notes: string[] = [];
+  const steps: Step[] = [];
+  const cur = groupsOf(current);
+  const tgt = groupsOf(target);
+
+  if (current.name !== target.name) blockers.push(`The spec is for cluster '${target.name}' but the deployed cluster is '${current.name}'.`);
+  if (current.talosVersion !== target.talosVersion || current.kubernetesVersion !== target.kubernetesVersion) {
+    blockers.push("Talos and Kubernetes version changes are not handled by rollout yet.");
+  }
+  if (current.controlPlane.count !== target.controlPlane.count) {
+    blockers.push("Changing the number of control plane nodes changes etcd membership and the API endpoint; rollout does not handle it yet.");
+  }
+  for (const [name, c] of cur) {
+    const t = tgt.get(name);
+    if (t && (t.provider !== c.provider || t.region !== c.region)) {
+      blockers.push(`${name}: moving a group to another provider or region replaces every node at once. Add a new pool there, move the workloads, then remove the old pool.`);
+    }
+  }
+  if (blockers.length) return { id: "", steps: [], blockers, notes };
+
+  // Pools that are being removed stay in the working spec until their nodes are gone.
+  const working: Spec = { ...target, pools: [...target.pools, ...current.pools.filter((p) => !tgt.has(p.name))] };
+  const place = (name: string) => (tgt.get(name) ?? cur.get(name))!;
+  const sizes = new Map<string, Size[]>([...cur].map(([name, g]) => [name, Array<Size>(g.count).fill(g.size)]));
+  for (const name of tgt.keys()) if (!sizes.has(name)) sizes.set(name, []);
+
+  const layout = (): Node[] =>
+    [...sizes].flatMap(([name, list]) => list.map((size, i) => makeNode(target.name, name, place(name), i + 1, size)));
+  const nodeName = (group: string, index: number) => makeNode(target.name, group, place(group), index, "small").name;
+  const nodeKey = (group: string, index: number) => makeNode(target.name, group, place(group), index, "small").key;
+  const apply = (title: string, removes: string[] = []) => steps.push({ kind: "apply", title, spec: working, nodes: layout(), removes });
+
+  // Workers first, control plane last, so the API stays stable while pools change.
+  const order = [...sizes.keys()].filter((n) => n !== "cp").concat("cp");
+  for (const name of order) {
+    const list = sizes.get(name)!;
+    const n = cur.get(name)?.count ?? 0;
+    const m = tgt.get(name)?.count ?? 0;
+    const from = cur.get(name)?.size;
+    const to = tgt.get(name)?.size ?? from!;
+    const label = name === "cp" ? "control plane" : `pool ${name}`;
+
+    if (m > n) {
+      for (let i = n; i < m; i++) list.push(to);
+      apply(`Add ${m - n} node(s) to ${label}`);
+      for (let i = n + 1; i <= m; i++) steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: false });
+    }
+
+    if (from !== undefined && from !== to && n > 0 && m > 0) {
+      const keep = Math.min(n, m);
+      if (name === "cp" && n === 1) {
+        if (!opts.allowControlPlaneOutage) {
+          blockers.push("The control plane has a single node: resizing it takes the Kubernetes API offline while it reboots (workloads keep running). Use 3 control plane nodes, or allow the control plane outage explicitly.");
+        } else {
+          notes.push("The Kubernetes API will be unavailable while the single control plane node reboots; workloads keep running.");
+        }
+      }
+      // Spare capacity already exists when the pool also grows (new nodes) or shrinks (nodes not yet removed).
+      const temp = name !== "cp" && m === n && surge ? n + 1 : undefined;
+      if (name !== "cp" && m === n && !surge) {
+        if (n === 1) blockers.push(`${label} has a single node and surge is disabled: its workloads would have nowhere to run during the resize.`);
+        else notes.push(`${label} runs with one node less while each node is resized (surge is disabled).`);
+      }
+      if (temp) {
+        list.push(to);
+        apply(`Add a temporary node to ${label} to keep capacity during the resize`);
+        steps.push({ kind: "waitReady", node: nodeName(name, temp), rebooted: false });
+      }
+      for (let i = 1; i <= keep; i++) {
+        steps.push({ kind: "drain", node: nodeName(name, i) });
+        list[i - 1] = to;
+        apply(`Resize ${nodeName(name, i)}: ${from} → ${to}`);
+        steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: true }, { kind: "uncordon", node: nodeName(name, i) });
+      }
+      if (temp) {
+        steps.push({ kind: "drain", node: nodeName(name, temp) });
+        list.pop();
+        apply(`Remove the temporary node from ${label}`, [nodeKey(name, temp)]);
+        steps.push({ kind: "forget", node: nodeName(name, temp) });
+      }
+    }
+
+    if (m < n) {
+      for (let i = n; i > m; i--) steps.push({ kind: "drain", node: nodeName(name, i) });
+      const removed = Array.from({ length: n - m }, (_, k) => m + 1 + k);
+      list.length = m;
+      apply(`Remove ${n - m} node(s) from ${label}`, removed.map((i) => nodeKey(name, i)));
+      for (const i of removed) steps.push({ kind: "forget", node: nodeName(name, i) });
+    }
+  }
+
+  if (steps.length === 0) notes.push("No node is added, resized or removed; the rollout only applies the remaining differences.");
+  steps.push({ kind: "apply", title: "Converge to the target spec", spec: target, nodes: expandNodes(target), removes: [] });
+
+  if (blockers.length) return { id: "", steps: [], blockers, notes };
+  const id = createHash("sha256").update(JSON.stringify(steps)).digest("hex").slice(0, 16);
+  return { id, steps, blockers, notes };
+}
+
+export function formatRollout(plan: RolloutPlan): string {
+  const lines: string[] = [];
+  if (plan.blockers.length) {
+    lines.push("This change cannot be made online:", ...plan.blockers.map((b) => `- ${b}`));
+  } else {
+    lines.push(`Rollout ${plan.id}`);
+    plan.steps.forEach((s, i) => {
+      const text =
+        s.kind === "apply" ? s.title
+        : s.kind === "drain" ? `Drain ${s.node} (move its workloads to other nodes)`
+        : s.kind === "waitReady" ? `Wait until ${s.node} is ${s.rebooted ? "back and " : ""}Ready`
+        : s.kind === "uncordon" ? `Return ${s.node} to service`
+        : `Remove ${s.node} from Kubernetes`;
+      lines.push(`${String(i + 1).padStart(2)}. ${text}`);
+    });
+  }
+  if (plan.notes.length) lines.push("", "Notes:", ...plan.notes.map((n) => `- ${n}`));
+  return lines.join("\n");
+}
+
+// ---- Execution ---------------------------------------------------------------
+
+export class RolloutError extends Error {}
+
+/** External commands a rollout runs; replaced by fakes in tests. */
+export interface Runner {
+  tofu(args: string[]): Promise<string>;
+  kubectl(args: string[]): Promise<string>;
+  sleep(ms: number): Promise<void>;
+  log(message: string): void;
+}
+
+export interface RunOptions {
+  /** Proceed even when some workloads have a single replica and will be briefly offline. */
+  allowDisruption?: boolean;
+  readyTimeoutMs?: number;
+}
+
+const MACHINE = /^(hcloud_server|vultr_instance|digitalocean_droplet|hcloud_load_balancer|vultr_load_balancer|digitalocean_loadbalancer)$/;
+
+interface NodeStatus {
+  ready: boolean;
+  bootId: string;
+}
+
+async function nodeStatus(runner: Runner, node: string): Promise<NodeStatus | undefined> {
+  let raw: string;
+  try {
+    raw = await runner.kubectl(["get", "node", node, "-o", "json"]);
+  } catch {
+    return undefined; // not registered yet, or the API is briefly unreachable
+  }
+  const obj = JSON.parse(raw) as { status?: { conditions?: { type: string; status: string }[]; nodeInfo?: { bootID?: string } } };
+  return {
+    ready: obj.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True") ?? false,
+    bootId: obj.status?.nodeInfo?.bootID ?? "",
+  };
+}
+
+/** Workloads that go offline when their only pod is evicted. */
+async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
+  const raw = await runner.kubectl(["get", "deployments,statefulsets", "--all-namespaces", "-o", "json"]);
+  const list = JSON.parse(raw) as { items: { kind: string; metadata: { namespace: string; name: string }; spec: { replicas?: number } }[] };
+  return list.items.filter((w) => (w.spec.replicas ?? 1) === 1).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`);
+}
+
+export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, runner: Runner, opts: RunOptions = {}): Promise<void> {
+  if (plan.blockers.length) throw new RolloutError(`Rollout refused:\n${plan.blockers.map((b) => `- ${b}`).join("\n")}`);
+  const timeout = opts.readyTimeoutMs ?? 15 * 60_000;
+  const bootIds = new Map<string, string>();
+
+  if (plan.steps.some((s) => s.kind === "drain")) {
+    const single = await singleReplicaWorkloads(runner);
+    if (single.length && !opts.allowDisruption) {
+      throw new RolloutError(
+        `These workloads have a single replica and would be offline while their node is drained:\n${single.map((s) => `- ${s}`).join("\n")}\nRun them with at least 2 replicas, or allow the disruption explicitly. Nothing was changed.`,
+      );
+    }
+  }
+
+  for (const [index, step] of plan.steps.entries()) {
+    const prefix = `[${index + 1}/${plan.steps.length}]`;
+    switch (step.kind) {
+      case "apply": {
+        runner.log(`${prefix} ${step.title}`);
+        await engine.write(step.spec, dir, step.nodes);
+        await runner.tofu(["plan", "-input=false", "-no-color", "-out=rollout.bin"]);
+        const shown = JSON.parse(await runner.tofu(["show", "-json", "rollout.bin"])) as {
+          resource_changes?: { address: string; type: string; name: string; change: { actions: string[] } }[];
+        };
+        // The provider decides whether a change is in place or a replacement; stop before anything unexpected is destroyed.
+        const unexpected = (shown.resource_changes ?? []).filter(
+          (rc) => MACHINE.test(rc.type) && rc.change.actions.includes("delete") && !step.removes.includes(rc.name),
+        );
+        if (unexpected.length) {
+          throw new RolloutError(`Stopped before '${step.title}': OpenTofu would destroy ${unexpected.map((u) => u.address).join(", ")}, which this step does not expect. Nothing was applied in this step.`);
+        }
+        await runner.tofu(["apply", "-input=false", "-no-color", "rollout.bin"]);
+        break;
+      }
+      case "drain": {
+        runner.log(`${prefix} Draining ${step.node}`);
+        const status = await nodeStatus(runner, step.node);
+        if (status) bootIds.set(step.node, status.bootId);
+        // No --force: pods without a controller, and disruption budgets that cannot be met, stop the rollout.
+        await runner.kubectl(["drain", step.node, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=10m"]);
+        break;
+      }
+      case "waitReady": {
+        runner.log(`${prefix} Waiting for ${step.node}`);
+        const before = bootIds.get(step.node);
+        const deadline = Date.now() + timeout;
+        for (;;) {
+          const status = await nodeStatus(runner, step.node);
+          // A node that just rebooted can still report its old Ready status for a while.
+          if (status?.ready && (!step.rebooted || !before || status.bootId !== before)) break;
+          if (Date.now() >= deadline) throw new RolloutError(`${step.node} did not become Ready in time. The rollout stopped; the remaining nodes were not touched.`);
+          await runner.sleep(10_000);
+        }
+        break;
+      }
+      case "uncordon":
+        runner.log(`${prefix} Returning ${step.node} to service`);
+        await runner.kubectl(["uncordon", step.node]);
+        break;
+      case "forget":
+        runner.log(`${prefix} Removing ${step.node} from Kubernetes`);
+        await runner.kubectl(["delete", "node", step.node, "--ignore-not-found"]);
+        break;
+    }
+  }
+  await engine.saveApplied(target, dir);
+}
+
+/** Runner that uses the real OpenTofu and kubectl binaries against the cluster's working directory. */
+export async function realRunner(dir: string, log: (message: string) => void): Promise<Runner> {
+  const kubectl = process.env.STARDUST_KUBECTL ?? "kubectl";
+  const kubeconfig = path.join(dir, "kubeconfig");
+  await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
+  await writeFile(kubeconfig, await engine.tofu(dir, ["output", "-raw", "kubeconfig"]), { mode: 0o600 });
+  const exec = promisify(execFile);
+  try {
+    await exec(kubectl, ["version", "--client"]);
+  } catch {
+    throw new RolloutError(`kubectl not found ('${kubectl}'). Install it or set STARDUST_KUBECTL to its path.`);
+  }
+  return {
+    tofu: (args) => engine.tofu(dir, args),
+    kubectl: async (args) => {
+      try {
+        return (await exec(kubectl, ["--kubeconfig", kubeconfig, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
+      } catch (err) {
+        const e = err as Error & { stderr?: string };
+        throw new RolloutError(`kubectl ${args[0]} failed: ${e.stderr || e.message}`);
+      }
+    },
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log,
+  };
+}

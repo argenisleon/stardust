@@ -7,6 +7,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { lint } from "./lint.js";
+import { formatRollout, planRollout, realRunner, runRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
 
@@ -124,7 +125,7 @@ server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs provider tokens in the server environment.",
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs provider tokens in the server environment.",
     inputSchema: { spec: specArg },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
@@ -155,6 +156,66 @@ server.registerTool(
   async ({ cluster, planId }) => {
     try {
       return text(await engine.apply(engine.workdir({ name: cluster } as Spec), planId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+const rolloutOptions = {
+  surge: z.boolean().default(true).describe("Add a temporary node while resizing a pool so capacity never drops"),
+  allowControlPlaneOutage: z.boolean().default(false).describe("Allow resizing a single control plane node; the Kubernetes API is offline while it reboots. Only set this when the user accepted it."),
+};
+
+async function rolloutFor(specText: string, opts: { surge: boolean; allowControlPlaneOutage: boolean }) {
+  const target = parseSpec(specText);
+  const f = findings(target);
+  if (f.hasErrors) throw new Error(f.report);
+  const dir = engine.workdir(target);
+  const applied = await engine.loadApplied(dir);
+  if (!applied) throw new Error(`Cluster '${target.name}' has not been deployed yet; use plan and apply for the first deployment.`);
+  return { target, dir, rollout: planRollout(applied, target, opts) };
+}
+
+server.registerTool(
+  "rollout_plan",
+  {
+    title: "Rollout (preview)",
+    description: "Plans how to move a running cluster to a new spec while keeping it online: nodes are added first, resized one at a time after being drained, and drained before removal. Returns the ordered steps and a rollout id, or the reasons the change cannot be made online. Changes nothing.",
+    inputSchema: { spec: specArg, ...rolloutOptions },
+    annotations: readOnly,
+  },
+  async ({ spec, surge, allowControlPlaneOutage }) => {
+    try {
+      const { rollout } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
+      return rollout.blockers.length ? fail(new Error(formatRollout(rollout))) : text(formatRollout(rollout));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "rollout_run",
+  {
+    title: "Rollout (run)",
+    description: "Runs a rollout: creates, resizes and deletes real machines, one node at a time. Takes several minutes per node. Only call this after the user has seen the steps from rollout_plan and approved that rollout id. Stops without changing anything if a workload has a single replica, unless allowDisruption is set.",
+    inputSchema: {
+      spec: specArg,
+      rolloutId: z.string().describe("The id returned by rollout_plan"),
+      ...rolloutOptions,
+      allowDisruption: z.boolean().default(false).describe("Proceed even if single-replica workloads will be briefly offline. Only set this when the user accepted it."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ spec, rolloutId, surge, allowControlPlaneOutage, allowDisruption }) => {
+    try {
+      const { target, dir, rollout } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
+      if (rollout.blockers.length) return fail(new Error(formatRollout(rollout)));
+      if (rollout.id !== rolloutId) return fail(new Error(`Rollout id mismatch: the current rollout is ${rollout.id}. Show it to the user again with rollout_plan.`));
+      const log: string[] = [];
+      await runRollout(rollout, target, dir, await realRunner(dir, (m) => log.push(m)), { allowDisruption });
+      return text([...log, "Rollout complete."].join("\n"));
     } catch (err) {
       return fail(err);
     }

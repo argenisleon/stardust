@@ -18,9 +18,26 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 1. Usted describe el clúster en un YAML con tamaños neutrales (`small`, `medium`, `large`).
 2. Stardust lo traduce a los tipos de máquina de cada proveedor y genera la configuración de OpenTofu.
 3. Escalar es cambiar el YAML: `count` para escalado horizontal, `size` para vertical.
-4. Nada cambia en la nube hasta `apply`, que solo acepta un plan ya revisado.
+4. Nada cambia en la nube hasta `apply` o `rollout --run`, que solo aceptan un plan ya revisado.
+5. Un clúster en marcha se cambia con `rollout`, que lo mantiene en línea.
 
 Los nodos se comunican por una malla WireGuard (KubeSpan de Talos), así que el mismo diseño sirve dentro de un proveedor o entre varios.
+
+## Escalar sin salir de línea
+
+`rollout` lleva un clúster en marcha a una especificación nueva sin apagarlo:
+
+- **Más nodos:** se crean y se espera a que estén listos antes de contarlos.
+- **Nodos más grandes o más pequeños:** se añade un nodo temporal del tamaño nuevo, y luego cada nodo se vacía, se redimensiona, se espera a que vuelva y se reincorpora, uno a la vez. Al final se retira el temporal. La capacidad del grupo nunca baja.
+- **Menos nodos:** cada nodo se vacía antes de borrarse.
+
+Stardust se niega a ejecutar, sin tocar nada, cuando no puede garantizar que todo siga en línea:
+
+- Alguna carga de trabajo tiene una sola réplica (su único pod se reinicia al vaciar el nodo). Se necesita al menos 2 réplicas, o aceptar la interrupción con `--allow-disruption`.
+- El plano de control tiene un solo nodo y se quiere redimensionar: la API de Kubernetes queda fuera mientras reinicia, aunque las aplicaciones siguen funcionando. Use 3 nodos, o acepte la pausa con `--allow-control-plane-outage`.
+- Un grupo se mueve de proveedor o región, cambia el número de nodos del plano de control, o cambia la versión de Talos o Kubernetes.
+
+Durante la ejecución se detiene si OpenTofu fuera a destruir una máquina que el paso no espera, o si un nodo no vuelve tras redimensionarse; los nodos restantes no se tocan.
 
 ## Especificación
 
@@ -65,8 +82,13 @@ npm run cli -- scale    examples/hetzner-small.yaml --pool web --count 4        
 npm run cli -- scale    examples/hetzner-small.yaml --pool web --size medium      # vertical
 npm run cli -- compile  examples/hetzner-small.yaml     # configuración de OpenTofu
 
-npm run cli -- plan  stardust.yaml                      # necesita OpenTofu y tokens
+# Primer despliegue (necesita OpenTofu y tokens)
+npm run cli -- plan  stardust.yaml
 npm run cli -- apply stardust.yaml --plan-id <id>
+
+# Cambios sobre un clúster en marcha, sin salir de línea (necesita además kubectl)
+npm run cli -- rollout stardust.yaml                          # muestra los pasos y un identificador
+npm run cli -- rollout stardust.yaml --run --rollout-id <id>
 ```
 
 `scale` imprime la especificación nueva; con `--write` la guarda en el archivo.
@@ -84,14 +106,17 @@ npm run mcp
 | `diagram` | Diagrama Mermaid del clúster | No |
 | `estimate` | Costo mensual estimado | No |
 | `scale` | Especificación nueva, costo antes y después, diagrama con los nodos afectados | No |
-| `plan` | Plan real de OpenTofu, con un identificador | No |
+| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador | No |
 | `apply` | Aplica el plan con ese identificador | **Sí** |
+| `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
+| `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
 
 El repositorio es también un plugin de Claude Code: incluye el servidor MCP y el skill [`stardust-design`](skills/stardust-design/SKILL.md), que guía el flujo de diseño (requisitos, especificación, diagrama, costo, plan y aprobación).
 
 ## Antes del primer despliegue
 
 - **OpenTofu** instalado (o la variable `STARDUST_TOFU` con la ruta al binario).
+- **kubectl** instalado para `rollout` (o la variable `STARDUST_KUBECTL`).
 - **Tokens** en el entorno: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, según los proveedores que use.
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no permite importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
@@ -106,17 +131,20 @@ El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos 
 - La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean y Talos, para cada proveedor por separado y para los tres juntos (`npm test`).
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
+- El orden de los pasos de `rollout`, que la capacidad no baja durante un cambio de tamaño y que se detiene ante réplicas únicas, destrucciones inesperadas o nodos que no vuelven, están probados con OpenTofu y kubectl simulados.
 
 **Sin verificar**
 
-- Nunca se ha ejecutado `plan` ni `apply` contra una nube real. El arranque de Talos, la malla entre proveedores y las reglas de firewall para balanceadores no se han probado en vivo.
+- Nunca se ha ejecutado `plan`, `apply` ni `rollout` contra una nube real. En particular, falta confirmar que cada proveedor cambia el tamaño de una máquina sin recrearla; si la recreara, `rollout` se detiene antes de aplicar.
+- `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos, la malla entre proveedores y las reglas de firewall para balanceadores no se han probado en vivo.
 - En DigitalOcean, registrar la imagen directamente desde la URL de la fábrica de Talos no está documentado.
 - En Hetzner, la página de precios mostraba la línea `cx` como "no disponible" en diciembre de 2026; puede faltar disponibilidad.
 
 ## Pendiente
 
-- Escalado vertical gradual (vaciar, redimensionar y reincorporar un nodo a la vez). Hoy un cambio de tamaño reinicia todos los nodos del grupo a la vez.
-- Vaciado automático de nodos antes de reducir un grupo.
+- Cambiar en línea el número de nodos del plano de control (1 → 3) y las versiones de Talos y Kubernetes.
+- Reanudar un `rollout` interrumpido desde el paso donde quedó; hoy se vuelve a ejecutar desde el principio (los pasos ya hechos no cambian nada).
+- Progreso en vivo de `rollout_run` por MCP; un despliegue largo puede superar el tiempo de espera del cliente, y entonces conviene la línea de comandos.
 - Discos de bloque y DNS.
 - Operaciones de mantenimiento: actualizaciones de Talos y Kubernetes, respaldos de etcd.
 - Visor interactivo del diagrama, además de Mermaid.

@@ -19,21 +19,24 @@ Reply in the user's language.
 4. **Validate.** Call `validate`. Fix every error; explain every warning to the user in plain words.
 5. **Show the design.** Call `diagram` and `estimate`, and show the user the Mermaid diagram as a `mermaid` code block together with the cost table. When there is a real choice (provider, region, 1 or 3 control plane nodes), show two options side by side with their cost and say which you recommend.
 6. **Save the spec** to a file in the user's repository (for example `stardust.yaml`) once they agree.
-7. **Plan.** Call `plan`. Summarize what will be created, changed, replaced and deleted. Call out anything that is replaced or deleted.
+7. **Plan** (first deployment only; for a running cluster see the next section). Call `plan`. Summarize what will be created, changed, replaced and deleted. Call out anything that is replaced or deleted.
 8. **Apply only on explicit approval.** `apply` creates real machines and costs money. Call it only after the user has seen that plan and said yes to it, and pass the plan id from that plan. If anything changed since, plan again.
 
-## Scaling
+## Scaling and other changes to a running cluster
 
-Scaling is a change to the spec, then plan and apply as above.
+Everything must stay online while scaling. Never use `plan` and `apply` to change a running cluster: they resize or delete all nodes of a group at once. Use the rollout tools.
 
-- **Horizontal** (more or fewer nodes): `scale` with `count`.
-- **Vertical** (bigger or smaller nodes): `scale` with `size`.
+1. Call `scale` with `count` (horizontal) and/or `size` (vertical). Show the diagram with the affected nodes highlighted and the cost before and after.
+2. Call `rollout_plan` with the new spec. It returns the ordered steps (add nodes first, drain and resize one node at a time behind a temporary node, drain before removing) and a rollout id, or the reasons the change cannot be made online.
+3. Show the steps. Call `rollout_run` with that id only after the user approves them. It takes several minutes per node.
+4. Save the new spec to the user's file once the rollout completes.
 
-`scale` returns the new spec, the cost before and after, warnings, and a diagram with the affected nodes highlighted. Show the diagram and the cost difference, and relay every warning before planning. In particular:
+When a rollout is refused, explain the reason and the way out; do not bypass it on your own:
 
-- Scaling in deletes machines: the nodes must be drained first.
-- Resizing reboots every node of the group at once; rolling resize is not automated yet. For a pool that must stay up, add a new pool at the new size, move the workloads, then remove the old pool.
-- Change the control plane count one step at a time (1 → 3 → 5).
+- **A workload has a single replica:** ask the user to run it with at least 2 replicas. Set `allowDisruption` only if they accept that workload being briefly offline.
+- **Single control plane node being resized:** the Kubernetes API is offline while it reboots; workloads keep running. Set `allowControlPlaneOutage` only if the user accepts that.
+- **Moving a pool to another provider or region:** add a new pool there, move the workloads, then remove the old pool, as separate rollouts.
+- **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
 
 Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust.
 
@@ -72,4 +75,4 @@ Tell the user what they must prepare; stardust does not do these yet:
 - Provider tokens in the environment of the MCP server: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`.
 - **Hetzner:** a Talos snapshot labelled `os=talos` must exist in the project (Hetzner cannot import an image from a URL).
 - **DigitalOcean:** an SSH key in the account, listed in `providers.digitalocean.sshKeys`.
-- OpenTofu installed where the MCP server runs.
+- OpenTofu installed where the MCP server runs, and kubectl for rollouts.

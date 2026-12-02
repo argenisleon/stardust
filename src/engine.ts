@@ -1,17 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { compile } from "./compile.js";
-import type { Spec } from "./spec.js";
+import { parseSpec, stringifySpec, type Node, type Spec } from "./spec.js";
 
 const run = promisify(execFile);
 const TOFU = process.env.STARDUST_TOFU ?? "tofu";
 
 export class EngineError extends Error {}
 
-async function tofu(dir: string, args: string[]): Promise<string> {
+export async function tofu(dir: string, args: string[]): Promise<string> {
   try {
     const { stdout } = await run(TOFU, args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 });
     return stdout;
@@ -27,11 +27,25 @@ export function workdir(spec: Spec, base = process.cwd()): string {
   return path.join(base, ".stardust", spec.name);
 }
 
-export async function write(spec: Spec, dir: string): Promise<string> {
+export async function write(spec: Spec, dir: string, nodes?: Node[]): Promise<string> {
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, "main.tf.json");
-  await writeFile(file, JSON.stringify(compile(spec), null, 2) + "\n");
+  await writeFile(file, JSON.stringify(compile(spec, nodes), null, 2) + "\n");
   return file;
+}
+
+/** The spec of the last successful apply or rollout, or undefined if the cluster was never deployed. */
+export async function loadApplied(dir: string): Promise<Spec | undefined> {
+  try {
+    return parseSpec(await readFile(path.join(dir, "applied.yaml"), "utf8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+export async function saveApplied(spec: Spec, dir: string): Promise<void> {
+  await writeFile(path.join(dir, "applied.yaml"), stringifySpec(spec));
 }
 
 /** Checks the generated configuration against the provider schemas. Needs no credentials. */
@@ -48,6 +62,7 @@ export interface PlanSummary {
   update: string[];
   replace: string[];
   delete: string[];
+  warnings: string[];
 }
 
 const planFile = (dir: string) => path.join(dir, "plan.bin");
@@ -60,13 +75,18 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   const shown = JSON.parse(await tofu(dir, ["show", "-json", "plan.bin"])) as {
     resource_changes?: { address: string; change: { actions: string[] } }[];
   };
-  const summary: PlanSummary = { planId: await hash(planFile(dir)), create: [], update: [], replace: [], delete: [] };
+  await writeFile(path.join(dir, "planned.yaml"), stringifySpec(spec));
+  const summary: PlanSummary = { planId: await hash(planFile(dir)), create: [], update: [], replace: [], delete: [], warnings: [] };
   for (const rc of shown.resource_changes ?? []) {
     const a = rc.change.actions;
     if (a.includes("create") && a.includes("delete")) summary.replace.push(rc.address);
     else if (a.includes("create")) summary.create.push(rc.address);
     else if (a.includes("update")) summary.update.push(rc.address);
     else if (a.includes("delete")) summary.delete.push(rc.address);
+  }
+  const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet)\./;
+  if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {
+    summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time.");
   }
   return summary;
 }
@@ -82,5 +102,7 @@ export async function apply(dir: string, planId: string): Promise<string> {
   if (actual !== planId) {
     throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Run plan again and review it.`);
   }
-  return tofu(dir, ["apply", "-input=false", "-no-color", "plan.bin"]);
+  const out = await tofu(dir, ["apply", "-input=false", "-no-color", "plan.bin"]);
+  await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
+  return out;
 }

@@ -116,22 +116,20 @@ export interface Lb {
 
 const ident = (s: string) => s.replace(/-/g, "_");
 
+/** Builds the node at 1-based `index` of a group ("cp" or a pool name). */
+export function makeNode(cluster: string, group: string, place: { provider: Provider; region: string }, index: number, size: Size): Node {
+  return {
+    key: `${ident(group)}_${index}`, name: `${cluster}-${group}-${index}`,
+    role: group === "cp" ? "controlplane" : "worker", group,
+    provider: place.provider, region: place.region, size,
+  };
+}
+
 export function expandNodes(spec: Spec): Node[] {
   const nodes: Node[] = [];
-  const cp = spec.controlPlane;
-  for (let i = 1; i <= cp.count; i++) {
-    nodes.push({
-      key: `cp_${i}`, name: `${spec.name}-cp-${i}`, role: "controlplane", group: "cp",
-      provider: cp.provider, region: cp.region, size: cp.size,
-    });
-  }
+  for (let i = 1; i <= spec.controlPlane.count; i++) nodes.push(makeNode(spec.name, "cp", spec.controlPlane, i, spec.controlPlane.size));
   for (const pool of spec.pools) {
-    for (let i = 1; i <= pool.count; i++) {
-      nodes.push({
-        key: `${ident(pool.name)}_${i}`, name: `${spec.name}-${pool.name}-${i}`, role: "worker", group: pool.name,
-        provider: pool.provider, region: pool.region, size: pool.size,
-      });
-    }
+    for (let i = 1; i <= pool.count; i++) nodes.push(makeNode(spec.name, pool.name, pool, i, pool.size));
   }
   return nodes;
 }

@@ -38,9 +38,11 @@ const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
  * Every node gets a public IPv4 and is protected by the provider firewall.
  * Nodes talk to each other over Talos KubeSpan (WireGuard), so the same
  * layout works inside one provider and across several.
+ *
+ * `nodes` overrides the node list derived from the spec; a rollout uses it for
+ * intermediate states where nodes of one group differ in size.
  */
-export function compile(spec: Spec): Obj {
-  const nodes = expandNodes(spec);
+export function compile(spec: Spec, nodes: Node[] = expandNodes(spec)): Obj {
   const lbs = expandLbs(spec);
   const talosVersion = spec.talosVersion ?? CATALOG.talosVersion;
   const clusterTag = `stardust-${spec.name}`;
