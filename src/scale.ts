@@ -60,8 +60,8 @@ export function scale(spec: Spec, req: ScaleRequest): ScaleResult {
 
   if (req.size !== undefined && req.size !== oldSize) {
     group.size = req.size;
-    const from = instanceFor(group.provider, oldSize);
-    const to = instanceFor(group.provider, req.size);
+    const from = instanceFor(next.provider, oldSize);
+    const to = instanceFor(next.provider, req.size);
     changes.push(`${req.target}: ${oldSize} (${from.type}) → ${req.size} (${to.type}) (vertical)`);
     for (let i = 1; i <= Math.min(oldCount, group.count); i++) affected.resized.push(`${prefix}_${i}`);
     warnings.push("Resizing reboots each machine. Use rollout, which resizes one drained node at a time; a plain apply resizes the whole group at once and takes it offline.");

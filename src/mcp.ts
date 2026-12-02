@@ -59,7 +59,7 @@ server.registerTool(
   "diagram",
   {
     title: "Diagram",
-    description: "Renders the cluster described by a spec as a Mermaid flowchart: providers, regions, control plane, pools, load balancers and the WireGuard mesh. Show the result to the user as a mermaid code block.",
+    description: "Renders the cluster described by a spec as a Mermaid flowchart: provider, region, control plane, pools and load balancers. Show the result to the user as a mermaid code block.",
     inputSchema: { spec: specArg },
     annotations: readOnly,
   },

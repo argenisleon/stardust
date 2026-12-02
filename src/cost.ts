@@ -32,8 +32,8 @@ export function estimate(spec: Spec): Estimate {
 
   const groups = [{ name: "control plane", ...spec.controlPlane }, ...spec.pools.map((p) => ({ ...p, name: `pool ${p.name}` }))];
   for (const group of groups) {
-    const instance = instanceFor(group.provider, group.size);
-    add(`${group.name} (${group.size}: ${instance.type}, ${instance.vcpu} vCPU / ${instance.ramGb} GB)`, group.provider, group.count, nodeMonthly(group.provider, group.size, group.region));
+    const instance = instanceFor(spec.provider, group.size);
+    add(`${group.name} (${group.size}: ${instance.type}, ${instance.vcpu} vCPU / ${instance.ramGb} GB)`, spec.provider, group.count, nodeMonthly(spec.provider, group.size, spec.region));
   }
   for (const lb of expandLbs(spec)) {
     add(`load balancer ${lb.name}`, lb.provider, 1, CATALOG.providers[lb.provider].loadBalancer.monthly);

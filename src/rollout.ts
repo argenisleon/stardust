@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import * as engine from "./engine.js";
-import { expandNodes, makeNode, type Node, type Provider, type Size, type Spec } from "./spec.js";
+import { expandNodes, makeNode, type Node, type Size, type Spec } from "./spec.js";
 
 /**
  * A rollout moves a running cluster from the applied spec to a new one while
@@ -38,8 +38,6 @@ export interface RolloutPlan {
 }
 
 interface Group {
-  provider: Provider;
-  region: string;
   size: Size;
   count: number;
 }
@@ -62,24 +60,20 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
   if (current.controlPlane.count !== target.controlPlane.count) {
     blockers.push("Changing the number of control plane nodes changes etcd membership and the API endpoint; rollout does not handle it yet.");
   }
-  for (const [name, c] of cur) {
-    const t = tgt.get(name);
-    if (t && (t.provider !== c.provider || t.region !== c.region)) {
-      blockers.push(`${name}: moving a group to another provider or region replaces every node at once. Add a new pool there, move the workloads, then remove the old pool.`);
-    }
+  if (current.provider !== target.provider || current.region !== target.region) {
+    blockers.push("Moving a cluster to another provider or region replaces every node at once. Create a new cluster there, move the workloads, then remove the old cluster.");
   }
   if (blockers.length) return { id: "", steps: [], blockers, notes };
 
   // Pools that are being removed stay in the working spec until their nodes are gone.
   const working: Spec = { ...target, pools: [...target.pools, ...current.pools.filter((p) => !tgt.has(p.name))] };
-  const place = (name: string) => (tgt.get(name) ?? cur.get(name))!;
   const sizes = new Map<string, Size[]>([...cur].map(([name, g]) => [name, Array<Size>(g.count).fill(g.size)]));
   for (const name of tgt.keys()) if (!sizes.has(name)) sizes.set(name, []);
 
   const layout = (): Node[] =>
-    [...sizes].flatMap(([name, list]) => list.map((size, i) => makeNode(target.name, name, place(name), i + 1, size)));
-  const nodeName = (group: string, index: number) => makeNode(target.name, group, place(group), index, "small").name;
-  const nodeKey = (group: string, index: number) => makeNode(target.name, group, place(group), index, "small").key;
+    [...sizes].flatMap(([name, list]) => list.map((size, i) => makeNode(target.name, name, target, i + 1, size)));
+  const nodeName = (group: string, index: number) => makeNode(target.name, group, target, index, "small").name;
+  const nodeKey = (group: string, index: number) => makeNode(target.name, group, target, index, "small").key;
   const apply = (title: string, removes: string[] = []) => steps.push({ kind: "apply", title, spec: working, nodes: layout(), removes });
 
   // Workers first, control plane last, so the API stays stable while pools change.

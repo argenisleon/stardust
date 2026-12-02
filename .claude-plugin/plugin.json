@@ -1,7 +1,7 @@
 {
   "name": "stardust",
   "version": "0.1.0",
-  "description": "Design, diagram, cost and scale self-managed Kubernetes clusters on Hetzner, Vultr and DigitalOcean from one spec.",
+  "description": "Design, diagram, cost and scale self-managed Kubernetes clusters on Hetzner, Vultr and DigitalOcean, one cluster per provider.",
   "mcpServers": {
     "stardust": {
       "command": "npx",

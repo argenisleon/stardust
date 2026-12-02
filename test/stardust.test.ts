@@ -19,48 +19,53 @@ const allOn = (provider: Provider, region: string) =>
   parseSpec(`
 name: t-${provider}
 adminCidrs: ["203.0.113.7/32"]
-controlPlane: { provider: ${provider}, region: ${region}, count: 3 }
+provider: ${provider}
+region: ${region}
+controlPlane: { count: 3 }
 pools:
-  - { name: web-app, provider: ${provider}, region: ${region}, count: 2, size: medium, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
+  - { name: web-app, count: 2, size: medium, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
 providers: { digitalocean: { sshKeys: ["1"] } }
 `);
 const REGION: Record<Provider, string> = { hetzner: "nbg1", vultr: "ewr", digitalocean: "nyc3" };
 
 test("rejects invalid specs with a readable message", () => {
-  assert.throws(() => parseSpec("name: Bad_Name\nadminCidrs: []\ncontrolPlane: { provider: aws, region: x }"), (err: Error) => {
+  assert.throws(() => parseSpec("name: Bad_Name\nprovider: aws\nregion: x\nadminCidrs: []\ncontrolPlane: {}"), (err: Error) => {
     assert.ok(err instanceof SpecError);
     assert.match(err.message, /name/);
-    assert.match(err.message, /controlPlane.provider/);
+    assert.match(err.message, /provider/);
     assert.match(err.message, /adminCidrs/);
     return true;
   });
-  assert.throws(() => parseSpec("name: a\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { provider: vultr, region: ewr, count: 2 }"), SpecError);
+  assert.throws(() => parseSpec("name: a\nprovider: vultr\nregion: ewr\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { count: 2 }"), SpecError);
+  assert.throws(() => parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { provider: vultr }"), /controlPlane/, "provider is set per cluster, not per group");
   assert.throws(
-    () => parseSpec("name: a\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { provider: vultr, region: ewr }\npools: [{name: x, provider: vultr, region: ewr, count: 1}, {name: x, provider: vultr, region: ewr, count: 1}]"),
+    () => parseSpec("name: a\nprovider: vultr\nregion: ewr\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: {}\npools: [{name: x, count: 1}, {name: x, count: 1}]"),
     /duplicate pool name/,
   );
 });
 
 test("expands nodes and load balancers", () => {
-  const spec = example("multicloud-ha");
-  assert.deepEqual(expandNodes(spec).map((n) => n.name), ["orbit-cp-1", "orbit-cp-2", "orbit-cp-3", "orbit-latam-1", "orbit-latam-2", "orbit-us-1", "orbit-us-2"]);
-  assert.deepEqual(expandLbs(spec).map((l) => `${l.kind}:${l.provider}`), ["api:hetzner", "pool:vultr"]);
+  const spec = example("vultr-ha");
+  assert.deepEqual(expandNodes(spec).map((n) => n.name), ["orbit-latam-cp-1", "orbit-latam-cp-2", "orbit-latam-cp-3", "orbit-latam-web-1", "orbit-latam-web-2"]);
+  assert.ok(expandNodes(spec).every((n) => n.provider === "vultr" && n.region === "scl"));
+  assert.deepEqual(expandLbs(spec).map((l) => `${l.kind}:${l.provider}`), ["api:vultr", "pool:vultr"]);
   assert.deepEqual(expandLbs(example("hetzner-small")).map((l) => l.kind), ["pool"], "a single control plane needs no API load balancer");
 });
 
 test("lint reports deploy blockers and risks", () => {
   const messages = (yaml: string) => lint(parseSpec(yaml)).map((f) => `${f.level}: ${f.message}`).join("\n");
-  const base = "name: a\nadminCidrs: ['0.0.0.0/0']\n";
-  assert.match(messages(base + "controlPlane: { provider: digitalocean, region: nyc3 }"), /error: DigitalOcean nodes need/);
-  assert.match(messages(base + "controlPlane: { provider: vultr, region: sao, count: 3 }"), /error: .*no load balancers in region 'sao'/);
-  assert.match(messages(base + "controlPlane: { provider: hetzner, region: mars }"), /warning: .*region 'mars'/);
-  assert.match(messages(base + "controlPlane: { provider: hetzner, region: nbg1 }"), /0\.0\.0\.0\/0/);
+  const base = (provider: string, region: string, cp = 1) => `name: a\nprovider: ${provider}\nregion: ${region}\nadminCidrs: ['0.0.0.0/0']\ncontrolPlane: { count: ${cp} }`;
+  assert.match(messages(base("digitalocean", "nyc3")), /error: DigitalOcean nodes need/);
+  assert.match(messages(base("vultr", "sao", 3)), /error: .*no load balancers in region 'sao'/);
+  assert.match(messages(base("hetzner", "mars")), /warning: Region 'mars'/);
+  assert.match(messages(base("hetzner", "nbg1")), /0\.0\.0\.0\/0/);
   assert.deepEqual(lint(allOn("hetzner", "nbg1")), []);
 });
 
 test("estimates cost per currency, including regional surcharges", () => {
-  assert.deepEqual(estimate(example("multicloud-ha")).totals, { EUR: 25.46, USD: 138 });
-  const sao = parseSpec("name: a\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { provider: vultr, region: sao }");
+  assert.deepEqual(estimate(example("hetzner-small")).totals, { EUR: 25.46 });
+  assert.deepEqual(estimate(example("vultr-ha")).totals, { USD: 160 });
+  const sao = parseSpec("name: a\nprovider: vultr\nregion: sao\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: {}");
   assert.deepEqual(estimate(sao).totals, { USD: 30 });
 });
 
@@ -85,12 +90,12 @@ test("scales horizontally and vertically without touching the input", () => {
 });
 
 test("diagram shows every node and highlights scaling changes", () => {
-  const spec = example("multicloud-ha");
+  const spec = example("vultr-ha");
   const diagram = toMermaid(spec);
   for (const n of expandNodes(spec)) assert.ok(diagram.includes(n.name), n.name);
-  assert.match(diagram, /hetzner_nbg1 <-\. "WireGuard" \.-> vultr_scl/);
-  const scaled = scale(spec, { target: "us", count: 3 });
-  assert.match(toMermaid(scaled.spec, scaled.affected), /us_3\[.*\]:::added/);
+  assert.match(diagram, /Vultr scl/);
+  const scaled = scale(spec, { target: "web", count: 3 });
+  assert.match(toMermaid(scaled.spec, scaled.affected), /web_3\[.*\]:::added/);
 });
 
 test("compile only declares what the spec uses and never opens the Talos API to everyone", () => {
@@ -119,6 +124,8 @@ for (const provider of PROVIDERS) {
     await engine.validate(allOn(provider, REGION[provider]), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
 }
-test("generated configuration passes tofu validate: three providers in one cluster", { skip: !hasTofu && "OpenTofu not installed" }, async () => {
-  await engine.validate(example("multicloud-ha"), mkdtempSync(path.join(tmpdir(), "stardust-")));
-});
+for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha"]) {
+  test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
+    await engine.validate(example(name), mkdtempSync(path.join(tmpdir(), "stardust-")));
+  });
+}

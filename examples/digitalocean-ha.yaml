@@ -1,0 +1,19 @@
+# The same layout on DigitalOcean in New York. Each provider runs its own
+# cluster; spread traffic between them with DNS.
+name: orbit-us
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]   # replace with your own public IP
+controlPlane:
+  size: small
+  count: 3
+pools:
+  - name: web
+    size: small
+    count: 2
+    loadBalancer:
+      ports:
+        - { listen: 443, target: 30443 }
+providers:
+  digitalocean:
+    sshKeys: ["12345678"]   # any SSH key ID in your account; DigitalOcean requires one

@@ -20,36 +20,21 @@ export function toMermaid(spec: Spec, highlight: Highlight = {}): string {
 
   out.push(`  admin(["Admin<br/>${spec.adminCidrs.join(", ")}"])`);
   if (lbs.some((l) => l.kind === "pool")) out.push(`  internet(["Internet"])`);
-  out.push(`  subgraph cluster["Cluster ${spec.name} · Talos ${talos} · WireGuard mesh"]`);
+  out.push(`  subgraph cluster["Cluster ${spec.name} · Talos ${talos} · ${CATALOG.providers[spec.provider].label} ${spec.region}"]`);
 
-  const sites = new Map<string, Node[]>();
-  for (const n of nodes) {
-    const site = `${n.provider}_${n.region}`;
-    sites.set(site, [...(sites.get(site) ?? []), n]);
-  }
   for (const lb of lbs) {
-    const site = `${lb.provider}_${lb.region}`;
-    if (!sites.has(site)) sites.set(site, []);
+    const ports = lb.ports.map((p) => (p.listen === p.target ? `${p.listen}` : `${p.listen}→${p.target}`)).join(", ");
+    out.push(`    ${lb.key}{{"${lb.kind === "api" ? "API load balancer" : `Load balancer ${lb.group}`}<br/>:${ports}"}}:::lb`);
   }
-
-  for (const [site, siteNodes] of sites) {
-    const [provider, region] = site.split(/_(.*)/s) as [keyof typeof CATALOG.providers, string];
-    out.push(`    subgraph ${site}["${CATALOG.providers[provider].label} · ${region}"]`);
-    for (const lb of lbs.filter((l) => `${l.provider}_${l.region}` === site)) {
-      const ports = lb.ports.map((p) => (p.listen === p.target ? `${p.listen}` : `${p.listen}→${p.target}`)).join(", ");
-      out.push(`      ${lb.key}{{"${lb.kind === "api" ? "API load balancer" : `Load balancer ${lb.group}`}<br/>:${ports}"}}:::lb`);
-    }
-    const groups = new Map<string, Node[]>();
-    for (const n of siteNodes) groups.set(n.group, [...(groups.get(n.group) ?? []), n]);
-    for (const [group, groupNodes] of groups) {
-      const title = group === "cp" ? "Control plane" : `Pool ${group}`;
-      out.push(`      subgraph ${site}_${group.replace(/-/g, "_")}["${title}"]`);
-      for (const n of groupNodes) {
-        const t = instanceFor(n.provider, n.size);
-        const cls = highlight.added?.includes(n.key) ? "added" : highlight.resized?.includes(n.key) ? "resized" : n.role === "controlplane" ? "cp" : "worker";
-        out.push(`        ${n.key}["${n.name}<br/>${n.size} · ${t.type}<br/>${t.vcpu} vCPU · ${t.ramGb} GB"]:::${cls}`);
-      }
-      out.push("      end");
+  const groups = new Map<string, Node[]>();
+  for (const n of nodes) groups.set(n.group, [...(groups.get(n.group) ?? []), n]);
+  for (const [group, groupNodes] of groups) {
+    const title = group === "cp" ? "Control plane" : `Pool ${group}`;
+    out.push(`    subgraph group_${group.replace(/-/g, "_")}["${title}"]`);
+    for (const n of groupNodes) {
+      const t = instanceFor(n.provider, n.size);
+      const cls = highlight.added?.includes(n.key) ? "added" : highlight.resized?.includes(n.key) ? "resized" : n.role === "controlplane" ? "cp" : "worker";
+      out.push(`      ${n.key}["${n.name}<br/>${n.size} · ${t.type}<br/>${t.vcpu} vCPU · ${t.ramGb} GB"]:::${cls}`);
     }
     out.push("    end");
   }
@@ -67,8 +52,6 @@ export function toMermaid(spec: Spec, highlight: Highlight = {}): string {
     out.push(`  internet --> ${lb.key}`);
     for (const n of nodes.filter((x) => x.group === lb.group)) out.push(`  ${lb.key} --> ${n.key}`);
   }
-  const siteIds = [...sites.keys()];
-  for (let i = 1; i < siteIds.length; i++) out.push(`  ${siteIds[0]} <-. "WireGuard" .-> ${siteIds[i]}`);
 
   out.push(
     "  classDef cp fill:#dbeafe,stroke:#1d4ed8,color:#0f172a",

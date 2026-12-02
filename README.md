@@ -1,6 +1,6 @@
 # stardust
 
-Kubernetes propio en varias nubes desde una sola especificación, con un servidor MCP para diseñarlo, verlo como diagrama, estimar su costo y escalarlo.
+Kubernetes propio en Hetzner, Vultr y DigitalOcean (un clúster por proveedor) desde una especificación en YAML, con un servidor MCP para diseñarlo, verlo como diagrama, estimar su costo y escalarlo.
 
 Stardust solo usa primitivas de la nube: máquinas virtuales, firewalls y balanceadores. Kubernetes lo instala y lo controla usted, con [Talos Linux](https://www.talos.dev/). No usa Kubernetes gestionado ni bases de datos gestionadas.
 
@@ -21,7 +21,7 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 4. Nada cambia en la nube hasta `apply` o `rollout --run`, que solo aceptan un plan ya revisado.
 5. Un clúster en marcha se cambia con `rollout`, que lo mantiene en línea.
 
-Los nodos se comunican por una malla WireGuard (KubeSpan de Talos), así que el mismo diseño sirve dentro de un proveedor o entre varios.
+**Un clúster por proveedor.** Cada clúster vive en un solo proveedor y región. Para estar en varios proveedores se crea un clúster en cada uno (un archivo de especificación por clúster) y el tráfico se reparte entre ellos con DNS o un balanceador delante. Así cada clúster es más simple, no hay latencia entre nubes dentro de un clúster y el diseño es compatible con Cluster API si stardust lo adopta más adelante.
 
 ## Escalar sin salir de línea
 
@@ -35,7 +35,7 @@ Stardust se niega a ejecutar, sin tocar nada, cuando no puede garantizar que tod
 
 - Alguna carga de trabajo tiene una sola réplica (su único pod se reinicia al vaciar el nodo). Se necesita al menos 2 réplicas, o aceptar la interrupción con `--allow-disruption`.
 - El plano de control tiene un solo nodo y se quiere redimensionar: la API de Kubernetes queda fuera mientras reinicia, aunque las aplicaciones siguen funcionando. Use 3 nodos, o acepte la pausa con `--allow-control-plane-outage`.
-- Un grupo se mueve de proveedor o región, cambia el número de nodos del plano de control, o cambia la versión de Talos o Kubernetes.
+- El clúster se mueve de proveedor o región, cambia el número de nodos del plano de control, o cambia la versión de Talos o Kubernetes.
 
 Durante la ejecución se detiene si OpenTofu fuera a destruir una máquina que el paso no espera, o si un nodo no vuelve tras redimensionarse; los nodos restantes no se tocan.
 
@@ -43,16 +43,14 @@ Durante la ejecución se detiene si OpenTofu fuera a destruir una máquina que e
 
 ```yaml
 name: demo
+provider: hetzner                # hetzner | vultr | digitalocean
+region: nbg1
 adminCidrs: ["203.0.113.7/32"]   # su IP pública: quién puede administrar el clúster
 controlPlane:
-  provider: hetzner              # hetzner | vultr | digitalocean
-  region: nbg1
   size: small                    # small | medium | large
   count: 1                       # 1, 3 o 5
 pools:
   - name: web
-    provider: hetzner
-    region: nbg1
     size: small
     count: 2
     loadBalancer:                # opcional
@@ -60,7 +58,7 @@ pools:
         - { listen: 443, target: 30443 }
 ```
 
-Hay dos ejemplos en [`examples/`](examples): un clúster pequeño en Hetzner y uno de alta disponibilidad repartido entre los tres proveedores.
+Hay tres ejemplos en [`examples/`](examples): un clúster pequeño en Hetzner y dos de alta disponibilidad, uno en Vultr y otro en DigitalOcean.
 
 | Tamaño | Hetzner | Vultr | DigitalOcean |
 |---|---|---|---|
@@ -76,8 +74,8 @@ Los precios del catálogo ([`src/catalog.ts`](src/catalog.ts)) son precios de li
 npm install
 
 npm run cli -- validate examples/hetzner-small.yaml
-npm run cli -- diagram  examples/multicloud-ha.yaml     # Mermaid
-npm run cli -- cost     examples/multicloud-ha.yaml
+npm run cli -- diagram  examples/vultr-ha.yaml          # Mermaid
+npm run cli -- cost     examples/vultr-ha.yaml
 npm run cli -- scale    examples/hetzner-small.yaml --pool web --count 4          # horizontal
 npm run cli -- scale    examples/hetzner-small.yaml --pool web --size medium      # vertical
 npm run cli -- compile  examples/hetzner-small.yaml     # configuración de OpenTofu
@@ -128,7 +126,7 @@ El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos 
 
 **Verificado**
 
-- La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean y Talos, para cada proveedor por separado y para los tres juntos (`npm test`).
+- La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean y Talos, para cada proveedor y para cada ejemplo (`npm test`).
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
 - El orden de los pasos de `rollout`, que la capacidad no baja durante un cambio de tamaño y que se detiene ante réplicas únicas, destrucciones inesperadas o nodos que no vuelven, están probados con OpenTofu y kubectl simulados.
@@ -136,7 +134,7 @@ El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos 
 **Sin verificar**
 
 - Nunca se ha ejecutado `plan`, `apply` ni `rollout` contra una nube real. En particular, falta confirmar que cada proveedor cambia el tamaño de una máquina sin recrearla; si la recreara, `rollout` se detiene antes de aplicar.
-- `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos, la malla entre proveedores y las reglas de firewall para balanceadores no se han probado en vivo.
+- `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos y las reglas de firewall para balanceadores no se han probado en vivo.
 - En DigitalOcean, registrar la imagen directamente desde la URL de la fábrica de Talos no está documentado.
 - En Hetzner, la página de precios mostraba la línea `cx` como "no disponible" en diciembre de 2026; puede faltar disponibilidad.
 
@@ -146,6 +144,7 @@ El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos 
 - Reanudar un `rollout` interrumpido desde el paso donde quedó; hoy se vuelve a ejecutar desde el principio (los pasos ya hechos no cambian nada).
 - Progreso en vivo de `rollout_run` por MCP; un despliegue largo puede superar el tiempo de espera del cliente, y entonces conviene la línea de comandos.
 - Discos de bloque y DNS.
+- Red privada del proveedor entre los nodos de un clúster. Hoy se comunican por IP pública, cifrado con WireGuard (KubeSpan de Talos).
 - Operaciones de mantenimiento: actualizaciones de Talos y Kubernetes, respaldos de etcd.
 - Visor interactivo del diagrama, además de Mermaid.
 - Más proveedores (AWS, Google Cloud).

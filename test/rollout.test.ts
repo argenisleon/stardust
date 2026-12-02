@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,9 +13,11 @@ const spec = (cp: number, web: number, size = "small", extra = "") =>
   parseSpec(`
 name: demo
 adminCidrs: ["203.0.113.7/32"]
-controlPlane: { provider: hetzner, region: nbg1, count: ${cp} }
+provider: hetzner
+region: nbg1
+controlPlane: { count: ${cp} }
 pools:
-  - { name: web, provider: hetzner, region: nbg1, count: ${web}, size: ${size}, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
+  - { name: web, count: ${web}, size: ${size}, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
 ${extra}`);
 
 const brief = (steps: Step[]) =>
@@ -81,7 +83,7 @@ test("growing and resizing together needs no temporary node", () => {
 });
 
 test("removing a pool drains its nodes first and keeps it in the layout until then", () => {
-  const without = parseSpec('name: demo\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: { provider: hetzner, region: nbg1, count: 3 }');
+  const without = parseSpec('name: demo\nprovider: hetzner\nregion: nbg1\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: { count: 3 }');
   const plan = planRollout(spec(3, 2), without);
   assert.deepEqual(brief(plan.steps), ["drain:web-2", "drain:web-1", "apply[]", "forget:web-1", "forget:web-2", "apply[]"]);
 });
@@ -91,7 +93,8 @@ test("refuses changes that cannot be made online", () => {
   assert.match(block(spec(1, 2), spec(3, 2)), /etcd membership/);
   assert.match(block(spec(1, 2), scale(spec(1, 2), { target: "controlPlane", size: "medium" }).spec), /single node.*API offline/);
   assert.equal(block(spec(1, 2), scale(spec(1, 2), { target: "controlPlane", size: "medium" }).spec, { allowControlPlaneOutage: true }), "");
-  assert.match(block(spec(3, 2), parseSpec(readFileSync(new URL("../examples/hetzner-small.yaml", import.meta.url), "utf8").replace("region: nbg1", "region: hel1"))), /another provider or region/);
+  assert.match(block(spec(3, 2), { ...spec(3, 2), region: "hel1" }), /another provider or region/);
+  assert.match(block(spec(3, 2), { ...spec(3, 2), provider: "vultr", region: "ewr" }), /Create a new cluster there/);
   assert.match(block(spec(3, 2), spec(3, 2, "small", "talosVersion: v1.14.6")), /version changes/);
   assert.match(formatRollout(planRollout(spec(1, 2), spec(3, 2))), /cannot be made online/);
 });

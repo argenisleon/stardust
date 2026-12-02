@@ -22,16 +22,12 @@ const LoadBalancer = z.object({
 }).strict();
 
 const ControlPlane = z.object({
-  provider: z.enum(PROVIDERS),
-  region: z.string().min(1),
   size: z.enum(SIZES).default("small"),
   count: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
 }).strict();
 
 const Pool = z.object({
   name: Name,
-  provider: z.enum(PROVIDERS),
-  region: z.string().min(1),
   size: z.enum(SIZES).default("small"),
   count: z.number().int().min(0).max(100),
   loadBalancer: LoadBalancer.optional(),
@@ -40,6 +36,9 @@ const Pool = z.object({
 export const SpecSchema = z
   .object({
     name: Name,
+    /** A cluster lives in a single provider and region; run one cluster per provider. */
+    provider: z.enum(PROVIDERS),
+    region: z.string().min(1),
     talosVersion: z.string().regex(/^v\d+\.\d+\.\d+$/).optional(),
     kubernetesVersion: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
     /** Who may reach the Talos API (50000) and the Kubernetes API (6443). */
@@ -127,9 +126,9 @@ export function makeNode(cluster: string, group: string, place: { provider: Prov
 
 export function expandNodes(spec: Spec): Node[] {
   const nodes: Node[] = [];
-  for (let i = 1; i <= spec.controlPlane.count; i++) nodes.push(makeNode(spec.name, "cp", spec.controlPlane, i, spec.controlPlane.size));
+  for (let i = 1; i <= spec.controlPlane.count; i++) nodes.push(makeNode(spec.name, "cp", spec, i, spec.controlPlane.size));
   for (const pool of spec.pools) {
-    for (let i = 1; i <= pool.count; i++) nodes.push(makeNode(spec.name, pool.name, pool, i, pool.size));
+    for (let i = 1; i <= pool.count; i++) nodes.push(makeNode(spec.name, pool.name, spec, i, pool.size));
   }
   return nodes;
 }
@@ -140,14 +139,14 @@ export function expandLbs(spec: Spec): Lb[] {
   if (cp.count > 1) {
     lbs.push({
       key: "lb_api", name: `${spec.name}-api`, kind: "api", group: "cp",
-      provider: cp.provider, region: cp.region, ports: [{ listen: 6443, target: 6443 }],
+      provider: spec.provider, region: spec.region, ports: [{ listen: 6443, target: 6443 }],
     });
   }
   for (const pool of spec.pools) {
     if (pool.loadBalancer && pool.count > 0) {
       lbs.push({
         key: `lb_${ident(pool.name)}`, name: `${spec.name}-${pool.name}`, kind: "pool", group: pool.name,
-        provider: pool.provider, region: pool.region, ports: pool.loadBalancer.ports,
+        provider: spec.provider, region: spec.region, ports: pool.loadBalancer.ports,
       });
     }
   }

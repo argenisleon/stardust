@@ -1,6 +1,6 @@
 ---
 name: stardust-design
-description: Design, diagram, cost, deploy and scale self-managed Kubernetes clusters (Talos Linux on plain virtual machines) across Hetzner, Vultr and DigitalOcean using the stardust MCP tools. Use when the user wants to design or change cloud infrastructure with stardust, asks for an infrastructure diagram or cost estimate of a stardust spec, or wants to scale a cluster horizontally (more nodes) or vertically (bigger nodes).
+description: Design, diagram, cost, deploy and scale self-managed Kubernetes clusters (Talos Linux on plain virtual machines) on Hetzner, Vultr and DigitalOcean, one cluster per provider, using the stardust MCP tools. Use when the user wants to design or change cloud infrastructure with stardust, asks for an infrastructure diagram or cost estimate of a stardust spec, or wants to scale a cluster horizontally (more nodes) or vertically (bigger nodes).
 ---
 
 # Designing infrastructure with stardust
@@ -15,7 +15,7 @@ Reply in the user's language.
 
 1. **Understand the need.** Ask only what you cannot infer: what runs on the cluster, expected load, where the users are, whether downtime is acceptable (decides 1 or 3 control plane nodes), monthly budget, and the public IP that will administer the cluster (`adminCidrs`).
 2. **Read the catalog.** Call `catalog` for sizes, regions and prices. Do not quote prices from memory.
-3. **Write the spec** (format below). Prefer one provider unless the user has a reason for several: nodes in different providers are joined over a WireGuard mesh, which adds latency and has not been tested on real clouds yet.
+3. **Write the spec** (format below). A cluster lives in one provider and one region. To be on several providers, write one spec per provider (one cluster each) and suggest spreading traffic between them with DNS.
 4. **Validate.** Call `validate`. Fix every error; explain every warning to the user in plain words.
 5. **Show the design.** Call `diagram` and `estimate`, and show the user the Mermaid diagram as a `mermaid` code block together with the cost table. When there is a real choice (provider, region, 1 or 3 control plane nodes), show two options side by side with their cost and say which you recommend.
 6. **Save the spec** to a file in the user's repository (for example `stardust.yaml`) once they agree.
@@ -35,7 +35,7 @@ When a rollout is refused, explain the reason and the way out; do not bypass it 
 
 - **A workload has a single replica:** ask the user to run it with at least 2 replicas. Set `allowDisruption` only if they accept that workload being briefly offline.
 - **Single control plane node being resized:** the Kubernetes API is offline while it reboots; workloads keep running. Set `allowControlPlaneOutage` only if the user accepts that.
-- **Moving a pool to another provider or region:** add a new pool there, move the workloads, then remove the old pool, as separate rollouts.
+- **Moving the cluster to another provider or region:** create a new cluster there with its own spec, move the workloads, then remove the old cluster.
 - **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
 
 Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust.
@@ -44,16 +44,14 @@ Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not 
 
 ```yaml
 name: demo                       # lowercase, letters digits hyphens
+provider: hetzner                # hetzner | vultr | digitalocean; one provider per cluster
+region: nbg1
 adminCidrs: ["203.0.113.7/32"]   # who may reach the Talos and Kubernetes APIs; never 0.0.0.0/0
 controlPlane:
-  provider: hetzner              # hetzner | vultr | digitalocean
-  region: nbg1
   size: small                    # small | medium | large
   count: 1                       # 1, 3 or 5; 3 or more adds an API load balancer
 pools:
   - name: web
-    provider: hetzner
-    region: nbg1
     size: small
     count: 2
     loadBalancer:                # optional public load balancer for this pool

@@ -36,8 +36,9 @@ const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
  * Compiles a spec into an OpenTofu configuration in JSON syntax.
  *
  * Every node gets a public IPv4 and is protected by the provider firewall.
- * Nodes talk to each other over Talos KubeSpan (WireGuard), so the same
- * layout works inside one provider and across several.
+ * Nodes talk to each other over their public IPs, encrypted with Talos
+ * KubeSpan (WireGuard). A private network of the provider would avoid public
+ * traffic; that is not implemented yet.
  *
  * `nodes` overrides the node list derived from the spec; a rollout uses it for
  * intermediate states where nodes of one group differ in size.

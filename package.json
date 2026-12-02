@@ -1,7 +1,7 @@
 {
   "name": "stardust",
   "version": "0.1.0",
-  "description": "Self-managed multicloud Kubernetes from one spec, with an MCP server to design, diagram, cost and scale it.",
+  "description": "Self-managed Kubernetes on Hetzner, Vultr and DigitalOcean (one cluster per provider) from a YAML spec, with an MCP server to design, diagram, cost and scale it.",
   "type": "module",
   "bin": { "stardust": "dist/cli.js", "stardust-mcp": "dist/mcp.js" },
   "files": ["dist", "skills", ".claude-plugin"],
