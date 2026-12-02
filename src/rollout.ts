@@ -16,6 +16,8 @@ export type Step =
   | { kind: "drain"; node: string }
   /** Wait for a node to be Ready; `rebooted` also waits for it to come back from a reboot. */
   | { kind: "waitReady"; node: string; rebooted: boolean }
+  /** Wait until the API server of every one of these control plane nodes reaches its etcd member. */
+  | { kind: "waitEtcd"; nodes: string[] }
   | { kind: "uncordon"; node: string }
   | { kind: "forget"; node: string };
 
@@ -135,12 +137,16 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
         apply(`Add a temporary node to ${label} to keep capacity during the resize`);
         steps.push({ kind: "waitReady", node: nodeName(name, temp), rebooted: false });
       }
+      // With several control plane nodes, take one down only while the others hold the etcd quorum.
+      const quorum: Step[] = name === "cp" && n > 1 ? [{ kind: "waitEtcd", nodes: existing.map((i) => nodeName(name, i)) }] : [];
       for (const i of keep) {
+        steps.push(...quorum);
         steps.push({ kind: "drain", node: nodeName(name, i) });
         group.set(i, to);
         apply(`Resize ${nodeName(name, i)}: ${from} → ${to}`);
         steps.push({ kind: "waitReady", node: nodeName(name, i), rebooted: true }, { kind: "uncordon", node: nodeName(name, i) });
       }
+      steps.push(...quorum);
       if (temp) {
         steps.push({ kind: "drain", node: nodeName(name, temp) });
         group.delete(temp);
@@ -177,6 +183,7 @@ export function formatRollout(plan: RolloutPlan): string {
         s.kind === "apply" ? s.title
         : s.kind === "drain" ? `Drain ${s.node} (move its workloads to other nodes)`
         : s.kind === "waitReady" ? `Wait until ${s.node} is ${s.rebooted ? "back and " : ""}Ready`
+        : s.kind === "waitEtcd" ? `Wait until etcd answers on ${s.nodes.join(", ")}`
         : s.kind === "uncordon" ? `Return ${s.node} to service`
         : `Remove ${s.node} from Kubernetes`;
       lines.push(`${String(i + 1).padStart(2)}. ${text}`);
@@ -247,6 +254,33 @@ async function nodeStatus(runner: Runner, node: string): Promise<NodeStatus | un
   };
 }
 
+/**
+ * Control plane nodes whose API server cannot reach its etcd member. Each API
+ * server is asked directly, past the load balancer; Talos points it at the
+ * member on its own node, and the check is a read that needs quorum.
+ */
+async function withoutEtcd(runner: Runner, names: string[]): Promise<string[]> {
+  let output: { nodes: { value: Record<string, string> }; api_endpoint: { value: string } };
+  try {
+    output = JSON.parse(await runner.tofu(["output", "-json"]));
+  } catch {
+    return names; // the state lives in the cluster, whose API can be briefly unreachable
+  }
+  const host = new URL(output.api_endpoint.value).hostname;
+  const failing: string[] = [];
+  for (const name of names) {
+    const ip = output.nodes.value[name];
+    try {
+      if (!ip) throw new Error("unknown address");
+      // Every API server certificate covers the cluster endpoint, not always the public address of the node.
+      await runner.kubectl([`--server=https://${ip}:6443`, `--tls-server-name=${host}`, "get", "--raw=/readyz/etcd", "--request-timeout=10s"]);
+    } catch {
+      failing.push(name);
+    }
+  }
+  return failing;
+}
+
 /** Workloads of the user that go offline when their only pod is evicted; stardust's own add-ons do not count. */
 async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
   const raw = await runner.kubectl(["get", "deployments,statefulsets", "--all-namespaces", "-o", "json"]);
@@ -295,6 +329,17 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
           // A node that just rebooted can still report its old Ready status for a while.
           if (status?.ready && (!step.rebooted || !before || status.bootId !== before)) break;
           if (Date.now() >= deadline) throw new RolloutError(`${step.node} did not become Ready in time. The rollout stopped; the remaining nodes were not touched.`);
+          await runner.sleep(10_000);
+        }
+        break;
+      }
+      case "waitEtcd": {
+        runner.log(`${prefix} Waiting for etcd on ${step.nodes.join(", ")}`);
+        const deadline = Date.now() + timeout;
+        for (;;) {
+          const failing = await withoutEtcd(runner, step.nodes);
+          if (failing.length === 0) break;
+          if (Date.now() >= deadline) throw new RolloutError(`etcd did not answer in time on ${failing.join(", ")}. The rollout stopped before taking another control plane node down.`);
           await runner.sleep(10_000);
         }
         break;

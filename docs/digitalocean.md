@@ -122,11 +122,30 @@ Con Talos 1.14.7, Kubernetes 1.37.0 y la región `nyc3`:
 
 La prueba se hizo con `adminCidrs: ["0.0.0.0/0"]` porque la red de salida alternaba entre dos IP.
 
+### Alta disponibilidad
+
+Con [`examples/digitalocean-ha.yaml`](../examples/digitalocean-ha.yaml) (3 nodos de control, 2 de trabajo y 2 balanceadores), una app nginx con 3 réplicas detrás del balanceador y peticiones HTTP seguidas, de una en una:
+
+| Paso | Peticiones a la app | Comprobaciones de la API | Tiempo |
+|---|---|---|---|
+| Despliegue | – | – | 5 min 52 s |
+| Horizontal (2 → 3) | 337 de 337 bien | 70 de 70 bien | 1 min 12 s |
+| Vertical (`small` → `medium`) | 16 de 929 fallidas | 290 de 290 bien | 5 min 22 s |
+| Plano de control (`small` → `medium`) | 1735 de 1735 bien | 19 de 362 fallidas | 6 min 41 s |
+| `destroy` | – | – | 30 s (22 de 22) |
+
+- Los fallos coinciden con el reinicio o el borrado de un nodo que el balanceador aún tenía como destino. Cada uno agotó 5 s de espera: unos 80 s en total en el vertical.
+- Tras cada reinicio de un nodo de control, etcd tardó unos 22 s más que `Ready` en responder. `rollout` espera a etcd antes de tocar el siguiente.
+- El balanceador de la API solo admite `adminCidrs` y los nodos: desde otra IP no respondió.
+- El estado pasó al clúster al terminar `apply`.
+
+Durante un `rollout` del plano de control, su equipo debe llegar al puerto 6443 de cada nodo de control, no solo al balanceador.
+
 ## Lo que falta por probar
 
-- **Disponibilidad con tráfico.** Se contaron los pods listos, no peticiones de usuarios.
-- **Alta disponibilidad.** Plano de control de 3 nodos, balanceador y autoescalado.
-- **Paso del estado al clúster tras `apply`.** Falló porque la API de Kubernetes aún arrancaba, y el `rollout` siguiente lo movió. Ahora `apply` espera a la API, pero ese cambio no se ha probado en real.
+- **Reinicios sin perder peticiones.** Sacar cada nodo del balanceador antes de reiniciarlo.
+- **Autoescalado** de nodos.
+- **Carga concurrente.** Las peticiones fueron de una en una.
 
 ## Qué reportar
 

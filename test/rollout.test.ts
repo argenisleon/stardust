@@ -22,7 +22,7 @@ pools:
 ${extra}`);
 
 const brief = (steps: Step[]) =>
-  steps.map((s) => (s.kind === "apply" ? `apply[${s.nodes.filter((n) => n.group === "web").map((n) => n.size[0]).join("")}]` : `${s.kind}:${s.node.replace("demo-", "")}`));
+  steps.map((s) => (s.kind === "apply" ? `apply[${s.nodes.filter((n) => n.group === "web").map((n) => n.size[0]).join("")}]` : s.kind === "waitEtcd" ? "waitEtcd" : `${s.kind}:${s.node.replace("demo-", "")}`));
 
 /** Lowest number of schedulable web nodes at any point of the rollout. */
 function minCapacity(steps: Step[], initial: number): number {
@@ -104,8 +104,9 @@ test("a highly available control plane is resized one node at a time", () => {
   const target = scale(spec(3, 2), { target: "controlPlane", size: "medium" }).spec;
   const plan = planRollout(spec(3, 2), target);
   assert.deepEqual(plan.blockers, []);
-  const cpSteps = plan.steps.filter((s) => s.kind !== "apply").map((s) => `${s.kind}:${(s as { node: string }).node}`);
-  assert.deepEqual(cpSteps.slice(0, 6), ["drain:demo-cp-1", "waitReady:demo-cp-1", "uncordon:demo-cp-1", "drain:demo-cp-2", "waitReady:demo-cp-2", "uncordon:demo-cp-2"]);
+  const cpSteps = plan.steps.filter((s) => s.kind !== "apply").map((s) => (s.kind === "waitEtcd" ? `etcd:${s.nodes.length}` : `${s.kind}:${(s as { node: string }).node}`));
+  assert.deepEqual(cpSteps.slice(0, 8), ["etcd:3", "drain:demo-cp-1", "waitReady:demo-cp-1", "uncordon:demo-cp-1", "etcd:3", "drain:demo-cp-2", "waitReady:demo-cp-2", "uncordon:demo-cp-2"]);
+  assert.equal(cpSteps.at(-1), "etcd:3", "also checked after the last node");
 });
 
 // ---- Execution with fake OpenTofu and kubectl --------------------------------
@@ -116,6 +117,8 @@ interface FakeOptions {
   /** OpenTofu reports this machine as destroyed on every plan. */
   destroys?: { type: string; name: string };
   neverReady?: string;
+  /** etcd stops answering on this node once a control plane node has been drained, for this many checks. */
+  etcdDown?: { ip: string; checks: number };
 }
 
 function fakeRunner(opts: FakeOptions = {}) {
@@ -130,11 +133,20 @@ function fakeRunner(opts: FakeOptions = {}) {
         return JSON.stringify({ resource_changes: d ? [{ address: `${d.type}.${d.name}`, type: d.type, name: d.name, change: { actions: ["delete", "create"] } }] : [] });
       }
       // Applying right after a drain is the resize: the node reboots.
+      if (args[0] === "output") {
+        const nodes = Object.fromEntries([1, 2, 3].map((i) => [`demo-cp-${i}`, `192.0.2.${i}`]));
+        return JSON.stringify({ nodes: { value: nodes }, api_endpoint: { value: "https://198.51.100.1:6443" } });
+      }
       if (args[0] === "apply" && drained) boots.set(drained, (boots.get(drained) ?? 0) + 1);
       return "";
     },
     async kubectl(args) {
       calls.push(`kubectl ${args.slice(0, 3).join(" ")}`);
+      if (args.includes("--raw=/readyz/etcd")) {
+        const down = opts.etcdDown;
+        if (down && args[0]!.includes(down.ip) && boots.size > 0 && down.checks-- > 0) throw new Error("etcd not ready");
+        return "ok";
+      }
       if (args[0] === "get" && args[1] === "node") {
         const node = args[2]!;
         return JSON.stringify({ status: { conditions: [{ type: "Ready", status: node === opts.neverReady ? "False" : "True" }], nodeInfo: { bootID: `boot-${boots.get(node) ?? 0}` } } });
@@ -168,6 +180,30 @@ test("runs the steps in order and records the new spec", async () => {
   assert.deepEqual(order.slice(0, 6), ["tofu apply", "kubectl drain demo-web-1 --ignore-daemonsets", "tofu apply", "kubectl uncordon demo-web-1", "kubectl drain demo-web-2 --ignore-daemonsets", "tofu apply"]);
   assert.ok(calls.indexOf("kubectl delete node demo-web-3") > calls.lastIndexOf("kubectl drain demo-web-3 --ignore-daemonsets"));
   assert.equal((await engine.loadApplied(dir))?.pools[0]?.size, "medium");
+});
+
+const bigControlPlane = () => {
+  const target = spec(3, 2);
+  target.controlPlane.size = "medium";
+  return target;
+};
+
+test("takes the next control plane node down only once etcd answers on all of them", async () => {
+  const target = bigControlPlane();
+  const { runner, calls } = fakeRunner({ etcdDown: { ip: "192.0.2.1", checks: 2 } });
+  await runRollout(planRollout(spec(3, 2), target), target, tmp(), runner);
+  const first = calls.findIndex((c) => c.startsWith("kubectl drain demo-cp-1"));
+  const second = calls.findIndex((c) => c.startsWith("kubectl drain demo-cp-2"));
+  const asked = calls.slice(first, second).filter((c) => c.includes("--server=https://192.0.2.1:6443 --tls-server-name=198.51.100.1"));
+  assert.equal(asked.length, 3, "two failed checks and the good one");
+});
+
+test("stops before the next control plane node when etcd does not come back", async () => {
+  const target = bigControlPlane();
+  const { runner, calls } = fakeRunner({ etcdDown: { ip: "192.0.2.1", checks: Infinity } });
+  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), runner, { readyTimeoutMs: 20 }), /etcd did not answer in time on demo-cp-1/);
+  assert.ok(calls.some((c) => c.startsWith("kubectl drain demo-cp-1")));
+  assert.ok(!calls.some((c) => c.startsWith("kubectl drain demo-cp-2")));
 });
 
 test("stardust's own single-replica add-ons do not block a rollout", async () => {

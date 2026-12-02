@@ -266,6 +266,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         forwarding_rule: lb.ports.map((p) => ({ entry_protocol: "tcp", entry_port: p.listen, target_protocol: "tcp", target_port: p.target })),
         healthcheck: [{ protocol: "tcp", port: lb.ports[0]!.target }],
         droplet_ids: mine.filter((x) => x.group === lb.group).map((n) => `\${digitalocean_droplet.${n.key}.id}`),
+        // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
+        ...(lb.kind === "api" ? { firewall: [{ allow: [...spec.adminCidrs.map((c) => `cidr:${c}`), ...nodes.map((n) => `ip:${ipOf(n)}`)] }] } : {}),
       });
     }
   }

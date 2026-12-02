@@ -167,6 +167,14 @@ test("Talos config is a single document, so the patches cannot conflict with it"
   }
 });
 
+test("the API load balancer on DigitalOcean only lets administrators and nodes in", () => {
+  const lbs = (compile(example("digitalocean-ha")) as any).resource.digitalocean_loadbalancer;
+  assert.deepEqual(lbs.lb_api.firewall, [{
+    allow: ["cidr:203.0.113.7/32", ...["cp_1", "cp_2", "cp_3", "web_1", "web_2"].map((k) => "ip:$" + `{digitalocean_droplet.${k}.ipv4_address}`)],
+  }]);
+  assert.equal(lbs.lb_web.firewall, undefined, "applications stay public");
+});
+
 test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {
   const tf = compile(example("gcp-ha")) as any;
   assert.deepEqual(tf.provider.google, { region: "us-central1", zone: "us-central1-a" });
