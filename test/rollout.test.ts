@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { ADDON_DEPLOYMENTS } from "../src/catalog.js";
 import * as engine from "../src/engine.js";
 import { formatRollout, planRollout, RolloutError, runRollout, type Runner, type Step } from "../src/rollout.js";
 import { scale } from "../src/scale.js";
@@ -111,6 +112,7 @@ test("a highly available control plane is resized one node at a time", () => {
 
 interface FakeOptions {
   singleReplica?: boolean;
+  addons?: boolean;
   /** OpenTofu reports this machine as destroyed on every plan. */
   destroys?: { type: string; name: string };
   neverReady?: string;
@@ -138,6 +140,10 @@ function fakeRunner(opts: FakeOptions = {}) {
         return JSON.stringify({ status: { conditions: [{ type: "Ready", status: node === opts.neverReady ? "False" : "True" }], nodeInfo: { bootID: `boot-${boots.get(node) ?? 0}` } } });
       }
       if (args[0] === "get") {
+        if (opts.addons) {
+          const items = ADDON_DEPLOYMENTS.map((id) => ({ kind: "Deployment", metadata: { namespace: id.split("/")[0], name: id.split("/")[1] }, spec: { replicas: 1 } }));
+          return JSON.stringify({ items });
+        }
         return JSON.stringify({ items: opts.singleReplica ? [{ kind: "Deployment", metadata: { namespace: "shop", name: "api" }, spec: { replicas: 1 } }] : [] });
       }
       if (args[0] === "drain") drained = args[1];
@@ -162,6 +168,13 @@ test("runs the steps in order and records the new spec", async () => {
   assert.deepEqual(order.slice(0, 6), ["tofu apply", "kubectl drain demo-web-1 --ignore-daemonsets", "tofu apply", "kubectl uncordon demo-web-1", "kubectl drain demo-web-2 --ignore-daemonsets", "tofu apply"]);
   assert.ok(calls.indexOf("kubectl delete node demo-web-3") > calls.lastIndexOf("kubectl drain demo-web-3 --ignore-daemonsets"));
   assert.equal((await engine.loadApplied(dir))?.pools[0]?.size, "medium");
+});
+
+test("stardust's own single-replica add-ons do not block a rollout", async () => {
+  const target = spec(3, 2, "medium");
+  const { runner, calls } = fakeRunner({ addons: true });
+  await runRollout(planRollout(spec(3, 2), target), target, tmp(), runner);
+  assert.ok(calls.some((c) => c.startsWith("kubectl drain")));
 });
 
 test("stops before changing anything when a workload has a single replica", async () => {

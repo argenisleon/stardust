@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -139,6 +139,33 @@ for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocea
     await engine.validate(example(name), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
 }
+
+test("Talos config is a single document, so the patches cannot conflict with it", { skip: !hasTofu && "OpenTofu not installed" }, async () => {
+  const tf = compile(example("digitalocean-small")) as any;
+  const dir = mkdtempSync(path.join(tmpdir(), "stardust-talos-"));
+  const data = tf.data.talos_machine_configuration;
+  const apply = tf.resource.talos_machine_configuration_apply;
+  for (const [type, node] of [["controlplane", "cp_1"], ["worker", "web_1"]] as const) {
+    data[type].cluster_endpoint = "https://192.0.2.1:6443";
+    data[type].config_patches.push(...apply[node].config_patches);
+  }
+  const output = Object.fromEntries(Object.keys(data).map((t) => [t, { value: "$" + "{nonsensitive(data.talos_machine_configuration." + t + ".machine_configuration)}" }]));
+  writeFileSync(path.join(dir, "main.tf.json"), JSON.stringify({
+    terraform: { required_providers: { talos: tf.terraform.required_providers.talos } },
+    resource: { talos_machine_secrets: tf.resource.talos_machine_secrets },
+    data: { talos_machine_configuration: data },
+    output,
+  }));
+  await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
+  await engine.tofu(dir, ["apply", "-auto-approve", "-input=false", "-no-color"]);
+  const out = JSON.parse(await engine.tofu(dir, ["output", "-json"]));
+  rmSync(dir, { recursive: true, force: true });
+  for (const type of ["controlplane", "worker"]) {
+    const text: string = out[type].value;
+    assert.doesNotMatch(text, /^kind: /m, type);
+    assert.match(text, /advertiseKubernetesNetworks: true/, type);
+  }
+});
 
 test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {
   const tf = compile(example("gcp-ha")) as any;

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { hasAutoscaling } from "./autoscaler.js";
+import { ADDON_DEPLOYMENTS } from "./catalog.js";
 import * as engine from "./engine.js";
 import { makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
@@ -246,11 +247,12 @@ async function nodeStatus(runner: Runner, node: string): Promise<NodeStatus | un
   };
 }
 
-/** Workloads that go offline when their only pod is evicted. */
+/** Workloads of the user that go offline when their only pod is evicted; stardust's own add-ons do not count. */
 async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
   const raw = await runner.kubectl(["get", "deployments,statefulsets", "--all-namespaces", "-o", "json"]);
   const list = JSON.parse(raw) as { items: { kind: string; metadata: { namespace: string; name: string }; spec: { replicas?: number } }[] };
-  return list.items.filter((w) => (w.spec.replicas ?? 1) === 1).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`);
+  const isAddon = (w: (typeof list.items)[number]) => w.kind === "Deployment" && ADDON_DEPLOYMENTS.includes(`${w.metadata.namespace}/${w.metadata.name}`);
+  return list.items.filter((w) => (w.spec.replicas ?? 1) === 1 && !isAddon(w)).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`);
 }
 
 export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, runner: Runner, opts: RunOptions = {}): Promise<void> {

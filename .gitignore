@@ -3,3 +3,6 @@ dist/
 .stardust/
 *.tfstate*
 .terraform/
+.env
+.env.*
+!.env.example

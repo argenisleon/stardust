@@ -44,6 +44,12 @@ export const ADDONS = {
 };
 
 /**
+ * Deployments those manifests create, as namespace/name. They run a single
+ * replica, and a short pause in them does not take user workloads offline.
+ */
+export const ADDON_DEPLOYMENTS = ["kubelet-serving-cert-approver/kubelet-serving-cert-approver", "kube-system/metrics-server"];
+
+/**
  * Neutral sizes mapped to each provider. Prices are list prices used for
  * estimates only; the provider's invoice is the source of truth.
  */

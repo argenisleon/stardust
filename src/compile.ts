@@ -35,6 +35,13 @@ const ipOf = (n: Node) => nodeIp[n.provider](n);
 const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
 
 /**
+ * Format of the generated Talos machine configuration. From v1.12 on Talos moves
+ * hostname, kubelet, install and discovery to separate documents, which conflict
+ * with the patches below. Newer Talos versions still read this format.
+ */
+const TALOS_CONFIG_FORMAT = "v1.11.0";
+
+/**
  * Compiles a spec into an OpenTofu configuration in JSON syntax.
  *
  * Every node gets a public IPv4, for administration, and is protected by the
@@ -336,7 +343,11 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
   const clientConfig = "${talos_machine_secrets.this.client_configuration}";
   const clusterPatch = {
     machine: {
-      ...(mesh ? { network: { kubespan: { enabled: true } } } : {}),
+      ...(mesh ? {
+        // Pod traffic also goes through the mesh. On DigitalOcean flannel announced an internal address of the
+        // public interface and pods on other nodes were unreachable (likely cause; not yet re-tested live).
+        network: { kubespan: { enabled: true, advertiseKubernetesNetworks: true } },
+      } : {}),
       // Lets metrics-server reach kubelets over verified TLS.
       kubelet: { extraArgs: { "rotate-server-certificates": "true" } },
     },
@@ -354,7 +365,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       cluster_endpoint: `https://${endpoint}`,
       machine_type: type,
       machine_secrets: "${talos_machine_secrets.this.machine_secrets}",
-      talos_version: talosVersion,
+      talos_version: TALOS_CONFIG_FORMAT,
       ...(spec.kubernetesVersion ? { kubernetes_version: spec.kubernetesVersion } : {}),
       config_patches: [JSON.stringify(clusterPatch)],
     });

@@ -20,7 +20,7 @@
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p . --noEmit",
-    "test": "tsx --test test/*.test.ts",
+    "test": "node test/run.mjs",
     "cli": "tsx src/cli.ts",
     "mcp": "tsx src/mcp.ts"
   },
