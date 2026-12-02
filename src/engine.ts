@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { compile } from "./compile.js";
 import { parseSpec, stringifySpec, type Node, type Spec } from "./spec.js";
+import * as state from "./state.js";
 
 const run = promisify(execFile);
 const TOFU = process.env.STARDUST_TOFU ?? "tofu";
@@ -30,7 +31,8 @@ export function workdir(spec: Spec, base = process.cwd()): string {
 export async function write(spec: Spec, dir: string, nodes?: Node[]): Promise<string> {
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, "main.tf.json");
-  await writeFile(file, JSON.stringify(compile(spec, nodes), null, 2) + "\n");
+  const backend = state.backendBlock(spec.name, await state.backendOf(dir));
+  await writeFile(file, JSON.stringify(compile(spec, nodes, backend), null, 2) + "\n");
   return file;
 }
 
@@ -93,10 +95,48 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
 
 /** Deletes every machine, load balancer and firewall of the cluster. */
 export async function destroy(dir: string): Promise<string> {
+  const spec = await loadApplied(dir);
+  if (spec && (await state.backendOf(dir)) === "kubernetes") {
+    // The state lives in the cluster being destroyed: bring it to disk first.
+    try {
+      await state.moveToDisk(dir, tofu, () => write(spec, dir));
+    } catch (err) {
+      throw new EngineError(`Could not read the state from the cluster (${(err as Error).message.split("\n")[0]}). If the cluster is gone, run restore-state and then destroy again.`);
+    }
+  }
   const out = await tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
-  await rm(path.join(dir, "applied.yaml"), { force: true });
+  for (const f of ["applied.yaml", "kubeconfig", "state-backup.json"]) await rm(path.join(dir, f), { force: true });
   return out;
 }
+
+/** Writes the kubeconfig of the cluster next to its state. */
+export async function writeKubeconfig(dir: string): Promise<string> {
+  const file = path.join(dir, "kubeconfig");
+  await writeFile(file, await tofu(dir, ["output", "-raw", "kubeconfig"]), { mode: 0o600 });
+  return file;
+}
+
+/** After a change: keep the state in the cluster, and a current copy on disk. */
+export async function settleState(spec: Spec, dir: string): Promise<string> {
+  if ((await state.backendOf(dir)) !== "local") {
+    await state.backup(dir, tofu);
+    return "State saved in the cluster; copy on disk updated.";
+  }
+  try {
+    await writeKubeconfig(dir);
+    await state.moveToCluster(dir, tofu, () => write(spec, dir));
+    return "State moved into the cluster (secret tfstate-default-" + spec.name + " in kube-system); a copy stays on disk.";
+  } catch (err) {
+    return `Warning: the state could not be moved into the cluster and stays on disk (${(err as Error).message.split("\n")[0]}).`;
+  }
+}
+
+/** Recovers the state from the copy on disk when the cluster cannot be reached. */
+export async function restoreState(spec: Spec, dir: string): Promise<void> {
+  await state.restoreFromBackup(dir, tofu, () => write(spec, dir));
+}
+
+export { state };
 
 /** Applies a previously reviewed plan and nothing else. */
 export async function apply(dir: string, planId: string): Promise<string> {
@@ -111,5 +151,6 @@ export async function apply(dir: string, planId: string): Promise<string> {
   }
   const out = await tofu(dir, ["apply", "-input=false", "-no-color", "plan.bin"]);
   await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
-  return out;
+  const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
+  return `${out}\n${await settleState(spec, dir)}`;
 }

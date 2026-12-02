@@ -130,7 +130,15 @@ La guía [`docs/primer-despliegue.md`](docs/primer-despliegue.md) lleva paso a p
 - **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde la fábrica de imágenes de Talos.
 
-El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos del clúster y no debe subirse al repositorio.
+## Dónde vive el estado
+
+OpenTofu necesita recordar qué máquinas creó. Stardust guarda ese estado **dentro del propio clúster**, como un secreto de Kubernetes con bloqueo, sin usar ningún servicio de almacenamiento de la nube:
+
+- En el primer despliegue el clúster aún no existe, así que el estado empieza en disco y se mueve al clúster en cuanto `apply` termina.
+- Después de cada cambio queda una copia en `.stardust/<nombre>/state-backup.json`. Si el clúster se pierde, `restore-state` recupera el estado desde esa copia.
+- `destroy` trae el estado de vuelta al disco antes de borrar el clúster.
+
+La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del estado y el `kubeconfig`) y no debe subirse al repositorio. Guárdela en un lugar seguro: con ella se puede administrar y recuperar el clúster.
 
 ## Qué está verificado
 
@@ -139,6 +147,7 @@ El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos 
 - La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean y Talos, para cada proveedor y para cada ejemplo (`npm test`).
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
+- Mover el estado al clúster, traerlo de vuelta al disco y restaurarlo desde la copia, contra una API de Kubernetes real (sin nodos) y con un recurso de prueba en lugar de máquinas.
 - El orden de los pasos de `rollout`, que la capacidad no baja durante un cambio de tamaño y que se detiene ante réplicas únicas, destrucciones inesperadas o nodos que no vuelven, están probados con OpenTofu y kubectl simulados.
 
 **Sin verificar**

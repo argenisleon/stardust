@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import * as engine from "./engine.js";
@@ -35,6 +34,8 @@ export interface RolloutPlan {
   /** Reasons the change cannot be made online. A plan with blockers must not run. */
   blockers: string[];
   notes: string[];
+  /** The Kubernetes API is unreachable during part of the rollout (single control plane node being resized). */
+  apiOutage: boolean;
 }
 
 interface Group {
@@ -50,6 +51,7 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
   const blockers: string[] = [];
   const notes: string[] = [];
   const steps: Step[] = [];
+  let apiOutage = false;
   const cur = groupsOf(current);
   const tgt = groupsOf(target);
 
@@ -63,7 +65,7 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
   if (current.provider !== target.provider || current.region !== target.region) {
     blockers.push("Moving a cluster to another provider or region replaces every node at once. Create a new cluster there, move the workloads, then remove the old cluster.");
   }
-  if (blockers.length) return { id: "", steps: [], blockers, notes };
+  if (blockers.length) return { id: "", steps: [], blockers, notes, apiOutage };
 
   // Pools that are being removed stay in the working spec until their nodes are gone.
   const working: Spec = { ...target, pools: [...target.pools, ...current.pools.filter((p) => !tgt.has(p.name))] };
@@ -98,6 +100,7 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
         if (!opts.allowControlPlaneOutage) {
           blockers.push("The control plane has a single node: resizing it takes the Kubernetes API offline while it reboots (workloads keep running). Use 3 control plane nodes, or allow the control plane outage explicitly.");
         } else {
+          apiOutage = true;
           notes.push("The Kubernetes API will be unavailable while the single control plane node reboots; workloads keep running.");
         }
       }
@@ -138,9 +141,9 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
   if (steps.length === 0) notes.push("No node is added, resized or removed; the rollout only applies the remaining differences.");
   steps.push({ kind: "apply", title: "Converge to the target spec", spec: target, nodes: expandNodes(target), removes: [] });
 
-  if (blockers.length) return { id: "", steps: [], blockers, notes };
+  if (blockers.length) return { id: "", steps: [], blockers, notes, apiOutage };
   const id = createHash("sha256").update(JSON.stringify(steps)).digest("hex").slice(0, 16);
-  return { id, steps, blockers, notes };
+  return { id, steps, blockers, notes, apiOutage };
 }
 
 export function formatRollout(plan: RolloutPlan): string {
@@ -277,12 +280,29 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
   await engine.saveApplied(target, dir);
 }
 
+/**
+ * Runs a rollout with the real tools, and looks after the state: it normally
+ * lives in the cluster, which cannot store it while its only control plane
+ * node reboots, so for that case it is kept on disk for the duration.
+ */
+export async function executeRollout(plan: RolloutPlan, target: Spec, dir: string, log: (message: string) => void, opts: RunOptions = {}): Promise<void> {
+  if (plan.blockers.length) throw new RolloutError(`Rollout refused:\n${plan.blockers.map((b) => `- ${b}`).join("\n")}`);
+  const current = (await engine.loadApplied(dir)) ?? target;
+  const onDisk = plan.apiOutage && (await engine.state.backendOf(dir)) === "kubernetes";
+  if (onDisk) {
+    log("Keeping the state on disk while the control plane node is resized");
+    await engine.state.moveToDisk(dir, engine.tofu, () => engine.write(current, dir));
+  }
+  await runRollout(plan, target, dir, await realRunner(dir, log), opts);
+  log(await engine.settleState(target, dir));
+}
+
 /** Runner that uses the real OpenTofu and kubectl binaries against the cluster's working directory. */
 export async function realRunner(dir: string, log: (message: string) => void): Promise<Runner> {
   const kubectl = process.env.STARDUST_KUBECTL ?? "kubectl";
   const kubeconfig = path.join(dir, "kubeconfig");
   await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
-  await writeFile(kubeconfig, await engine.tofu(dir, ["output", "-raw", "kubeconfig"]), { mode: 0o600 });
+  await engine.writeKubeconfig(dir);
   const exec = promisify(execFile);
   try {
     await exec(kubectl, ["version", "--client"]);

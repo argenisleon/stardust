@@ -5,7 +5,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { lint } from "./lint.js";
-import { formatRollout, planRollout, realRunner, RolloutError, runRollout } from "./rollout.js";
+import { executeRollout, formatRollout, planRollout, RolloutError } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
@@ -22,6 +22,7 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
   apply      Apply a saved plan: --plan-id <id>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
+  restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
              Options: --no-surge, --allow-control-plane-outage, --allow-disruption
@@ -105,6 +106,10 @@ async function main(): Promise<void> {
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
       console.log(await engine.destroy(engine.workdir(spec)));
       break;
+    case "restore-state":
+      await engine.restoreState(spec, engine.workdir(spec));
+      console.log("State restored from the copy on disk. It now lives on disk until the next successful apply or rollout.");
+      break;
     case "rollout": {
       check(spec);
       const dir = engine.workdir(spec);
@@ -117,7 +122,7 @@ async function main(): Promise<void> {
         break;
       }
       if (rollout.id !== values["rollout-id"]) throw new SpecError(`--rollout-id does not match the current rollout (${rollout.id || "blocked"}). Review it again without --run.`);
-      await runRollout(rollout, spec, dir, await realRunner(dir, (m) => console.error(m)), { allowDisruption: values["allow-disruption"] });
+      await executeRollout(rollout, spec, dir, (m) => console.error(m), { allowDisruption: values["allow-disruption"] });
       console.log("Rollout complete.");
       break;
     }
