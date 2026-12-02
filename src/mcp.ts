@@ -7,7 +7,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { lint } from "./lint.js";
-import { executeRollout, formatRollout, planRollout } from "./rollout.js";
+import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
 
@@ -172,9 +172,7 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   const f = findings(target);
   if (f.hasErrors) throw new Error(f.report);
   const dir = engine.workdir(target);
-  const applied = await engine.loadApplied(dir);
-  if (!applied) throw new Error(`Cluster '${target.name}' has not been deployed yet; use plan and apply for the first deployment.`);
-  return { target, dir, rollout: planRollout(applied, target, opts) };
+  return { target, dir, rollout: (await previewRollout(target, dir, opts)).plan };
 }
 
 server.registerTool(
@@ -214,7 +212,7 @@ server.registerTool(
       if (rollout.blockers.length) return fail(new Error(formatRollout(rollout)));
       if (rollout.id !== rolloutId) return fail(new Error(`Rollout id mismatch: the current rollout is ${rollout.id}. Show it to the user again with rollout_plan.`));
       const log: string[] = [];
-      await executeRollout(rollout, target, dir, (m) => log.push(m), { allowDisruption });
+      await executeRollout(target, dir, rolloutId, (m) => log.push(m), { surge, allowControlPlaneOutage, allowDisruption });
       return text([...log, "Rollout complete."].join("\n"));
     } catch (err) {
       return fail(err);

@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import path from "node:path";
-import { promisify } from "node:util";
+import { hasAutoscaling } from "./autoscaler.js";
 import * as engine from "./engine.js";
 import { makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
@@ -312,45 +310,61 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
   await engine.saveApplied(target, dir);
 }
 
-/**
- * Runs a rollout with the real tools, and looks after the state: it normally
- * lives in the cluster, which cannot store it while its only control plane
- * node reboots, so for that case it is kept on disk for the duration.
- */
-export async function executeRollout(plan: RolloutPlan, target: Spec, dir: string, log: (message: string) => void, opts: RunOptions = {}): Promise<void> {
-  if (plan.blockers.length) throw new RolloutError(`Rollout refused:\n${plan.blockers.map((b) => `- ${b}`).join("\n")}`);
-  const current = (await engine.loadApplied(dir)) ?? target;
-  const onDisk = plan.apiOutage && (await engine.state.backendOf(dir)) === "kubernetes";
-  if (onDisk) {
-    log("Keeping the state on disk while the control plane node is resized");
-    await engine.state.moveToDisk(dir, engine.tofu, () => engine.write(current, dir));
+/** Plans the rollout from the deployed cluster to `target`, with the nodes the autoscaler currently has. */
+export async function previewRollout(target: Spec, dir: string, opts: RolloutOptions = {}): Promise<{ current: Spec; plan: RolloutPlan }> {
+  const current = await engine.loadApplied(dir);
+  if (!current) throw new RolloutError(`Cluster '${target.name}' has not been deployed from this directory; use plan and apply for the first deployment.`);
+  let members = {};
+  if (hasAutoscaling(current)) {
+    await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
+    members = await engine.loadMembers(current, dir);
   }
-  await runRollout(plan, target, dir, await realRunner(dir, log), opts);
-  log(await engine.settleState(target, dir));
+  return { current, plan: planRollout(current, target, opts, members) };
+}
+
+/**
+ * Runs the rollout that was reviewed as `expectedId`, with the real tools.
+ *
+ * Node autoscaling is paused for the duration, so the two never change
+ * machines at once. The state normally lives in the cluster, which cannot
+ * store it while its only control plane node reboots, so for that case it is
+ * kept on disk until the rollout ends.
+ */
+export async function executeRollout(target: Spec, dir: string, expectedId: string, log: (message: string) => void, opts: RolloutOptions & RunOptions = {}): Promise<void> {
+  const { current } = await previewRollout(target, dir, opts);
+  const paused = hasAutoscaling(current);
+  if (paused) {
+    log("Pausing node autoscaling");
+    await engine.pauseAutoscaler(dir);
+  }
+  try {
+    // Planned again now that the autoscaler can no longer change the nodes.
+    const { plan } = await previewRollout(target, dir, opts);
+    if (plan.blockers.length) throw new RolloutError(`Rollout refused:\n${plan.blockers.map((b) => `- ${b}`).join("\n")}`);
+    if (plan.id !== expectedId) {
+      throw new RolloutError(`The rollout is no longer the one that was reviewed (now ${plan.id}): the spec changed, or the autoscaler added or removed nodes. Review it again.`);
+    }
+    if (plan.apiOutage && (await engine.state.backendOf(dir)) === "kubernetes") {
+      log("Keeping the state on disk while the control plane node is resized");
+      await engine.state.moveToDisk(dir, engine.tofu, () => engine.write(current, dir));
+    }
+    await runRollout(plan, target, dir, await realRunner(dir, log), opts);
+    // Also starts node autoscaling again, with the new spec.
+    log(await engine.settle(target, dir, current));
+  } catch (err) {
+    if (paused) await engine.resumeAutoscaler(dir).catch(() => log("Warning: node autoscaling could not be resumed; it is still paused."));
+    throw err;
+  }
 }
 
 /** Runner that uses the real OpenTofu and kubectl binaries against the cluster's working directory. */
 export async function realRunner(dir: string, log: (message: string) => void): Promise<Runner> {
-  const kubectl = process.env.STARDUST_KUBECTL ?? "kubectl";
-  const kubeconfig = path.join(dir, "kubeconfig");
   await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
   await engine.writeKubeconfig(dir);
-  const exec = promisify(execFile);
-  try {
-    await exec(kubectl, ["version", "--client"]);
-  } catch {
-    throw new RolloutError(`kubectl not found ('${kubectl}'). Install it or set STARDUST_KUBECTL to its path.`);
-  }
+  await engine.kubectl(dir, ["version", "--client"]);
   return {
     tofu: (args) => engine.tofu(dir, args),
-    kubectl: async (args) => {
-      try {
-        return (await exec(kubectl, ["--kubeconfig", kubeconfig, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout;
-      } catch (err) {
-        const e = err as Error & { stderr?: string };
-        throw new RolloutError(`kubectl ${args[0]} failed: ${e.stderr || e.message}`);
-      }
-    },
+    kubectl: (args) => engine.kubectl(dir, args),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log,
   };

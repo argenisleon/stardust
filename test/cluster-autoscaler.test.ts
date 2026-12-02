@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { Autoscaler, createServer, listen } from "../src/agent.js";
+import { AUTOSCALER, autoscalerManifests } from "../src/autoscaler.js";
 import { parseSpec, providerId, type Node } from "../src/spec.js";
 
 /**
@@ -21,8 +22,8 @@ const caBinary = process.env.STARDUST_TEST_CA;
 const kubectlBin = process.env.STARDUST_KUBECTL ?? "kubectl";
 const skip = (!kubeconfig || !caBinary) && "needs STARDUST_TEST_KUBECONFIG and STARDUST_TEST_CA";
 
-const kubectl = (args: string[], stdin?: object) =>
-  execFileSync(kubectlBin, ["--kubeconfig", kubeconfig!, ...args], { input: stdin ? JSON.stringify(stdin) : undefined, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+const kubectl = (args: string[], stdin?: object, config = kubeconfig!) =>
+  execFileSync(kubectlBin, ["--kubeconfig", config, ...args], { input: stdin ? JSON.stringify(stdin) : undefined, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
 
 function createNode(name: string): void {
   const resources = { cpu: "2", memory: "4Gi", pods: "110" };
@@ -31,6 +32,8 @@ function createNode(name: string): void {
     metadata: { name, labels: { "kubernetes.io/hostname": name, "kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64" } },
     spec: { providerID: providerId("demo", name) },
   });
+  // The kubelet registers this for every node; newer Cluster Autoscaler versions require it.
+  kubectl(["apply", "-f", "-"], { apiVersion: "storage.k8s.io/v1", kind: "CSINode", metadata: { name }, spec: { drivers: [] } });
   // The API server marks new nodes not-ready; in a real cluster the controller manager lifts that.
   kubectl(["patch", "node", name, "--type=merge", "-p", JSON.stringify({ spec: { taints: null } })]);
   const now = new Date().toISOString();
@@ -68,7 +71,7 @@ after(() => void ca?.kill("SIGKILL"));
 
 test("the real Cluster Autoscaler scales a stardust pool up and back down", { skip, timeout: 240_000 }, async () => {
   kubectl(["delete", "pods", "--all", "-n", "default", "--force", "--grace-period=0", "--ignore-not-found"]);
-  kubectl(["delete", "nodes", "--all", "--ignore-not-found"]);
+  kubectl(["delete", "nodes,csinodes", "--all", "--ignore-not-found"]);
 
   const spec = parseSpec(`
 name: demo
@@ -78,6 +81,17 @@ adminCidrs: ["203.0.113.7/32"]
 controlPlane: { count: 3 }
 pools:
   - { name: web, count: 2, autoscale: { min: 2, max: 4 } }`);
+
+  // Install what stardust would install, and run both programs with the permissions it grants.
+  kubectl(["apply", "-f", "-"], { apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, "test-token") });
+  const dir = mkdtempSync(path.join(tmpdir(), "stardust-ca-"));
+  const token = kubectl(["create", "token", AUTOSCALER.name, "-n", AUTOSCALER.namespace]).trim();
+  const asServiceAccount = path.join(dir, "kubeconfig");
+  writeFileSync(asServiceAccount, readFileSync(kubeconfig!, "utf8").replace(/token: [^}\s]+/, `token: ${token}`));
+  const canI = (verb: string, resource: string, namespace?: string) =>
+    kubectl(["auth", "can-i", verb, resource, ...(namespace ? ["-n", namespace] : [])], undefined, asServiceAccount).trim();
+  assert.equal(canI("update", "secrets", "kube-system"), "yes", "the agent can store the state");
+  assert.equal(canI("create", "leases.coordination.k8s.io", "kube-system"), "yes", "the agent can lock the state");
 
   const applies: string[][] = [];
   const agent = new Autoscaler({
@@ -90,7 +104,7 @@ pools:
       const present = nodeNames();
       for (const name of wanted) if (!present.includes(name)) createNode(name);
     },
-    forgetNode: async (name) => void kubectl(["delete", "node", name, "--ignore-not-found"]),
+    forgetNode: async (name) => void kubectl(["delete", "node", name, "--ignore-not-found"], undefined, asServiceAccount),
     log: () => {},
   });
   await agent.start();
@@ -105,11 +119,10 @@ pools:
   createPod("waiting-1", "1500m");
   createPod("waiting-2", "1500m");
 
-  const dir = mkdtempSync(path.join(tmpdir(), "stardust-ca-"));
   writeFileSync(path.join(dir, "cloud-config.yaml"), `address: "127.0.0.1:${port}"\n`);
   ca = spawn(caBinary!, [
-    "--cloud-provider=externalgrpc", `--cloud-config=${path.join(dir, "cloud-config.yaml")}`, `--kubeconfig=${kubeconfig}`,
-    "--leader-elect=false", "--enforce-node-group-min-size", "--scan-interval=2s", "--max-node-provision-time=60s",
+    "--cloud-provider=externalgrpc", `--cloud-config=${path.join(dir, "cloud-config.yaml")}`, `--kubeconfig=${asServiceAccount}`,
+    `--namespace=${AUTOSCALER.namespace}`, "--leader-elect=false", "--enforce-node-group-min-size", "--scan-interval=2s", "--max-node-provision-time=60s",
     "--scale-down-unneeded-time=4s", "--scale-down-delay-after-add=4s", "--scale-down-delay-after-delete=2s",
     "--scale-down-delay-after-failure=4s", "--unremovable-node-recheck-timeout=4s", "--v=4",
   ], { stdio: ["ignore", "pipe", "pipe"] });
@@ -125,6 +138,7 @@ pools:
     kubectl(["delete", "pods", "waiting-1", "waiting-2", "-n", "default", "--force", "--grace-period=0"]);
     await until("scale down to 2 nodes", () => agent.targetSize("web") === 2 && nodeNames().length === 2);
     assert.deepEqual(nodeNames(), ["demo-web-1", "demo-web-2"], "the nodes with workloads are the ones kept");
+    assert.ok(!/is forbidden/.test(caLog), `Cluster Autoscaler was denied something:\n${caLog.split("\n").filter((l) => l.includes("is forbidden")).slice(0, 5).join("\n")}`);
   } catch (err) {
     if (process.env.STARDUST_TEST_CA_LOG) writeFileSync(process.env.STARDUST_TEST_CA_LOG, caLog);
     throw err;

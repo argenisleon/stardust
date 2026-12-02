@@ -27,6 +27,34 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 
 Kubernetes escala las aplicaciones. Stardust instala metrics-server en todos los clústeres, así que el escalado horizontal de pods (HPA, número de réplicas según CPU o memoria) funciona desde el primer despliegue; usted solo define los `HorizontalPodAutoscaler` de sus aplicaciones. El escalado vertical automático de pods (VPA) necesita componentes aparte que stardust todavía no instala; mientras tanto, los recursos de un pod se cambian a mano. Stardust escala los nodos.
 
+## Escalado automático de nodos
+
+Un grupo puede dejar que el clúster agregue y quite nodos por su cuenta, entre un mínimo y un máximo:
+
+```yaml
+pools:
+  - name: web
+    size: small
+    count: 2                      # tamaño en el primer despliegue
+    autoscale: { min: 2, max: 10 }
+```
+
+Cuando hay pods que no caben (por ejemplo, porque HPA subió las réplicas), se crea un nodo más; cuando un nodo lleva un rato casi vacío, se vacía y se borra. El máximo es su tope de gasto: `cost` muestra cuánto cuesta el clúster en el mínimo y en el máximo.
+
+Funciona igual en todos los proveedores y **sin servicios gestionados de la nube**: no usa grupos de autoescalado ni Kubernetes gestionado. Dentro del clúster corren dos programas:
+
+- **Cluster Autoscaler** (el proyecto oficial de Kubernetes) decide cuándo hace falta un nodo más o sobra uno.
+- **El agente de stardust** crea o borra esa máquina con el mismo motor que usa `apply` (OpenTofu y Talos), mediante el proveedor gRPC externo de Cluster Autoscaler.
+
+Stardust los instala al terminar `apply` o `rollout` si algún grupo tiene `autoscale`. Para eso guarda el token del proveedor en el clúster, como un secreto en `kube-system`: quien pueda leer secretos ahí puede crear y borrar máquinas en esa cuenta.
+
+Detalles a tener en cuenta:
+
+- Un grupo automático conserva siempre al menos un nodo (`min` ≥ 1).
+- El número de nodos de un grupo automático no se cambia a mano; se cambian `min` y `max`. El tamaño de las máquinas sí se cambia con `rollout`, que pausa el escalado automático mientras trabaja.
+- Una máquina nueva tarda uno o dos minutos en estar lista. Para picos bruscos, deje margen con `min`.
+- La imagen del agente se publica desde este repositorio (vea [Imagen del agente](#imagen-del-agente)).
+
 ## Escalar nodos sin salir de línea
 
 `rollout` lleva un clúster en marcha a una especificación nueva sin apagarlo:
@@ -148,10 +176,12 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
 - Mover el estado al clúster, traerlo de vuelta al disco y restaurarlo desde la copia, contra una API de Kubernetes real (sin nodos) y con un recurso de prueba en lugar de máquinas.
+- El escalado automático, con el binario oficial de Cluster Autoscaler (versiones 1.34 y 1.37) contra una API de Kubernetes real y los permisos que instala stardust: sube un grupo de 2 a 4 nodos cuando hay pods en espera y lo baja a 2 cuando se van, conservando los nodos con carga. Las máquinas son simuladas (objetos de Kubernetes sin servidor detrás).
 - El orden de los pasos de `rollout`, que la capacidad no baja durante un cambio de tamaño y que se detiene ante réplicas únicas, destrucciones inesperadas o nodos que no vuelven, están probados con OpenTofu y kubectl simulados.
 
 **Sin verificar**
 
+- El agente nunca ha corrido dentro de un clúster real, y su imagen de contenedor no se ha construido (no había Docker donde se desarrolló). Falta comprobar que desde un pod llega a la API de Talos de los nodos nuevos y que crea máquinas de verdad.
 - Nunca se ha ejecutado `plan`, `apply` ni `rollout` contra una nube real. En particular, falta confirmar que cada proveedor cambia el tamaño de una máquina sin recrearla; si la recreara, `rollout` se detiene antes de aplicar.
 - `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos y las reglas de firewall para balanceadores no se han probado en vivo.
 - En DigitalOcean, registrar la imagen directamente desde la URL de la fábrica de Talos no está documentado.
@@ -163,17 +193,32 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 - Reanudar un `rollout` interrumpido desde el paso donde quedó; hoy se vuelve a ejecutar desde el principio (los pasos ya hechos no cambian nada).
 - Progreso en vivo de `rollout_run` por MCP; un despliegue largo puede superar el tiempo de espera del cliente, y entonces conviene la línea de comandos.
 - Escalado vertical automático de pods (instalar VPA).
-- Escalado automático de nodos según la carga (Cluster Autoscaler en Hetzner).
+- AWS y Google Cloud como proveedores, siempre con máquinas planas.
+- Grupos automáticos que bajen a cero nodos.
 - Discos de bloque y DNS.
 - Red privada del proveedor entre los nodos de un clúster. Hoy se comunican por IP pública, cifrado con WireGuard (KubeSpan de Talos).
 - Operaciones de mantenimiento: actualizaciones de Talos y Kubernetes, respaldos de etcd.
 - Visor interactivo del diagrama, además de Mermaid.
 - Más proveedores (AWS, Google Cloud).
 
+## Imagen del agente
+
+El escalado automático usa la imagen `ghcr.io/argenisleon/stardust-agent`, que se construye con el [`Dockerfile`](Dockerfile) de este repositorio. El flujo [`agent-image`](.github/workflows/agent-image.yml) la publica en el registro de contenedores de GitHub al subir una etiqueta de versión (`git tag v0.1.0 && git push origin v0.1.0`). Después hay que hacer público el paquete en GitHub para que los clústeres puedan descargarlo.
+
+Para usar otra imagen, defina `STARDUST_AGENT_IMAGE` al ejecutar `apply` o `rollout`. `STARDUST_CA_IMAGE` cambia la de Cluster Autoscaler, cuya versión debe seguir a la de Kubernetes.
+
 ## Desarrollo
 
 ```bash
-npm test          # las pruebas de OpenTofu se omiten si no está instalado
+npm test          # las pruebas que necesitan herramientas externas se omiten si faltan
 npm run typecheck
 npm run build
 ```
+
+Pruebas que usan herramientas reales, activadas con variables de entorno:
+
+| Variable | Qué activa |
+|---|---|
+| `STARDUST_TOFU` | Ruta a OpenTofu, si no está en el `PATH`: validación de la configuración generada |
+| `STARDUST_TEST_KUBECONFIG` | Una API de Kubernetes desechable (por ejemplo `kube-apiserver` de envtest): estado dentro del clúster |
+| `STARDUST_TEST_CA` | Ruta al binario `cluster-autoscaler`, junto con la anterior: escalado automático de extremo a extremo |

@@ -5,7 +5,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { lint } from "./lint.js";
-import { executeRollout, formatRollout, planRollout, RolloutError } from "./rollout.js";
+import { executeRollout, formatRollout, previewRollout, RolloutError } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
@@ -113,16 +113,15 @@ async function main(): Promise<void> {
     case "rollout": {
       check(spec);
       const dir = engine.workdir(spec);
-      const applied = await engine.loadApplied(dir);
-      if (!applied) throw new SpecError(`Cluster '${spec.name}' has not been deployed from this directory; use plan and apply for the first deployment.`);
-      const rollout = planRollout(applied, spec, { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] });
+      const options = { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] };
+      const { plan: rollout } = await previewRollout(spec, dir, options);
       if (!values.run) {
         console.log(formatRollout(rollout));
         if (rollout.blockers.length) process.exitCode = 1;
         break;
       }
       if (rollout.id !== values["rollout-id"]) throw new SpecError(`--rollout-id does not match the current rollout (${rollout.id || "blocked"}). Review it again without --run.`);
-      await executeRollout(rollout, spec, dir, (m) => console.error(m), { allowDisruption: values["allow-disruption"] });
+      await executeRollout(spec, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
       console.log("Rollout complete.");
       break;
     }

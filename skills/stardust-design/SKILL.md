@@ -38,6 +38,16 @@ When a rollout is refused, explain the reason and the way out; do not bypass it 
 - **Moving the cluster to another provider or region:** create a new cluster there with its own spec, move the workloads, then remove the old cluster.
 - **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
 
+### Automatic node scaling
+
+When load varies, give the pool `autoscale: { min, max }` instead of resizing it by hand: the cluster then adds nodes when pods do not fit and removes nodes that sit nearly empty. It uses only plain machines (no cloud autoscaling groups, no managed Kubernetes) and works the same on every provider.
+
+- `max` is the spending cap; `estimate` shows the cluster cost at the minimum and at the maximum. Show both.
+- `min` is at least 1. New machines take a minute or two, so for sudden peaks keep headroom in `min`.
+- `scale` refuses a node count for an autoscaled pool; change `min` and `max` in the spec and roll it out. Changing `size` works as for any pool, and the rollout pauses automatic scaling while it runs.
+- It stores the provider token in the cluster (a secret in kube-system) and needs the agent image to be published; tell the user both before the first apply with an autoscaled pool.
+- Pair it with a `HorizontalPodAutoscaler`: that one adds pods, this one adds the nodes for them.
+
 Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust. Every stardust cluster ships with metrics-server, so a `HorizontalPodAutoscaler` works out of the box; suggest one when the user expects variable load. Pods only spread over nodes that exist: if the autoscaler may need more capacity than the pool has, scale the pool too.
 
 ## Spec format
@@ -57,6 +67,7 @@ pools:
     loadBalancer:                # optional public load balancer for this pool
       ports:
         - { listen: 443, target: 30443 }
+    autoscale: { min: 2, max: 10 }   # optional: the cluster adds and removes nodes by load; count is then the initial size
 providers:
   digitalocean:
     sshKeys: ["12345678"]        # required when any node is on DigitalOcean

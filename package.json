@@ -5,10 +5,12 @@
   "type": "module",
   "bin": {
     "stardust": "dist/cli.js",
-    "stardust-mcp": "dist/mcp.js"
+    "stardust-mcp": "dist/mcp.js",
+    "stardust-agent": "dist/agent-main.js"
   },
   "files": [
     "dist",
+    "proto",
     "skills",
     ".claude-plugin"
   ],

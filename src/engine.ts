@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { AUTOSCALER, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
+import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
@@ -21,6 +23,20 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
     if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
     throw new EngineError(`tofu ${args[0]} failed:\n${e.stderr || e.stdout || e.message}`);
   }
+}
+
+const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
+
+/** Runs kubectl against the cluster of a working directory, optionally feeding it a manifest. */
+export function kubectl(dir: string, args: string[], stdin?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return resolve(stdout);
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new EngineError(`kubectl not found ('${KUBECTL}'). Install it or set STARDUST_KUBECTL to its path.`));
+      reject(new EngineError(`kubectl ${args[0]} failed: ${stderr || err.message}`));
+    });
+    child.stdin?.end(stdin ?? "");
+  });
 }
 
 /** State and generated configuration live in one directory per cluster. */
@@ -137,6 +153,44 @@ export async function writeKubeconfig(dir: string): Promise<string> {
   return file;
 }
 
+/** Installs, updates or removes node autoscaling in the cluster to match the spec. */
+export async function deployAutoscaler(spec: Spec, dir: string): Promise<string> {
+  const { namespace, name } = AUTOSCALER;
+  if (!hasAutoscaling(spec)) {
+    await kubectl(dir, ["delete", "deployment", name, "-n", namespace, "--ignore-not-found"]);
+    return "";
+  }
+  const tokenEnv = CATALOG.providers[spec.provider].tokenEnv;
+  const token = process.env[tokenEnv];
+  if (!token) throw new EngineError(`${tokenEnv} is not set; the autoscaler needs it to create machines.`);
+  await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, token) }));
+  return `Node autoscaling is running in the cluster for: ${spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ")}.`;
+}
+
+/** Stops the autoscaler and waits until any change it was making has finished. */
+export async function pauseAutoscaler(dir: string): Promise<void> {
+  const { namespace, name } = AUTOSCALER;
+  await kubectl(dir, ["scale", "deployment", name, "-n", namespace, "--replicas=0"]);
+  await kubectl(dir, ["wait", "--for=delete", "pod", "-l", `app.kubernetes.io/name=${name}`, "-n", namespace, "--timeout=16m"]);
+}
+
+export async function resumeAutoscaler(dir: string): Promise<void> {
+  await kubectl(dir, ["scale", "deployment", AUTOSCALER.name, "-n", AUTOSCALER.namespace, "--replicas=1"]);
+}
+
+/** After a change: settle where the state lives and bring node autoscaling in line with the spec. */
+export async function settle(spec: Spec, dir: string, previous?: Spec): Promise<string> {
+  const messages = [await settleState(spec, dir)];
+  if (hasAutoscaling(spec) || (previous && hasAutoscaling(previous))) {
+    try {
+      messages.push(await deployAutoscaler(spec, dir));
+    } catch (err) {
+      messages.push(`Warning: node autoscaling was not set up (${(err as Error).message.split("\n")[0]}).`);
+    }
+  }
+  return messages.filter(Boolean).join("\n");
+}
+
 /** After a change: keep the state in the cluster, and a current copy on disk. */
 export async function settleState(spec: Spec, dir: string): Promise<string> {
   if ((await state.backendOf(dir)) !== "local") {
@@ -171,7 +225,8 @@ export async function apply(dir: string, planId: string): Promise<string> {
     throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Run plan again and review it.`);
   }
   const out = await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", "plan.bin"]);
-  await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
-  return `${out}\n${await settleState(spec, dir)}`;
+  const settled = await settle(spec, dir, await loadApplied(dir));
+  await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
+  return `${out}\n${settled}`;
 }
