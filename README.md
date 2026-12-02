@@ -25,7 +25,7 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 
 ## Escalado de pods
 
-Kubernetes escala las aplicaciones: HPA cambia el número de réplicas y VPA los recursos de cada pod. Stardust instala metrics-server en todos los clústeres para que funcionen desde el primer despliegue; usted solo define los `HorizontalPodAutoscaler` de sus aplicaciones. Stardust escala los nodos.
+Kubernetes escala las aplicaciones. Stardust instala metrics-server en todos los clústeres, así que el escalado horizontal de pods (HPA, número de réplicas según CPU o memoria) funciona desde el primer despliegue; usted solo define los `HorizontalPodAutoscaler` de sus aplicaciones. El escalado vertical automático de pods (VPA) necesita componentes aparte que stardust todavía no instala; mientras tanto, los recursos de un pod se cambian a mano. Stardust escala los nodos.
 
 ## Escalar nodos sin salir de línea
 
@@ -153,6 +153,8 @@ El estado de OpenTofu se guarda en `.stardust/<nombre>/`, que contiene secretos 
 - Cambiar en línea el número de nodos del plano de control (1 → 3) y las versiones de Talos y Kubernetes.
 - Reanudar un `rollout` interrumpido desde el paso donde quedó; hoy se vuelve a ejecutar desde el principio (los pasos ya hechos no cambian nada).
 - Progreso en vivo de `rollout_run` por MCP; un despliegue largo puede superar el tiempo de espera del cliente, y entonces conviene la línea de comandos.
+- Escalado vertical automático de pods (instalar VPA).
+- Escalado automático de nodos según la carga (Cluster Autoscaler en Hetzner).
 - Discos de bloque y DNS.
 - Red privada del proveedor entre los nodos de un clúster. Hoy se comunican por IP pública, cifrado con WireGuard (KubeSpan de Talos).
 - Operaciones de mantenimiento: actualizaciones de Talos y Kubernetes, respaldos de etcd.
