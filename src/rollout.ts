@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { hasAutoscaling } from "./autoscaler.js";
 import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES } from "./catalog.js";
 import * as engine from "./engine.js";
+import { checkFirewalls } from "./firewalls.js";
 import { expandLbs, makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
 /**
@@ -448,6 +449,8 @@ export async function executeRollout(target: Spec, dir: string, expectedId: stri
     if (paused) await engine.resumeAutoscaler(dir).catch(() => log("Warning: node autoscaling could not be resumed; it is still paused."));
     throw err;
   }
+  const firewalls = await checkFirewalls(target);
+  if (firewalls) log(firewalls);
 }
 
 /** Runner that uses the real OpenTofu and kubectl binaries against the cluster's working directory. */

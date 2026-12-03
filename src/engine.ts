@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { AUTOSCALER, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
+import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
@@ -295,7 +296,11 @@ export async function apply(dir: string, planId: string): Promise<string> {
   }
   const out = await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", "plan.bin"]);
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
-  const settled = await settle(spec, dir, await loadApplied(dir));
+  const previous = await loadApplied(dir);
+  // Before anything else: without the firewall, the API may not answer. On failure the cluster still exists.
   await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
-  return `${out}\n${settled}`;
+  const before = await checkFirewalls(spec);
+  const settled = await settle(spec, dir, previous);
+  const after = await checkFirewalls(spec);
+  return [out, before, settled, after === before ? "" : after].filter(Boolean).join("\n");
 }
