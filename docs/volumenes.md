@@ -180,13 +180,28 @@ El mismo día: 2 nodos `web` `medium`, Canine restaurado desde su copia, una app
 | Vaciar el nodo de ambas | Datos idénticos (archivo y 50 000 filas). PostgreSQL se movió solo; **la app estuvo 309 s sin responder** en el primer vaciado |
 | `destroy --delete-volumes` | 15 recursos y 2 discos borrados |
 
+### Cuarta prueba: vaciar nodos con Canine
+
+El mismo día, imagen del agente 0.1.3. Una app `web` con 2 réplicas, un servicio `worker` y una tarea programada, todos con el mismo volumen de 1 GiB.
+
+| Prueba | Resultado |
+|---|---|
+| Parar el agente mientras arranca | 10 de 10, entre 0,9 y 9,7 s (en 6, antes de escuchar) |
+| Varios servicios con un volumen | Todos en el mismo nodo; `web` y `worker` usan el disco |
+| Tarea programada | Fallaba al escribir; con el arreglo, 2 de 2 ejecuciones correctas |
+| Vaciar el nodo, dos veces, sin ayuda | La app volvió sola: 75 y 78 s desde la orden de vaciar (30 de parada, unos 12-15 de disco y arranque, y 30 de la espera de Canine). Archivo idéntico y `worker` siguió escribiendo |
+
 ## Problemas encontrados
 
-- **Al vaciar un nodo, la app con disco tarda en volver**: los pods nuevos se quedaron sin programar ("didn't match pod affinity rules"). En el primer vaciado la app estuvo 309 s sin responder y no volvió hasta reactivar el nodo; no se comprobó si habría vuelto sola. En el segundo, recrear los pods pendientes los programó enseguida (89 s de corte en total). Causa (código del planificador 1.37): buscan a los viejos, que aún se están cerrando, y cuando un pod desaparece solo se reintentan los que lo *rechazaban*. Arreglado: las reglas añaden un rechazo sobre una etiqueta de nodo que no existe, que no impide nada y hace que se reintente. Con un planificador 1.37 real y nodos simulados, los pods se programaron en 0,7 s (3 de 3); sin el arreglo seguían pendientes a los 2 minutos. **Sin probar en un clúster.** Las apps desplegadas con las reglas anteriores conservan su afinidad y no reciben el arreglo al volver a desplegar.
+- **El balanceador cortaba conexiones HTTPS (sin explicar).** Empezó unos 35 s después de que la app volviera del primer vaciado y creció de un 11 % a entre un 20 y un 35 %. "Connection reset" antes del cifrado, desde dos clientes, con cualquiera de los nodos como único destino, con otro puerto de entrada (8443) y tras reiniciar Traefik. Por HTTP, 750 de 750 correctas. Desde dentro del clúster, al puerto 30443 de ambos nodos, 800 de 800 sin cortes (528 respondieron 503 porque coincidió con un despliegue). Los firewalls estaban aplicados. El destino cerraba o el balanceador fallaba; no se capturó el tráfico. El balanceador solo comprueba la salud del puerto 30080.
+- **Las tareas programadas de Canine no podían escribir en el disco** si la imagen no usa root: Canine da el grupo 1001 a los servicios y no a las tareas. Arreglado con una regla y probado en el clúster. Una tarea ya existente no lo recibe al volver a desplegar sin cambios: hay que cambiarla o crearla de nuevo.
+- **Canine separa los comandos por espacios** y no respeta las comillas: `sh -c '...'` no funciona.
+
+- **Al vaciar un nodo, la app con disco tarda en volver**: los pods nuevos se quedaron sin programar ("didn't match pod affinity rules"). En el primer vaciado la app estuvo 309 s sin responder y no volvió hasta reactivar el nodo; no se comprobó si habría vuelto sola. En el segundo, recrear los pods pendientes los programó enseguida (89 s de corte en total). Causa (código del planificador 1.37): buscan a los viejos, que aún se están cerrando, y cuando un pod desaparece solo se reintentan los que lo *rechazaban*. Arreglado: las reglas añaden un rechazo sobre una etiqueta de nodo que no existe, que no impide nada y hace que se reintente. Con un planificador 1.37 real y nodos simulados, los pods se programaron en 0,7 s (3 de 3); sin el arreglo seguían pendientes a los 2 minutos. Probado después en un clúster: la app vuelve sola. Las apps desplegadas con las reglas anteriores conservan su afinidad y no reciben el arreglo al volver a desplegar.
 - **El presupuesto de interrupción anterior al disco seguía ahí** y podía bloquear el vaciado. Arreglado: se quita solo en un máximo de 5 minutos. Probado en el clúster.
 
 - **Cluster Autoscaler desalojaba el controlador de discos** del nodo que iba a quitar, y su marca impedía que volviera. Nadie desmontaba el disco. Arreglado y probado: tolera cualquier marca y no se desaloja.
-- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. La 0.1.2 lo arregla solo en parte: en la prueba paró en 4 y 3 s, y al tercer intento se bloqueó. La 0.1.3, que es la predeterminada, usa `tini` como primer proceso; **sin probar**.
+- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. La 0.1.2 lo arregla solo en parte: en la prueba paró en 4 y 3 s, y al tercer intento se bloqueó. La 0.1.3, que es la predeterminada, usa `tini` como primer proceso; paró 10 de 10 veces.
 
 - **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo miraba las etiquetas y no lo detectaba. Ahora `apply` y `rollout` comprueban los firewalls de cada droplet y vuelven a poner la etiqueta si falta alguno. En la segunda prueba el fallo se repitió y `apply` lo corrigió solo.
 - `destroy` deja la etiqueta vacía `stardust-<clúster>-volumes`. No cuesta nada.
@@ -195,8 +210,6 @@ El mismo día: 2 nodos `web` `medium`, Canine restaurado desde su copia, una app
 
 - Perder un nodo sin que se apague ordenadamente (fallo de la máquina o de la red).
 - Que el agente borre un nodo muerto cuyo disco no se suelta.
-- Detener el agente mientras arranca, con el arreglo.
 - Reconectar un disco conservado a un clúster nuevo.
-- Vaciar el nodo de una app de Canine con disco, con el arreglo.
-- Volúmenes de Canine compartidos por varios servicios, y sus tareas programadas.
+- Por qué el balanceador cortaba conexiones HTTPS.
 - El límite de discos por nodo.

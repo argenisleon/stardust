@@ -84,6 +84,7 @@ test("Canine's objects, deployed several times, against a real API server", { sk
       assert.equal(job.schedule, `${round} * * * *`);
       assert.deepEqual(job.jobTemplate.spec.template.metadata.labels, { [DISK_LABEL]: "true" });
       together(job.jobTemplate.spec.template.spec);
+      assert.equal(job.jobTemplate.spec.template.spec.securityContext.fsGroup, 1001, "it can write where the services do");
 
       apply(deployment(ns, "plain", String(round), []));
       const plain = get("deployment", "plain", ns).spec;
@@ -111,6 +112,11 @@ test("Canine's objects, deployed several times, against a real API server", { sk
     const one = get("pod", "one", ns);
     assert.equal(one.metadata.labels[DISK_LABEL], "true");
     together(one.spec);
+    assert.equal(one.spec.securityContext.fsGroup, 1001);
+    apply(deployment(ns, "group", "1", ["data"], { securityContext: { runAsUser: 5, fsGroup: 7 } }));
+    assert.deepEqual(get("deployment", "group", ns).spec.template.spec.securityContext, { runAsUser: 5, fsGroup: 7 });
+    apply(deployment(ns, "user", "1", ["data"], { securityContext: { runAsUser: 5 } }));
+    assert.deepEqual(get("deployment", "user", ns).spec.template.spec.securityContext, { runAsUser: 5, fsGroup: 1001 });
     kubectl(["label", "pod", "one", "-n", ns, "a=b"]);
     apply(claim(ns, "fast", "1Gi", { storageClassName: "fast" }));
     assert.equal(get("pvc", "fast", ns).spec.storageClassName, "fast");

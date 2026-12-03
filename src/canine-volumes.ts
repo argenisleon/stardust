@@ -8,7 +8,8 @@
  *
  * - gives new claims of Canine a disk (claims that exist keep what they have);
  * - stops the old version of an application with volumes before the new one;
- * - puts everything that uses the volumes of a project on the same node.
+ * - puts everything that uses the volumes of a project on the same node;
+ * - lets its scheduled tasks and one-off pods write, as its services can.
  *
  * They only match objects that Canine labels as its own; its add-ons are
  * Helm charts and use the default class by themselves.
@@ -26,6 +27,8 @@ export const DISK_LABEL = "stardust.dev/canine-disk";
  */
 export const RETRY_KEY = "stardust.dev/never";
 const CANINE_LABEL = "caninemanaged";
+/** The group Canine gives the volumes of its services, but not of its tasks. */
+const CANINE_GROUP = 1001;
 /** The class in Canine's templates. */
 const CANINE_CLASS = "manual";
 
@@ -108,8 +111,11 @@ export function canineVolumeManifests(storageClass: string): Obj[] {
     const operations = resource === "pods" ? ["CREATE"] : ["CREATE", "UPDATE"];
     // An affinity written by hand in Canine is respected.
     const together = jsonPatch(`has(${podSpec}.affinity) ? [] : ${affinity([...pod, "spec"])}`);
+    const writable = applyConfiguration(
+      `has(${podSpec}.securityContext) && has(${podSpec}.securityContext.fsGroup) ? Object{} : ${nested([...pod, "spec", "securityContext"], (prefix) => `${prefix}{fsGroup: ${CANINE_GROUP}}`)}`,
+    );
     const recreate = jsonPatch(`[JSONPatch{op: "replace", path: "/spec/strategy", value: Object.spec.strategy{type: "Recreate"}}]`);
-    return policy(name, group, resource, operations, hasClaim(podSpec), [label, together, ...(resource === "deployments" ? [recreate] : [])]);
+    return policy(name, group, resource, operations, hasClaim(podSpec), [label, together, writable, ...(resource === "deployments" ? [recreate] : [])]);
   });
   return [...claims, ...workloads];
 }
