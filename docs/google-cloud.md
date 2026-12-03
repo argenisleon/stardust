@@ -9,6 +9,7 @@ Stardust usa Google Cloud como máquinas planas: instancias de Compute Engine, r
 - **Red privada.** En Google la IP pública no está en la máquina, sino traducida por la nube. Por eso los nodos se hablan por la red privada de Google, sin WireGuard, y la IP pública queda para administrar el clúster.
 - **IP reservadas.** Cada nodo tiene una dirección reservada, para que no cambie cuando un cambio de tamaño apaga y enciende la máquina.
 - **Balanceador en el puerto 443.** El balanceador de Google que funciona con Talos (proxy TCP) no acepta el puerto 6443, así que la API de Kubernetes de un clúster con 3 nodos de plano de control se publica en el 443.
+- **Acceso a la API.** Con 3 nodos de plano de control, el balanceador publica la API en internet sin aplicar `adminCidrs`; solo la protegen sus credenciales. `validate` lo avisa.
 - **Costo.** Además de la máquina se cobran aparte, por nodo, la IP pública y el disco. `cost` los incluye.
 
 | Tamaño | Tipo | USD/mes aprox. (us-central1) |

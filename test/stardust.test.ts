@@ -60,6 +60,8 @@ test("lint reports deploy blockers and risks", () => {
   assert.match(messages(base("hetzner", "mars")), /warning: Region 'mars'/);
   assert.match(messages(base("hetzner", "nbg1")), /0\.0\.0\.0\/0/);
   assert.deepEqual(lint(allOn("hetzner", "nbg1")), []);
+  assert.match(messages(base("gcp", "us-central1", 3)), /warning: .*without applying adminCidrs/);
+  assert.doesNotMatch(messages(base("gcp", "us-central1", 1)), /without applying adminCidrs/, "no API load balancer");
 });
 
 test("estimates cost per currency, including regional surcharges", () => {
@@ -159,7 +161,7 @@ test("Talos config is a single document, so the patches cannot conflict with it"
   await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
   await engine.tofu(dir, ["apply", "-auto-approve", "-input=false", "-no-color"]);
   const out = JSON.parse(await engine.tofu(dir, ["output", "-json"]));
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   for (const type of ["controlplane", "worker"]) {
     const text: string = out[type].value;
     assert.doesNotMatch(text, /^kind: /m, type);
