@@ -44,7 +44,7 @@ export interface RolloutPlan {
 /** Time for a load balancer to check new nodes and send them traffic (DigitalOcean: 5 good checks, 10 s apart). */
 const ATTACH_SECONDS = 70;
 /** Time for a load balancer to stop using the nodes taken out of it. */
-const DETACH_SECONDS = 30;
+export const DETACH_SECONDS = 30;
 
 interface Group {
   size: Size;

@@ -2,7 +2,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
-import { expandNodes, makeNode, providerId, type Members, type Node, type Spec } from "./spec.js";
+import { DETACH_SECONDS } from "./rollout.js";
+import { expandLbs, expandNodes, makeNode, providerId, type Members, type Node, type Spec } from "./spec.js";
 
 /**
  * The stardust side of Cluster Autoscaler's external gRPC cloud provider.
@@ -24,6 +25,8 @@ export interface AgentDeps {
   log(message: string): void;
   /** Wait before retrying a failed apply. */
   retryDelayMs?: number;
+  /** Wait between taking nodes out of their load balancer and deleting them. */
+  detachDelayMs?: number;
 }
 
 export class AgentError extends Error {
@@ -40,6 +43,8 @@ export class Autoscaler {
   private desired = new Map<string, Set<number>>();
   /** Nodes each pool had after the last successful apply. */
   private applied = new Map<string, Set<number>>();
+  /** Nodes a failed apply may have created. */
+  private attempted = new Map<string, Set<number>>();
   private dirty = false;
   private running: Promise<void> | undefined;
   private stopped = false;
@@ -165,13 +170,26 @@ export class Autoscaler {
       this.dirty = false;
       const snapshot = new Map([...this.desired].map(([pool, set]) => [pool, new Set(set)]));
       const members: Members = Object.fromEntries([...snapshot].map(([pool, set]) => [pool, [...set]]));
-      const removed = [...this.applied].flatMap(([pool, set]) => [...set].filter((i) => !snapshot.get(pool)?.has(i)).map((i) => ({ pool, index: i })));
+      // A failed apply can leave machines behind, so nodes it was asked for count as existing.
+      const existing = new Map([...snapshot.keys()].map((pool) => [pool, new Set([...(this.applied.get(pool) ?? []), ...(this.attempted.get(pool) ?? [])])]));
+      const removed = [...existing].flatMap(([pool, set]) => [...set].filter((i) => !snapshot.get(pool)?.has(i)).map((i) => ({ pool, index: i })));
+      for (const [pool, set] of snapshot) this.attempted.set(pool, new Set([...(this.attempted.get(pool) ?? []), ...set]));
+      const keyOf = (r: { pool: string; index: number }) => makeNode(this.spec.name, r.pool, this.spec, r.index, "small").key;
+      const balanced = new Set(expandLbs(this.spec).map((lb) => lb.group));
+      // Only nodes that were in service: taking out one that may not exist would create it.
+      const leaving = removed.filter((r) => balanced.has(r.pool) && this.applied.get(r.pool)?.has(r.index));
       try {
-        await this.deps.apply(
-          this.spec,
-          expandNodes(this.spec, members),
-          removed.map((r) => makeNode(this.spec.name, r.pool, this.spec, r.index, "small").key),
-        );
+        if (leaving.length) {
+          // Otherwise the load balancer keeps sending requests to machines that are gone.
+          const out = new Set(leaving.map(keyOf));
+          const still: Members = Object.fromEntries(
+            [...this.applied].map(([pool, set]) => [pool, [...new Set([...set, ...(this.attempted.get(pool) ?? [])])].filter((i) => snapshot.get(pool)?.has(i) || leaving.some((r) => r.pool === pool && r.index === i))]),
+          );
+          const never = removed.filter((r) => !leaving.includes(r)).map(keyOf);
+          await this.deps.apply(this.spec, expandNodes(this.spec, still).map((n) => (out.has(n.key) ? { ...n, detached: true } : n)), never);
+          await new Promise((resolve) => setTimeout(resolve, this.deps.detachDelayMs ?? DETACH_SECONDS * 1000));
+        }
+        await this.deps.apply(this.spec, expandNodes(this.spec, members), removed.map(keyOf));
       } catch (err) {
         this.deps.log(`apply failed, will retry: ${(err as Error).message.split("\n")[0]}`);
         await new Promise((resolve) => setTimeout(resolve, this.deps.retryDelayMs ?? 30_000));
@@ -179,6 +197,7 @@ export class Autoscaler {
         continue;
       }
       this.applied = snapshot;
+      this.attempted.clear();
       for (const r of removed) {
         await this.deps.forgetNode(this.nodeName(r.pool, r.index)).catch((err: Error) => this.deps.log(`could not remove node object: ${err.message}`));
       }

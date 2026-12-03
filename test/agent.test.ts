@@ -18,7 +18,7 @@ ${extra}`);
 
 interface Fake {
   deps: AgentDeps;
-  applies: { nodes: string[]; removes: string[] }[];
+  applies: { nodes: string[]; removes: string[]; detached?: string[] }[];
   forgotten: string[];
   /** Makes the next apply fail. */
   failNext: number;
@@ -38,11 +38,13 @@ function fake(members: Record<string, number[]> = {}, current: () => Spec = () =
           f.failNext--;
           throw new Error("provider said no");
         }
-        f.applies.push({ nodes: nodes.filter((n) => n.group === "web").map((n) => n.name), removes });
+        const detached = nodes.filter((n) => n.detached).map((n) => n.name);
+        f.applies.push({ nodes: nodes.filter((n) => n.group === "web").map((n) => n.name), removes, ...(detached.length ? { detached } : {}) });
       },
       forgetNode: async (name) => void f.forgotten.push(name),
       log: () => {},
       retryDelayMs: 0,
+      detachDelayMs: 0,
     },
   };
   return f;
@@ -147,6 +149,64 @@ test("a failed apply is retried and requests made meanwhile are folded in", asyn
   agent.increase("web", 1);
   await agent.idle();
   assert.deepEqual(f.applies, [{ nodes: ["demo-web-1", "demo-web-2", "demo-web-3", "demo-web-4"], removes: [] }]);
+});
+
+const balanced = () =>
+  parseSpec(`
+name: demo
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { count: 3 }
+providers: { digitalocean: { sshKeys: ["1"] } }
+pools:
+  - { name: web, count: 2, autoscale: { min: 2, max: 5 }, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }`);
+
+test("scale down takes nodes out of the load balancer before deleting them", async () => {
+  const f = fake({ web: [1, 2, 3, 4] }, balanced);
+  const agent = new Autoscaler(f.deps);
+  await agent.start();
+  agent.deleteNodes("web", ["demo-web-2"]);
+  await agent.idle();
+  assert.deepEqual(f.applies, [
+    { nodes: ["demo-web-1", "demo-web-2", "demo-web-3", "demo-web-4"], removes: [], detached: ["demo-web-2"] },
+    { nodes: ["demo-web-1", "demo-web-3", "demo-web-4"], removes: ["web_2"] },
+  ]);
+  assert.deepEqual(f.forgotten, ["demo-web-2"]);
+});
+
+test("scale down is repeated safely when taking the node out fails", async () => {
+  const f = fake({ web: [1, 2, 3] }, balanced);
+  f.failNext = 1;
+  const agent = new Autoscaler(f.deps);
+  await agent.start();
+  agent.deleteNodes("web", ["demo-web-3"]);
+  await agent.idle();
+  assert.deepEqual(f.applies.map((a) => a.removes), [[], ["web_3"]]);
+  assert.deepEqual(f.applies[0]!.detached, ["demo-web-3"]);
+});
+
+test("a node left behind by a failed apply can be cancelled and deleted", async () => {
+  for (const current of [() => spec(), balanced]) {
+    const f = fake({ web: [1, 2] }, current);
+    const agent = new Autoscaler(f.deps);
+    await agent.start();
+    const apply = f.deps.apply;
+    let failed = false;
+    f.deps.apply = async (...args) => {
+      if (!failed) {
+        failed = true;
+        await new Promise((resolve) => setImmediate(resolve)); // requests arrive while the apply runs
+        agent.decreaseTarget("web", -1);
+        throw new Error("created the machine, then failed");
+      }
+      return apply(...args);
+    };
+    agent.increase("web", 1);
+    await agent.idle();
+    assert.deepEqual(f.applies, [{ nodes: ["demo-web-1", "demo-web-2"], removes: ["web_3"] }]);
+    assert.deepEqual(agent.instances("web").map((i) => i.state), ["instanceRunning", "instanceRunning"]);
+  }
 });
 
 test("picks up new bounds from a changed spec on refresh", async () => {

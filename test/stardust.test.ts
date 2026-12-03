@@ -134,7 +134,7 @@ for (const provider of PROVIDERS) {
     await engine.validate(allOn(provider, REGION[provider]), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
 }
-for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "gcp-ha"]) {
+for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "gcp-ha"]) {
   test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
     await engine.validate(example(name), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
