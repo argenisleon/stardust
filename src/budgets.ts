@@ -38,6 +38,8 @@ const covers = (selector, labels) => {
     const { namespace, name, uid, deletionTimestamp } = d.metadata;
     if (deletionTimestamp || (d.spec.replicas ?? 1) < 2) continue;
     const labels = d.spec.template.metadata?.labels || {};
+    // Its pods must be on one node, so one cannot move before the other and a budget would stop the node from draining.
+    if (labels["stardust.dev/canine-disk"]) continue;
     if (budgets.some((b) => b.metadata.namespace === namespace && covers(b.spec.selector, labels))) continue;
     const budget = {
       apiVersion: "policy/v1", kind: "PodDisruptionBudget",

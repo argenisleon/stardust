@@ -82,7 +82,22 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 Para el segundo caso, en orden de preferencia:
 
 1. Proponer el cambio a Canine: que la clase sea configurable.
-2. Una regla de admisión de Kubernetes que cambie `manual` por la clase predeterminada en los objetos de Canine. Queda suelto el volumen que crea Canine, y hay que comprobar que su siguiente despliegue no falla *(por comprobar)*.
+2. Reglas de admisión de Kubernetes sobre los objetos que Canine marca como suyos. **Escritas; probadas con una API de Kubernetes 1.37 real sin nodos, no en un clúster.** Las instala `storage --yes`.
+
+| Problema de Canine con un disco | Regla |
+|---|---|
+| Pide la clase fija `manual` | Las reclamaciones **nuevas** usan `stardust`; las que ya existen no cambian |
+| Arranca la versión nueva antes de parar la vieja; en otro nodo se bloquearía | Para la vieja antes: **cada despliegue corta la app** unos segundos |
+| Monta los volúmenes del proyecto en **todos** sus servicios | Todo lo que los usa va al mismo nodo. Si usted define una afinidad en Canine, se respeta la suya |
+
+Consecuencias:
+
+- Con 2 réplicas, ambas van al mismo nodo y caen juntas. `rollout` las trata como una sola y no se les crea presupuesto de interrupción.
+- El volumen que crea Canine (`manual`) queda sin usar; no cuesta nada.
+- **Los volúmenes de Canine deben tener nombres distintos en todo el clúster**: su nombre es global, y dos proyectos con el mismo chocan. Es así también sin discos.
+- Pasar un volumen de Canine ya existente a un disco es manual.
+- Borrar el volumen o el proyecto en Canine **no borra el disco**, que sigue cobrando.
+- Los volúmenes nacen vacíos, con el grupo 1001 que pone Canine.
 
 ### 5. Copias de los datos
 
@@ -114,7 +129,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso, como con Canine, la primer
 
 1. Para pruebas, un token limitado a volúmenes; para producción, además, un equipo de DigitalOcean aparte.
 2. El disco se conserva al borrar su reclamación, aunque siga cobrando.
-3. En la fase 3 se probará la regla de admisión.
+3. En la fase 3 se usan reglas de admisión en lugar de esperar a Canine.
 
 ## Lo que está comprobado
 
@@ -155,7 +170,7 @@ El apagado no fue del todo brusco: Talos alcanzó a cerrar los pods. Un corte de
 ## Problemas encontrados
 
 - **Cluster Autoscaler desalojaba el controlador de discos** del nodo que iba a quitar, y su marca impedía que volviera. Nadie desmontaba el disco. Arreglado y probado: tolera cualquier marca y no se desaloja.
-- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. Arreglado; **el arreglo no se ha probado en real** y necesita otra imagen.
+- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. Arreglado en la imagen 0.1.2, que es la predeterminada; **el arreglo no se ha probado en real**.
 
 - **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo miraba las etiquetas y no lo detectaba. Ahora `apply` y `rollout` comprueban los firewalls de cada droplet y vuelven a poner la etiqueta si falta alguno. En la segunda prueba el fallo se repitió y `apply` lo corrigió solo.
 - `destroy` deja la etiqueta vacía `stardust-<clúster>-volumes`. No cuesta nada.

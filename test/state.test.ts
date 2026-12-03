@@ -86,7 +86,7 @@ test("a cluster that cannot be reached leaves the state on disk, untouched", { s
   await rewrite();
   await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
   await engine.tofu(dir, ["apply", "-auto-approve", "-input=false", "-no-color"]);
-  writeFileSync(path.join(dir, "kubeconfig"), readFileSync(path.join(dir, "kubeconfig"), "utf8").replace(":6444", ":6449"));
+  writeFileSync(path.join(dir, "kubeconfig"), readFileSync(path.join(dir, "kubeconfig"), "utf8").replace(/(https:[/][/][^s"]+):[0-9]+/, "$1:6449"));
   await assert.rejects(state.moveToCluster(dir, engine.tofu, rewrite));
   assert.equal(await state.backendOf(dir), "local");
   assert.equal(await resources(), 1);

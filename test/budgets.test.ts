@@ -93,3 +93,11 @@ test("installing Canine sets up the budgets", async () => {
   });
   assert.ok(names.includes("CronJob/canine-budgets"));
 });
+
+test("replicas that share a disk get no budget: it would stop their node from draining", async () => {
+  const shared = deployment("files", 2);
+  (shared.spec.template.metadata.labels as Record<string, string>)["stardust.dev/canine-disk"] = "true";
+  const { code, created } = await runScript([shared, deployment("web", 2)], []);
+  assert.equal(code, 0);
+  assert.deepEqual(created.map((c) => c.metadata.ownerReferences[0].name), ["web"]);
+});
