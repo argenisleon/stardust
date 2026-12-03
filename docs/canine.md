@@ -80,7 +80,7 @@ Restaurar sustituye toda la base de datos. Canine se detiene mientras tanto; las
 - Para recuperar un clúster perdido: despliegue otro **con el mismo nombre**, instale Canine, restaure, guarde otra vez Build Cloud (*Editar* y guardar sin cambios) y vuelva a desplegar cada proyecto. El panel muestra Build Cloud activo aunque no exista, porque ese dato viene en la copia. En un clúster nuevo no use `latest` si ya se hizo una copia de la base vacía; elija el nombre.
 - Solo se copia la base de datos de Canine, no los datos de sus aplicaciones.
 - La clave del bucket está en el clúster y quien administre Canine puede leerla y borrar las copias.
-- Nadie avisa si una copia falla: mire los jobs de `canine-db`.
+- **Aviso:** cree un monitor diario en un servicio como healthchecks.io y ponga su dirección en `STARDUST_BACKUP_PING_URL`. Se abre tras cada copia correcta; si deja de llegar (copia fallida, clúster caído o perdido), el servicio le avisa. Póngale un margen de 1 hora. Una copia manual también cuenta. Esa dirección es privada. Sin ella, nadie avisa.
 
 ## Lo que está comprobado
 

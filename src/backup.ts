@@ -25,19 +25,24 @@ const VARS = {
   password: "STARDUST_BACKUP_PASSWORD",
 } as const;
 
-export type BackupConfig = Record<keyof typeof VARS, string>;
+const PING = "STARDUST_BACKUP_PING_URL";
+
+/** pingUrl is opened after each good backup; a monitor that stops hearing it raises the alarm. */
+export type BackupConfig = Record<keyof typeof VARS, string> & { pingUrl?: string };
 
 /** Undefined when backups are not configured at all; half a configuration is an error. */
 export function backupConfig(env: Record<string, string | undefined> = process.env): BackupConfig | undefined {
   const entries = Object.entries(VARS).map(([key, name]) => [key, name, env[name]?.trim() ?? ""] as const);
-  if (entries.every(([, , value]) => !value)) return undefined;
+  const pingUrl = env[PING]?.trim() || undefined;
+  if (entries.every(([, , value]) => !value) && !pingUrl) return undefined;
   const missing = entries.filter(([, , value]) => !value).map(([, name]) => name);
   if (missing.length) throw new SpecError(`Backups need all their variables; missing: ${missing.join(", ")}.`);
   const config = Object.fromEntries(entries.map(([key, , value]) => [key, value])) as BackupConfig;
   if (!/^[a-z0-9.-]+$/i.test(config.endpoint)) throw new SpecError(`${VARS.endpoint} is a host name such as nyc3.digitaloceanspaces.com, without https:// or the bucket.`);
   if (!/^[a-z0-9][a-z0-9.-]{1,62}$/.test(config.bucket)) throw new SpecError(`${VARS.bucket} is not a bucket name.`);
   if (config.password.length < 16) throw new SpecError(`${VARS.password} must have at least 16 characters.`);
-  return config;
+  if (pingUrl && !/^https:[/]{2}[^ ]+$/.test(pingUrl)) throw new SpecError(`${PING} must be an https:// address.`);
+  return { ...config, ...(pingUrl ? { pingUrl } : {}) };
 }
 
 // The configuration reaches rclone in the environment, so it is not in the job or in a file.
@@ -55,6 +60,10 @@ rclone copyto "crypt:$name" /backup/check.dump
 cmp /backup/canine.dump /backup/check.dump
 rclone delete crypt: --include 'canine-*.dump' --min-age ${BACKUP.keepDays}d
 echo "saved $name"
+# Last, so that only a verified backup is reported. The address is not printed: it works as a key.
+if [ -n "$BACKUP_PING_URL" ]; then
+  rclone copyurl "$BACKUP_PING_URL" /backup/ping --retries 3 > /dev/null 2>&1 || echo "the backup is fine, but the monitor could not be told"
+fi
 `;
 
 export const DOWNLOAD_SCRIPT = `${OBSCURE}
@@ -87,6 +96,7 @@ export function rcloneEnv(config: BackupConfig, cluster: string): Record<string,
     RCLONE_CONFIG_CRYPT_DIRECTORY_NAME_ENCRYPTION: "false",
     RCLONE_CONFIG_CRYPT_SUFFIX: "none",
     BACKUP_PASSWORD: config.password,
+    BACKUP_PING_URL: config.pingUrl ?? "",
   };
 }
 

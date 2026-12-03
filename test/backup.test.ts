@@ -38,6 +38,8 @@ test("backups are optional, but half a configuration is refused", () => {
   assert.equal(backupConfig(env)!.bucket, "my-backups");
   assert.throws(() => backupConfig({ ...env, STARDUST_BACKUP_SECRET_KEY: "" }), /missing: STARDUST_BACKUP_SECRET_KEY/);
   assert.throws(() => backupConfig({ ...env, STARDUST_BACKUP_ENDPOINT: "https://x.com" }), /without https/);
+  assert.throws(() => backupConfig({ STARDUST_BACKUP_PING_URL: "https://m.example/x" }), /missing/);
+  assert.throws(() => backupConfig({ ...env, STARDUST_BACKUP_PING_URL: "http://m.example/x" }), /https/);
   assert.throws(() => backupConfig({ ...env, STARDUST_BACKUP_PASSWORD: "short" }), /at least 16/);
 });
 
@@ -49,6 +51,10 @@ test("the keys are only in the secret, and the copy is checked before old ones a
   const [dump, upload] = [...pod.initContainers, ...pod.containers];
   assert.match(dump.command[2], /pg_dump[\s\S]*pg_restore --list/);
   assert.ok(upload.command[2].indexOf("cmp ") < upload.command[2].indexOf("rclone delete"));
+  assert.ok(upload.command[2].indexOf("BACKUP_PING_URL") > upload.command[2].indexOf("cmp "), "only a verified backup is reported");
+  const [pinged, job] = backupManifests(backupConfig({ ...env, STARDUST_BACKUP_PING_URL: "https://m.example/key" })!, "demo") as any[];
+  assert.equal(pinged.stringData.BACKUP_PING_URL, "https://m.example/key");
+  assert.ok(!JSON.stringify(job).includes("m.example"));
   for (const c of [dump, upload]) assert.match(c.image, /@sha256:[0-9a-f]{64}$/);
 });
 
