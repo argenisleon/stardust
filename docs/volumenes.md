@@ -76,18 +76,18 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 
 | Caso | Con CSI |
 |---|---|
-| Bases de datos instaladas como *add-on* (charts de Helm) | Usarían la clase predeterminada *(por comprobar)* |
+| Bases de datos instaladas como *add-on* (charts de Helm) | Usan la clase predeterminada (comprobado con PostgreSQL) |
 | Volumen añadido a un servicio | **No funciona** sin otro cambio |
 
 Para el segundo caso, en orden de preferencia:
 
 1. Proponer el cambio a Canine: que la clase sea configurable.
-2. Reglas de admisión de Kubernetes sobre los objetos que Canine marca como suyos. **Escritas; probadas con una API de Kubernetes 1.37 real sin nodos, no en un clúster.** Las instala `storage --yes`.
+2. Reglas de admisión de Kubernetes sobre los objetos que Canine marca como suyos. **[Probadas en un clúster](#tercera-prueba-canine).** Las instala `storage --yes`.
 
 | Problema de Canine con un disco | Regla |
 |---|---|
 | Pide la clase fija `manual` | Las reclamaciones **nuevas** usan `stardust`; las que ya existen no cambian |
-| Arranca la versión nueva antes de parar la vieja; en otro nodo se bloquearía | Para la vieja antes: **cada despliegue corta la app** unos segundos |
+| Arranca la versión nueva antes de parar la vieja; en otro nodo se bloquearía | Para la vieja antes: **cada despliegue corta la app**: 71 y 62 s en la prueba (30 porque la app no atendía la orden de parar y 30 de la espera de Canine) |
 | Monta los volúmenes del proyecto en **todos** sus servicios | Todo lo que los usa va al mismo nodo. Si usted define una afinidad en Canine, se respeta la suya |
 
 Consecuencias:
@@ -167,10 +167,26 @@ El mismo día, con autoescalado de 2 a 4 nodos (solo llegó a 3, porque la carga
 
 El apagado no fue del todo brusco: Talos alcanzó a cerrar los pods. Un corte de luz real puede tardar más.
 
+### Tercera prueba: Canine
+
+El mismo día: 2 nodos `web` `medium`, Canine restaurado desde su copia, una app con 2 réplicas y un volumen de 1 GiB, y PostgreSQL (Bitnami 18.12.31) como *add-on*.
+
+| Prueba | Resultado |
+|---|---|
+| Firewalls al crear el clúster | DigitalOcean falló por tercera vez seguida; corregido solo |
+| Primer despliegue con volumen | Disco creado, 2 réplicas en el mismo nodo, escritura correcta; corte de 71 s |
+| Segundo despliegue | Datos idénticos; corte de 62 s |
+| Add-on de PostgreSQL | Disco de 1 GiB con la clase `stardust` |
+| Vaciar el nodo de ambas | Datos idénticos (archivo y 50 000 filas). PostgreSQL se movió solo; **la app estuvo 309 s sin responder** en el primer vaciado |
+| `destroy --delete-volumes` | 15 recursos y 2 discos borrados |
+
 ## Problemas encontrados
 
+- **Al vaciar un nodo, la app con disco tarda en volver**: los pods nuevos se quedaron sin programar ("didn't match pod affinity rules"). En el primer vaciado la app estuvo 309 s sin responder y no volvió hasta reactivar el nodo; no se comprobó si habría vuelto sola. En el segundo, recrear los pods pendientes los programó enseguida (89 s de corte en total). Causa (código del planificador 1.37): buscan a los viejos, que aún se están cerrando, y cuando un pod desaparece solo se reintentan los que lo *rechazaban*. Arreglado: las reglas añaden un rechazo sobre una etiqueta de nodo que no existe, que no impide nada y hace que se reintente. Con un planificador 1.37 real y nodos simulados, los pods se programaron en 0,7 s (3 de 3); sin el arreglo seguían pendientes a los 2 minutos. **Sin probar en un clúster.** Las apps desplegadas con las reglas anteriores conservan su afinidad y no reciben el arreglo al volver a desplegar.
+- **El presupuesto de interrupción anterior al disco seguía ahí** y podía bloquear el vaciado. Arreglado: se quita solo en un máximo de 5 minutos. Probado en el clúster.
+
 - **Cluster Autoscaler desalojaba el controlador de discos** del nodo que iba a quitar, y su marca impedía que volviera. Nadie desmontaba el disco. Arreglado y probado: tolera cualquier marca y no se desaloja.
-- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. Arreglado en la imagen 0.1.2, que es la predeterminada; **el arreglo no se ha probado en real**.
+- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. La 0.1.2 lo arregla solo en parte: en la prueba paró en 4 y 3 s, y al tercer intento se bloqueó. La siguiente imagen usa `tini` como primer proceso; **sin probar**.
 
 - **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo miraba las etiquetas y no lo detectaba. Ahora `apply` y `rollout` comprueban los firewalls de cada droplet y vuelven a poner la etiqueta si falta alguno. En la segunda prueba el fallo se repitió y `apply` lo corrigió solo.
 - `destroy` deja la etiqueta vacía `stardust-<clúster>-volumes`. No cuesta nada.
@@ -181,5 +197,6 @@ El apagado no fue del todo brusco: Talos alcanzó a cerrar los pods. Un corte de
 - Que el agente borre un nodo muerto cuyo disco no se suelta.
 - Detener el agente mientras arranca, con el arreglo.
 - Reconectar un disco conservado a un clúster nuevo.
-- Volúmenes de Canine (fase 3).
+- Vaciar el nodo de una app de Canine con disco, con el arreglo.
+- Volúmenes de Canine compartidos por varios servicios, y sus tareas programadas.
 - El límite de discos por nodo.

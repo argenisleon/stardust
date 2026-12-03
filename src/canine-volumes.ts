@@ -18,6 +18,13 @@ type Obj = Record<string, unknown>;
 
 /** On the pods that share the disks of a project. */
 export const DISK_LABEL = "stardust.dev/canine-disk";
+/**
+ * No node has this label, so a rule about it never keeps a pod from a node. But
+ * the scheduler only tries a waiting pod again when a pod it rejects is gone,
+ * not when a pod it looks for is: without this, after draining a node the new
+ * pods keep waiting for the old ones.
+ */
+export const RETRY_KEY = "stardust.dev/never";
 const CANINE_LABEL = "caninemanaged";
 /** The class in Canine's templates. */
 const CANINE_CLASS = "manual";
@@ -27,12 +34,15 @@ const hasClaim = (podSpec: string) => `has(${podSpec}.volumes) && ${podSpec}.vol
 /** CEL names the type of every level by its full path. */
 function affinity(path: string[]): string {
   const type = `Object.${path.join(".")}.affinity`;
-  const term = `${type}.podAffinity.requiredDuringSchedulingIgnoredDuringExecution`;
+  const rule = (kind: string, topologyKey: string) => {
+    const term = `${type}.${kind}.requiredDuringSchedulingIgnoredDuringExecution`;
+    return `${kind}: ${type}.${kind}{requiredDuringSchedulingIgnoredDuringExecution: [
+    ${term}{topologyKey: "${topologyKey}", labelSelector: ${term}.labelSelector{matchLabels: {"${DISK_LABEL}": "true"}}}
+  ]}`;
+  };
   return `[JSONPatch{
   op: "add", path: "/${path.join("/")}/affinity",
-  value: ${type}{podAffinity: ${type}.podAffinity{requiredDuringSchedulingIgnoredDuringExecution: [
-    ${term}{topologyKey: "kubernetes.io/hostname", labelSelector: ${term}.labelSelector{matchLabels: {"${DISK_LABEL}": "true"}}}
-  ]}}
+  value: ${type}{${rule("podAffinity", "kubernetes.io/hostname")}, ${rule("podAntiAffinity", RETRY_KEY)}}
 }]`;
 }
 

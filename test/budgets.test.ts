@@ -18,6 +18,7 @@ const deployment = (name: string, replicas: number, namespace = "shop") => ({
 /** Runs the real script against a stand-in Kubernetes API. */
 async function runScript(deployments: unknown[], budgets: any[], postStatus = 201) {
   const created: any[] = [];
+  const deleted: string[] = [];
   let query = "";
   const server = createServer((req, res) => {
     let body = "";
@@ -26,6 +27,10 @@ async function runScript(deployments: unknown[], budgets: any[], postStatus = 20
       if (req.method === "POST") {
         created.push({ url: req.url, ...JSON.parse(body) });
         return void res.writeHead(postStatus).end("{}");
+      }
+      if (req.method === "DELETE") {
+        deleted.push(req.url!);
+        return void res.end("{}");
       }
       if (req.url!.includes("/deployments")) query = decodeURIComponent(req.url!);
       res.end(JSON.stringify({ items: req.url!.includes("/deployments") ? deployments : budgets }));
@@ -40,7 +45,7 @@ async function runScript(deployments: unknown[], budgets: any[], postStatus = 20
         env: { ...process.env, KUBE_API: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, KUBE_TOKEN: path.join(dir, "token") },
       }, (err) => resolve(err ? Number(err.code) : 0));
     });
-    return { code, created, query };
+    return { code, created, deleted, query };
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -74,9 +79,9 @@ test("a budget that cannot be created fails the job without stopping the others"
   assert.equal((await runScript([deployment("a", 2)], [], 409)).code, 0, "another run created it first");
 });
 
-test("the job can only list deployments, and list and create budgets", () => {
+test("the job can only list deployments, and list, create and delete budgets", () => {
   const items = budgetManifests("canine") as any[];
-  assert.deepEqual(items.find((i) => i.kind === "ClusterRole").rules.flatMap((r: any) => r.verbs), ["list", "list", "create"]);
+  assert.deepEqual(items.find((i) => i.kind === "ClusterRole").rules.flatMap((r: any) => r.verbs), ["list", "list", "create", "delete"]);
   const pod = items.find((i) => i.kind === "CronJob").spec.jobTemplate.spec.template.spec;
   assert.match(pod.containers[0].image, /@sha256:[0-9a-f]{64}$/);
 });
@@ -100,4 +105,17 @@ test("replicas that share a disk get no budget: it would stop their node from dr
   const { code, created } = await runScript([shared, deployment("web", 2)], []);
   assert.equal(code, 0);
   assert.deepEqual(created.map((c) => c.metadata.ownerReferences[0].name), ["web"]);
+});
+
+test("an application that gets a disk loses the budget stardust gave it, and no other", async () => {
+  const shared = deployment("files", 2);
+  (shared.spec.template.metadata.labels as Record<string, string>)["stardust.dev/canine-disk"] = "true";
+  const budget = (name: string, namespace: string, by: string) => ({ metadata: { name, namespace, labels: { "app.kubernetes.io/managed-by": by } }, spec: { selector: { matchLabels: { app: "files" } } } });
+  const ours = await runScript([shared], [budget("stardust-files", "shop", "stardust"), budget("mine", "shop", "stardust"), budget("stardust-files", "elsewhere", "stardust")]);
+  assert.deepEqual(ours.deleted, ["/apis/policy/v1/namespaces/shop/poddisruptionbudgets/stardust-files"]);
+  assert.deepEqual((await runScript([shared], [budget("stardust-files", "shop", "someone")])).deleted, []);
+  const down = { ...shared, spec: { ...shared.spec, replicas: 1 } };
+  assert.equal((await runScript([down], [budget("stardust-files", "shop", "stardust")])).deleted.length, 1, "whatever its replicas");
+  const plain = deployment("files", 2);
+  assert.deepEqual((await runScript([plain], [budget("stardust-files", "shop", "stardust")])).deleted, []);
 });

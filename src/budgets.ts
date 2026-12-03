@@ -14,14 +14,14 @@ export const BUDGETS_SCRIPT = `
 const { readFileSync } = require("node:fs");
 const base = process.env.KUBE_API || "https://kubernetes.default.svc";
 const token = readFileSync(process.env.KUBE_TOKEN || "/var/run/secrets/kubernetes.io/serviceaccount/token", "utf8").trim();
-const call = async (path, body) => {
+const call = async (path, body, method = body ? "POST" : "GET") => {
   const res = await fetch(base + path, {
-    method: body ? "POST" : "GET",
+    method,
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(20000),
   });
-  if (!res.ok && !(body && res.status === 409)) throw new Error(path + ": HTTP " + res.status);
+  if (!res.ok && !(body && res.status === 409) && !(method === "DELETE" && res.status === 404)) throw new Error(path + ": HTTP " + res.status);
   return res.json();
 };
 // When in doubt it counts as covering: two budgets on one pod stop its node from draining.
@@ -36,10 +36,22 @@ const covers = (selector, labels) => {
   let failed = 0;
   for (const d of deployments) {
     const { namespace, name, uid, deletionTimestamp } = d.metadata;
-    if (deletionTimestamp || (d.spec.replicas ?? 1) < 2) continue;
+    if (deletionTimestamp) continue;
     const labels = d.spec.template.metadata?.labels || {};
     // Its pods must be on one node, so one cannot move before the other and a budget would stop the node from draining.
-    if (labels["stardust.dev/canine-disk"]) continue;
+    if (labels["stardust.dev/canine-disk"]) {
+      // From before it had a disk. Only one of ours.
+      if (!budgets.some((b) => b.metadata.namespace === namespace && b.metadata.name === "stardust-" + name && b.metadata.labels?.["app.kubernetes.io/managed-by"] === "stardust")) continue;
+      try {
+        await call("/apis/policy/v1/namespaces/" + namespace + "/poddisruptionbudgets/stardust-" + name, undefined, "DELETE");
+        console.log("removed the budget of " + namespace + "/" + name + ", which now has a disk");
+      } catch (err) {
+        failed++;
+        console.error(String(err));
+      }
+      continue;
+    }
+    if ((d.spec.replicas ?? 1) < 2) continue;
     if (budgets.some((b) => b.metadata.namespace === namespace && covers(b.spec.selector, labels))) continue;
     const budget = {
       apiVersion: "policy/v1", kind: "PodDisruptionBudget",
@@ -77,7 +89,7 @@ export function budgetManifests(namespace: string): Obj[] {
       apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", metadata: { name: BUDGETS.name, labels },
       rules: [
         { apiGroups: ["apps"], resources: ["deployments"], verbs: ["list"] },
-        { apiGroups: ["policy"], resources: ["poddisruptionbudgets"], verbs: ["list", "create"] },
+        { apiGroups: ["policy"], resources: ["poddisruptionbudgets"], verbs: ["list", "create", "delete"] },
       ],
     },
     {

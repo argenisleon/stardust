@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { canineVolumeManifests, DISK_LABEL } from "../src/canine-volumes.js";
+import { canineVolumeManifests, DISK_LABEL, RETRY_KEY } from "../src/canine-volumes.js";
 
 const manifests = canineVolumeManifests("stardust") as any[];
 
@@ -45,6 +45,8 @@ const cronJob = (ns: string, name: string, schedule: string, volumes: string[]) 
 });
 const together = (spec: any) => {
   assert.deepEqual(spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution, [{ topologyKey: "kubernetes.io/hostname", labelSelector: { matchLabels: { [DISK_LABEL]: "true" } } }]);
+  // So that the scheduler tries again when the old pods are gone.
+  assert.deepEqual(spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution, [{ topologyKey: RETRY_KEY, labelSelector: { matchLabels: { [DISK_LABEL]: "true" } } }]);
 };
 
 test("Canine's objects, deployed several times, against a real API server", { skip: !config }, async () => {
