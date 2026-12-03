@@ -123,7 +123,8 @@ export function canineManifests(spec: Spec, secrets: CanineSecrets): Obj[] {
       // Creates the database schema on its first start, which takes a while. TCP, because it rejects unknown host names.
       startupProbe: { tcpSocket: { port: 3000 }, periodSeconds: 5, failureThreshold: 60 },
       readinessProbe: { tcpSocket: { port: 3000 } },
-      resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
+      // It used about 800 MiB with one user and one project.
+      resources: { requests: { cpu: "100m", memory: "768Mi" }, limits: { memory: "1536Mi" } },
     }),
     deployment("canine-worker", {
       command: ["bundle", "exec", "good_job", "start"],
@@ -249,9 +250,13 @@ export async function installCanine(spec: Spec, dir: string, email: string, opts
     }
   }
   log("Installing Canine");
-  await apply(canineManifests(spec, secrets));
+  const items = canineManifests(spec, secrets);
+  const isWorker = (i: Obj) => i.kind === "Deployment" && (i.metadata as { name: string }).name === "canine-worker";
+  await apply(items.filter((i) => !isWorker(i)));
   await ready(CANINE.dbNamespace, "canine-postgres");
   await ready(CANINE.namespace, "canine");
+  // Canine creates the database schema on its first start; the worker fails without it.
+  await apply(items.filter(isWorker));
   await ready(CANINE.namespace, "canine-worker");
   return [
     "Canine is running. Open it with:",

@@ -60,7 +60,9 @@ test("installs in order, waits for cert-manager and changes nothing with a bad a
   const out = await installCanine(spec(), ".", "ops@example.com", { run, sleep: async () => {} });
   assert.match(out, /port-forward svc\/canine/);
   assert.ok(calls.indexOf("apply ClusterIssuer") > calls.indexOf("rollout deployment/cert-manager-webhook"));
-  assert.ok(calls.indexOf("rollout deployment/canine-worker") > calls.indexOf("rollout deployment/canine-postgres"));
+  assert.equal(calls.filter((c) => c === "apply Deployment").length, 1, "the worker is applied on its own");
+  assert.ok(calls.indexOf("apply Deployment") > calls.indexOf("rollout deployment/canine"), "once the database schema exists");
+  assert.ok(calls.indexOf("rollout deployment/canine") > calls.indexOf("rollout deployment/canine-postgres"));
 
   calls.length = 0;
   await assert.rejects(installCanine(spec(), ".", "nobody", { run }), /--email/);

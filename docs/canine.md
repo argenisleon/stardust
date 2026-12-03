@@ -2,7 +2,7 @@
 
 [Canine](https://github.com/CanineHQ/canine) construye la imagen de un repositorio y la despliega en el clúster. Stardust lo instala con un comando aparte; no cambia la especificación ni lo que hace `apply`.
 
-> **Sin probar en real.** Solo hay tests de los manifiestos; nunca se ha instalado en un clúster. Vea [Lo más incierto](#lo-más-incierto).
+> **Probado una vez en DigitalOcean**, sin dominio ni HTTPS. Vea [Lo que está comprobado](#lo-que-está-comprobado) y [Lo que falta por probar](#lo-que-falta-por-probar).
 
 ## Antes de instalarlo
 
@@ -47,10 +47,29 @@ La base de datos vive en el disco del primer nodo de control. `destroy` la borra
 kubectl -n canine-db exec deploy/canine-postgres -- pg_dump -U postgres canine_production > canine.sql
 ```
 
-## Lo más incierto
+## Lo que está comprobado
 
-- **Carpeta de PostgreSQL** (`/var/lib/stardust/canine-postgres`): falta ver que Talos la cree y la conserve al reiniciar.
-- **Builds:** Canine construye para amd64 y arm64; en estos nodos, arm64 se emula y puede ser lento.
-- **Reconocer lo instalado:** según su código, Canine detecta Traefik, cert-manager y metrics-server y no instala los suyos.
-- **Compatibilidad:** Canine trae kubectl 1.31 y el clúster usa Kubernetes 1.37.
+Con Talos 1.14.7, Kubernetes 1.37.0, el ejemplo `digitalocean-canine.yaml` y un repositorio privado con una app de Node.js:
+
+| Paso | Resultado | Tiempo |
+|---|---|---|
+| Despliegue del clúster | 15 recursos | 5 min 38 s |
+| Instalación de Canine | Todos los pods en marcha | 1 min 41 s |
+| PostgreSQL | Conserva los datos al borrar su pod | – |
+| Balanceador | Llega a Traefik: redirige el 80 a HTTPS y responde 404 sin apps | – |
+| Let's Encrypt | Cuenta registrada | – |
+| `push` | Canine construye y despliega solo | 78 s (construir y subir la imagen, 13 s) |
+| `destroy` | 15 de 15 | 28 s |
+
+- Build Cloud funciona en Talos con el namespace que prepara stardust.
+- Canine dio por instalados Traefik, cert-manager y metrics-server.
+- En esa prueba el worker arrancó antes de existir la base de datos y hubo que reiniciarlo. Ahora se instala después; eso, y un límite de memoria mayor para el panel, solo tienen tests.
+
+## Lo que falta por probar
+
+- **Dominio y HTTPS** de una app.
+- **Reinicio del nodo de control** con la base de datos, y un `rollout`.
+- **Peticiones perdidas** al desplegar una versión nueva.
+- **Imágenes grandes o con compilación:** Canine construye para amd64 y arm64; en estos nodos, arm64 se emula y puede ser lento.
+- **Compatibilidad:** Canine trae kubectl 1.31 y el clúster usa Kubernetes 1.37. En la prueba no dio problemas.
 - **Versiones:** Canine no las publica; la imagen está fijada por digest y hay que actualizarla a mano en `src/canine.ts`.
