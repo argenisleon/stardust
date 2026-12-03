@@ -1,6 +1,6 @@
 # Volúmenes
 
-> La **fase 1** está [probada en DigitalOcean](#lo-que-está-comprobado) (3 de diciembre de 2026). El resto es una propuesta. Lo marcado con *(por comprobar)* es una suposición.
+> Las **fases 1 y 2** están [probadas en DigitalOcean](#lo-que-está-comprobado) (3 de diciembre de 2026). El resto es una propuesta. Lo marcado con *(por comprobar)* es una suposición.
 
 ```bash
 npm run cli -- storage stardust.yaml --yes                    # necesita STARDUST_CSI_TOKEN
@@ -65,9 +65,9 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 ### 3. `rollout` y autoescalado
 
 - Al vaciar un nodo, el pod espera a que el disco se desconecte y se conecte en otro. Medido: de 13 a 20 s sin la app.
-- Antes de **borrar** una máquina, `rollout` y el agente esperan a que no tenga discos conectados (**solo con tests, sin probar en real**). `rollout` se detiene si en 5 minutos no se sueltan, sin tocar la máquina. El agente sigue tras 5 minutos, porque un nodo muerto nunca los suelta; el 0.1.0 publicado no espera.
+- Antes de **borrar** una máquina, `rollout` y el agente esperan a que no tenga discos conectados ([probado](#segunda-prueba-rollout-autoescalado-y-nodo-caído)). `rollout` se detiene si en 5 minutos no se sueltan, sin tocar la máquina. El agente sigue tras 5 minutos, porque un nodo muerto nunca los suelta; la imagen 0.1.0 no espera y la 0.1.1 sí.
 - `rollout` ya se niega a vaciar nodos con apps de 1 réplica sin permiso explícito. Toda app con un disco cae en ese caso.
-- Si un nodo muere de golpe, Kubernetes tarda minutos en soltar el disco *(por medir)*.
+- Si se apaga un nodo, la app tardó unos 6 minutos en recuperarse sola en otro.
 - La imagen publicada del agente tendría que actualizarse antes.
 
 ### 4. Canine
@@ -135,15 +135,36 @@ Clúster `canine-do`: 1 control plane, 2 nodos `web`, Talos 1.14.7, Kubernetes 1
 | `destroy` repetido sin opciones | Se negó: seguían los discos |
 | `destroy --delete-volumes` después | 2 discos borrados; 0 en la cuenta |
 
+### Segunda prueba: `rollout`, autoescalado y nodo caído
+
+El mismo día, con autoescalado de 2 a 4 nodos (solo llegó a 3, porque la carga cabía), la imagen `stardust-agent:0.1.1` y 3 apps, cada una con un disco. El SHA-256 de los datos fue idéntico tras cada paso.
+
+| Prueba | Resultado |
+|---|---|
+| Firewalls al crear el clúster | DigitalOcean no aplicaba `base`; `apply` lo volvió a poner y terminó bien |
+| El autoescalado quita un nodo con disco, 1.er intento | **Falló**: corte de 751 s, y el nodo no se quitó |
+| Lo mismo, con el arreglo | Corte de 9 s; la máquina se borró después de soltar el disco |
+| `rollout` sin permiso para apps de 1 réplica | Se negó y no cambió nada |
+| `rollout` de 2 nodos, `small` → `medium`, con un nodo temporal | 10 min 30 s, más 15 de espera por el fallo de abajo; cortes de 17 a 18 s |
+| Apagar por la API el nodo con el disco | Recuperada sola en otro nodo en 369 s |
+| `destroy` sin opciones | Se negó |
+| `destroy --delete-volumes`, con 3 discos conectados | 15 recursos y 3 discos borrados en 44 s |
+
+El apagado no fue del todo brusco: Talos alcanzó a cerrar los pods. Un corte de luz real puede tardar más.
+
 ## Problemas encontrados
 
-- **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo miraba las etiquetas y no lo detectaba. Ahora `apply` y `rollout` comprueban los firewalls de cada droplet y vuelven a poner la etiqueta si falta alguno; **eso solo tiene tests, no se ha probado en real**.
+- **Cluster Autoscaler desalojaba el controlador de discos** del nodo que iba a quitar, y su marca impedía que volviera. Nadie desmontaba el disco. Arreglado y probado: tolera cualquier marca y no se desaloja.
+- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. Arreglado; **el arreglo no se ha probado en real** y necesita otra imagen.
+
+- **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo miraba las etiquetas y no lo detectaba. Ahora `apply` y `rollout` comprueban los firewalls de cada droplet y vuelven a poner la etiqueta si falta alguno. En la segunda prueba el fallo se repitió y `apply` lo corrigió solo.
 - `destroy` deja la etiqueta vacía `stardust-<clúster>-volumes`. No cuesta nada.
 
 ## Lo que falta por probar
 
-- Perder un nodo de golpe con un disco conectado.
-- `destroy --delete-volumes` directamente, con los discos todavía conectados.
+- Perder un nodo sin que se apague ordenadamente (fallo de la máquina o de la red).
+- Que el agente borre un nodo muerto cuyo disco no se suelta.
+- Detener el agente mientras arranca, con el arreglo.
 - Reconectar un disco conservado a un clúster nuevo.
-- `rollout`, autoescalado y volúmenes de Canine (fases 2 y 3).
-- Más de un disco por nodo en uso normal, y el límite por nodo.
+- Volúmenes de Canine (fase 3).
+- El límite de discos por nodo.

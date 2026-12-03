@@ -124,8 +124,14 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
       spec: {
         selector: { matchLabels: { app: "csi-do-node" } },
         template: {
-          metadata: { labels: labels("csi-do-node") },
+          metadata: {
+            labels: labels("csi-do-node"),
+            // Cluster Autoscaler evicts it along with the other pods of a node, and then nothing can unmount their disks.
+            annotations: { "cluster-autoscaler.kubernetes.io/enable-ds-eviction": "false" },
+          },
           spec: {
+            // Also while the node is being emptied or is marked for deletion.
+            tolerations: [{ operator: "Exists" }],
             // Only the kubelet and the plugin talk here; nothing needs the Kubernetes API.
             priorityClassName: "system-node-critical", serviceAccountName: "csi-do-node", automountServiceAccountToken: false, hostNetwork: true,
             containers: [

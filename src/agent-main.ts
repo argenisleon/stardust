@@ -48,13 +48,20 @@ const agent = new Autoscaler({
   log,
 });
 
-await agent.start();
-const server = createServer(agent);
-await listen(server, address);
-log(`stardust agent listening on ${address}; autoscaled pools: ${agent.groups().map((g) => `${g.id} (${g.minSize}–${g.maxSize})`).join(", ") || "none"}`);
-
+// Listened to from the start: the first process of a container ignores the signal otherwise,
+// and the pod would take its whole grace period to stop.
+let server: ReturnType<typeof createServer> | undefined;
 process.on("SIGTERM", () => {
+  if (!server) {
+    log("stopping before having started");
+    process.exit(0);
+  }
   log("stopping: waiting for the apply in flight");
   server.tryShutdown(() => undefined);
   void agent.stop().then(() => process.exit(0));
 });
+
+await agent.start();
+server = createServer(agent);
+await listen(server, address);
+log(`stardust agent listening on ${address}; autoscaled pools: ${agent.groups().map((g) => `${g.id} (${g.minSize}–${g.maxSize})`).join(", ") || "none"}`);

@@ -52,6 +52,12 @@ test("the token only reaches the controller, and disks are tagged and kept by de
   }
 });
 
+test("the node plugin stays on a node being removed, to unmount its disks", () => {
+  const { template } = (storageManifests(spec, "t") as any[]).find((i) => i.kind === "DaemonSet").spec;
+  assert.deepEqual(template.spec.tolerations, [{ operator: "Exists" }]);
+  assert.equal(template.metadata.annotations["cluster-autoscaler.kubernetes.io/enable-ds-eviction"], "false");
+});
+
 test("installing leaves a mark before touching the cluster", async () => {
   const dir = temp();
   await assert.rejects(installStorage(spec, dir, unreachable, env));
