@@ -2,7 +2,7 @@
 
 [Canine](https://github.com/CanineHQ/canine) construye la imagen de un repositorio y la despliega en el clúster. Stardust lo instala con un comando aparte; no cambia la especificación ni lo que hace `apply`.
 
-> **Probado una vez en DigitalOcean**, sin dominio ni HTTPS. Vea [Lo que está comprobado](#lo-que-está-comprobado) y [Lo que falta por probar](#lo-que-falta-por-probar).
+> **Probado dos veces en DigitalOcean**, sin dominio ni HTTPS. Vea [Lo que está comprobado](#lo-que-está-comprobado) y [Lo que falta por probar](#lo-que-falta-por-probar).
 
 ## Antes de instalarlo
 
@@ -36,6 +36,7 @@ En `http://localhost:3000`, cree la cuenta, deje marcado *Connect Canine to this
 2. En Canine, añada un proveedor de GitHub con ese token.
 3. Cree un proyecto: repositorio, rama y Build Cloud. La imagen se sube a GHCR.
 4. Añada el servicio web y su dominio, y apunte el dominio a la IP del balanceador.
+5. Despliegue otra vez: un despliegue hecho antes de crear el servicio no crea nada.
 
 Fuera de su nube, Canine no usa webhooks: **consulta GitHub cada minuto**. No hay que abrir nada hacia el clúster.
 
@@ -48,7 +49,7 @@ Canine decide cuántos pods tiene una app; stardust, cuántos nodos tiene el cl�
 - **Ponga una URL de healthcheck.** Sin ella, un pod cuenta como listo en cuanto arranca.
 - **No use un HPA** sobre estas apps: cada despliegue de Canine vuelve a poner su número de réplicas.
 
-Cada 5 minutos, stardust crea un PodDisruptionBudget para los despliegues de Canine con 2 réplicas o más, para que vaciar un nodo no quite todas a la vez. Se borra con el despliegue. Si la app ya tiene uno, no crea otro; si quiere añadir el suyo después, borre antes el de stardust (`stardust-<app>`), porque dos sobre los mismos pods impiden vaciar el nodo. No cubre fallos repentinos de un nodo ni obliga a repartir los pods. **Solo tiene tests; falta probarlo en un clúster.**
+Cada 5 minutos, stardust crea un PodDisruptionBudget para los despliegues de Canine con 2 réplicas o más, para que vaciar un nodo no quite todas a la vez. Se borra con el despliegue. Si la app ya tiene uno, no crea otro; si quiere añadir el suyo después, borre antes el de stardust (`stardust-<app>`), porque dos sobre los mismos pods impiden vaciar el nodo. No cubre fallos repentinos de un nodo ni obliga a repartir los pods.
 
 ## Copia de seguridad
 
@@ -76,10 +77,10 @@ npm run cli -- canine-restore stardust.yaml --backup latest --yes    # o un nomb
 
 Restaurar sustituye toda la base de datos. Canine se detiene mientras tanto; las aplicaciones siguen funcionando. Si falla, la base de datos queda como estaba.
 
-- Para recuperar un clúster perdido: despliegue otro **con el mismo nombre**, instale Canine, restaure y vuelva a desplegar cada proyecto desde el panel. En un clúster nuevo no use `latest` si ya se hizo una copia de la base vacía; elija el nombre.
+- Para recuperar un clúster perdido: despliegue otro **con el mismo nombre**, instale Canine, restaure, guarde otra vez Build Cloud (*Editar* y guardar sin cambios) y vuelva a desplegar cada proyecto. El panel muestra Build Cloud activo aunque no exista, porque ese dato viene en la copia. En un clúster nuevo no use `latest` si ya se hizo una copia de la base vacía; elija el nombre.
 - Solo se copia la base de datos de Canine, no los datos de sus aplicaciones.
 - La clave del bucket está en el clúster y quien administre Canine puede leerla y borrar las copias.
-- **Sin probar en real.** El cifrado, la subida, la comparación y la descarga se probaron en local con rclone; la parte de PostgreSQL y Spaces, no.
+- Nadie avisa si una copia falla: mire los jobs de `canine-db`.
 
 ## Lo que está comprobado
 
@@ -94,16 +95,22 @@ Con Talos 1.14.7, Kubernetes 1.37.0, el ejemplo `digitalocean-canine.yaml` y un 
 | Let's Encrypt | Cuenta registrada | – |
 | `push` | Canine construye y despliega solo | 78 s (construir y subir la imagen, 13 s) |
 | `destroy` | 15 de 15 | 28 s |
+| PDB: vaciar el nodo con las 2 réplicas, con tráfico | 0 de 6.292 peticiones fallidas; sin PDB, 22 de 3.519 | 67 s |
+| Copia a Spaces | Cifrada; sin clave responde 403 | 17 s |
+| Restaurar una copia dañada | Falla y la base no cambia; Canine vuelve a arrancar | – |
+| Perder el clúster y restaurar en otro | Cuenta, token y proyecto idénticos | Restaurar, 27 s |
+| `push` tras restaurar y guardar Build Cloud | Desplegado | 63 s |
 
 - Build Cloud funciona en Talos con el namespace que prepara stardust.
 - Canine dio por instalados Traefik, cert-manager y metrics-server.
-- En esa prueba el worker arrancó antes de existir la base de datos y hubo que reiniciarlo. Ahora se instala después; eso, y un límite de memoria mayor para el panel, solo tienen tests.
+- En la primera prueba el worker arrancó antes de existir la base de datos; en la segunda, con el orden corregido, no hubo errores.
 
 ## Lo que falta por probar
 
 - **Dominio y HTTPS** de una app.
 - **Reinicio del nodo de control** con la base de datos, y un `rollout`.
 - **Peticiones perdidas** al desplegar una versión nueva.
+- **Copia programada** de las 03:15 y borrado de copias antiguas en Spaces: solo se probó la copia manual.
 - **Imágenes grandes o con compilación:** Canine construye para amd64 y arm64; en estos nodos, arm64 se emula y puede ser lento.
 - **Compatibilidad:** Canine trae kubectl 1.31 y el clúster usa Kubernetes 1.37. En la prueba no dio problemas.
 - **Versiones:** Canine no las publica; la imagen está fijada por digest y hay que actualizarla a mano en `src/canine.ts`.

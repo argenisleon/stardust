@@ -251,6 +251,23 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       tags: ["${digitalocean_tag.cluster.id}"],
       inbound_rule: inbound((s) => !isStatic(s)),
     });
+    // DigitalOcean can drop the tag from a new firewall when a tag with the same name was just
+    // deleted, which leaves the nodes unprotected. Checked before they exist, and once they do.
+    const checkAttached = (name: string, firewall: string, after: string[]) =>
+      dat("digitalocean_firewall", name, {
+        firewall_id: `\${digitalocean_firewall.${firewall}.id}`,
+        depends_on: [`digitalocean_firewall.${firewall}`, ...after],
+        lifecycle: {
+          postcondition: [{
+            condition: `\${contains(self.tags, "${clusterTag}")}`,
+            error_message: `DigitalOcean detached the firewall ${spec.name}-${firewall} from the nodes. Run plan and apply again to attach it.`,
+          }],
+        },
+      });
+    checkAttached("before", "base", ["digitalocean_custom_image.talos"]);
+    const droplets = mine.map((n) => `digitalocean_droplet.${n.key}`);
+    checkAttached("base", "base", droplets);
+    checkAttached("peers", "peers", droplets);
     for (const n of mine) {
       res("digitalocean_droplet", n.key, {
         name: n.name,
@@ -260,7 +277,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         tags: ["${digitalocean_tag.cluster.id}"],
         ssh_keys: spec.providers.digitalocean?.sshKeys ?? [],
         // The tag-based firewall must exist before the droplet boots.
-        depends_on: ["digitalocean_firewall.base"],
+        depends_on: ["data.digitalocean_firewall.before"],
       });
     }
     for (const lb of lbs.filter((l) => l.provider === "digitalocean")) {

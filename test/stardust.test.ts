@@ -214,3 +214,14 @@ test("cost counts what Google bills apart from the machine", () => {
   assert.equal(e.totals.USD, Math.round((5 * 42.4 + 5 * 3.65 + 5 * 5 + 2 * 18.25) * 100) / 100);
   assert.equal(e.range!.max, Math.round((e.totals.USD! + 4 * (42.4 + 3.65 + 5)) * 100) / 100);
 });
+
+test("DigitalOcean nodes are only created once their firewall is seen to be attached", () => {
+  const spec = example("digitalocean-canine");
+  const config = compile(spec) as any;
+  const check = config.data.digitalocean_firewall.before;
+  assert.match(check.lifecycle.postcondition[0].condition, /contains\(self\.tags, "stardust-canine-do"\)/);
+  assert.ok(check.depends_on.includes("digitalocean_custom_image.talos"), "as late as possible: the tag is dropped after a while");
+  for (const droplet of Object.values<any>(config.resource.digitalocean_droplet)) {
+    assert.ok(droplet.depends_on.includes("data.digitalocean_firewall.before"));
+  }
+});
