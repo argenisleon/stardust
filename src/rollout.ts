@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { hasAutoscaling } from "./autoscaler.js";
-import { ADDON_DEPLOYMENTS } from "./catalog.js";
+import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES } from "./catalog.js";
 import * as engine from "./engine.js";
 import { expandLbs, makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
@@ -327,7 +327,7 @@ async function withoutEtcd(runner: Runner, names: string[]): Promise<string[]> {
 async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
   const raw = await runner.kubectl(["get", "deployments,statefulsets", "--all-namespaces", "-o", "json"]);
   const list = JSON.parse(raw) as { items: { kind: string; metadata: { namespace: string; name: string }; spec: { replicas?: number } }[] };
-  const isAddon = (w: (typeof list.items)[number]) => w.kind === "Deployment" && ADDON_DEPLOYMENTS.includes(`${w.metadata.namespace}/${w.metadata.name}`);
+  const isAddon = (w: (typeof list.items)[number]) => ADDON_NAMESPACES.includes(w.metadata.namespace) || w.kind === "Deployment" && ADDON_DEPLOYMENTS.includes(`${w.metadata.namespace}/${w.metadata.name}`);
   return list.items.filter((w) => (w.spec.replicas ?? 1) === 1 && !isAddon(w)).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`);
 }
 

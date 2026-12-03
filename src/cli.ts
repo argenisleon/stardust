@@ -22,6 +22,7 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
   apply      Apply a saved plan: --plan-id <id>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
+  canine     Install Canine, which deploys GitHub repositories: --email <address> --yes
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -45,6 +46,8 @@ async function main(): Promise<void> {
       "plan-id": { type: "string" },
       run: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
+
+      email: { type: "string" },
       "rollout-id": { type: "string" },
       "no-surge": { type: "boolean", default: false },
       "allow-control-plane-outage": { type: "boolean", default: false },
@@ -106,6 +109,21 @@ async function main(): Promise<void> {
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
       console.log(await engine.destroy(engine.workdir(spec)));
       break;
+    case "canine": {
+      const { CANINE, canineWarnings, installCanine } = await import("./canine.js");
+      if (!values.yes) {
+        console.log(`Would install in cluster '${spec.name}': Traefik, cert-manager, PostgreSQL and Canine.`);
+        console.log("Canine gets full access to the cluster, including the secrets in kube-system (OpenTofu state, provider token).");
+        console.log(`Namespaces: ${[CANINE.ingressNamespace, "cert-manager", CANINE.dbNamespace, CANINE.namespace, CANINE.buildNamespace].join(", ")}.`);
+        for (const w of canineWarnings(spec)) console.log(`warning: ${w}`);
+        console.log("Run it again with --email <address> --yes to install it.");
+        break;
+      }
+      const applied = await engine.loadApplied(engine.workdir(spec));
+      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+      console.log(await installCanine(applied, engine.workdir(spec), values.email ?? "", { log: (m) => console.error(m) }));
+      break;
+    }
     case "restore-state":
       await engine.restoreState(spec, engine.workdir(spec));
       console.log("State restored from the copy on disk. It now lives on disk until the next successful apply or rollout.");

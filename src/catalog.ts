@@ -49,6 +49,9 @@ export const ADDONS = {
  */
 export const ADDON_DEPLOYMENTS = ["kubelet-serving-cert-approver/kubelet-serving-cert-approver", "kube-system/metrics-server"];
 
+/** Namespaces of Canine and what it needs: a pause there stops builds and the panel, not applications. */
+export const ADDON_NAMESPACES = ["canine", "canine-db", "canine-k8s-builder", "canine-system", "cert-manager"];
+
 /**
  * Neutral sizes mapped to each provider. Prices are list prices used for
  * estimates only; the provider's invoice is the source of truth.
