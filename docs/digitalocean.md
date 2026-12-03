@@ -144,9 +144,25 @@ Durante un `rollout` del plano de control, su equipo debe llegar al puerto 6443 
 
 Si un `rollout` se corta, un nodo puede quedar vaciado y fuera del balanceador; revise los nodos con `kubectl get nodes` antes de repetirlo.
 
+### Autoescalado
+
+Con [`examples/digitalocean-autoscale.yaml`](../examples/digitalocean-autoscale.yaml) (1 nodo de control y un grupo de 2 a 4 nodos tras un balanceador), la imagen `stardust-agent:0.1.0` y 20 clientes a la vez:
+
+| Paso | Resultado | Tiempo |
+|---|---|---|
+| Despliegue | 15 recursos | 4 min 8 s |
+| Subida (2 → 4) | Al crear pods que no cabían | 62 s hasta los 4 nodos en `Ready` |
+| Bajada (4 → 2) | Al quitar esos pods | 12 min 26 s, unos 10 de espera de Cluster Autoscaler |
+| Peticiones a la app | 93 533 en unos 16 min, sin fallos | – |
+| `destroy` | 15 de 15 | 29 s |
+
+- El primer intento no arrancó: la sonda del agente llamaba a la IP del pod y el agente solo escucha en `127.0.0.1`. Se corrigió y se reinstaló en el mismo clúster.
+- Los dos nodos retirados no tenían pods de la app, aunque el balanceador les mandaba tráfico.
+- Antes de `destroy` conviene parar el agente, para que no cree máquinas a la vez: `kubectl -n kube-system scale deploy/stardust-autoscaler --replicas=0`.
+
 ## Lo que falta por probar
 
-- **Autoescalado** de nodos.
+- **Autoescalado:** reducir nodos que ejecutan pods de la app, y un `apply` del agente que falle a medias.
 - **Conexiones largas.** Las que duren más de 30 s podrían cortarse al sacar un nodo del balanceador.
 
 ## Qué reportar

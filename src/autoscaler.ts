@@ -18,6 +18,8 @@ export const AUTOSCALER = {
   agentImage: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.0",
 };
 
+const PROBE = `require('net').connect(${AUTOSCALER.address.split(":")[1]}, '${AUTOSCALER.address.split(":")[0]}').on('connect', () => process.exit(0)).on('error', () => process.exit(1))`;
+
 export const hasAutoscaling = (spec: Spec) => spec.pools.some((p) => p.autoscale);
 
 /** What Cluster Autoscaler needs to read the cluster, evict pods and taint nodes. */
@@ -95,7 +97,8 @@ export function autoscalerManifests(spec: Spec, credentials: Record<string, stri
                 { name: "NODE_EXTRA_CA_CERTS", value: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" },
               ],
               envFrom: [{ secretRef: { name: `${name}-credentials` } }],
-              startupProbe: { tcpSocket: { port: 8086 }, periodSeconds: 5, failureThreshold: 60 },
+              // From inside the container: the agent only listens on the loopback address, which the kubelet cannot reach.
+              startupProbe: { exec: { command: ["node", "-e", PROBE] }, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 60 },
               volumeMounts: [{ name: "spec", mountPath: "/etc/stardust" }, { name: "work", mountPath: "/work" }],
             }],
             containers: [{

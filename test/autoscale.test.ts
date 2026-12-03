@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createServer as createTcpServer } from "node:net";
 import { test } from "node:test";
 import { AUTOSCALER, autoscalerManifests, hasAutoscaling } from "../src/autoscaler.js";
 import { compile } from "../src/compile.js";
 import { estimate, formatEstimate } from "../src/cost.js";
+import { autoscalerStatus, EngineError } from "../src/engine.js";
 import { toMermaid } from "../src/diagram.js";
 import { planRollout, type Step } from "../src/rollout.js";
 import { scale } from "../src/scale.js";
@@ -89,6 +92,33 @@ test("turning autoscaling off needs gap-free numbering", () => {
   const fixed = parseSpec(yaml("{ name: web, count: 2 }"));
   assert.match(planRollout(auto(), fixed, {}, { web: [1, 3] }).blockers.join(" "), /gaps in its node numbering/);
   assert.deepEqual(planRollout(auto(), fixed, {}, { web: [1, 2] }).blockers, []);
+});
+
+test("the startup probe reaches an agent that only listens on the loopback address", async () => {
+  const deployment = autoscalerManifests(auto(), {}).find((m) => m.kind === "Deployment") as any;
+  const probe = deployment.spec.template.spec.initContainers[0].startupProbe;
+  assert.equal(probe.tcpSocket, undefined, "the kubelet would connect to the pod address");
+  const run = (command: string[]) =>
+    new Promise<number>((resolve) => execFile(process.execPath, command.slice(1), (err) => resolve(err ? 1 : 0)));
+  const [host, port] = AUTOSCALER.address.split(":") as [string, string];
+  const script: string = probe.exec.command[2];
+  assert.ok(script.includes(port) && script.includes(host));
+  const server = createTcpServer((socket) => socket.on("error", () => {})).listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const free = (server.address() as { port: number }).port;
+  const command = ["node", "-e", script.replace(port, String(free))];
+  assert.equal(await run(command), 0, "ready while the agent listens");
+  await new Promise((resolve) => server.close(resolve));
+  assert.equal(await run(command), 1, "not ready otherwise");
+});
+
+test("autoscaling is only reported as running once it has started", async () => {
+  const calls: string[][] = [];
+  const ok = await autoscalerStatus("web (2–4)", async (args) => void calls.push(args));
+  assert.equal(ok, "Node autoscaling is running in the cluster for: web (2–4).");
+  assert.deepEqual(calls.map((c) => c.slice(0, 3)), [["rollout", "status", `deployment/${AUTOSCALER.name}`]]);
+  const bad = await autoscalerStatus("web (2–4)", async () => { throw new EngineError("kubectl failed:\nerror: timed out waiting for the condition\n"); });
+  assert.match(bad, /^Warning: .*did not start \(error: timed out waiting for the condition\).*describe pod/);
 });
 
 test("the in-cluster manifests carry the spec, the token and both programs", () => {

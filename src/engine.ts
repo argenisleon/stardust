@@ -167,7 +167,21 @@ export async function deployAutoscaler(spec: Spec, dir: string): Promise<string>
     credentials[name] = value;
   }
   await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, credentials) }));
-  return `Node autoscaling is running in the cluster for: ${spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ")}.`;
+  const pools = spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ");
+  return autoscalerStatus(pools, (args) => kubectl(dir, args));
+}
+
+/** Waits for the autoscaler to start: installed is not the same as working. */
+export async function autoscalerStatus(pools: string, run: (args: string[]) => Promise<unknown>): Promise<string> {
+  const { namespace, name } = AUTOSCALER;
+  try {
+    // Longer than the agent's startup probe allows it, plus pulling the images.
+    await run(["rollout", "status", `deployment/${name}`, "-n", namespace, "--timeout=7m"]);
+    return `Node autoscaling is running in the cluster for: ${pools}.`;
+  } catch (err) {
+    const reason = (err as Error).message.trim().split("\n").at(-1);
+    return `Warning: node autoscaling is installed for ${pools} but did not start (${reason}). Look at it with: kubectl -n ${namespace} describe pod -l app.kubernetes.io/name=${name}`;
+  }
 }
 
 /** Stops the autoscaler and waits until any change it was making has finished. */
