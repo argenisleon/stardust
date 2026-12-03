@@ -84,13 +84,13 @@ test("a manual backup runs the scheduled one and reports failures", async () => 
 test("installing sets up backups when they are configured, and says so when they are not", async () => {
   const applied: string[] = [];
   const run = async (args: string[], stdin?: string) => {
-    if (stdin) applied.push(...JSON.parse(stdin).items.map((i: any) => i.kind));
+    if (stdin) applied.push(...JSON.parse(stdin).items.map((i: any) => `${i.kind}/${i.metadata.name}`));
     return "";
   };
   const opts = { run, sleep: async () => {} };
   assert.match(await installCanine(spec, ".", "ops@example.com", { ...opts, backup: backupConfig(env) }), /backed up/);
-  assert.ok(applied.includes("CronJob"));
+  assert.ok(applied.includes(`CronJob/${BACKUP.name}`));
   applied.length = 0;
   assert.match(await installCanine(spec, ".", "ops@example.com", opts), /Warning: .*not backed up/);
-  assert.ok(!applied.includes("CronJob"));
+  assert.ok(!applied.includes(`CronJob/${BACKUP.name}`));
 });

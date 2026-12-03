@@ -39,6 +39,17 @@ En `http://localhost:3000`, cree la cuenta, deje marcado *Connect Canine to this
 
 Fuera de su nube, Canine no usa webhooks: **consulta GitHub cada minuto**. No hay que abrir nada hacia el clúster.
 
+## Réplicas y nodos
+
+Canine decide cuántos pods tiene una app; stardust, cuántos nodos tiene el clúster. Si las réplicas no caben, un grupo con `autoscale` añade nodos.
+
+- **Use 2 réplicas o más.** Con 1, `rollout` se niega a vaciar nodos y quitar un nodo corta la app.
+- **Rellene CPU y memoria pedidas** en cada servicio. El autoscaler solo ve lo que los pods piden.
+- **Ponga una URL de healthcheck.** Sin ella, un pod cuenta como listo en cuanto arranca.
+- **No use un HPA** sobre estas apps: cada despliegue de Canine vuelve a poner su número de réplicas.
+
+Cada 5 minutos, stardust crea un PodDisruptionBudget para los despliegues de Canine con 2 réplicas o más, para que vaciar un nodo no quite todas a la vez. Se borra con el despliegue. Si la app ya tiene uno, no crea otro; si quiere añadir el suyo después, borre antes el de stardust (`stardust-<app>`), porque dos sobre los mismos pods impiden vaciar el nodo. No cubre fallos repentinos de un nodo ni obliga a repartir los pods. **Solo tiene tests; falta probarlo en un clúster.**
+
 ## Copia de seguridad
 
 La base de datos vive en el disco del primer nodo de control: si se pierde, o con `destroy`, se pierde la configuración de Canine. Las copias diarias van a DigitalOcean Spaces (5 USD al mes) u otro almacenamiento compatible con S3.

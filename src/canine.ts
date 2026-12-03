@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { BACKUP, backupManifests, type BackupConfig } from "./backup.js";
+import { budgetManifests } from "./budgets.js";
 import { kubectl as clusterKubectl } from "./engine.js";
 import { makeNode, SpecError, type Spec } from "./spec.js";
 
@@ -260,6 +261,7 @@ export async function installCanine(spec: Spec, dir: string, email: string, opts
   // Canine creates the database schema on its first start; the worker fails without it.
   await apply(items.filter(isWorker));
   await ready(CANINE.namespace, "canine-worker");
+  await apply(budgetManifests(CANINE.namespace));
   if (opts.backup) await apply(backupManifests(opts.backup, spec.name));
   // An earlier install may have set them up.
   const backedUp = opts.backup || (await run(["get", "cronjob", BACKUP.name, "-n", CANINE.dbNamespace, "--ignore-not-found", "-o", "name"])).trim();
