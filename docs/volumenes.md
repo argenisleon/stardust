@@ -186,7 +186,7 @@ El mismo día: 2 nodos `web` `medium`, Canine restaurado desde su copia, una app
 - **El presupuesto de interrupción anterior al disco seguía ahí** y podía bloquear el vaciado. Arreglado: se quita solo en un máximo de 5 minutos. Probado en el clúster.
 
 - **Cluster Autoscaler desalojaba el controlador de discos** del nodo que iba a quitar, y su marca impedía que volviera. Nadie desmontaba el disco. Arreglado y probado: tolera cualquier marca y no se desaloja.
-- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. La 0.1.2 lo arregla solo en parte: en la prueba paró en 4 y 3 s, y al tercer intento se bloqueó. La siguiente imagen usa `tini` como primer proceso; **sin probar**.
+- **Pausar el autoescalado tardó 15 minutos** porque el agente estaba arrancando y aún no escuchaba la orden de parar. La 0.1.2 lo arregla solo en parte: en la prueba paró en 4 y 3 s, y al tercer intento se bloqueó. La 0.1.3, que es la predeterminada, usa `tini` como primer proceso; **sin probar**.
 
 - **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo miraba las etiquetas y no lo detectaba. Ahora `apply` y `rollout` comprueban los firewalls de cada droplet y vuelven a poner la etiqueta si falta alguno. En la segunda prueba el fallo se repitió y `apply` lo corrigió solo.
 - `destroy` deja la etiqueta vacía `stardust-<clúster>-volumes`. No cuesta nada.
