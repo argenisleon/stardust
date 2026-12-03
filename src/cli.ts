@@ -23,6 +23,8 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   apply      Apply a saved plan: --plan-id <id>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   canine     Install Canine, which deploys GitHub repositories: --email <address> --yes
+  canine-backup   Back up Canine's database now
+  canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -48,6 +50,7 @@ async function main(): Promise<void> {
       yes: { type: "boolean", default: false },
 
       email: { type: "string" },
+      backup: { type: "string" },
       "rollout-id": { type: "string" },
       "no-surge": { type: "boolean", default: false },
       "allow-control-plane-outage": { type: "boolean", default: false },
@@ -119,9 +122,25 @@ async function main(): Promise<void> {
         console.log("Run it again with --email <address> --yes to install it.");
         break;
       }
+      const { backupConfig } = await import("./backup.js");
+      const backup = backupConfig();
       const applied = await engine.loadApplied(engine.workdir(spec));
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      console.log(await installCanine(applied, engine.workdir(spec), values.email ?? "", { log: (m) => console.error(m) }));
+      console.log(await installCanine(applied, engine.workdir(spec), values.email ?? "", { log: (m) => console.error(m), backup }));
+      break;
+    }
+    case "canine-backup":
+    case "canine-restore": {
+      const { backupNow, restoreBackup, restoreManifest } = await import("./backup.js");
+      const run = (args: string[], stdin?: string) => engine.kubectl(engine.workdir(spec), args, stdin);
+      if (command === "canine-backup") {
+        console.log(await backupNow(run));
+        break;
+      }
+      if (!values.backup) throw new SpecError("canine-restore needs --backup <name|latest>.");
+      restoreManifest(values.backup);
+      if (!values.yes) throw new SpecError(`canine-restore replaces everything in Canine's database in cluster '${spec.name}' with '${values.backup}'. Run it again with --yes to confirm.`);
+      console.log(await restoreBackup(values.backup, run));
       break;
     }
     case "restore-state":

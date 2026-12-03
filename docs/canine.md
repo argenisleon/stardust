@@ -41,11 +41,34 @@ Fuera de su nube, Canine no usa webhooks: **consulta GitHub cada minuto**. No ha
 
 ## Copia de seguridad
 
-La base de datos vive en el disco del primer nodo de control. `destroy` la borra.
+La base de datos vive en el disco del primer nodo de control: si se pierde, o con `destroy`, se pierde la configuración de Canine. Las copias diarias van a DigitalOcean Spaces (5 USD al mes) u otro almacenamiento compatible con S3.
+
+1. Cree un bucket **privado**, usado solo para esto, y una clave limitada a él con lectura, escritura y borrado.
+2. Ponga en `.env`:
 
 ```bash
-kubectl -n canine-db exec deploy/canine-postgres -- pg_dump -U postgres canine_production > canine.sql
+STARDUST_BACKUP_ENDPOINT=nyc3.digitaloceanspaces.com
+STARDUST_BACKUP_BUCKET=
+STARDUST_BACKUP_ACCESS_KEY=
+STARDUST_BACKUP_SECRET_KEY=
+STARDUST_BACKUP_PASSWORD=       # 16 caracteres o más
 ```
+
+3. Ejecute `canine --yes` otra vez.
+
+Las copias se cifran en el clúster con esa contraseña. **Guárdela también fuera del clúster y de este equipo: sin ella no se pueden recuperar.** Se hacen a las 03:15 UTC y se conservan 30 días; cada una se descarga y se compara antes de borrar las antiguas.
+
+```bash
+npm run cli -- canine-backup  stardust.yaml                          # copia ahora
+npm run cli -- canine-restore stardust.yaml --backup latest --yes    # o un nombre del bucket
+```
+
+Restaurar sustituye toda la base de datos. Canine se detiene mientras tanto; las aplicaciones siguen funcionando. Si falla, la base de datos queda como estaba.
+
+- Para recuperar un clúster perdido: despliegue otro **con el mismo nombre**, instale Canine, restaure y vuelva a desplegar cada proyecto desde el panel. En un clúster nuevo no use `latest` si ya se hizo una copia de la base vacía; elija el nombre.
+- Solo se copia la base de datos de Canine, no los datos de sus aplicaciones.
+- La clave del bucket está en el clúster y quien administre Canine puede leerla y borrar las copias.
+- **Sin probar en real.** El cifrado, la subida, la comparación y la descarga se probaron en local con rclone; la parte de PostgreSQL y Spaces, no.
 
 ## Lo que está comprobado
 

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { BACKUP, backupManifests, type BackupConfig } from "./backup.js";
 import { kubectl as clusterKubectl } from "./engine.js";
 import { makeNode, SpecError, type Spec } from "./spec.js";
 
@@ -219,6 +220,7 @@ export function canineWarnings(spec: Spec): string[] {
 }
 
 export interface InstallOptions {
+  backup?: BackupConfig;
   run?: Kubectl;
   log?: (message: string) => void;
   sleep?: (ms: number) => Promise<void>;
@@ -258,10 +260,14 @@ export async function installCanine(spec: Spec, dir: string, email: string, opts
   // Canine creates the database schema on its first start; the worker fails without it.
   await apply(items.filter(isWorker));
   await ready(CANINE.namespace, "canine-worker");
+  if (opts.backup) await apply(backupManifests(opts.backup, spec.name));
+  // An earlier install may have set them up.
+  const backedUp = opts.backup || (await run(["get", "cronjob", BACKUP.name, "-n", CANINE.dbNamespace, "--ignore-not-found", "-o", "name"])).trim();
   return [
     "Canine is running. Open it with:",
     `  kubectl -n ${CANINE.namespace} port-forward svc/canine 3000:3000`,
     "and go to http://localhost:3000 to create the administrator account.",
+    backedUp ? "Its database is backed up every day." : "Warning: its database is not backed up; see docs/canine.md.",
     ...canineWarnings(spec).map((w) => `Warning: ${w}`),
   ].join("\n");
 }
