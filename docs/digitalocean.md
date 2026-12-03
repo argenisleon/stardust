@@ -124,28 +124,30 @@ La prueba se hizo con `adminCidrs: ["0.0.0.0/0"]` porque la red de salida altern
 
 ### Alta disponibilidad
 
-Con [`examples/digitalocean-ha.yaml`](../examples/digitalocean-ha.yaml) (3 nodos de control, 2 de trabajo y 2 balanceadores), una app nginx con 3 réplicas detrás del balanceador y peticiones HTTP seguidas, de una en una:
+Con [`examples/digitalocean-ha.yaml`](../examples/digitalocean-ha.yaml) (3 nodos de control, 2 de trabajo y 2 balanceadores), una app nginx con 3 réplicas detrás del balanceador y 20 clientes a la vez, cada petición en una conexión nueva:
 
 | Paso | Peticiones a la app | Comprobaciones de la API | Tiempo |
 |---|---|---|---|
-| Despliegue | – | – | 5 min 52 s |
-| Horizontal (2 → 3) | 337 de 337 bien | 70 de 70 bien | 1 min 12 s |
-| Vertical (`small` → `medium`) | 16 de 929 fallidas | 290 de 290 bien | 5 min 22 s |
-| Plano de control (`small` → `medium`) | 1735 de 1735 bien | 19 de 362 fallidas | 6 min 41 s |
-| `destroy` | – | – | 30 s (22 de 22) |
+| Despliegue | – | – | 4 min 58 s |
+| Horizontal (2 → 3) | 13 545, sin fallos | 128, sin fallos | 1 min 4 s |
+| Vertical (`small` → `medium`) | 81 065, sin fallos | 770, sin fallos | 12 min 43 s |
+| Plano de control (`small` → `medium`) | 67 337, sin fallos | 638, sin fallos | 10 min 21 s |
+| `destroy` | – | – | 28 s (22 de 22) |
 
-- Los fallos coinciden con el reinicio o el borrado de un nodo que el balanceador aún tenía como destino. Cada uno agotó 5 s de espera: unos 80 s en total en el vertical.
-- Tras cada reinicio de un nodo de control, etcd tardó unos 22 s más que `Ready` en responder. `rollout` espera a etcd antes de tocar el siguiente.
+- `rollout` saca cada nodo del balanceador antes de reiniciarlo o borrarlo. Una prueba anterior sin ese paso, con peticiones de una en una, perdió 16 de 929 en el vertical y 19 de 362 comprobaciones de la API en el plano de control.
+- Las esperas del balanceador hacen que el vertical tarde más del doble que sin ellas (5 min 22 s).
+- Tras cada reinicio de un nodo de control, etcd tardó entre 12 y 22 s más que `Ready` en responder. `rollout` espera a etcd antes de tocar el siguiente.
 - El balanceador de la API solo admite `adminCidrs` y los nodos: desde otra IP no respondió.
 - El estado pasó al clúster al terminar `apply`.
 
-Durante un `rollout` del plano de control, su equipo debe llegar al puerto 6443 de cada nodo de control, no solo al balanceador.
+Durante un `rollout` del plano de control, su equipo debe llegar al puerto 6443 de cada nodo de control, no solo al balanceador. Si su red sale por varias IP, ejecute stardust desde una máquina con IP propia.
+
+Si un `rollout` se corta, un nodo puede quedar vaciado y fuera del balanceador; revise los nodos con `kubectl get nodes` antes de repetirlo.
 
 ## Lo que falta por probar
 
-- **Reinicios sin perder peticiones.** Sacar cada nodo del balanceador antes de reiniciarlo.
 - **Autoescalado** de nodos.
-- **Carga concurrente.** Las peticiones fueron de una en una.
+- **Conexiones largas.** Las que duren más de 30 s podrían cortarse al sacar un nodo del balanceador.
 
 ## Qué reportar
 
