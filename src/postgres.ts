@@ -1,0 +1,319 @@
+import { createHash, scryptSync } from "node:crypto";
+import type { BackupConfig } from "./backup.js";
+import { CANINE, type Kubectl } from "./canine.js";
+import { listFolders } from "./s3.js";
+import { SpecError, type Spec } from "./spec.js";
+
+/**
+ * PostgreSQL databases with replicas and continuous backups, through
+ * CloudNativePG and its Barman Cloud plugin.
+ *
+ * The plugin does not encrypt by itself. Every request carries a key of ours
+ * (SSE-C): the storage encrypts with it and does not keep it, so the key to the
+ * bucket alone does not read the backups. It comes from the backup password.
+ */
+
+type Obj = Record<string, unknown>;
+type Sleep = (ms: number) => Promise<void>;
+const realSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export const POSTGRES = {
+  namespace: "databases",
+  operatorNamespace: "cnpg-system",
+  plugin: "barman-cloud.cloudnative-pg.io",
+  store: "backups",
+  image: "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:642f8994614f9cd395c59d29092d2c4b6e8d36694b27c76f16a3a5fecfb0343d",
+  keepDays: 30,
+  /** Six fields: the first one is seconds. After Canine's. */
+  schedule: "0 45 3 * * *",
+  usdPerGib: 0.1,
+};
+
+interface Release {
+  url: string;
+  sha256: string;
+  images: Record<string, string>;
+  /** Image named in a secret, in base64, which the plugin puts next to each database. */
+  sidecar?: { image: string; digest: string };
+}
+
+/** Published manifests, checked against the digest seen when they were reviewed, with their images pinned. */
+export const RELEASES: { operator: Release; plugin: Release } = {
+  operator: {
+    url: "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml",
+    sha256: "ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c",
+    images: { "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2": "sha256:f96f6be3d81ec93819b443c665c575c609342fca840df90d4d87dae314a5b913" },
+  },
+  plugin: {
+    url: "https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml",
+    sha256: "aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155",
+    images: { "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0": "sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882" },
+    sidecar: { image: "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0", digest: "sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0" },
+  },
+};
+
+/** The manifest with every image pinned by digest; refuses one that is not the reviewed one. */
+export function pinRelease(release: Release, text: string): string {
+  const digest = createHash("sha256").update(text).digest("hex");
+  if (digest !== release.sha256) throw new SpecError(`${release.url} is not the file that was reviewed (sha256 ${digest}). Nothing was installed from it.`);
+  let out = text;
+  for (const [image, id] of Object.entries(release.images)) {
+    if (!out.includes(`image: ${image}\n`)) throw new SpecError(`${release.url} does not use ${image}.`);
+    // The operator also gets its own name as a value, to copy itself into the databases.
+    out = out.replaceAll(`image: ${image}\n`, `image: ${image}@${id}\n`).replaceAll(`value: ${image}\n`, `value: ${image}@${id}\n`);
+  }
+  if (release.sidecar) {
+    const { image, digest: id } = release.sidecar;
+    const block = /SIDECAR_IMAGE: \|\n((?: {4}\S+\n)+)/.exec(out);
+    if (!block || Buffer.from(block[1]!.replace(/\s/g, ""), "base64").toString() !== image) throw new SpecError(`${release.url} does not use ${image}.`);
+    out = out.replace(block[0], `SIDECAR_IMAGE: ${Buffer.from(`${image}@${id}`).toString("base64")}\n`);
+  }
+  return out;
+}
+
+/** Slow on purpose, and always the same: the backups must be readable from another cluster with only the password. */
+export const encryptionKey = (password: string): string =>
+  scryptSync(password, "stardust/postgres/v1", 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("base64");
+
+const { namespace } = POSTGRES;
+const labels = { "app.kubernetes.io/managed-by": "stardust" };
+const meta = (name: string) => ({ name, namespace, labels });
+const inDb = ["-n", namespace];
+const SECRET = "stardust-backups";
+const CLUSTERS = "clusters.postgresql.cnpg.io";
+const BACKUPS = "backups.postgresql.cnpg.io";
+
+/** Apart from the folders of Canine's backups, which are at the root of the bucket. */
+const folder = (cluster: string) => `postgres/${cluster}`;
+
+export function storeManifest(name: string, config: BackupConfig, cluster: string, keep: boolean): Obj {
+  const key = (k: string) => ({ name: SECRET, key: k });
+  return {
+    apiVersion: "barmancloud.cnpg.io/v1", kind: "ObjectStore", metadata: meta(name),
+    spec: {
+      // Only where this cluster writes: nothing of another cluster is ever deleted.
+      ...(keep ? { retentionPolicy: `${POSTGRES.keepDays}d` } : {}),
+      configuration: {
+        destinationPath: `s3://${config.bucket}/${folder(cluster)}`,
+        endpointURL: `https://${config.endpoint}`,
+        s3Credentials: { accessKeyId: key("access-key"), secretAccessKey: key("secret-key"), sseCustomerKey: key("sse-key") },
+        wal: { compression: "gzip" },
+        data: { compression: "gzip" },
+      },
+      instanceSidecarConfiguration: {
+        // Checksums that S3-compatible storage does not always accept.
+        env: [{ name: "AWS_REQUEST_CHECKSUM_CALCULATION", value: "when_required" }, { name: "AWS_RESPONSE_CHECKSUM_VALIDATION", value: "when_required" }],
+      },
+    },
+  };
+}
+
+export function baseManifests(config: BackupConfig, cluster: string): Obj[] {
+  return [
+    { apiVersion: "v1", kind: "Namespace", metadata: { name: namespace, labels: { ...labels, "pod-security.kubernetes.io/enforce": "baseline" } } },
+    {
+      apiVersion: "v1", kind: "Secret", metadata: meta(SECRET), type: "Opaque",
+      stringData: { "access-key": config.accessKey, "secret-key": config.secretKey, "sse-key": encryptionKey(config.password) },
+    },
+    storeManifest(POSTGRES.store, config, cluster, true),
+  ];
+}
+
+export interface Database {
+  name: string;
+  /** GiB of each instance. */
+  size: number;
+  instances: number;
+}
+
+export interface RestorePoint {
+  /** Folder of the backups it comes from. */
+  archive: string;
+  store: string;
+  /** Undefined means up to the last change saved. */
+  at?: string;
+}
+
+export function checkDatabase(spec: Spec, db: Database): void {
+  if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(db.name)) throw new SpecError("--name is up to 32 lowercase letters, digits and hyphens, starting with a letter.");
+  if (!Number.isInteger(db.size) || db.size < 1 || db.size > 16384) throw new SpecError("--size is a whole number of GiB, at least 1.");
+  if (!Number.isInteger(db.instances) || db.instances < 1 || db.instances > 5) throw new SpecError("--instances is between 1 and 5.");
+  const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
+  if (db.instances > nodes) throw new SpecError(`--instances ${db.instances} needs as many nodes outside the control plane, and there are ${nodes}: each instance runs on its own.`);
+}
+
+const STAMP = /-\d{8}t\d{6}z$/;
+const stamp = (at: Date): string => at.toISOString().slice(0, 19).replace(/[-:]/g, "").toLowerCase();
+
+/** A folder of its own for each database ever created, so one never continues, or overwrites, the backups of another. */
+export const archiveName = (name: string, now: Date): string => `${name}-${stamp(now)}z`;
+
+export function databaseManifests(db: Database, archive: string, restore?: RestorePoint): Obj[] {
+  const plugin = (store: string, serverName: string) => ({ name: POSTGRES.plugin, parameters: { barmanObjectName: store, serverName } });
+  return [
+    {
+      apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster", metadata: meta(db.name),
+      spec: {
+        imageName: POSTGRES.image, instances: db.instances,
+        storage: { size: `${db.size}Gi`, storageClass: "stardust" },
+        // On the same node a second instance would be of little use.
+        affinity: { enablePodAntiAffinity: true, podAntiAffinityType: "required", topologyKey: "kubernetes.io/hostname" },
+        // With one instance, a budget would keep its node from ever being drained.
+        enablePDB: db.instances > 1,
+        resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
+        postgresql: { parameters: { archive_timeout: "5min" } },
+        plugins: [{ ...plugin(POSTGRES.store, archive), isWALArchiver: true }],
+        ...(restore
+          ? {
+              bootstrap: { recovery: { source: "source", database: "app", owner: "app", ...(restore.at ? { recoveryTarget: { targetTime: restore.at } } : {}) } },
+              externalClusters: [{ name: "source", plugin: plugin(restore.store, restore.archive) }],
+            }
+          : { bootstrap: { initdb: { database: "app", owner: "app" } } }),
+      },
+    },
+    {
+      apiVersion: "postgresql.cnpg.io/v1", kind: "ScheduledBackup", metadata: meta(`${db.name}-daily`),
+      spec: { schedule: POSTGRES.schedule, cluster: { name: db.name }, method: "plugin", pluginConfiguration: { name: POSTGRES.plugin }, backupOwnerReference: "cluster" },
+    },
+  ];
+}
+
+export interface Options {
+  log?: (message: string) => void;
+  sleep?: Sleep;
+  now?: () => Date;
+  request?: typeof fetch;
+}
+
+const apply = (run: Kubectl, items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
+
+export async function installPostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options = {}): Promise<string> {
+  const { log = () => {}, sleep = realSleep, request = fetch } = opts;
+  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
+  // With another password, the databases that exist could not read their own backups.
+  const old = (await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "jsonpath={.data.sse-key}"])).trim();
+  if (old && Buffer.from(old, "base64").toString() !== encryptionKey(config.password)) throw new SpecError("STARDUST_BACKUP_PASSWORD is not the one the databases of this cluster are backed up with. Nothing was changed.");
+  const manifests: string[] = [];
+  for (const release of [RELEASES.operator, RELEASES.plugin]) {
+    const res = await request(release.url, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new SpecError(`${release.url} answered HTTP ${res.status}.`);
+    manifests.push(pinRelease(release, await res.text()));
+  }
+  const ready = (ns: string, name: string) => run(["rollout", "status", `deployment/${name}`, "-n", ns, "--timeout=5m"]);
+  // Its definitions are too large for a normal apply.
+  const applyText = (text: string) => run(["apply", "--server-side", "--force-conflicts", "-f", "-"], text);
+  if (!(await run(["get", "deployment", "cert-manager-webhook", "-n", "cert-manager", "--ignore-not-found", "-o", "name"])).trim()) {
+    log("Installing cert-manager");
+    await run(["apply", "-f", CANINE.certManager]);
+  }
+  await ready("cert-manager", "cert-manager-webhook");
+  log("Installing CloudNativePG");
+  await applyText(manifests[0]!);
+  await ready(POSTGRES.operatorNamespace, "cnpg-controller-manager");
+  log("Installing the backups plugin");
+  // cert-manager takes a moment to trust its own certificate.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await applyText(manifests[1]!);
+      break;
+    } catch (err) {
+      if (attempt === 12) throw err;
+      await sleep(5_000);
+    }
+  }
+  await ready(POSTGRES.operatorNamespace, "barman-cloud");
+  await apply(run, baseManifests(config, spec.name));
+  return "PostgreSQL is ready. Create a database with postgres-create --name <name>.";
+}
+
+async function requireInstalled(run: Kubectl): Promise<void> {
+  if (!(await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("PostgreSQL is not installed in this cluster. Run postgres first.");
+}
+
+const exists = async (run: Kubectl, name: string) => (await run(["get", CLUSTERS, name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
+
+/** A full copy now. The changes after it are saved continuously. */
+export async function backupDatabase(name: string, run: Kubectl, opts: Options = {}): Promise<string> {
+  const { sleep = realSleep, now = () => new Date() } = opts;
+  await requireInstalled(run);
+  if (!(await exists(run, name))) throw new SpecError(`There is no database '${name}'.`);
+  const backup = archiveName(name, now());
+  await apply(run, [{
+    apiVersion: "postgresql.cnpg.io/v1", kind: "Backup", metadata: meta(backup),
+    spec: { cluster: { name }, method: "plugin", pluginConfiguration: { name: POSTGRES.plugin } },
+  }]);
+  for (let i = 0; i < 360; i++) {
+    const { status } = JSON.parse(await run(["get", BACKUPS, backup, ...inDb, "-o", "json"])) as { status?: { phase?: string; error?: string } };
+    if (status?.phase === "completed") return `Saved '${backup}'.`;
+    if (status?.phase === "failed" || status?.phase === "invalid backup definition") throw new SpecError(`The backup of '${name}' failed: ${status.error ?? "no reason given"}`);
+    await sleep(5_000);
+  }
+  throw new SpecError(`The backup of '${name}' did not end in time; see kubectl -n ${namespace} get ${BACKUPS} ${backup}.`);
+}
+
+async function create(db: Database, run: Kubectl, opts: Options, restore?: RestorePoint): Promise<string> {
+  const { log = () => {}, now = () => new Date() } = opts;
+  if (await exists(run, db.name)) throw new SpecError(`There is already a database '${db.name}'. Nothing was changed.`);
+  await apply(run, databaseManifests(db, archiveName(db.name, now()), restore));
+  log(restore ? "Recovering the data" : "Creating the database");
+  await run(["wait", `${CLUSTERS}/${db.name}`, ...inDb, "--for=condition=Ready", "--timeout=30m"]);
+  // Until there is a first full copy nothing can be recovered.
+  log("Saving the first full copy");
+  await backupDatabase(db.name, run, opts);
+  return [
+    `Database '${db.name}' is running and backed up.`,
+    "Its address, with the password:",
+    `  kubectl -n ${namespace} get secret ${db.name}-app -o jsonpath='{.data.uri}' | base64 -d`,
+    "It only works inside the cluster. In Canine, put it in DATABASE_URL.",
+  ].join("\n");
+}
+
+export async function createDatabase(spec: Spec, db: Database, run: Kubectl, opts: Options = {}): Promise<string> {
+  checkDatabase(spec, db);
+  await requireInstalled(run);
+  return create(db, run, opts);
+}
+
+/** Every database ever backed up by a cluster, and when it was created: "app-20261203t221500z". */
+export async function listArchives(config: BackupConfig, cluster: string, opts: Options = {}): Promise<string[]> {
+  if (!/^[a-z0-9-]{1,63}$/.test(cluster)) throw new SpecError("--from-cluster is the name of a cluster.");
+  return (await listFolders(config, `${folder(cluster)}/`, opts.request)).filter((f) => STAMP.test(f)).sort();
+}
+
+/** With a time zone, or the moment would depend on the computer it is written on. */
+export function checkMoment(at: string | undefined, now: Date): string | undefined {
+  if (at === undefined) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/.test(at) || Number.isNaN(Date.parse(at))) throw new SpecError("--at is a moment with its time zone, such as 2026-12-03T15:30:00Z or 2026-12-03T09:30:00-06:00.");
+  if (Date.parse(at) > now.getTime()) throw new SpecError("--at is in the future.");
+  return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export interface RestoreRequest extends Database {
+  /** A database, or one of its archives. */
+  from: string;
+  fromCluster?: string;
+  at?: string;
+}
+
+/** Creates another database with the data of one that was backed up. Never writes over it. */
+export async function restoreDatabase(spec: Spec, config: BackupConfig, req: RestoreRequest, run: Kubectl, opts: Options = {}): Promise<string> {
+  const { now = () => new Date(), log = () => {} } = opts;
+  checkDatabase(spec, req);
+  const at = checkMoment(req.at, now());
+  const cluster = req.fromCluster ?? spec.name;
+  await requireInstalled(run);
+  if (await exists(run, req.name)) throw new SpecError(`There is already a database '${req.name}'. Nothing was changed.`);
+  const all = await listArchives(config, cluster, opts);
+  const same = all.filter((a) => a === req.from || a.replace(STAMP, "") === req.from);
+  // The newest that already existed at that moment.
+  const archive = same.filter((a) => a === req.from || !at || a.slice(-16, -1) <= stamp(new Date(at))).at(-1);
+  if (!archive) throw new SpecError(`There are no backups of '${req.from}'${at && same.length ? ` from before ${at}` : ""} in cluster '${cluster}'. There are: ${all.join(", ") || "none"}.`);
+  log(`Recovering from '${archive}' of cluster '${cluster}'${at ? ` at ${at}` : ""}`);
+  let store = POSTGRES.store;
+  if (cluster !== spec.name) {
+    store = `from-${cluster}`.slice(0, 63);
+    await apply(run, [storeManifest(store, config, cluster, false)]);
+  }
+  const { name, size, instances } = req;
+  return create({ name, size, instances }, run, opts, { archive, store, at });
+}

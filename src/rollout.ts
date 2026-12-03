@@ -335,7 +335,22 @@ async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
   const isAddon = (w: (typeof list.items)[number]) => ADDON_NAMESPACES.includes(w.metadata.namespace) || w.kind === "Deployment" && ADDON_DEPLOYMENTS.includes(`${w.metadata.namespace}/${w.metadata.name}`);
   // Replicas that share a disk are on the same node and go down together.
   const alone = (w: (typeof list.items)[number]) => (w.spec.replicas ?? 1) === 1 || ((w.spec.replicas ?? 1) > 1 && w.spec.template?.metadata?.labels?.[DISK_LABEL] === "true");
-  return list.items.filter((w) => alone(w) && !isAddon(w)).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`);
+  return [
+    ...list.items.filter((w) => alone(w) && !isAddon(w)).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`),
+    ...(await singleInstanceDatabases(runner)),
+  ];
+}
+
+/** Databases of CloudNativePG, which runs its pods itself. */
+async function singleInstanceDatabases(runner: Runner): Promise<string[]> {
+  const raw = await runner.kubectl(["get", "pods", "--all-namespaces", "-l", "cnpg.io/podRole=instance", "-o", "json"]);
+  const pods = (JSON.parse(raw) as { items: { metadata: { namespace: string; labels: Record<string, string> } }[] }).items;
+  const count = new Map<string, number>();
+  for (const { metadata: m } of pods) {
+    const key = `${m.namespace}/${m.labels["cnpg.io/cluster"]}`;
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return [...count].filter(([, n]) => n === 1).map(([key]) => `Database ${key}`);
 }
 
 /** A drained pod is gone before its disk is released; the machine must not go away in between. */

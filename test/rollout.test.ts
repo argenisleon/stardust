@@ -165,6 +165,8 @@ test("a highly available control plane is resized one node at a time", () => {
 
 interface FakeOptions {
   singleReplica?: boolean;
+  /** The database of each instance that is running. */
+  databases?: string[];
   /** An application with several replicas that share a disk. */
   sharedDisk?: boolean;
   addons?: boolean;
@@ -209,6 +211,7 @@ function fakeRunner(opts: FakeOptions = {}) {
         if (opts.attached) opts.attached--;
         return JSON.stringify({ items });
       }
+      if (args[0] === "get" && args[1] === "pods") return JSON.stringify({ items: opts.databases?.map((cluster) => ({ metadata: { namespace: "databases", labels: { "cnpg.io/cluster": cluster } } })) ?? [] });
       if (args[0] === "get" && args[1] === "node") {
         const node = args[2]!;
         return JSON.stringify({ status: { conditions: [{ type: "Ready", status: node === opts.neverReady ? "False" : "True" }], nodeInfo: { bootID: `boot-${boots.get(node) ?? 0}` } } });
@@ -347,4 +350,11 @@ test("replicas that share a disk count as one, because they go down together", a
   const { runner, calls } = fakeRunner({ sharedDisk: true });
   await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), runner), /share a disk[\s\S]*shop\/files/);
   assert.ok(!calls.some((c) => c.startsWith("tofu")));
+});
+
+test("a database with one instance would be offline while its node is drained; one with two would not", async () => {
+  const target = spec(3, 2, "medium");
+  const alone = fakeRunner({ databases: ["shop", "blog", "blog"] });
+  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), alone.runner), (err: Error) => /databases\/shop/.test(err.message) && !/blog/.test(err.message));
+  assert.ok(!alone.calls.some((c) => c.startsWith("tofu")));
 });

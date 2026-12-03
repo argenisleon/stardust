@@ -122,7 +122,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso, como con Canine, la primer
 | 1 | Controlador en DigitalOcean con un comando, y `destroy` que se detiene si hay discos | Escribir, mover el pod de nodo y leer |
 | 2 | `rollout` y agente esperan a los discos; imagen nueva | Vaciar y borrar un nodo con un disco |
 | 3 | Canine | Un *add-on* de PostgreSQL y un servicio con volumen |
-| 4 | CloudNativePG y copias | Perder el clúster y recuperar |
+| 4 | [CloudNativePG y copias](postgresql.md) | Perder el clúster y recuperar |
 | 5 | Hetzner, Vultr y Google Cloud | Lo mismo en cada uno |
 
 ## Decisiones tomadas

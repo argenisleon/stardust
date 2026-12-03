@@ -26,6 +26,12 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   canine     Install Canine, which deploys GitHub repositories: --yes, optionally --email <address>
   canine-backup   Back up Canine's database now
   canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
+  postgres          Install PostgreSQL with continuous backups: --yes
+  postgres-create   Create a database: --name <name> [--size <GiB>] [--instances N] --yes
+  postgres-backup   Save a full copy of a database now: --name <name>
+  postgres-backups  List the databases that can be recovered: [--from-cluster <name>]
+  postgres-restore  Create another database from backups: --name <new> --from <name> [--at <moment>]
+                    [--from-cluster <name>] [--size <GiB>] [--instances N] --yes
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -52,6 +58,11 @@ async function main(): Promise<void> {
 
       email: { type: "string" },
       backup: { type: "string" },
+      name: { type: "string" },
+      instances: { type: "string" },
+      from: { type: "string" },
+      "from-cluster": { type: "string" },
+      at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
       "rollout-id": { type: "string" },
@@ -160,6 +171,61 @@ async function main(): Promise<void> {
       restoreManifest(values.backup);
       if (!values.yes) throw new SpecError(`canine-restore replaces everything in Canine's database in cluster '${spec.name}' with '${values.backup}'. Run it again with --yes to confirm.`);
       console.log(await restoreBackup(values.backup, run));
+      break;
+    }
+    case "postgres":
+    case "postgres-create":
+    case "postgres-backup":
+    case "postgres-backups":
+    case "postgres-restore": {
+      const pg = await import("./postgres.js");
+      const { backupConfig } = await import("./backup.js");
+      const dir = engine.workdir(spec);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      const opts = { log: (m: string) => console.error(m) };
+      const config = () => {
+        const found = backupConfig();
+        if (!found) throw new SpecError("The databases need the STARDUST_BACKUP_ variables; see docs/postgresql.md.");
+        return found;
+      };
+      const applied = async () => {
+        const found = await engine.loadApplied(dir);
+        if (!found) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+        return found;
+      };
+      if (command === "postgres-backups") {
+        const found = await pg.listArchives(config(), values["from-cluster"] ?? spec.name);
+        console.log(found.length ? found.join("\n") : "There are none.");
+        break;
+      }
+      if (command === "postgres") {
+        const backup = config();
+        if (!values.yes) {
+          console.log(`Would install CloudNativePG and its backups plugin in cluster '${spec.name}', and cert-manager if it is missing.`);
+          console.log("The key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD would be kept in the cluster. Canine can read them.");
+          console.log("Run it again with --yes to install it.");
+          break;
+        }
+        console.log(await pg.installPostgres(await applied(), backup, run, opts));
+        break;
+      }
+      if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
+      if (command === "postgres-backup") {
+        console.log(await pg.backupDatabase(values.name, run));
+        break;
+      }
+      const number = (value: string | undefined, fallback: number) => (value === undefined ? fallback : Number(value));
+      const db = { name: values.name, size: number(values.size, 10), instances: number(values.instances, 2) };
+      pg.checkDatabase(spec, db);
+      if (command === "postgres-restore" && !values.from) throw new SpecError("postgres-restore needs --from <name>; see postgres-backups.");
+      if (!values.yes) {
+        console.log(`Would create database '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
+        console.log("Run it again with --yes to create it.");
+        break;
+      }
+      console.log(command === "postgres-create"
+        ? await pg.createDatabase(await applied(), db, run, opts)
+        : await pg.restoreDatabase(await applied(), config(), { ...db, from: values.from!, fromCluster: values["from-cluster"], at: values.at }, run, opts));
       break;
     }
     case "restore-state":
