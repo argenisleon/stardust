@@ -8,6 +8,7 @@ import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
+import { guardVolumes, type VolumeChoice } from "./storage.js";
 
 const run = promisify(execFile);
 const TOFU = process.env.STARDUST_TOFU ?? "tofu";
@@ -130,9 +131,10 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   return summary;
 }
 
-/** Deletes every machine, load balancer and firewall of the cluster. */
-export async function destroy(dir: string): Promise<string> {
+/** Deletes every machine, load balancer and firewall of the cluster. Disks of applications only when asked. */
+export async function destroy(dir: string, volumes?: VolumeChoice): Promise<string> {
   const spec = await loadApplied(dir);
+  const finishVolumes = await guardVolumes(dir, spec, volumes, (args) => kubectl(dir, args));
   const inCluster = (await state.backendOf(dir)) === "kubernetes";
   let paused = false;
   if (spec && hasAutoscaling(spec)) paused = await stopAutoscaler(inCluster, (args) => kubectl(dir, args));
@@ -147,7 +149,7 @@ export async function destroy(dir: string): Promise<string> {
   }
   const out = await tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
   for (const f of ["applied.yaml", "kubeconfig", "state-backup.json"]) await rm(path.join(dir, f), { force: true });
-  return out;
+  return [out, await finishVolumes()].filter(Boolean).join("\n");
 }
 
 /** Writes the kubeconfig of the cluster next to its state. */

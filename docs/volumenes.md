@@ -1,6 +1,11 @@
 # Volúmenes: diseño
 
-> **Propuesta.** No hay código y no se ha probado nada. Lo marcado con *(por comprobar)* es una suposición.
+> La **fase 1** está escrita y solo tiene tests; no se ha probado en ningún clúster. El resto es una propuesta. Lo marcado con *(por comprobar)* es una suposición.
+
+```bash
+npm run cli -- storage stardust.yaml --yes                    # necesita STARDUST_CSI_TOKEN
+npm run cli -- destroy stardust.yaml --yes --keep-volumes     # o --delete-volumes
+```
 
 ## Qué se quiere
 
@@ -26,7 +31,8 @@ Los clústeres con nodos en varios proveedores quedan fuera: un disco de Digital
 
 Hay que adaptar sus manifiestos, así que stardust los incluiría con las imágenes fijadas por digest:
 
-- Su DaemonSet es privilegiado y va en `kube-system`, que Talos deja fuera de la política de seguridad *(por comprobar)*.
+- Su DaemonSet es privilegiado: va en un namespace propio que lo permite, `stardust-storage`.
+- Sin instantáneas en la primera versión.
 - Borra una regla de `/etc/udev/rules.d` del nodo que solo traen las imágenes de DigitalOcean. En Talos esa carpeta no se puede modificar, así que se quitaría esa parte *(por comprobar)*.
 - Su clase de almacenamiento por defecto **borra el disco** al borrar la reclamación. Se usaría como predeterminada la que lo conserva.
 

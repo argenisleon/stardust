@@ -22,6 +22,7 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
   apply      Apply a saved plan: --plan-id <id>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
+  storage    Install volumes on DigitalOcean disks: --yes
   canine     Install Canine, which deploys GitHub repositories: --yes, optionally --email <address>
   canine-backup   Back up Canine's database now
   canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
@@ -51,6 +52,8 @@ async function main(): Promise<void> {
 
       email: { type: "string" },
       backup: { type: "string" },
+      "keep-volumes": { type: "boolean" },
+      "delete-volumes": { type: "boolean" },
       "rollout-id": { type: "string" },
       "no-surge": { type: "boolean", default: false },
       "allow-control-plane-outage": { type: "boolean", default: false },
@@ -110,8 +113,24 @@ async function main(): Promise<void> {
       break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
-      console.log(await engine.destroy(engine.workdir(spec)));
+      if (values["keep-volumes"] && values["delete-volumes"]) throw new SpecError("Choose --keep-volumes or --delete-volumes, not both.");
+      console.log(await engine.destroy(engine.workdir(spec), values["keep-volumes"] ? "keep" : values["delete-volumes"] ? "delete" : undefined));
       break;
+    case "storage": {
+      const { installStorage, STORAGE, storageToken } = await import("./storage.js");
+      storageToken(spec);
+      if (!values.yes) {
+        console.log(`Would install the DigitalOcean volume driver in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
+        console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account, and Canine can read it.`);
+        console.log("Run it again with --yes to install it.");
+        break;
+      }
+      const dir = engine.workdir(spec);
+      const applied = await engine.loadApplied(dir);
+      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+      console.log(await installStorage(applied, dir, (args, stdin) => engine.kubectl(dir, args, stdin)));
+      break;
+    }
     case "canine": {
       const { CANINE, canineWarnings, installCanine } = await import("./canine.js");
       if (!values.yes) {
