@@ -43,6 +43,8 @@ function fake(members: Record<string, number[]> = {}, current: () => Spec = () =
       },
       forgetNode: async (name) => void f.forgotten.push(name),
       log: () => {},
+      attachedVolumes: async () => [],
+      volumePollMs: 0,
       retryDelayMs: 0,
       detachDelayMs: 0,
     },
@@ -238,4 +240,35 @@ test("stopping lets the apply in flight finish and starts no other", async () =>
   release();
   await stopped;
   assert.equal(f.applies.length, 1);
+});
+
+test("nodes are deleted once their disks are released, and nodes added do not wait", async () => {
+  const f = fake({ web: [1, 2, 3, 4] });
+  let checks = 0;
+  f.deps.attachedVolumes = async (names) => {
+    assert.deepEqual(names, ["demo-web-2"]);
+    assert.ok(!f.applies.some((a) => a.removes.length), "not deleted yet");
+    if (++checks === 2) throw new Error("HTTP 500");
+    return checks < 4 ? ["pvc-1 on demo-web-2"] : [];
+  };
+  const agent = new Autoscaler(f.deps);
+  await agent.start();
+  agent.deleteNodes("web", ["demo-web-2"]);
+  await agent.idle();
+  assert.equal(checks, 4);
+  assert.deepEqual(f.applies.at(-1)!.removes, ["web_2"]);
+  agent.increase("web", 1);
+  await agent.idle();
+  assert.equal(checks, 4);
+});
+
+test("a dead node whose disks are never released is deleted after a while", async () => {
+  const f = fake({ web: [1, 2, 3] });
+  const logs: string[] = [];
+  const agent = new Autoscaler({ ...f.deps, attachedVolumes: async () => ["pvc-1 on demo-web-3"], volumeTimeoutMs: 0, log: (m) => void logs.push(m) });
+  await agent.start();
+  agent.deleteNodes("web", ["demo-web-3"]);
+  await agent.idle();
+  assert.deepEqual(f.applies.at(-1)!.removes, ["web_3"]);
+  assert.ok(logs.some((l) => /not released.*pvc-1/.test(l)));
 });

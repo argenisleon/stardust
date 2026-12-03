@@ -65,7 +65,7 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 ### 3. `rollout` y autoescalado
 
 - Al vaciar un nodo, el pod espera a que el disco se desconecte y se conecte en otro. Medido: de 13 a 20 s sin la app.
-- Antes de **borrar** una máquina, `rollout` y el agente deben esperar a que no tenga discos conectados. Hoy no lo comprueban.
+- Antes de **borrar** una máquina, `rollout` y el agente esperan a que no tenga discos conectados (**solo con tests, sin probar en real**). `rollout` se detiene si en 5 minutos no se sueltan, sin tocar la máquina. El agente sigue tras 5 minutos, porque un nodo muerto nunca los suelta; el 0.1.0 publicado no espera.
 - `rollout` ya se niega a vaciar nodos con apps de 1 réplica sin permiso explícito. Toda app con un disco cae en ese caso.
 - Si un nodo muere de golpe, Kubernetes tarda minutos en soltar el disco *(por medir)*.
 - La imagen publicada del agente tendría que actualizarse antes.

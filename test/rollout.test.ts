@@ -169,6 +169,8 @@ interface FakeOptions {
   /** OpenTofu reports this machine as destroyed on every plan. */
   destroys?: { type: string; name: string };
   neverReady?: string;
+  /** The disks of a drained node stay attached for this many checks. */
+  attached?: number;
   /** etcd stops answering on this node once a control plane node has been drained, for this many checks. */
   etcdDown?: { ip: string; checks: number };
 }
@@ -198,6 +200,12 @@ function fakeRunner(opts: FakeOptions = {}) {
         const down = opts.etcdDown;
         if (down && args[0]!.includes(down.ip) && boots.size > 0 && down.checks-- > 0) throw new Error("etcd not ready");
         return "ok";
+      }
+      if (args[0] === "get" && args[1] === "volumeattachments") {
+        const other = { spec: { nodeName: "demo-cp-9", source: { persistentVolumeName: "pvc-other" } } };
+        const items = (opts.attached ?? 0) > 0 ? [other, { spec: { nodeName: drained, source: { persistentVolumeName: "pvc-1" } } }] : [other];
+        if (opts.attached) opts.attached--;
+        return JSON.stringify({ items });
       }
       if (args[0] === "get" && args[1] === "node") {
         const node = args[2]!;
@@ -311,4 +319,22 @@ test("an intermediate layout with mixed sizes passes tofu validate", { skip: !ha
   await engine.write(mixed.spec, dir, mixed.nodes);
   await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
   await engine.tofu(dir, ["validate", "-no-color"]);
+});
+
+test("a machine is not changed until the disks of its node are released", async () => {
+  const target = spec(3, 2, "medium");
+  const plan = planRollout(spec(3, 2), target);
+  const { runner, calls } = fakeRunner({ attached: 3 });
+  await runRollout(plan, target, tmp(), runner);
+  const after = calls.slice(calls.findIndex((c) => c.startsWith("kubectl drain")) + 1);
+  assert.deepEqual(after.slice(0, 5).map((c) => c.split(" ").slice(0, 3).join(" ")), [...Array(4).fill("kubectl get volumeattachments"), "tofu plan"]);
+
+  const stuck = fakeRunner({ attached: 999 });
+  await assert.rejects(runRollout(plan, target, tmp(), stuck.runner, { detachTimeoutMs: 0 }), /pvc-1 on demo-web-1.*uncordon/);
+  assert.ok(!stuck.calls.slice(stuck.calls.findIndex((c) => c.startsWith("kubectl drain"))).some((c) => c.startsWith("tofu")));
+
+  const blind = fakeRunner();
+  const kubectl = blind.runner.kubectl;
+  blind.runner.kubectl = async (args) => { if (args[1] === "volumeattachments") throw new Error("forbidden"); return kubectl(args); };
+  await assert.rejects(runRollout(plan, target, tmp(), blind.runner, { detachTimeoutMs: 0 }), /could not be listed \(forbidden\)/);
 });

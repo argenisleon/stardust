@@ -3,6 +3,7 @@ import { hasAutoscaling } from "./autoscaler.js";
 import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES } from "./catalog.js";
 import * as engine from "./engine.js";
 import { checkFirewalls } from "./firewalls.js";
+import { attachedTo } from "./storage.js";
 import { expandLbs, makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
 
 /**
@@ -252,6 +253,8 @@ export interface RunOptions {
   /** Proceed even when some workloads have a single replica and will be briefly offline. */
   allowDisruption?: boolean;
   readyTimeoutMs?: number;
+  /** How long to wait for the disks of a drained node to be released. */
+  detachTimeoutMs?: number;
 }
 
 const MACHINE = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance|google_compute_address|hcloud_load_balancer|vultr_load_balancer|digitalocean_loadbalancer|google_compute_global_address|google_compute_global_forwarding_rule)$/;
@@ -332,6 +335,24 @@ async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
   return list.items.filter((w) => (w.spec.replicas ?? 1) === 1 && !isAddon(w)).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`);
 }
 
+/** A drained pod is gone before its disk is released; the machine must not go away in between. */
+async function waitDetached(runner: Runner, node: string, timeout: number): Promise<void> {
+  const deadline = Date.now() + timeout;
+  let problem = "";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const attached = attachedTo(await runner.kubectl(["get", "volumeattachments", "-o", "json"]), [node]);
+      if (attached.length === 0) return;
+      problem = `these disks are still attached: ${attached.join(", ")}`;
+    } catch (err) {
+      problem = `the attached disks could not be listed (${(err as Error).message.split("\n")[0]})`;
+    }
+    if (Date.now() >= deadline) throw new RolloutError(`Stopped before changing the machine of ${node}: ${problem}. It is still running and takes no new pods; run 'kubectl uncordon ${node}' to return it to service.`);
+    if (attempt === 0) runner.log(`    Waiting for the disks of ${node} to be released`);
+    await runner.sleep(5_000);
+  }
+}
+
 export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, runner: Runner, opts: RunOptions = {}): Promise<void> {
   if (plan.blockers.length) throw new RolloutError(`Rollout refused:\n${plan.blockers.map((b) => `- ${b}`).join("\n")}`);
   const timeout = opts.readyTimeoutMs ?? 15 * 60_000;
@@ -361,6 +382,7 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
         if (status) bootIds.set(step.node, status.bootId);
         // No --force: pods without a controller, and disruption budgets that cannot be met, stop the rollout.
         await runner.kubectl(["drain", step.node, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=10m"]);
+        await waitDetached(runner, step.node, opts.detachTimeoutMs ?? 5 * 60_000);
         break;
       }
       case "waitReady": {

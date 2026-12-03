@@ -22,7 +22,12 @@ export interface AgentDeps {
   apply(spec: Spec, nodes: Node[], removes: string[]): Promise<void>;
   /** Removes the Kubernetes Node object of a deleted machine. */
   forgetNode(name: string): Promise<void>;
+  /** Disks still attached to these nodes. */
+  attachedVolumes(names: string[]): Promise<string[]>;
   log(message: string): void;
+  /** How long to wait for the disks of nodes being removed, and how often to look. */
+  volumeTimeoutMs?: number;
+  volumePollMs?: number;
   /** Wait before retrying a failed apply. */
   retryDelayMs?: number;
   /** Wait between taking nodes out of their load balancer and deleting them. */
@@ -189,6 +194,7 @@ export class Autoscaler {
           await this.deps.apply(this.spec, expandNodes(this.spec, still).map((n) => (out.has(n.key) ? { ...n, detached: true } : n)), never);
           await new Promise((resolve) => setTimeout(resolve, this.deps.detachDelayMs ?? DETACH_SECONDS * 1000));
         }
+        if (removed.length) await this.waitDetached(removed.map((r) => this.nodeName(r.pool, r.index)));
         await this.deps.apply(this.spec, expandNodes(this.spec, members), removed.map(keyOf));
       } catch (err) {
         this.deps.log(`apply failed, will retry: ${(err as Error).message.split("\n")[0]}`);
@@ -201,6 +207,30 @@ export class Autoscaler {
       for (const r of removed) {
         await this.deps.forgetNode(this.nodeName(r.pool, r.index)).catch((err: Error) => this.deps.log(`could not remove node object: ${err.message}`));
       }
+    }
+  }
+
+  /**
+   * Cluster Autoscaler has evicted the pods already, but their disks are
+   * released a little later. There is a limit because a machine that died never
+   * releases them, and deleting it is what frees them.
+   */
+  private async waitDetached(names: string[]): Promise<void> {
+    const deadline = Date.now() + (this.deps.volumeTimeoutMs ?? 5 * 60_000);
+    for (;;) {
+      let problem: string;
+      try {
+        const attached = await this.deps.attachedVolumes(names);
+        if (attached.length === 0) return;
+        problem = attached.join(", ");
+      } catch (err) {
+        problem = `could not list disks: ${(err as Error).message.split("\n")[0]}`;
+      }
+      if (Date.now() >= deadline) {
+        this.deps.log(`removing ${names.join(", ")} although disks were not released (${problem})`);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, this.deps.volumePollMs ?? 5_000));
     }
   }
 

@@ -158,6 +158,12 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
   ];
 }
 
+/** Disks still attached to any of these nodes, from a list of VolumeAttachments. */
+export function attachedTo(list: string, nodes: string[]): string[] {
+  const { items } = JSON.parse(list) as { items: { spec?: { nodeName?: string; source?: { persistentVolumeName?: string } } }[] };
+  return items.filter((i) => i.spec?.nodeName && nodes.includes(i.spec.nodeName)).map((i) => `${i.spec!.source?.persistentVolumeName ?? "a disk"} on ${i.spec!.nodeName}`);
+}
+
 const markerFile = (dir: string) => path.join(dir, "storage.json");
 
 /** Written before installing, so that destroy looks for disks even when the cluster does not answer. */
