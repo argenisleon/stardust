@@ -59,7 +59,10 @@ test("lint reports deploy blockers and risks", () => {
   assert.match(messages(base("vultr", "sao", 3)), /error: .*no load balancers in region 'sao'/);
   assert.match(messages(base("hetzner", "mars")), /warning: Region 'mars'/);
   assert.match(messages(base("hetzner", "nbg1")), /0\.0\.0\.0\/0/);
-  assert.deepEqual(lint(allOn("hetzner", "nbg1")), []);
+  assert.deepEqual(lint(allOn("digitalocean", "nyc3")), []);
+  assert.match(messages(base("hetzner", "nbg1", 3)), /warning: On Hetzner.*without applying adminCidrs/);
+  assert.doesNotMatch(messages(base("hetzner", "nbg1", 1)), /without applying adminCidrs/, "no API load balancer");
+  assert.match(messages(base("vultr", "scl", 3)), /warning: On Vultr.*has not been tested/);
   assert.match(messages(base("gcp", "us-central1", 3)), /warning: .*without applying adminCidrs/);
   assert.doesNotMatch(messages(base("gcp", "us-central1", 1)), /without applying adminCidrs/, "no API load balancer");
 });
@@ -175,6 +178,13 @@ test("the API load balancer on DigitalOcean only lets administrators and nodes i
     allow: ["cidr:203.0.113.7/32", ...["cp_1", "cp_2", "cp_3", "web_1", "web_2"].map((k) => "ip:$" + `{digitalocean_droplet.${k}.ipv4_address}`)],
   }]);
   assert.equal(lbs.lb_web.firewall, undefined, "applications stay public");
+});
+
+test("the API load balancer on Vultr only lets administrators and nodes in", () => {
+  const lbs = (compile(example("vultr-ha")) as any).resource.vultr_load_balancer;
+  const sources = ["203.0.113.7/32", ...["cp_1", "cp_2", "cp_3", "web_1", "web_2"].map((k) => "$" + `{vultr_instance.${k}.main_ip}/32`)];
+  assert.deepEqual(lbs.lb_api.firewall_rules, sources.map((source) => ({ port: 6443, ip_type: "v4", source })));
+  assert.equal(lbs.lb_web.firewall_rules, undefined, "applications stay public");
 });
 
 test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {

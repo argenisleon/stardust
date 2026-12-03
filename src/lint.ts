@@ -25,8 +25,13 @@ export function lint(spec: Spec): Finding[] {
   if (spec.controlPlane.count === 1) {
     findings.push({ level: "warning", message: "Single control plane node: the cluster stops being manageable if that machine fails. Use 3 for production." });
   }
-  if (spec.provider === "gcp" && expandLbs(spec).some((lb) => lb.kind === "api")) {
-    findings.push({ level: "warning", message: "On Google Cloud the load balancer publishes the Kubernetes API to the internet without applying adminCidrs; only its credentials protect it." });
+  if (expandLbs(spec).some((lb) => lb.kind === "api")) {
+    if (spec.provider === "gcp" || spec.provider === "hetzner") {
+      findings.push({ level: "warning", message: `On ${info.label} the load balancer publishes the Kubernetes API to the internet without applying adminCidrs; only its credentials protect it.` });
+    }
+    if (spec.provider === "vultr") {
+      findings.push({ level: "warning", message: "On Vultr the API load balancer is restricted to adminCidrs and the nodes, but this has not been tested: check from another address that it does not answer, over IPv6 too." });
+    }
   }
   if (spec.adminCidrs.includes("0.0.0.0/0")) {
     findings.push({ level: "warning", message: "adminCidrs contains 0.0.0.0/0: the Talos API is unauthenticated until a node is configured, so anyone could take over a booting node." });

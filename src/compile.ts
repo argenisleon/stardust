@@ -202,6 +202,10 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         forwarding_rules: lb.ports.map((p) => ({ frontend_protocol: "tcp", frontend_port: p.listen, backend_protocol: "tcp", backend_port: p.target })),
         health_check: [{ protocol: "tcp", port: lb.ports[0]!.target }],
         attached_instances: mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${vultr_instance.${n.key}.id}`),
+        // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
+        ...(lb.kind === "api"
+          ? { firewall_rules: [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)].map((source) => ({ port: lb.ports[0]!.listen, ip_type: "v4", source })) }
+          : {}),
       });
     }
   }
