@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CANINE, canineManifests, canineWarnings, ingressManifests, installCanine, loadSecrets } from "../src/canine.js";
+import { CANINE, canineManifests, canineWarnings, ingressManifests, installCanine, issuerManifest, loadSecrets } from "../src/canine.js";
 import { parseSpec } from "../src/spec.js";
 
 const spec = (ports = "[{ listen: 80, target: 30080 }, { listen: 443, target: 30443 }]") =>
@@ -66,6 +66,7 @@ test("installs in order, waits for cert-manager and changes nothing with a bad a
 
   calls.length = 0;
   await assert.rejects(installCanine(spec(), ".", "nobody", { run }), /--email/);
+  assert.ok(!("email" in (issuerManifest() as any).spec.acme), "no address is sent unless one is given");
   assert.deepEqual(calls, []);
 });
 

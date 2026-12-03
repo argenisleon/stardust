@@ -22,7 +22,7 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
   apply      Apply a saved plan: --plan-id <id>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
-  canine     Install Canine, which deploys GitHub repositories: --email <address> --yes
+  canine     Install Canine, which deploys GitHub repositories: --yes, optionally --email <address>
   canine-backup   Back up Canine's database now
   canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
@@ -119,14 +119,14 @@ async function main(): Promise<void> {
         console.log("Canine gets full access to the cluster, including the secrets in kube-system (OpenTofu state, provider token).");
         console.log(`Namespaces: ${[CANINE.ingressNamespace, "cert-manager", CANINE.dbNamespace, CANINE.namespace, CANINE.buildNamespace].join(", ")}.`);
         for (const w of canineWarnings(spec)) console.log(`warning: ${w}`);
-        console.log("Run it again with --email <address> --yes to install it.");
+        console.log("Run it again with --yes to install it. --email <address> is optional: it is sent to Let's Encrypt.");
         break;
       }
       const { backupConfig } = await import("./backup.js");
       const backup = backupConfig();
       const applied = await engine.loadApplied(engine.workdir(spec));
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      console.log(await installCanine(applied, engine.workdir(spec), values.email ?? "", { log: (m) => console.error(m), backup }));
+      console.log(await installCanine(applied, engine.workdir(spec), values.email, { log: (m) => console.error(m), backup }));
       break;
     }
     case "canine-backup":

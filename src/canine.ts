@@ -201,11 +201,11 @@ export function ingressManifests(): Obj[] {
 }
 
 /** The name and the class are the ones Canine writes in the ingresses of its applications. */
-export const issuerManifest = (email: string): Obj => ({
+export const issuerManifest = (email?: string): Obj => ({
   apiVersion: "cert-manager.io/v1", kind: "ClusterIssuer", metadata: { name: "letsencrypt" },
   spec: {
     acme: {
-      email, server: "https://acme-v02.api.letsencrypt.org/directory", privateKeySecretRef: { name: "letsencrypt-secret" },
+      ...(email ? { email } : {}), server: "https://acme-v02.api.letsencrypt.org/directory", privateKeySecretRef: { name: "letsencrypt-secret" },
       solvers: [{ http01: { ingress: { ingressClassName: "traefik" } } }],
     },
   },
@@ -227,9 +227,9 @@ export interface InstallOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export async function installCanine(spec: Spec, dir: string, email: string, opts: InstallOptions = {}): Promise<string> {
+export async function installCanine(spec: Spec, dir: string, email: string | undefined, opts: InstallOptions = {}): Promise<string> {
   // Before touching anything.
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new SpecError("--email must be an e-mail address; Let's Encrypt registers certificates with it.");
+  if (email !== undefined && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new SpecError("--email must be an e-mail address; Let's Encrypt registers certificates with it.");
   const run = opts.run ?? ((args, stdin) => clusterKubectl(dir, args, stdin));
   const log = opts.log ?? (() => {});
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));

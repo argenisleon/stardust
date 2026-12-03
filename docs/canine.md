@@ -2,7 +2,7 @@
 
 [Canine](https://github.com/CanineHQ/canine) construye la imagen de un repositorio y la despliega en el clúster. Stardust lo instala con un comando aparte; no cambia la especificación ni lo que hace `apply`.
 
-> **Probado dos veces en DigitalOcean**, sin dominio ni HTTPS. Vea [Lo que está comprobado](#lo-que-está-comprobado) y [Lo que falta por probar](#lo-que-falta-por-probar).
+> **Probado tres veces en DigitalOcean**, la última con dominio y HTTPS. Vea [Lo que está comprobado](#lo-que-está-comprobado) y [Lo que falta por probar](#lo-que-falta-por-probar).
 
 ## Antes de instalarlo
 
@@ -20,7 +20,7 @@ npm run cli -- canine stardust.yaml                                # muestra lo 
 npm run cli -- canine stardust.yaml --email usted@dominio.com --yes
 ```
 
-Instala Traefik (2 réplicas), cert-manager, PostgreSQL y Canine. El correo es para los certificados de Let's Encrypt. Se puede repetir: conserva las contraseñas.
+Instala Traefik (2 réplicas), cert-manager, PostgreSQL y Canine. El correo es opcional; si lo pone, se envía a Let's Encrypt como contacto. Se puede repetir: conserva las contraseñas.
 
 El panel **no se publica en internet**, porque el primero que lo abre se queda con la cuenta de administrador:
 
@@ -100,17 +100,21 @@ Con Talos 1.14.7, Kubernetes 1.37.0, el ejemplo `digitalocean-canine.yaml` y un 
 | Restaurar una copia dañada | Falla y la base no cambia; Canine vuelve a arrancar | – |
 | Perder el clúster y restaurar en otro | Cuenta, token y proyecto idénticos | Restaurar, 27 s |
 | `push` tras restaurar y guardar Build Cloud | Desplegado | 63 s |
+| Dominio y certificado de Let's Encrypt, sin correo | Válido desde fuera | 30 s |
+| Desplegar una versión nueva, con tráfico HTTPS | 0 de 5.841 peticiones fallidas | – |
+| Copia programada y borrado de antiguas | Borra solo las copias de más de 30 días | 17 s |
+| Reiniciar el nodo de control, con tráfico | 0 de 7.093 peticiones fallidas; base intacta | 2 min |
 
 - Build Cloud funciona en Talos con el namespace que prepara stardust.
+- Canine puede dejar el dominio en *comprobando DNS*, aunque funcione.
 - Canine dio por instalados Traefik, cert-manager y metrics-server.
 - En la primera prueba el worker arrancó antes de existir la base de datos; en la segunda, con el orden corregido, no hubo errores.
 
 ## Lo que falta por probar
 
-- **Dominio y HTTPS** de una app.
-- **Reinicio del nodo de control** con la base de datos, y un `rollout`.
-- **Peticiones perdidas** al desplegar una versión nueva.
-- **Copia programada** de las 03:15 y borrado de copias antiguas en Spaces: solo se probó la copia manual.
+- **`rollout`** con Canine instalado.
+- **Dominio a través del proxy de Cloudflare** (nube naranja).
+- **Renovación** del certificado.
 - **Imágenes grandes o con compilación:** Canine construye para amd64 y arm64; en estos nodos, arm64 se emula y puede ser lento.
 - **Compatibilidad:** Canine trae kubectl 1.31 y el clúster usa Kubernetes 1.37. En la prueba no dio problemas.
 - **Versiones:** Canine no las publica; la imagen está fijada por digest y hay que actualizarla a mano en `src/canine.ts`.
