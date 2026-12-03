@@ -133,11 +133,15 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
 /** Deletes every machine, load balancer and firewall of the cluster. */
 export async function destroy(dir: string): Promise<string> {
   const spec = await loadApplied(dir);
-  if (spec && (await state.backendOf(dir)) === "kubernetes") {
+  const inCluster = (await state.backendOf(dir)) === "kubernetes";
+  let paused = false;
+  if (spec && hasAutoscaling(spec)) paused = await stopAutoscaler(inCluster, (args) => kubectl(dir, args));
+  if (spec && inCluster) {
     // The state lives in the cluster being destroyed: bring it to disk first.
     try {
       await state.moveToDisk(dir, tofu, () => write(spec, dir));
     } catch (err) {
+      if (paused) await resumeAutoscaler(dir).catch(() => undefined);
       throw new EngineError(`Could not read the state from the cluster (${(err as Error).message.split("\n")[0]}). If the cluster is gone, run restore-state and then destroy again.`);
     }
   }
@@ -184,11 +188,34 @@ export async function autoscalerStatus(pools: string, run: (args: string[]) => P
   }
 }
 
+const pauseArgs = ["scale", "deployment", AUTOSCALER.name, "-n", AUTOSCALER.namespace, "--replicas=0", "--request-timeout=20s"];
+const pausedArgs = ["wait", "--for=delete", "pod", "-l", `app.kubernetes.io/name=${AUTOSCALER.name}`, "-n", AUTOSCALER.namespace, "--timeout=16m"];
+
 /** Stops the autoscaler and waits until any change it was making has finished. */
 export async function pauseAutoscaler(dir: string): Promise<void> {
-  const { namespace, name } = AUTOSCALER;
-  await kubectl(dir, ["scale", "deployment", name, "-n", namespace, "--replicas=0"]);
-  await kubectl(dir, ["wait", "--for=delete", "pod", "-l", `app.kubernetes.io/name=${name}`, "-n", namespace, "--timeout=16m"]);
+  await kubectl(dir, pauseArgs);
+  await kubectl(dir, pausedArgs);
+}
+
+/**
+ * Stops the autoscaler before the cluster is destroyed, so it does not create
+ * machines meanwhile. Returns whether there was one to stop. With the state on
+ * disk the cluster may already be gone, and that must not block the deletion.
+ */
+export async function stopAutoscaler(stateInCluster: boolean, run: (args: string[]) => Promise<unknown>): Promise<boolean> {
+  try {
+    await run(pauseArgs);
+  } catch (err) {
+    const message = (err as Error).message;
+    if (!stateInCluster || /\(NotFound\)/.test(message)) return false;
+    throw new EngineError(`Could not stop node autoscaling, so nothing was deleted (${message.split("\n")[0]}). If the cluster is gone, run restore-state and then destroy again.`);
+  }
+  try {
+    await run(pausedArgs);
+  } catch (err) {
+    throw new EngineError(`Node autoscaling is still finishing a change, so nothing was deleted (${(err as Error).message.split("\n")[0]}). Run destroy again.`);
+  }
+  return true;
 }
 
 export async function resumeAutoscaler(dir: string): Promise<void> {

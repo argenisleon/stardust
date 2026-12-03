@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { AUTOSCALER, autoscalerManifests, hasAutoscaling } from "../src/autoscaler.js";
 import { compile } from "../src/compile.js";
 import { estimate, formatEstimate } from "../src/cost.js";
-import { autoscalerStatus, EngineError } from "../src/engine.js";
+import { autoscalerStatus, EngineError, stopAutoscaler } from "../src/engine.js";
 import { toMermaid } from "../src/diagram.js";
 import { planRollout, type Step } from "../src/rollout.js";
 import { scale } from "../src/scale.js";
@@ -110,6 +110,18 @@ test("the startup probe reaches an agent that only listens on the loopback addre
   assert.equal(await run(command), 0, "ready while the agent listens");
   await new Promise((resolve) => server.close(resolve));
   assert.equal(await run(command), 1, "not ready otherwise");
+});
+
+test("destroy stops the autoscaler first, and nothing is deleted if it cannot", async () => {
+  const fail = (on: string, message: string) => async (args: string[]) => { if (args[0] === on) throw new EngineError(message); };
+  const calls: string[] = [];
+  assert.equal(await stopAutoscaler(true, async (args) => void calls.push(args[0]!)), true);
+  assert.deepEqual(calls, ["scale", "wait"], "waits for a change in flight to finish");
+  const missing = fail("scale", 'kubectl scale failed: Error from server (NotFound): deployments.apps "stardust-autoscaler" not found');
+  assert.equal(await stopAutoscaler(true, missing), false);
+  await assert.rejects(stopAutoscaler(true, fail("scale", "connection refused")), /nothing was deleted .*restore-state/);
+  assert.equal(await stopAutoscaler(false, fail("scale", "connection refused")), false, "a cluster that is gone does not block the deletion");
+  for (const inCluster of [true, false]) await assert.rejects(stopAutoscaler(inCluster, fail("wait", "timed out")), /still finishing a change/);
 });
 
 test("autoscaling is only reported as running once it has started", async () => {

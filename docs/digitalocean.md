@@ -158,7 +158,7 @@ Con [`examples/digitalocean-autoscale.yaml`](../examples/digitalocean-autoscale.
 
 - El primer intento no arrancó: la sonda del agente llamaba a la IP del pod y el agente solo escucha en `127.0.0.1`. Se corrigió y se reinstaló en el mismo clúster.
 - Los dos nodos retirados no tenían pods de la app, aunque el balanceador les mandaba tráfico.
-- Antes de `destroy` conviene parar el agente, para que no cree máquinas a la vez: `kubectl -n kube-system scale deploy/stardust-autoscaler --replicas=0`.
+- En esta prueba el agente se paró a mano antes de `destroy`. Ahora `destroy` lo para solo y espera a que termine; eso aún no se ha probado en real.
 
 ## Lo que falta por probar
 
