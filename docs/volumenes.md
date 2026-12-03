@@ -1,6 +1,6 @@
-# Volúmenes: diseño
+# Volúmenes
 
-> La **fase 1** está escrita y solo tiene tests; no se ha probado en ningún clúster. El resto es una propuesta. Lo marcado con *(por comprobar)* es una suposición.
+> La **fase 1** está [probada en DigitalOcean](#lo-que-está-comprobado) (3 de diciembre de 2026). El resto es una propuesta. Lo marcado con *(por comprobar)* es una suposición.
 
 ```bash
 npm run cli -- storage stardust.yaml --yes                    # necesita STARDUST_CSI_TOKEN
@@ -33,7 +33,7 @@ Hay que adaptar sus manifiestos, así que stardust los incluiría con las imáge
 
 - Su DaemonSet es privilegiado: va en un namespace propio que lo permite, `stardust-storage`.
 - Sin instantáneas en la primera versión.
-- Borra una regla de `/etc/udev/rules.d` del nodo que solo traen las imágenes de DigitalOcean. En Talos esa carpeta no se puede modificar, así que se quitaría esa parte *(por comprobar)*.
+- Borra una regla de `/etc/udev/rules.d` del nodo que solo traen las imágenes de DigitalOcean. En Talos esa carpeta no se puede modificar, así que se quita esa parte. El controlador funciona sin ella.
 - Su clase de almacenamiento por defecto **borra el disco** al borrar la reclamación. Se usaría como predeterminada la que lo conserva.
 
 ### Costo
@@ -46,7 +46,7 @@ Hay que adaptar sus manifiestos, así que stardust los incluiría con las imáge
 
 El controlador necesita un token de DigitalOcean en un secreto. Cualquiera que lea secretos de `kube-system`, **incluido Canine**, podría usarlo.
 
-- Token **aparte** del de stardust, en `STARDUST_CSI_TOKEN`, limitado a volúmenes, a leer droplets y a lo que pida al conectar discos *(permisos exactos por comprobar)*.
+- Token **aparte** del de stardust, en `STARDUST_CSI_TOKEN`, limitado a volúmenes. Bastó con `block_storage` (create, read, delete), `block_storage_action` (create, read), `block_storage_snapshot` (create, read, delete), `tag` (create, read) y lectura de `droplet`, `actions` y `account`. Son los permisos que se pidieron al crearlo; no se comprobó si sobra alguno.
 - Solo lo recibe el controlador: en los nodos, el programa funciona sin token.
 - No se guarda en la especificación ni en el estado.
 - Aun así, ese token alcanza los volúmenes de **toda la cuenta**. Para aislarlo de verdad hace falta un equipo de DigitalOcean aparte.
@@ -64,7 +64,7 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 
 ### 3. `rollout` y autoescalado
 
-- Al vaciar un nodo, el pod espera a que el disco se desconecte y se conecte en otro. Hay que medir cuánto.
+- Al vaciar un nodo, el pod espera a que el disco se desconecte y se conecte en otro. Medido: de 13 a 20 s sin la app.
 - Antes de **borrar** una máquina, `rollout` y el agente deben esperar a que no tenga discos conectados. Hoy no lo comprueban.
 - `rollout` ya se niega a vaciar nodos con apps de 1 réplica sin permiso explícito. Toda app con un disco cae en ese caso.
 - Si un nodo muere de golpe, Kubernetes tarda minutos en soltar el disco *(por medir)*.
@@ -110,8 +110,40 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso, como con Canine, la primer
 | 4 | CloudNativePG y copias | Perder el clúster y recuperar |
 | 5 | Hetzner, Vultr y Google Cloud | Lo mismo en cada uno |
 
-## Decisiones pendientes
+## Decisiones tomadas
 
-1. ¿Se acepta un token con permiso sobre los volúmenes de toda la cuenta, o se usa un equipo aparte?
-2. ¿Conservar el disco al borrar su reclamación (propuesto) aunque siga cobrando?
-3. ¿La fase 3 con la regla de admisión, o esperar a que Canine lo haga configurable?
+1. Para pruebas, un token limitado a volúmenes; para producción, además, un equipo de DigitalOcean aparte.
+2. El disco se conserva al borrar su reclamación, aunque siga cobrando.
+3. En la fase 3 se probará la regla de admisión.
+
+## Lo que está comprobado
+
+Clúster `canine-do`: 1 control plane, 2 nodos `web`, Talos 1.14.7, Kubernetes 1.37.0 y una app de 1 réplica que escribe cada segundo, con un archivo de 100 MiB cuyo SHA-256 se comparó tras cada paso.
+
+| Prueba | Resultado |
+|---|---|
+| `storage --yes` | Listo en 13 s |
+| Mover el pod a otro nodo, 3 veces | Datos idénticos; cortes de 15, 15 y 13 s |
+| Vaciar el nodo, con el controlador en él | Datos idénticos; corte de 20 s |
+| Ampliar de 1 a 2 GiB en marcha | Correcto; datos idénticos. Tardó menos de 85 s |
+| Borrar una reclamación `stardust-delete` | Disco borrado |
+| Borrar una reclamación `stardust` | Disco conservado |
+| `destroy` sin opciones | Se negó; no borró nada |
+| `destroy` con las dos opciones | Se negó |
+| `destroy` sin poder listar los discos (403) | Se negó; no borró nada |
+| `destroy --keep-volumes`, con un disco en uso | Máquinas borradas, 2 discos conservados |
+| `destroy` repetido sin opciones | Se negó: seguían los discos |
+| `destroy --delete-volumes` después | 2 discos borrados; 0 en la cuenta |
+
+## Problemas encontrados
+
+- **El firewall `base` no se aplicó a los nodos** al crear el clúster, aunque DigitalOcean mostraba su etiqueta. `apply` terminó bien con un aviso (no pudo mover el estado), y la API quedó inaccesible. Se recuperó quitando y poniendo la etiqueta a mano. `peers` sí se aplicaba y bloqueaba el resto. La comprobación de stardust solo mira las etiquetas y no lo detecta: **pendiente de arreglar**.
+- `destroy` deja la etiqueta vacía `stardust-<clúster>-volumes`. No cuesta nada.
+
+## Lo que falta por probar
+
+- Perder un nodo de golpe con un disco conectado.
+- `destroy --delete-volumes` directamente, con los discos todavía conectados.
+- Reconectar un disco conservado a un clúster nuevo.
+- `rollout`, autoescalado y volúmenes de Canine (fases 2 y 3).
+- Más de un disco por nodo en uso normal, y el límite por nodo.
