@@ -75,6 +75,13 @@ const App = z.object({
   }).strict().optional(),
   /** Path that answers 200 when a replica can take requests. Without it, an open port counts as ready. */
   healthcheck: z.string().regex(/^\/\S*$/, "must be a path such as /health").optional(),
+  /**
+   * File of encrypted variables, from the folder of the spec, such as
+   * secrets/shop.env (see secrets.ts). Several apps may share one.
+   */
+  secrets: z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p) && !p.split(/[\\/]/).includes(".."), "must be a path inside the folder of the spec, such as secrets/shop.env").optional(),
+  /** A database of the cluster (MySQL or PostgreSQL): the app gets how to reach it as DATABASE_URL and DB_ variables. */
+  database: Name.optional(),
   /** Not for passwords: these are stored in the spec. */
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
 }).strict();

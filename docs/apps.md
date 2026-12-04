@@ -121,13 +121,40 @@ Si la red pierde conexiones con la API del clúster, `kubectl` y las órdenes de
 
 ## Contraseñas
 
-Van en el secreto `<app>-env`, que la app recibe como variables de entorno. Para crearlo desde un archivo `.env`, también para varias apps a la vez:
+Las variables secretas van **cifradas en el repositorio**, junto al spec. Con el repositorio y una contraseña, cualquier clúster de cualquier nube las recibe igual, y git guarda su historia.
+
+```yaml
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/tienda
+    port: 80
+    secrets: secrets/tienda.env    # desde la carpeta del spec; varias apps pueden compartirlo
+    database: tienda               # opcional: una base del clúster (MySQL o PostgreSQL)
+```
+
+| Orden | Qué hace |
+|---|---|
+| `secrets-set stardust.yaml --app web NOMBRE=valor ...` | Cifra esos valores en el archivo de la app; lo crea si no existe |
+| `secrets-set stardust.yaml --app web --env-file produccion.env` | Cifra todas las variables de un `.env`, por ejemplo las de la plataforma anterior |
+| `secrets-unset stardust.yaml --app web NOMBRE ...` | Las quita |
+| `secrets-list stardust.yaml --app web` | Muestra los nombres, nunca los valores; no necesita la contraseña |
+
+En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster con `apps --yes` o `apply`: guardan las variables en el secreto `<app>-env` y **reinician las apps cuyo archivo o base cambió**, réplica a réplica. Sin `--yes`, `apps` dice qué nombres recibiría cada app, y avisa si no se pueden leer.
+
+- **La contraseña** va en `STARDUST_SECRETS_PASSWORD` (16 caracteres o más) y no se guarda en ningún lado: sin ella no se recupera nada. Guárdela en un gestor de contraseñas.
+- **Cómo se cifra:** cada valor por separado, con AES-256-GCM, una clave derivada de la contraseña (scrypt) y atado a su nombre: un valor copiado a otro nombre se rechaza. Los nombres quedan legibles, así que un diff dice qué variable cambió y no su valor. Cambiar un valor no toca las demás líneas.
+- **Con `database`**, la app recibe `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo. Para una base externa, ponga sus credenciales en el archivo.
+- **Pasar valores en la línea de órdenes los deja en el historial de la terminal**: para contraseñas, mejor `--env-file` con un archivo temporal que luego borra. Nunca suba al repositorio el `.env` sin cifrar.
+- Si en el spec hay variables con el mismo nombre en `env`, ganan las de `env`.
+- **En un clúster nuevo**, `apply` despliega las apps antes de que exista la base. Si alguna tiene `database`, el despliegue de las apps se detiene con un aviso (las máquinas sí quedan creadas): cree la base (`storage`, `mysql`, `mysql-create`) y ejecute `apps --yes`.
+
+### Sin archivo cifrado
+
+`apps-env` carga un `.env` en el secreto de apps que no tienen `secrets` ni `database`. No queda en el repositorio: en otro clúster hay que volver a ejecutarlo.
 
 ```bash
 npm run cli -- apps-env stardust.yaml --name tienda --env-file produccion.env --yes
 ```
-
-Sustituye las variables que tenía y reinicia la app. Con `--database <nombre>` añade la conexión a una base del clúster; para una externa, ponga sus credenciales en el archivo. Vea [mysql.md](mysql.md#dar-la-base-a-las-apps).
 
 ## Escalar
 

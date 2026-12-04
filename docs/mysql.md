@@ -43,6 +43,8 @@ kubectl -n databases exec -i X-0 -- sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD
 
 ## Dar la base a las apps
 
+Lo más sencillo es `database: <nombre>` en la app del spec, que la conecta en cada `apps --yes` o `apply` (vea [Contraseñas](apps.md#contraseñas)). Para apps sin archivo cifrado sigue existiendo `apps-env`:
+
 `apps-env` sustituye las variables secretas de una o varias apps por las de un archivo `.env`, y reinicia las que están corriendo:
 
 ```bash

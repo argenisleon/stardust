@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
@@ -26,6 +27,10 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
                  [--context <folder of the app in its repository>] [--dockerfile <file>]
+  secrets-set    Encrypt variables into the secrets file of an app: --app <app> (or --file <path>)
+                 NAME=value ... and/or --env-file <plain .env> (needs STARDUST_SECRETS_PASSWORD)
+  secrets-unset  Remove variables from it: --app <app> (or --file <path>) NAME ...
+  secrets-list   Print the names it holds, never the values: --app <app> (or --file <path>)
   apps-env   Replace the secret variables of apps with a .env file and restart them:
              --name <app>[,<app>...] --env-file <file> [--database <name of a database of the cluster>] --yes
   postgres          Install PostgreSQL with continuous backups: --yes
@@ -74,6 +79,8 @@ async function main(): Promise<void> {
       context: { type: "string" },
       dockerfile: { type: "string" },
       "env-file": { type: "string" },
+      app: { type: "string" },
+      file: { type: "string" },
       database: { type: "string" },
       instances: { type: "string" },
       from: { type: "string" },
@@ -138,7 +145,7 @@ async function main(): Promise<void> {
     case "apply": {
       if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
       const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
-      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFromEnv(), log: (m) => console.error(m) });
+      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFromEnv(), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
       console.log(result.text);
       if (result.appsFailed) process.exitCode = 1;
       break;
@@ -171,11 +178,11 @@ async function main(): Promise<void> {
       if (!(await engine.loadApplied(dir))) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
       const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
       if (!values.yes) {
-        console.log(await previewApps(spec, run));
+        console.log(await previewApps(spec, run, { baseDir: path.dirname(path.resolve(file)) }));
         if (auth) console.log("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
         break;
       }
-      console.log(await deployApps(spec, run, { email: values.email, auth, log: (m) => console.error(m) }));
+      console.log(await deployApps(spec, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
       break;
     }
     case "apps-workflow": {
@@ -185,11 +192,44 @@ async function main(): Promise<void> {
       process.stdout.write(workflowFor(app, values.branch, values.context, values.dockerfile));
       break;
     }
+    case "secrets-set":
+    case "secrets-unset":
+    case "secrets-list": {
+      const sec = await import("./secrets.js");
+      const target = values.file ?? (spec.apps ?? []).find((a) => a.name === values.app)?.secrets;
+      if (!target) throw new SpecError(`${command} needs --app with an app that has secrets in the spec, or --file <path from the folder of the spec>.`);
+      const secretsFile = path.resolve(path.dirname(path.resolve(file)), target);
+      if (command === "secrets-list") {
+        const text = await sec.readSecretsFile(secretsFile);
+        if (text === undefined) throw new SpecError(`${target} does not exist yet. Create it with secrets-set.`);
+        console.log(sec.secretNames(text, target).join("\n") || "It holds no variables.");
+        break;
+      }
+      const pairs = positionals.slice(2);
+      if (command === "secrets-set") {
+        const set: Record<string, string> = {};
+        if (values["env-file"]) Object.assign(set, (await import("./apps.js")).parseEnvFile(await readFile(values["env-file"], "utf8")));
+        for (const pair of pairs) {
+          const at = pair.indexOf("=");
+          if (at < 1) throw new SpecError(`'${pair}' is not NAME=value.`);
+          set[pair.slice(0, at)] = pair.slice(at + 1);
+        }
+        if (!Object.keys(set).length) throw new SpecError("secrets-set needs NAME=value after the spec, or --env-file <file>.");
+        console.log(await sec.updateSecretsFile(secretsFile, sec.secretsPassword(), { set }));
+      } else {
+        if (!pairs.length) throw new SpecError("secrets-unset needs the NAMEs to remove after the spec.");
+        console.log(await sec.updateSecretsFile(secretsFile, sec.secretsPassword(), { unset: pairs }));
+      }
+      console.log("The apps get it with apps --yes or apply; the ones that use it restart.");
+      break;
+    }
     case "apps-env": {
       const { parseEnvFile, databaseEnv, setAppEnv } = await import("./apps.js");
       const names = (values.name ?? "").split(",").map((n) => n.trim()).filter(Boolean);
       const known = (spec.apps ?? []).map((a) => a.name);
       if (!names.length || names.some((n) => !known.includes(n))) throw new SpecError(`apps-env needs --name with apps of the spec, separated by commas: ${known.join(", ") || "it has none"}.`);
+      const declared = (spec.apps ?? []).filter((a) => names.includes(a.name) && (a.secrets || a.database));
+      if (declared.length) throw new SpecError(`${declared.map((a) => a.name).join(", ")} take their variables from secrets or database in the spec, and apps would undo this. Use secrets-set.`);
       if (!values["env-file"]) throw new SpecError("apps-env needs --env-file <file> with KEY=value lines.");
       const vars = parseEnvFile(await readFile(values["env-file"], "utf8"));
       const dir = engine.workdir(spec);

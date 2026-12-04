@@ -2,7 +2,12 @@ import { checkEmail, ingressWarnings, installIngress, type Kubectl } from "./ing
 import { FOLLOW } from "./deployer.js";
 import * as engine from "./engine.js";
 import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
+import path from "node:path";
+import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
 import { SpecError, type App, type Spec } from "./spec.js";
+
+/** Where the databases of the cluster keep how to reach them (postgres.ts, mysql.ts). */
+const DATABASES = "databases";
 
 /**
  * The applications of a spec as plain Kubernetes objects, the same on every
@@ -20,6 +25,8 @@ export const APPS = {
   image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.4",
   /** How long a replica with a port keeps serving after it is told to stop, while the nodes stop sending it requests. */
   drainSeconds: 10,
+  /** On the pods of an app whose variables stardust keeps: changes when they change. */
+  envAnnotation: "stardust.dev/env",
   userEnv: "STARDUST_REGISTRY_USER",
   tokenEnv: "STARDUST_REGISTRY_TOKEN",
 };
@@ -38,7 +45,7 @@ export const minReplicas = (app: App) => app.autoscale?.min ?? app.replicas ?? 2
 export const runsAlone = (app: App) => app.port === undefined && fixedReplicas(app) === 1;
 
 /** `image` is what its pods run first: the one the app follows, pinned to a digest. */
-export function appManifests(app: App, image: string, opts: { pullSecret?: boolean } = {}): Obj[] {
+export function appManifests(app: App, image: string, opts: { pullSecret?: boolean; envDigest?: string } = {}): Obj[] {
   const selector = { [APPS.label]: app.name };
   const labels = { "app.kubernetes.io/name": app.name, ...managed, ...selector };
   const metadata = { name: app.name, namespace: APPS.namespace, labels };
@@ -56,7 +63,8 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
         strategy: runsAlone(app) ? { type: "Recreate" } : { type: "RollingUpdate", rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
         selector: { matchLabels: selector },
         template: {
-          metadata: { labels },
+          // A change of its secret variables replaces the replicas, as a new image does.
+          metadata: { labels, ...(opts.envDigest ? { annotations: { [APPS.envAnnotation]: opts.envDigest } } : {}) },
           spec: {
             automountServiceAccountToken: false,
             ...(opts.pullSecret ? { imagePullSecrets: [{ name: APPS.registrySecret }] } : {}),
@@ -235,19 +243,66 @@ export function appWarnings(spec: Spec): string[] {
   ];
 }
 
+/** The secret variables of each app that has `secrets` or `database`, with a digest that changes when they do. */
+export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<Map<string, { vars: Record<string, string>; digest: string }>> {
+  const out = new Map<string, { vars: Record<string, string>; digest: string }>();
+  const files = new Map<string, { vars: Record<string, string>; digest: string }>();
+  const databases = new Map<string, { vars: Record<string, string>; version: string }>();
+  for (const app of apps.filter((a) => a.secrets || a.database)) {
+    let fromFile = { vars: {} as Record<string, string>, digest: "" };
+    if (app.secrets) {
+      if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets: deploy it with the command line, from the folder of its spec.`);
+      const file = path.resolve(opts.baseDir, app.secrets);
+      let cached = files.get(file);
+      if (!cached) {
+        const text = await readSecretsFile(file);
+        if (text === undefined) throw new SpecError(`App '${app.name}' has secrets in ${app.secrets}, which does not exist. Create it with secrets-set.`);
+        cached = { vars: decryptSecrets(text, opts.secretsPassword ?? secretsPassword(), app.secrets), digest: fileDigest(text) };
+        files.set(file, cached);
+      }
+      fromFile = cached;
+    }
+    let fromDb = { vars: {} as Record<string, string>, version: "" };
+    if (app.database) {
+      let cached = databases.get(app.database);
+      if (!cached) {
+        const raw = await run(["get", "secret", `${app.database}-app`, "-n", DATABASES, "--ignore-not-found", "-o", "json"]);
+        if (!raw.trim()) throw new SpecError(`App '${app.name}' uses database '${app.database}', which this cluster does not have. Create it with mysql-create or postgres-create.`);
+        cached = { vars: databaseEnv(raw, DATABASES), version: String((JSON.parse(raw) as { metadata?: { resourceVersion?: string } }).metadata?.resourceVersion ?? "") };
+        databases.set(app.database, cached);
+      }
+      fromDb = cached;
+    }
+    // The database of the cluster wins over a file that names another.
+    out.set(app.name, { vars: { ...fromFile.vars, ...fromDb.vars }, digest: `${fromFile.digest}${fromDb.version ? `-${app.database}.${fromDb.version}` : ""}` });
+  }
+  return out;
+}
+
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
   const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
-  return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}`;
+  const extra = [app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : ""].filter(Boolean).join(", ");
+  return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
 /** What `deployApps` would do. Reads the cluster and changes nothing. */
-export async function previewApps(spec: Spec, run: Kubectl): Promise<string> {
+export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<string> {
   const apps = spec.apps ?? [];
   const stale = await staleObjects(spec, run);
   if (!apps.length && !stale.length) return "The spec has no apps and the cluster has none: nothing to do.";
+  // Names only: the values are never printed.
+  let secrets: string[] = [];
+  if (apps.some((a) => a.secrets || a.database)) {
+    try {
+      secrets = [...(await appEnvs(apps, run, opts))].map(([name, { vars }]) => `Would give ${name} ${Object.keys(vars).length} secret variable(s): ${Object.keys(vars).sort().join(", ")}.`);
+    } catch (err) {
+      secrets = [`warning: the secret variables could not be read, so --yes would stop: ${(err as Error).message.split("\n")[0]}`];
+    }
+  }
   return [
     ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}`)] : [`Cluster '${spec.name}' would have no apps.`]),
+    ...secrets,
     ...(apps.some((a) => a.domain) ? ["Would install or update Traefik and cert-manager."] : []),
     ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${withCertificates(stale).join(", ")}.`] : []),
     ...appWarnings(spec).map((w) => `warning: ${w}`),
@@ -262,6 +317,10 @@ export interface DeployOptions {
   log?: (message: string) => void;
   sleep?: (ms: number) => Promise<void>;
   fetch?: Fetch;
+  /** Folder of the spec, where the paths of `secrets` start. */
+  baseDir?: string;
+  /** Opens the files of `secrets`; STARDUST_SECRETS_PASSWORD by default. */
+  secretsPassword?: string;
 }
 
 /** Makes the applications of the cluster the ones in the spec. */
@@ -276,6 +335,8 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
   const auth = opts.auth ?? (await storedAuth(run));
   const images = new Map<string, string>();
   for (const app of apps) images.set(app.name, pinned(parseImage(app.image), await resolveDigest(app.image, auth, opts.fetch)));
+  // And every secret variable must be readable.
+  const envs = await appEnvs(apps, run, opts);
 
   if (apps.some((a) => a.domain)) {
     log("Installing the ingress controller and cert-manager");
@@ -283,9 +344,13 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
   }
   log("Installing the deployer");
   await apply([...deployerManifests(), ...(opts.auth ? [registrySecret(opts.auth)] : [])]);
+  if (envs.size) {
+    log(`Saving the secret variables of ${[...envs.keys()].join(", ")}`);
+    await saveEnvSecrets(envs, run);
+  }
   if (apps.length) {
     log(`Deploying ${apps.map((a) => a.name).join(", ")}`);
-    await apply(apps.flatMap((app) => appManifests(app, images.get(app.name)!, { pullSecret: !!auth })));
+    await apply(apps.flatMap((app) => appManifests(app, images.get(app.name)!, { pullSecret: !!auth, envDigest: envs.get(app.name)?.digest })));
   }
   const stale = await staleObjects(spec, run);
   if (stale.length) {
@@ -398,6 +463,12 @@ export function databaseEnv(secret: string, namespace: string): Record<string, s
   };
 }
 
+/** Server-side: a client-side apply would keep a copy of every value in an annotation. */
+async function saveEnvSecrets(envs: Map<string, { vars: Record<string, string> }>, run: Kubectl): Promise<void> {
+  const items = [...envs].map(([name, { vars }]) => envSecret(name, vars));
+  await run(["apply", "--server-side", "--force-conflicts", "--field-manager=stardust", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
+}
+
 export const envSecret = (app: string, vars: Record<string, string>): Obj => ({
   apiVersion: "v1", kind: "Secret", type: "Opaque",
   metadata: { name: `${app}-env`, namespace: APPS.namespace, labels: { ...managed, [APPS.label]: app } },
@@ -411,8 +482,7 @@ export const envSecret = (app: string, vars: Record<string, string>): Obj => ({
 export async function setAppEnv(names: string[], vars: Record<string, string>, run: Kubectl): Promise<string> {
   // Before the first deployment of the apps, their namespace does not exist yet.
   await run(["apply", "-f", "-"], JSON.stringify(deployerManifests()[0]));
-  // Server-side: a client-side apply would keep a copy of every value in an annotation.
-  await run(["apply", "--server-side", "--force-conflicts", "--field-manager=stardust", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: names.map((n) => envSecret(n, vars)) }));
+  await saveEnvSecrets(new Map(names.map((n) => [n, { vars }])), run);
   const restarted: string[] = [];
   for (const name of names) {
     if (!(await run(["get", "deployment", name, "-n", APPS.namespace, "--ignore-not-found", "-o", "name"])).trim()) continue;
