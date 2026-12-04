@@ -4,7 +4,7 @@ const http = require("node:http");
 const os = require("node:os");
 
 // Change it and push to see a new version deployed.
-const VERSION = "1";
+const VERSION = "2";
 const port = Number(process.env.PORT ?? 3000);
 
 const server = http.createServer((req, res) => {
