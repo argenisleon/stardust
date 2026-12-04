@@ -1,0 +1,34 @@
+# A cluster and the application it runs, in one file: one control plane node,
+# two to four nodes for the application and a load balancer for its web
+# traffic. GitHub Actions builds the image; the cluster deploys each new one.
+# See docs/apps.md.
+name: apps-do
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]   # replace with your own public IP
+controlPlane:
+  size: small
+  count: 1
+pools:
+  - name: web
+    size: medium
+    count: 2
+    autoscale: { min: 2, max: 4 }   # more nodes when the replicas do not fit
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }
+providers:
+  digitalocean:
+    sshKeys: ["12345678"]   # any SSH key ID in your account; DigitalOcean requires one
+apps:
+  - name: shop
+    image: ghcr.io/your-user/shop    # in lowercase; follows the tag "latest"
+    port: 3000
+    domain: shop.example.com         # point it to the IP of the load balancer
+    healthcheck: /health
+    cpu: 250m                        # vertical scaling: what each replica gets
+    memory: 256Mi
+    autoscale: { min: 2, max: 8 }    # horizontal scaling: replicas by CPU use
+    env:
+      NODE_ENV: production

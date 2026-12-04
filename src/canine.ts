@@ -232,17 +232,16 @@ export interface InstallOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export async function installCanine(spec: Spec, dir: string, email: string | undefined, opts: InstallOptions = {}): Promise<string> {
-  // Before touching anything.
+export function checkEmail(email: string | undefined): void {
   if (email !== undefined && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new SpecError("--email must be an e-mail address; Let's Encrypt registers certificates with it.");
-  const run = opts.run ?? ((args, stdin) => clusterKubectl(dir, args, stdin));
-  const log = opts.log ?? (() => {});
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+}
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Traefik, cert-manager and the Let's Encrypt issuer: what publishing a domain over HTTPS needs. */
+export async function installIngress(run: Kubectl, email: string | undefined, sleep: (ms: number) => Promise<void> = wait): Promise<void> {
   const apply = (items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
   const ready = (ns: string, name: string) => run(["rollout", "status", `deployment/${name}`, "-n", ns, "--timeout=7m"]);
-
-  const secrets = await loadSecrets(run);
-  log("Installing the ingress controller and cert-manager");
   await apply(ingressManifests());
   await run(["apply", "-f", CANINE.certManager]);
   await ready(CANINE.ingressNamespace, "traefik");
@@ -257,6 +256,19 @@ export async function installCanine(spec: Spec, dir: string, email: string | und
       await sleep(5_000);
     }
   }
+}
+
+export async function installCanine(spec: Spec, dir: string, email: string | undefined, opts: InstallOptions = {}): Promise<string> {
+  // Before touching anything.
+  checkEmail(email);
+  const run = opts.run ?? ((args, stdin) => clusterKubectl(dir, args, stdin));
+  const log = opts.log ?? (() => {});
+  const apply = (items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
+  const ready = (ns: string, name: string) => run(["rollout", "status", `deployment/${name}`, "-n", ns, "--timeout=7m"]);
+
+  const secrets = await loadSecrets(run);
+  log("Installing the ingress controller and cert-manager");
+  await installIngress(run, email, opts.sleep);
   log("Installing Canine");
   const items = canineManifests(spec, secrets);
   const isWorker = (i: Obj) => i.kind === "Deployment" && (i.metadata as { name: string }).name === "canine-worker";

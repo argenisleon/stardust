@@ -23,6 +23,9 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   apply      Apply a saved plan: --plan-id <id>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   storage    Install volumes on DigitalOcean disks: --yes
+  apps       Deploy the apps of the spec and delete the ones it no longer has: --yes, optionally --email <address>
+  apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
+                 [--context <folder of the app in its repository>]
   canine     Install Canine, which deploys GitHub repositories: --yes, optionally --email <address>
   canine-backup   Back up Canine's database now
   canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
@@ -59,6 +62,8 @@ async function main(): Promise<void> {
       email: { type: "string" },
       backup: { type: "string" },
       name: { type: "string" },
+      branch: { type: "string" },
+      context: { type: "string" },
       instances: { type: "string" },
       from: { type: "string" },
       "from-cluster": { type: "string" },
@@ -140,6 +145,28 @@ async function main(): Promise<void> {
       const applied = await engine.loadApplied(dir);
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
       console.log(await installStorage(applied, dir, (args, stdin) => engine.kubectl(dir, args, stdin)));
+      break;
+    }
+    case "apps": {
+      check(spec);
+      const { deployApps, previewApps, registryAuthFromEnv } = await import("./apps.js");
+      const auth = registryAuthFromEnv();
+      const dir = engine.workdir(spec);
+      if (!(await engine.loadApplied(dir))) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      if (!values.yes) {
+        console.log(await previewApps(spec, run));
+        if (auth) console.log("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
+        break;
+      }
+      console.log(await deployApps(spec, run, { email: values.email, auth, log: (m) => console.error(m) }));
+      break;
+    }
+    case "apps-workflow": {
+      const { workflowFor } = await import("./apps.js");
+      const app = (spec.apps ?? []).find((a) => a.name === values.name);
+      if (!app) throw new SpecError(`apps-workflow needs --name with one of the apps of the spec: ${(spec.apps ?? []).map((a) => a.name).join(", ") || "it has none"}.`);
+      process.stdout.write(workflowFor(app, values.branch, values.context));
       break;
     }
     case "canine": {

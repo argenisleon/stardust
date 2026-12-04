@@ -92,6 +92,8 @@ pools:
 
 Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
+La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. Vea [docs/apps.md](docs/apps.md) (sin probar en un clúster todavía).
+
 | Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
 |---|---|---|---|---|
 | `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` |

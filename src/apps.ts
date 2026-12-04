@@ -1,0 +1,310 @@
+import { canineWarnings, checkEmail, installIngress, type Kubectl } from "./canine.js";
+import { FOLLOW } from "./deployer.js";
+import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
+import { SpecError, type App, type Spec } from "./spec.js";
+
+/**
+ * The applications of a spec as plain Kubernetes objects, the same on every
+ * provider. GitHub Actions builds each image; the deployer in the cluster
+ * deploys the new ones (see deployer.ts).
+ */
+
+type Obj = Record<string, unknown>;
+
+export const APPS = {
+  ...FOLLOW,
+  deployer: "stardust-deployer",
+  registrySecret: "stardust-registry",
+  // The agent image also carries the deployer.
+  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.4",
+  /** How long a replica keeps serving after it is told to stop, while the nodes stop sending it requests. */
+  stopSeconds: 10,
+  userEnv: "STARDUST_REGISTRY_USER",
+  tokenEnv: "STARDUST_REGISTRY_TOKEN",
+};
+
+const managed = { "app.kubernetes.io/managed-by": "stardust" };
+
+/** Fixed replicas of an application, or undefined when it scales on its own. */
+export const fixedReplicas = (app: App) => (app.autoscale ? undefined : app.replicas ?? 2);
+/** The fewest replicas it can have. */
+export const minReplicas = (app: App) => app.autoscale?.min ?? app.replicas ?? 2;
+
+/** `image` is what its pods run first: the one the app follows, pinned to a digest. */
+export function appManifests(app: App, image: string, opts: { pullSecret?: boolean } = {}): Obj[] {
+  const selector = { [APPS.label]: app.name };
+  const labels = { "app.kubernetes.io/name": app.name, ...managed, ...selector };
+  const metadata = { name: app.name, namespace: APPS.namespace, labels };
+  const env = { PORT: String(app.port), ...app.env };
+
+  const items: Obj[] = [
+    {
+      apiVersion: "apps/v1", kind: "Deployment",
+      metadata: { ...metadata, annotations: { [APPS.annotation]: app.image } },
+      // Without `replicas`: applying it again would undo what the HPA decided. See deployApps.
+      spec: {
+        // A new version never leaves fewer replicas serving than before.
+        strategy: { type: "RollingUpdate", rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
+        selector: { matchLabels: selector },
+        template: {
+          metadata: { labels },
+          spec: {
+            automountServiceAccountToken: false,
+            ...(opts.pullSecret ? { imagePullSecrets: [{ name: APPS.registrySecret }] } : {}),
+            // Counting the pods of the version being replaced would put the new ones together on the other node.
+            topologySpreadConstraints: [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: selector }, matchLabelKeys: ["pod-template-hash"] }],
+            terminationGracePeriodSeconds: APPS.stopSeconds + 30,
+            containers: [{
+              name: APPS.container, image,
+              ports: [{ containerPort: app.port }],
+              env: Object.entries(env).map(([name, value]) => ({ name, value })),
+              // For passwords, which do not belong in the spec. Created by hand; it may not exist.
+              envFrom: [{ secretRef: { name: `${app.name}-env`, optional: true } }],
+              readinessProbe: { ...(app.healthcheck ? { httpGet: { path: app.healthcheck, port: app.port } } : { tcpSocket: { port: app.port } }), periodSeconds: 5 },
+              // Kubernetes waits before sending SIGTERM, so the image needs no `sleep` of its own.
+              lifecycle: { preStop: { sleep: { seconds: APPS.stopSeconds } } },
+              // No CPU limit: it would slow the app down while the node has CPU to spare.
+              resources: { requests: { cpu: app.cpu, memory: app.memory }, limits: { memory: app.memory } },
+              securityContext: { allowPrivilegeEscalation: false },
+            }],
+          },
+        },
+      },
+    },
+    { apiVersion: "v1", kind: "Service", metadata, spec: { selector, ports: [{ port: 80, targetPort: app.port }] } },
+  ];
+  if (app.domain) {
+    items.push({
+      apiVersion: "networking.k8s.io/v1", kind: "Ingress",
+      metadata: { ...metadata, annotations: { "cert-manager.io/cluster-issuer": "letsencrypt" } },
+      spec: {
+        ingressClassName: "traefik",
+        tls: [{ hosts: [app.domain], secretName: `${app.name}-tls` }],
+        rules: [{ host: app.domain, http: { paths: [{ path: "/", pathType: "Prefix", backend: { service: { name: app.name, port: { number: 80 } } } }] } }],
+      },
+    });
+  }
+  if (app.autoscale) {
+    items.push({
+      apiVersion: "autoscaling/v2", kind: "HorizontalPodAutoscaler", metadata,
+      spec: {
+        scaleTargetRef: { apiVersion: "apps/v1", kind: "Deployment", name: app.name },
+        minReplicas: app.autoscale.min, maxReplicas: app.autoscale.max,
+        metrics: [{ type: "Resource", resource: { name: "cpu", target: { type: "Utilization", averageUtilization: app.autoscale.cpuPercent } } }],
+      },
+    });
+  }
+  // With one replica a budget would keep its node from draining.
+  if (minReplicas(app) >= 2) {
+    items.push({
+      apiVersion: "policy/v1", kind: "PodDisruptionBudget", metadata,
+      // Pods that are not working do not keep their node from draining.
+      spec: { maxUnavailable: 1, unhealthyPodEvictionPolicy: "AlwaysAllow", selector: { matchLabels: selector } },
+    });
+  }
+  return items;
+}
+
+/** The namespace of the applications and the deployer that follows their images. */
+export function deployerManifests(): Obj[] {
+  const { namespace, deployer: name } = APPS;
+  const labels = { "app.kubernetes.io/name": name, ...managed };
+  const metadata = { name, namespace, labels };
+  return [
+    // Not "restricted": images that run as root are common.
+    { apiVersion: "v1", kind: "Namespace", metadata: { name: namespace, labels: { "pod-security.kubernetes.io/enforce": "baseline" } } },
+    { apiVersion: "v1", kind: "ServiceAccount", metadata },
+    // Only the deployments of this namespace, and only to change them: it cannot read secrets.
+    { apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", metadata, rules: [{ apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "patch"] }] },
+    { apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", metadata, roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name }, subjects: [{ kind: "ServiceAccount", name, namespace }] },
+    {
+      apiVersion: "apps/v1", kind: "Deployment", metadata,
+      spec: {
+        replicas: 1,
+        strategy: { type: "Recreate" },
+        selector: { matchLabels: { "app.kubernetes.io/name": name } },
+        template: {
+          metadata: { labels },
+          spec: {
+            serviceAccountName: name,
+            securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: "RuntimeDefault" } },
+            containers: [{
+              name: "deployer", image: APPS.image,
+              command: ["tini", "--", "node", "dist/deployer-main.js"],
+              env: [
+                { name: "STARDUST_NAMESPACE", value: namespace },
+                { name: "NODE_EXTRA_CA_CERTS", value: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" },
+              ],
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
+              resources: { requests: { cpu: "10m", memory: "64Mi" }, limits: { memory: "128Mi" } },
+              volumeMounts: [{ name: "registry", mountPath: "/etc/stardust/registry", readOnly: true }],
+            }],
+            // Missing while every image is public.
+            volumes: [{ name: "registry", secret: { secretName: APPS.registrySecret, optional: true } }],
+          },
+        },
+      },
+    },
+  ];
+}
+
+export const registrySecret = (auth: RegistryAuth): Obj => ({
+  apiVersion: "v1", kind: "Secret", type: "kubernetes.io/dockerconfigjson",
+  metadata: { name: APPS.registrySecret, namespace: APPS.namespace, labels: managed },
+  stringData: { ".dockerconfigjson": dockerConfig(APPS.registry, auth) },
+});
+
+/** The registry user and token given in the environment, if any. */
+export function registryAuthFromEnv(env: Record<string, string | undefined> = process.env): RegistryAuth | undefined {
+  const username = env[APPS.userEnv];
+  const password = env[APPS.tokenEnv];
+  if (!username && !password) return undefined;
+  if (!username || !password) throw new SpecError(`Set both ${APPS.userEnv} and ${APPS.tokenEnv}, or neither when every image is public.`);
+  return { username, password };
+}
+
+/** The one a previous run left in the cluster, so the token is only needed once. */
+async function storedAuth(run: Kubectl): Promise<RegistryAuth | undefined> {
+  const raw = await run(["get", "secret", APPS.registrySecret, "-n", APPS.namespace, "--ignore-not-found", "-o", "json"]);
+  const config = raw.trim() ? (JSON.parse(raw) as { data?: Record<string, string> }).data?.[".dockerconfigjson"] : undefined;
+  return config ? authFromDockerConfig(Buffer.from(config, "base64").toString("utf8"), APPS.registry) : undefined;
+}
+
+const KINDS = ["Deployment", "Service", "Ingress", "HorizontalPodAutoscaler", "PodDisruptionBudget"];
+const key = (item: { kind: string; metadata: { name: string } }) => `${item.kind.toLowerCase()}/${item.metadata.name}`;
+
+/** Objects of applications in the cluster that the spec no longer has, as `kind/name`. */
+export async function staleObjects(spec: Spec, run: Kubectl): Promise<string[]> {
+  const raw = await run(["get", KINDS.join(",").toLowerCase(), "-n", APPS.namespace, "-l", APPS.label, "-o", "json"]);
+  const existing = ((JSON.parse(raw) as { items?: { kind: string; metadata: { name: string } }[] }).items ?? []).map(key);
+  // Which objects an application has does not depend on its image.
+  const wanted = new Set((spec.apps ?? []).flatMap((app) => (appManifests(app, app.image) as { kind: string; metadata: { name: string } }[]).map(key)));
+  return existing.filter((k) => !wanted.has(k)).sort();
+}
+
+/** Reasons the applications would not work as the spec says. */
+export function appWarnings(spec: Spec): string[] {
+  const apps = spec.apps ?? [];
+  return [
+    ...(apps.some((a) => a.domain) ? canineWarnings(spec) : []),
+    ...apps.filter((a) => minReplicas(a) < 2).map((a) => `App '${a.name}' can have a single replica: replacing its node interrupts it.`),
+  ];
+}
+
+const describe = (app: App) => {
+  const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
+  return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${app.domain ? `at https://${app.domain}` : "not published"}`;
+};
+
+/** What `deployApps` would do. Reads the cluster and changes nothing. */
+export async function previewApps(spec: Spec, run: Kubectl): Promise<string> {
+  const apps = spec.apps ?? [];
+  const stale = await staleObjects(spec, run);
+  if (!apps.length && !stale.length) return "The spec has no apps and the cluster has none: nothing to do.";
+  return [
+    `Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`,
+    ...apps.map((a) => `  ${describe(a)}`),
+    ...(apps.some((a) => a.domain) ? ["Would install or update Traefik and cert-manager."] : []),
+    ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${stale.join(", ")}.`] : []),
+    ...appWarnings(spec).map((w) => `warning: ${w}`),
+    "Run it again with --yes to do it.",
+  ].join("\n");
+}
+
+export interface DeployOptions {
+  email?: string;
+  /** Replaces the token kept in the cluster. */
+  auth?: RegistryAuth;
+  log?: (message: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+  fetch?: Fetch;
+}
+
+/** Makes the applications of the cluster the ones in the spec. */
+export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): Promise<string> {
+  const apps = spec.apps ?? [];
+  const log = opts.log ?? (() => {});
+  const apply = (items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
+  const ready = (name: string) => run(["rollout", "status", `deployment/${name}`, "-n", APPS.namespace, "--timeout=5m"]);
+
+  // Before touching anything: every image must exist and be readable.
+  checkEmail(opts.email);
+  const auth = opts.auth ?? (await storedAuth(run));
+  const images = new Map<string, string>();
+  for (const app of apps) images.set(app.name, pinned(parseImage(app.image), await resolveDigest(app.image, auth, opts.fetch)));
+
+  if (apps.some((a) => a.domain)) {
+    log("Installing the ingress controller and cert-manager");
+    await installIngress(run, opts.email, opts.sleep);
+  }
+  log("Installing the deployer");
+  await apply([...deployerManifests(), ...(opts.auth ? [registrySecret(opts.auth)] : [])]);
+  if (apps.length) {
+    log(`Deploying ${apps.map((a) => a.name).join(", ")}`);
+    await apply(apps.flatMap((app) => appManifests(app, images.get(app.name)!, { pullSecret: !!auth })));
+  }
+  const stale = await staleObjects(spec, run);
+  if (stale.length) {
+    log(`Deleting ${stale.join(", ")}`);
+    await run(["delete", ...stale, "-n", APPS.namespace, "--ignore-not-found"]);
+  }
+  // After deleting the HPA of an app that no longer scales on its own, which would undo it.
+  for (const app of apps) {
+    const replicas = fixedReplicas(app);
+    if (replicas !== undefined) await run(["scale", `deployment/${app.name}`, "-n", APPS.namespace, `--replicas=${replicas}`]);
+  }
+  for (const app of apps) await ready(app.name);
+  let following = "New images are deployed within a minute of being pushed.";
+  try {
+    await ready(APPS.deployer);
+  } catch (err) {
+    following = `Warning: the deployer did not start, so new images will not be deployed: ${(err as Error).message.split("\n")[0]}`;
+  }
+  return [
+    ...(apps.length ? ["Running:", ...apps.map((a) => `  ${describe(a)}`)] : ["No apps are running."]),
+    following,
+    ...appWarnings(spec).map((w) => `Warning: ${w}`),
+  ].join("\n");
+}
+
+/** The GitHub Actions workflow that builds the image of an app and pushes it where the cluster looks. */
+export function workflowFor(app: App, branch = "main", context = "."): string {
+  const ref = parseImage(app.image);
+  if (ref.digest) throw new SpecError(`App '${app.name}' is pinned to a digest; give it a tag for the workflow to push to.`);
+  const dir = context.replace(/\\/g, "/").replace(/^\.\/|\/+$/g, "") || ".";
+  if (dir.startsWith("/") || dir.split("/").includes("..")) throw new SpecError(`--context must be a folder inside the repository, such as apps/${app.name}.`);
+  const repository = `${ref.registry}/${ref.repository}`;
+  return `# Generated by stardust for app '${app.name}'. Save it in the repository of the app in
+# .github/workflows/. The cluster deploys ${repository}:${ref.tag} when it changes.
+name: Build and publish ${app.name}
+on:
+  push:
+    branches: [${JSON.stringify(branch)}]${dir === "." ? "" : `
+    # Only when the app changes, in a repository that holds more than this app.
+    paths: [${JSON.stringify(`${dir}/**`)}]`}
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: publish-${app.name}-\${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ${ref.registry}
+          username: \${{ github.actor }}
+          password: \${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${dir}
+          push: true
+          # The second tag is never moved: put it in stardust.yaml to go back to this version.
+          tags: |
+            ${repository}:${ref.tag}
+            ${repository}:\${{ github.sha }}
+`;
+}

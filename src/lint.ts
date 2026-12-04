@@ -1,3 +1,4 @@
+import { appWarnings } from "./apps.js";
 import { CATALOG } from "./catalog.js";
 import { expandLbs, expandNodes, type Spec } from "./spec.js";
 
@@ -39,5 +40,6 @@ export function lint(spec: Spec): Finding[] {
   if (!nodes.some((n) => n.role === "worker")) {
     findings.push({ level: "warning", message: "No worker nodes: workloads will be scheduled on the control plane." });
   }
+  for (const message of appWarnings(spec)) findings.push({ level: "warning", message });
   return findings;
 }

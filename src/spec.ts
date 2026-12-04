@@ -39,6 +39,38 @@ const Pool = z.object({
   autoscale: z.object({ min: z.number().int().min(1).max(100), max: z.number().int().min(1).max(100) }).strict().optional(),
 }).strict();
 
+/**
+ * An application the cluster runs from an image in GitHub's registry. With a
+ * tag, the cluster follows it: a new image under that tag is deployed within a
+ * minute. With a digest it stays on that image.
+ */
+const App = z.object({
+  name: Name.refine((n) => !n.startsWith("stardust-"), "names starting with 'stardust-' are reserved"),
+  image: z.string().regex(
+    /^ghcr\.io\/[a-z0-9]+([._-]+[a-z0-9]+)*(\/[a-z0-9]+([._-]+[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})?$/,
+    "must be an image in ghcr.io, in lowercase, such as ghcr.io/owner/app or ghcr.io/owner/app:main",
+  ),
+  /** Where the application listens; it also receives it as PORT. */
+  port: Port,
+  /** Published at https://<domain> with a certificate. Without it, only the cluster reaches the application. */
+  domain: z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as app.example.com").optional(),
+  /** What each replica asks for. Memory is also its limit. */
+  cpu: z.string().regex(/^([1-9]\d*m|[1-9]\d*|\d+\.\d+)$/, "must be CPU such as 250m or 1").default("100m"),
+  memory: z.string().regex(/^[1-9]\d*(Mi|Gi)$/, "must be memory such as 256Mi or 1Gi").default("256Mi"),
+  /** 2 when neither this nor `autoscale` is given. */
+  replicas: z.number().int().min(1).max(100).optional(),
+  /** Adds and removes replicas to keep their CPU use near `cpuPercent` of what they ask for. */
+  autoscale: z.object({
+    min: z.number().int().min(1).max(100),
+    max: z.number().int().min(1).max(100),
+    cpuPercent: z.number().int().min(10).max(95).default(70),
+  }).strict().optional(),
+  /** Path that answers 200 when a replica can take requests. Without it, an open port counts as ready. */
+  healthcheck: z.string().regex(/^\/\S*$/, "must be a path such as /health").optional(),
+  /** Not for passwords: these are stored in the spec. */
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
+}).strict();
+
 export const SpecSchema = z
   .object({
     name: Name,
@@ -60,9 +92,21 @@ export const SpecSchema = z
       })
       .strict()
       .default({}),
+    /** Applied with the `apps` command, not with `apply`. */
+    apps: z.array(App).optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {
+    const apps = new Set<string>();
+    const domains = new Set<string>();
+    (spec.apps ?? []).forEach((app, i) => {
+      if (apps.has(app.name)) ctx.addIssue({ code: "custom", path: ["apps", i, "name"], message: `duplicate app name '${app.name}'` });
+      apps.add(app.name);
+      if (app.domain && domains.has(app.domain)) ctx.addIssue({ code: "custom", path: ["apps", i, "domain"], message: `domain '${app.domain}' is used by another app` });
+      if (app.domain) domains.add(app.domain);
+      if (app.replicas !== undefined && app.autoscale) ctx.addIssue({ code: "custom", path: ["apps", i, "replicas"], message: "give replicas or autoscale, not both" });
+      if (app.autoscale && app.autoscale.min > app.autoscale.max) ctx.addIssue({ code: "custom", path: ["apps", i, "autoscale"], message: "min must not be greater than max" });
+    });
     const seen = new Set<string>();
     spec.pools.forEach((pool, i) => {
       if (pool.name === "cp") {
@@ -84,6 +128,7 @@ export const SpecSchema = z
 
 export type Spec = z.infer<typeof SpecSchema>;
 export type Pool = Spec["pools"][number];
+export type App = NonNullable<Spec["apps"]>[number];
 
 export class SpecError extends Error {}
 

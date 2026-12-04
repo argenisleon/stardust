@@ -56,6 +56,8 @@ export function autoscalerManifests(spec: Spec, credentials: Record<string, stri
   const meta = (n: string, namespaced = true) => ({ name: n, ...(namespaced ? { namespace } : {}), labels: { "app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": "stardust" } });
   const subject = [{ kind: "ServiceAccount", name, namespace }];
   const controlPlane = "node-role.kubernetes.io/control-plane";
+  // The agent only needs the machines, and one of an earlier version would reject a spec with applications.
+  const { apps: _apps, ...cluster } = spec;
 
   return [
     { apiVersion: "v1", kind: "ServiceAccount", metadata: meta(name) },
@@ -63,7 +65,7 @@ export function autoscalerManifests(spec: Spec, credentials: Record<string, stri
     { apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", metadata: meta(name, false), roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "ClusterRole", name }, subjects: subject },
     { apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", metadata: meta(name), rules: agentNamespaceRules },
     { apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", metadata: meta(name), roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name }, subjects: subject },
-    { apiVersion: "v1", kind: "ConfigMap", metadata: meta(`${name}-spec`), data: { "spec.yaml": stringifySpec(spec), "cloud-config.yaml": `address: "${AUTOSCALER.address}"\n` } },
+    { apiVersion: "v1", kind: "ConfigMap", metadata: meta(`${name}-spec`), data: { "spec.yaml": stringifySpec(cluster), "cloud-config.yaml": `address: "${AUTOSCALER.address}"\n` } },
     { apiVersion: "v1", kind: "Secret", metadata: meta(`${name}-credentials`), type: "Opaque", stringData: credentials },
     {
       apiVersion: "apps/v1", kind: "Deployment", metadata: meta(name),
