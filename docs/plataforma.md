@@ -1,5 +1,7 @@
 # Plataforma: todo con un solo `apply`
 
+> **Probado en DigitalOcean el 4 de diciembre de 2026:** un `apply` creó 3 máquinas, los discos, una MySQL, un PostgreSQL de 2 instancias y 2 apps conectadas a ellas (una con secretos cifrados) en **12 minutos**; la mayor parte es instalar el operador de PostgreSQL y su primera copia. Repetir `platform --yes` tardó 12 s y no cambió nada. Quitar el PostgreSQL del spec lo conservó, con aviso.
+
 La sección `platform` de `stardust.yaml` dice qué necesita el clúster además de las máquinas. `apply` lo instala en este orden: **máquinas → discos → MySQL → PostgreSQL → apps**.
 
 ```yaml
