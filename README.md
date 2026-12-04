@@ -202,7 +202,7 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 
 - El agente nunca ha corrido dentro de un clúster real, y su imagen de contenedor no se ha construido (no había Docker donde se desarrolló). Falta comprobar que desde un pod llega a la API de Talos de los nodos nuevos y que crea máquinas de verdad.
 - Nunca se ha ejecutado `plan`, `apply` ni `rollout` contra una nube real. En particular, falta confirmar que cada proveedor cambia el tamaño de una máquina sin recrearla; si la recreara, `rollout` se detiene antes de aplicar.
-- Que Hetzner y DigitalOcean cambien el tamaño sin tocar el disco (`keep_disk` y `resize_disk = false`), que un nodo vuelva de `medium` a `small`, y que añadir estos ajustes a un clúster ya creado no recree ninguna máquina. En Hetzner nunca se ha probado un cambio de tamaño.
+- En Hetzner nunca se ha probado un cambio de tamaño, ni que `keep_disk` permita volver a un tamaño más pequeño. En DigitalOcean sí está probado (vea [docs/digitalocean.md](docs/digitalocean.md#cambio-de-tamaño-de-ida-y-vuelta)).
 - `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos y las reglas de firewall para balanceadores no se han probado en vivo.
 - En Hetzner, la página de precios mostraba la línea `cx` como "no disponible" en diciembre de 2026; puede faltar disponibilidad.
 

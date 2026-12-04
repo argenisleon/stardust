@@ -122,6 +122,19 @@ Con Talos 1.14.7, Kubernetes 1.37.0 y la región `nyc3`:
 
 La prueba se hizo con `adminCidrs: ["0.0.0.0/0"]` porque la red de salida alternaba entre dos IP.
 
+### Cambio de tamaño de ida y vuelta
+
+El 4 de diciembre de 2026, con [`examples/digitalocean-small.yaml`](../examples/digitalocean-small.yaml) (1 nodo de control y 2 de trabajo, `nyc3`):
+
+| Paso | Resultado | Tiempo |
+|---|---|---|
+| Añadir `resize_disk = false` a un clúster creado sin él | Solo cambios en sitio; ningún nodo se recrea ni se reinicia (mismo `bootID`) | < 1 min |
+| `rollout` del grupo `web`, `small` → `medium` | `s-4vcpu-8gb`, Kubernetes ve 4 CPU y 8 GB; el disco se queda en 80 GB | 4 min 14 s |
+| `rollout` del grupo `web`, `medium` → `small` | DigitalOcean lo acepta; `s-2vcpu-4gb`, 2 CPU y 4 GB | 4 min 14 s |
+| `destroy` | 14 de 14 recursos | 28 s |
+
+`plan` avisa de que redimensiona máquinas aunque el único cambio sea `resize_disk`; se puede ignorar en ese caso.
+
 ### Alta disponibilidad
 
 Con [`examples/digitalocean-ha.yaml`](../examples/digitalocean-ha.yaml) (3 nodos de control, 2 de trabajo y 2 balanceadores), una app nginx con 3 réplicas detrás del balanceador y 20 clientes a la vez, cada petición en una conexión nueva:
