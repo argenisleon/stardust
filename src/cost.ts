@@ -20,6 +20,8 @@ export interface Estimate {
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
+/** DigitalOcean volumes, the only disks the platform uses for now. */
+const DISK_GIB_MONTHLY = 0.1;
 
 export function estimate(spec: Spec): Estimate {
   const lines: CostLine[] = [];
@@ -42,6 +44,9 @@ export function estimate(spec: Spec): Estimate {
   for (const lb of expandLbs(spec)) {
     add(`load balancer ${lb.name}`, lb.provider, 1, CATALOG.providers[lb.provider].loadBalancer.monthly);
   }
+  // The disks of the databases of the platform; the storage of their backups is billed apart.
+  for (const db of spec.platform?.mysql ?? []) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, DISK_GIB_MONTHLY);
+  for (const db of spec.platform?.postgres ?? []) add(`disks of PostgreSQL '${db.name}' (${db.instances} instances), GiB`, spec.provider, db.size * db.instances, DISK_GIB_MONTHLY);
 
   const totals: Record<string, number> = {};
   for (const line of lines) totals[line.currency] = round((totals[line.currency] ?? 0) + line.monthly);
@@ -65,7 +70,7 @@ export function formatEstimate(e: Estimate): string {
     "|---|---|---|---|---|",
     ...rows,
     "",
-    `Estimated total: ${totals} per month (list prices as of ${e.asOf}; traffic, extra disks and taxes not included).`,
+    `Estimated total: ${totals} per month (list prices as of ${e.asOf}; traffic, disks outside the platform section, backup storage and taxes not included).`,
     ...(e.range ? [`With autoscaling the cluster costs between ${e.range.min.toFixed(2)} and ${e.range.max.toFixed(2)} ${e.range.currency} per month, depending on load.`] : []),
   ].join("\n");
 }

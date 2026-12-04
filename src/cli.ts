@@ -21,8 +21,10 @@ Commands that only read the spec:
 
 Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
-  apply      Apply a saved plan, then deploy the apps of the spec: --plan-id <id>, optionally --email <address>
+  apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
+             --plan-id <id>, optionally --email <address>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
+  platform   Only the platform section: volumes and databases that are missing: --yes
   storage    Install volumes on DigitalOcean disks: --yes
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
@@ -139,6 +141,13 @@ async function main(): Promise<void> {
       check(spec);
       const summary = await engine.plan(spec, engine.workdir(spec));
       console.log(JSON.stringify(summary, null, 2));
+      const { describePlatform, platformNeeds } = await import("./platform.js");
+      const pieces = describePlatform(spec);
+      if (pieces.length) {
+        console.error(`apply then installs: ${pieces.join(", ")}.`);
+        // Before the machines are created, not after.
+        platformNeeds(spec);
+      }
       if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
       break;
     }
@@ -155,6 +164,23 @@ async function main(): Promise<void> {
       if (values["keep-volumes"] && values["delete-volumes"]) throw new SpecError("Choose --keep-volumes or --delete-volumes, not both.");
       console.log(await engine.destroy(engine.workdir(spec), values["keep-volumes"] ? "keep" : values["delete-volumes"] ? "delete" : undefined));
       break;
+    case "platform": {
+      const { applyPlatform, describePlatform, platformNeeds } = await import("./platform.js");
+      const pieces = describePlatform(spec);
+      if (!pieces.length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
+      platformNeeds(spec);
+      if (!values.yes) {
+        console.log(`Would install in cluster '${spec.name}' what is missing of: ${pieces.join(", ")}.`);
+        console.log("Databases that already exist are left as they are; none is ever deleted. Run it again with --yes to do it.");
+        break;
+      }
+      const dir = engine.workdir(spec);
+      const applied = await engine.loadApplied(dir);
+      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+      const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m) });
+      console.log(lines.join("\n"));
+      break;
+    }
     case "storage": {
       const { installStorage, STORAGE, storageToken } = await import("./storage.js");
       storageToken(spec);

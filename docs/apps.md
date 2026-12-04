@@ -148,7 +148,7 @@ En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster
 - **Con `database`**, la app recibe `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo. Para una base externa, ponga sus credenciales en el archivo.
 - **Pasar valores en la línea de órdenes los deja en el historial de la terminal**: para contraseñas, mejor `--env-file` con un archivo temporal que luego borra. Nunca suba al repositorio el `.env` sin cifrar.
 - Si en el spec hay variables con el mismo nombre en `env`, ganan las de `env`.
-- **En un clúster nuevo**, `apply` despliega las apps antes de que exista la base. Si alguna tiene `database`, el despliegue de las apps se detiene con un aviso (las máquinas sí quedan creadas): cree la base (`storage`, `mysql`, `mysql-create`) y ejecute `apps --yes`.
+- **En un clúster nuevo**, declare la base en la sección [`platform`](plataforma.md): `apply` la crea antes de desplegar las apps. Si la base no está ahí ni existe, el despliegue de las apps se detiene con un aviso.
 
 ### Sin archivo cifrado
 

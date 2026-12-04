@@ -1,0 +1,102 @@
+﻿import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { estimate } from "../src/cost.js";
+import { encryptionKey } from "../src/postgres.js";
+import { applyPlatform, describePlatform, platformNeeds } from "../src/platform.js";
+import { parseSpec } from "../src/spec.js";
+
+const PASSWORD = "a long backup password";
+const env = {
+  STARDUST_CSI_TOKEN: "csi-token",
+  STARDUST_BACKUP_ENDPOINT: "nyc3.digitaloceanspaces.com", STARDUST_BACKUP_BUCKET: "backups",
+  STARDUST_BACKUP_ACCESS_KEY: "AK", STARDUST_BACKUP_SECRET_KEY: "SK", STARDUST_BACKUP_PASSWORD: PASSWORD,
+};
+
+const spec = (platform: string, provider = "digitalocean") => parseSpec(`
+name: shop
+provider: ${provider}
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: ${platform}`);
+
+/** A cluster with these MySQL and PostgreSQL databases, answering what the installers ask. */
+function cluster(opts: { mysql?: string[]; postgres?: string[]; operator?: boolean } = {}) {
+  const calls: string[] = [];
+  const created: string[] = [];
+  const list = (names: string[]) => JSON.stringify({ items: names.map((name) => ({ metadata: { name } })) });
+  const run = async (args: string[], stdin?: string) => {
+    const line = args.join(" ");
+    calls.push(line);
+    if (stdin) for (const item of JSON.parse(stdin).items ?? [JSON.parse(stdin)]) created.push(`${item.kind}/${item.metadata.name}`);
+    if (line.startsWith("get storageclass")) return "storageclass.storage.k8s.io/stardust";
+    if (line.startsWith("get crd clusters.postgresql.cnpg.io")) return opts.postgres ? "crd/clusters" : "";
+    if (line.startsWith("get statefulsets -n databases -l stardust.dev/mysql")) return list(opts.mysql ?? []);
+    if (line.startsWith("get clusters.postgresql.cnpg.io -n databases")) return list(opts.postgres ?? []);
+    const one = /^get clusters\.postgresql\.cnpg\.io ([a-z0-9-]+) /.exec(line);
+    if (one) return created.includes(`Cluster/${one[1]}`) ? `cluster/${one[1]}` : "";
+    if (line.startsWith("get deployment barman-cloud")) return opts.operator ? "deployment.apps/barman-cloud" : "";
+    if (line.startsWith("get secret stardust-mysql-backups") && line.includes("jsonpath")) return "";
+    if (line.startsWith("get secret stardust-mysql-backups")) return "secret/stardust-mysql-backups";
+    if (line.startsWith("get secret stardust-backups")) return Buffer.from(encryptionKey(PASSWORD)).toString("base64");
+    if (line.startsWith("get backups.postgresql.cnpg.io")) return JSON.stringify({ status: { phase: "completed" } });
+    return "";
+  };
+  return { run, calls, created };
+}
+
+test("the platform is checked with the rest of the spec", () => {
+  const s = spec("{ storage: true, mysql: [{ name: tienda }], postgres: [{ name: blog, size: 5 }] }");
+  assert.deepEqual(s.platform, { storage: true, mysql: [{ name: "tienda", size: 10 }], postgres: [{ name: "blog", size: 5, instances: 2 }] });
+  assert.throws(() => spec("{ mysql: [{ name: tienda }] }"), /databases need storage: true/);
+  assert.throws(() => spec("{ storage: true, mysql: [{ name: x }], postgres: [{ name: x }] }"), /'x' is used twice/);
+  assert.throws(() => spec("{ storage: true, postgres: [{ name: blog, instances: 3 }] }"), /3 instances need as many nodes/);
+  assert.throws(() => spec("{ storage: true }", "hetzner"), /only available on DigitalOcean/);
+  assert.throws(() => spec("{ storage: true, mysql: [{ name: Tienda }] }"), /lowercase/);
+  assert.throws(() => spec("{ storage: true, redis: [] }"), /redis/);
+});
+
+test("plan names what apply installs, and stops early without the variables it needs", () => {
+  const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog }] }");
+  assert.deepEqual(describePlatform(s), ["volumes on DigitalOcean disks", "MySQL 'tienda' (20 GiB)", "PostgreSQL 'blog' (2 x 10 GiB)"]);
+  assert.equal(platformNeeds(s, env)?.bucket, "backups");
+  assert.throws(() => platformNeeds(s, { STARDUST_CSI_TOKEN: "x" }), /STARDUST_BACKUP_/);
+  assert.throws(() => platformNeeds(s, {}), /STARDUST_CSI_TOKEN/);
+  assert.equal(platformNeeds(spec("{ storage: true }"), { STARDUST_CSI_TOKEN: "x" }), undefined, "volumes alone need no backups");
+});
+
+test("the cost counts the disks of the databases", () => {
+  const lines = estimate(spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog, size: 5 }] }")).lines;
+  assert.deepEqual(lines.filter((l) => l.item.startsWith("disk")).map((l) => [l.quantity, l.monthly]), [[20, 2], [10, 1]]);
+});
+
+test("apply installs in order what is missing, and keeps the databases the spec dropped", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "stardust-platform-"));
+  const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }, { name: vieja }], postgres: [{ name: blog }] }");
+  const c = cluster({ mysql: ["vieja", "olvidada"], postgres: ["antigua"], operator: true });
+  const lines = await applyPlatform(s, c.run, { dir, env });
+  assert.deepEqual(lines, [
+    "Volumes: ready.",
+    "MySQL 'tienda': created, 20 GiB.",
+    "MySQL 'vieja': already there.",
+    "PostgreSQL 'blog': created, 2 x 10 GiB.",
+    "Kept, though the spec does not list them: MySQL 'olvidada', PostgreSQL 'antigua'. Delete them by hand if they are no longer needed.",
+  ]);
+  // Volumes first, then MySQL, then PostgreSQL; nothing deleted.
+  const at = (text: string) => c.created.findIndex((k) => k.includes(text));
+  assert.ok(at("csi-do-controller") < at("StatefulSet/tienda") && at("StatefulSet/tienda") < at("Cluster/blog"));
+  assert.ok(!c.created.includes("StatefulSet/vieja"), "an existing database is left alone");
+  assert.ok(!c.calls.some((l) => l.startsWith("delete")));
+  assert.ok(!c.calls.some((l) => l.includes("cnpg-1.")), "the operator was there, so it is not downloaded again");
+});
+
+test("a name taken by the other engine stops before creating anything", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "stardust-platform-"));
+  const c = cluster({ postgres: ["tienda"] });
+  await assert.rejects(applyPlatform(spec("{ storage: true, mysql: [{ name: tienda }] }"), c.run, { dir, env }), /PostgreSQL database in this cluster/);
+  assert.ok(!c.created.includes("StatefulSet/tienda"));
+});

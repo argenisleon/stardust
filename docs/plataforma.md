@@ -1,0 +1,44 @@
+# Plataforma: todo con un solo `apply`
+
+La sección `platform` de `stardust.yaml` dice qué necesita el clúster además de las máquinas. `apply` lo instala en este orden: **máquinas → discos → MySQL → PostgreSQL → apps**.
+
+```yaml
+platform:
+  storage: true                      # discos de DigitalOcean; las bases los necesitan
+  mysql:
+    - { name: tienda, size: 20 }     # GiB de disco
+  postgres:
+    - { name: blog, size: 10, instances: 2 }   # GiB de cada instancia
+
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/tienda
+    port: 80
+    secrets: secrets/tienda.env      # variables cifradas, ver apps.md
+    database: tienda                 # recibe DB_HOST, DB_PASSWORD, DATABASE_URL...
+```
+
+Con el repositorio y dos contraseñas (`STARDUST_SECRETS_PASSWORD` y `STARDUST_BACKUP_PASSWORD`), el mismo clúster se levanta en cualquier momento:
+
+```bash
+npm run cli -- plan  stardust.yaml               # dice qué instalará, y falla ya si falta alguna variable
+npm run cli -- apply stardust.yaml --plan-id <id>
+```
+
+| Pieza | Necesita | Detalle |
+|---|---|---|
+| `storage` | `STARDUST_CSI_TOKEN` | [volumenes.md](volumenes.md). Por ahora, solo en DigitalOcean |
+| `mysql` | `storage`, `STARDUST_BACKUP_*` | Una instancia y un volcado diario cifrado; [mysql.md](mysql.md) |
+| `postgres` | `storage`, `STARDUST_BACKUP_*` | Réplicas en otros nodos y copia continua; [postgresql.md](postgresql.md) |
+
+## Reglas
+
+- **Cada paso se puede repetir.** Lo que ya está se deja como está: una base existente no se toca, aunque cambie su `size`.
+- **Nunca se borra una base por editar el archivo.** Si una base del clúster ya no está en `platform`, `apply` la conserva y lo dice. Se borra a mano.
+- **Si falla la plataforma, no se despliegan las apps**, que podrían depender de ella. Las máquinas sí quedan creadas. Corrija el problema y ejecute `platform --yes` y luego `apps --yes`.
+- Un nombre no puede repetirse entre MySQL y PostgreSQL: las dos guardan la conexión en el secreto `<nombre>-app`.
+- `cost` incluye los discos de las bases (0,10 USD por GiB al mes). No incluye lo que ocupan las copias en el bucket.
+
+## Sin `apply`
+
+`platform --yes` instala solo lo que falta de la sección, en un clúster que ya existe. Los comandos sueltos (`storage`, `mysql-create`, `postgres-create`…) siguen funcionando.

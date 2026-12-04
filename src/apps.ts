@@ -224,13 +224,27 @@ export async function applyWithApps(dir: string, planId: string, opts: DeployOpt
   const previous = await engine.loadApplied(dir);
   const out = await engine.apply(dir, planId);
   const applied = await engine.loadApplied(dir);
-  if (!appsToApply(applied, previous)) return { text: out, appsFailed: false };
+  const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);
+  const parts = [out];
+  // The apps may need its disks and databases, so it goes first.
+  if (applied?.platform) {
+    opts.log?.("Installing the platform");
+    try {
+      const { applyPlatform } = await import("./platform.js");
+      parts.push("Platform:", ...(await applyPlatform(applied, run, { dir, log: opts.log })).map((l) => `  ${l}`));
+    } catch (err) {
+      const reason = (err as Error).message.split("\n")[0];
+      parts.push(`Warning: the cluster was changed, but its platform was not installed, nor its apps: ${reason}\nFix that and run the platform command with --yes, then apps --yes.`);
+      return { text: parts.join("\n"), appsFailed: true };
+    }
+  }
+  if (!appsToApply(applied, previous)) return { text: parts.join("\n"), appsFailed: false };
   opts.log?.("Deploying the apps");
   try {
-    return { text: [out, await deployApps(applied, (args, stdin) => engine.kubectl(dir, args, stdin), opts)].join("\n"), appsFailed: false };
+    return { text: [...parts, await deployApps(applied, run, opts)].join("\n"), appsFailed: false };
   } catch (err) {
     const reason = (err as Error).message.split("\n")[0];
-    return { text: [out, `Warning: the cluster was changed, but its apps were not deployed: ${reason}\nFix that and run the apps command with --yes.`].join("\n"), appsFailed: true };
+    return { text: [...parts, `Warning: the cluster was changed, but its apps were not deployed: ${reason}\nFix that and run the apps command with --yes.`].join("\n"), appsFailed: true };
   }
 }
 

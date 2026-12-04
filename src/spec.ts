@@ -86,6 +86,22 @@ const App = z.object({
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
 }).strict();
 
+const DbName = z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/, "up to 32 lowercase letters, digits and hyphens, starting with a letter");
+const DbSize = z.number().int().min(1).max(16384).default(10);
+
+/**
+ * What `apply` installs in the cluster after the machines, in this order, and
+ * before the apps. Databases are created once; one that leaves the list is kept.
+ */
+const Platform = z.object({
+  /** Volumes on DigitalOcean disks; databases need them. */
+  storage: z.boolean().default(false),
+  /** One instance each, with a daily encrypted dump (mysql.ts). GiB of disk. */
+  mysql: z.array(z.object({ name: DbName, size: DbSize }).strict()).default([]),
+  /** With replicas on other nodes and continuous backups (postgres.ts). GiB of disk of each instance. */
+  postgres: z.array(z.object({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) }).strict()).default([]),
+}).strict();
+
 export const SpecSchema = z
   .object({
     name: Name,
@@ -107,7 +123,9 @@ export const SpecSchema = z
       })
       .strict()
       .default({}),
-    /** Applied with the `apps` command, not with `apply`. */
+    /** Installed by `apply` after the machines; see Platform. */
+    platform: Platform.optional(),
+    /** Deployed by `apply` after the platform, and by the `apps` command alone. */
     apps: z.array(App).optional(),
   })
   .strict()
@@ -126,6 +144,22 @@ export const SpecSchema = z
       }
       if (app.autoscale && app.autoscale.min > app.autoscale.max) ctx.addIssue({ code: "custom", path: ["apps", i, "autoscale"], message: "min must not be greater than max" });
     });
+    const platform = spec.platform;
+    if (platform) {
+      const dbs = [...platform.mysql.map((d, i) => ({ ...d, path: ["platform", "mysql", i, "name"] })), ...platform.postgres.map((d, i) => ({ ...d, path: ["platform", "postgres", i, "name"] }))];
+      const names = new Set<string>();
+      for (const db of dbs) {
+        // Both keep how to reach them in the secret <name>-app.
+        if (names.has(db.name)) ctx.addIssue({ code: "custom", path: db.path, message: `database name '${db.name}' is used twice` });
+        names.add(db.name);
+      }
+      if (dbs.length && !platform.storage) ctx.addIssue({ code: "custom", path: ["platform", "storage"], message: "databases need storage: true for their disks" });
+      if (platform.storage && spec.provider !== "digitalocean") ctx.addIssue({ code: "custom", path: ["platform", "storage"], message: "storage is only available on DigitalOcean for now" });
+      const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
+      platform.postgres.forEach((db, i) => {
+        if (db.instances > nodes) ctx.addIssue({ code: "custom", path: ["platform", "postgres", i, "instances"], message: `${db.instances} instances need as many nodes outside the control plane, and the pools have ${nodes}` });
+      });
+    }
     const seen = new Set<string>();
     spec.pools.forEach((pool, i) => {
       if (pool.name === "cp") {
