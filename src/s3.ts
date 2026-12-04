@@ -6,7 +6,11 @@ export interface BucketConfig {
   bucket: string;
   accessKey: string;
   secretKey: string;
+  /** Unset: us-east-1, as the other backup tools sign. The host name says nothing reliable about it. */
+  region?: string;
 }
+
+export const DEFAULT_REGION = "us-east-1";
 
 const sha256 = (data: string) => createHash("sha256").update(data).digest("hex");
 const hmac = (key: string | Buffer, data: string) => createHmac("sha256", key).update(data).digest();
@@ -16,7 +20,7 @@ const encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "
 export function signedHeaders(config: BucketConfig, path: string, query: string, now: Date): Record<string, string> {
   const date = now.toISOString().replace(/[-:]|\.\d{3}/g, "");
   const day = date.slice(0, 8);
-  const region = config.endpoint.split(".")[0]!;
+  const region = config.region ?? DEFAULT_REGION;
   const headers: Record<string, string> = { host: config.endpoint, "x-amz-content-sha256": sha256(""), "x-amz-date": date };
   const names = Object.keys(headers).sort();
   const canonical = ["GET", path, query, names.map((n) => `${n}:${headers[n]}\n`).join(""), names.join(";"), sha256("")].join("\n");

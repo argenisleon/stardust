@@ -146,6 +146,26 @@ Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket
 
 **La pérdida de menos de 1 s fue casualidad**: A acababa de guardar un trozo del registro. Según las muestras, lo normal es perder entre unos segundos y 5 minutos, según el momento. El registro local de escrituras confirmadas no se guardó, así que no se pudo contar una a una cuántas se perdieron.
 
+## Prueba con Cloudflare R2
+
+2026-12-04: un clúster en `nyc3` (1 control plane, 2 nodos `web` `medium`) con las copias en un bucket de R2 en vez de Spaces. Las variables `STARDUST_BACKUP_` son las mismas; solo cambian sus valores:
+
+```
+STARDUST_BACKUP_ENDPOINT=<id de la cuenta>.r2.cloudflarestorage.com
+STARDUST_BACKUP_BUCKET=stardust-backups
+STARDUST_BACKUP_ACCESS_KEY / STARDUST_BACKUP_SECRET_KEY = una llave de R2 con "Object Read & Write" solo para ese bucket
+```
+
+**Región.** Todo lo que habla con el bucket (el listado de stardust, el plugin de PostgreSQL y rclone en los volcados de MySQL) firman con `us-east-1` salvo que se defina `STARDUST_BACKUP_REGION`. Spaces y R2 aceptan `us-east-1` (comprobado en los dos); solo hace falta la variable con almacenamiento que exija la suya, como Amazon S3 fuera de `us-east-1`. Si se define, llega igual a todos.
+
+| Prueba | Resultado |
+|---|---|
+| `postgres-create` de 2 GiB, con su primera copia completa | 2 min 44 s |
+| Copia completa y registro de cambios en R2 | Llegaron, cifrados con SSE-C; sin la clave R2 no los entrega |
+| `postgres-backups` | Fallaba: stardust deducía la región del nombre del servidor, y en R2 ahí está el ID de la cuenta. Ya no se deduce (ver abajo) |
+| `postgres-restore` desde R2 a otra base | 2 min 8 s; 1 999 filas sin huecos, idénticas a la original, y acepta escrituras |
+| La llave fuera de su bucket | No puede listar los demás buckets de la cuenta |
+
 ## Problemas encontrados
 
 - **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**
@@ -153,7 +173,7 @@ Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket
 ## Lo que falta por probar
 
 - De la réplica entre clústeres: contar las escrituras confirmadas que se pierden al promover, volver al clúster original, una réplica que lleve días siguiendo, y dos nubes distintas (la prueba fue entre dos regiones de DigitalOcean).
-- Un bucket que no sea Spaces. La prueba de SSE-C para otro proveedor está escrita y pasa en Spaces; falta correrla en Cloudflare R2.
+- Una réplica entre clústeres que lea de R2 (la réplica se probó con Spaces, y R2 con una sola base).
 - Que el autoescalado quite el nodo del **principal**.
 - Perder un nodo de golpe, con su disco aún conectado.
 - Que se borren las copias de más de 30 días.

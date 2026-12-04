@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
 import { encryptionKey, POSTGRES } from "./postgres.js";
-import { listKeys } from "./s3.js";
+import { DEFAULT_REGION, listKeys } from "./s3.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
@@ -65,7 +65,8 @@ export function baseManifests(config: BackupConfig, cluster: string): Obj[] {
       apiVersion: "v1", kind: "Secret", metadata: meta(MYSQL.secret), type: "Opaque",
       stringData: {
         endpoint: config.endpoint,
-        region: config.endpoint.split(".")[0]!,
+        // Never guessed from the host: on R2 its first label is the account. See backup.ts.
+        region: config.region ?? DEFAULT_REGION,
         bucket: config.bucket,
         cluster,
         "access-key": config.accessKey,

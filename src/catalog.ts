@@ -32,6 +32,13 @@ export interface ProviderInfo {
   network: "mesh" | "private";
   /** Billed per node on top of the machine. */
   perNode?: { item: string; monthly: number }[];
+  /**
+   * How far a machine can be resized down. "any": the disk is separate and
+   * does not change with the size. "creationSize": a resize changes only CPU
+   * and RAM, so a machine can go back down to the size it was created with,
+   * not below (its disk would not fit). "never": the provider only resizes up.
+   */
+  downsize: "any" | "creationSize" | "never";
 }
 
 /**
@@ -72,6 +79,7 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       regions: ["nbg1", "hel1", "fsn1"],
       installDisk: "/dev/sda",
       credentialEnv: ["HCLOUD_TOKEN"],
+      downsize: "creationSize",
       network: "mesh",
     },
     vultr: {
@@ -88,6 +96,7 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       noLoadBalancerRegions: ["sao"],
       installDisk: "/dev/vda",
       credentialEnv: ["VULTR_API_KEY"],
+      downsize: "never",
       network: "mesh",
     },
     digitalocean: {
@@ -102,6 +111,7 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       regions: ["nyc3", "sfo3", "fra1", "ams3", "sgp1", "lon1", "tor1"],
       installDisk: "/dev/vda",
       credentialEnv: ["DIGITALOCEAN_TOKEN"],
+      downsize: "creationSize",
       network: "mesh",
     },
     gcp: {
@@ -118,11 +128,28 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       regionPriceFactor: { "europe-west1": 1.1, "europe-west3": 1.29, "southamerica-east1": 1.59 },
       installDisk: "/dev/sda",
       credentialEnv: ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"],
+      downsize: "any",
       network: "private",
       perNode: [{ item: "public IPv4 address", monthly: 3.65 }, { item: "50 GB disk", monthly: 5 }],
     },
   },
 };
+
+/**
+ * What happens when machines of this provider go from `from` down to `to`:
+ * an error when the provider cannot do it, otherwise a warning (or nothing).
+ */
+export function downsizeCheck(provider: Provider, from: Size, to: Size): { error?: string; warning?: string } {
+  const label = CATALOG.providers[provider].label;
+  switch (CATALOG.providers[provider].downsize) {
+    case "any":
+      return {};
+    case "never":
+      return { error: `${label} cannot resize a machine down (${from} → ${to}): it only resizes up. Add a pool of the smaller size, move the workloads to it, then remove the old pool.` };
+    case "creationSize":
+      return { warning: `${label} resizes only CPU and RAM, so a machine can go back down to the size it was created with, not below: its disk would not fit. Machines created as ${from}, and those resized up before stardust kept the disk, cannot go down to ${to}; ${label} will reject them.` };
+  }
+}
 
 export function instanceFor(provider: Provider, size: Size): InstanceType {
   return CATALOG.providers[provider].sizes[size];

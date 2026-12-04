@@ -133,6 +133,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       res("hcloud_server", n.key, {
         name: n.name,
         server_type: instanceFor("hetzner", n.size).type,
+        // A resize changes CPU and RAM only; a grown disk cannot shrink, which would rule out resizing back down.
+        keep_disk: true,
         location: n.region,
         image: "${data.hcloud_image.talos.id}",
         firewall_ids: ["${hcloud_firewall.base.id}"],
@@ -272,6 +274,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       res("digitalocean_droplet", n.key, {
         name: n.name,
         size: instanceFor("digitalocean", n.size).type,
+        // A resize changes CPU and RAM only; a grown disk cannot shrink, which would rule out resizing back down.
+        resize_disk: false,
         region: n.region,
         image: "${digitalocean_custom_image.talos.id}",
         tags: ["${digitalocean_tag.cluster.id}"],

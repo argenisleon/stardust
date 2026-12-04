@@ -1,4 +1,4 @@
-import { instanceFor } from "./catalog.js";
+import { downsizeCheck, instanceFor } from "./catalog.js";
 import { estimate, type Estimate } from "./cost.js";
 import { SIZES, SpecError, SpecSchema, type Size, type Spec } from "./spec.js";
 
@@ -62,15 +62,15 @@ export function scale(spec: Spec, req: ScaleRequest): ScaleResult {
   }
 
   if (req.size !== undefined && req.size !== oldSize) {
+    const down = SIZES.indexOf(req.size) < SIZES.indexOf(oldSize) ? downsizeCheck(next.provider, oldSize, req.size) : {};
+    if (down.error) throw new SpecError(down.error);
     group.size = req.size;
     const from = instanceFor(next.provider, oldSize);
     const to = instanceFor(next.provider, req.size);
     changes.push(`${req.target}: ${oldSize} (${from.type}) → ${req.size} (${to.type}) (vertical)`);
     for (let i = 1; i <= Math.min(oldCount, group.count); i++) affected.resized.push(`${prefix}_${i}`);
     warnings.push("Resizing reboots each machine. Use rollout, which resizes one drained node at a time; a plain apply resizes the whole group at once and takes it offline.");
-    if (SIZES.indexOf(req.size) < SIZES.indexOf(oldSize)) {
-      warnings.push("Downsizing is not supported in place by every provider (disks cannot shrink); the provider may reject it.");
-    }
+    if (down.warning) warnings.push(down.warning);
   }
 
   if (changes.length === 0) warnings.push("The spec already matches the request; nothing changes.");

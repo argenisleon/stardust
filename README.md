@@ -71,6 +71,21 @@ Stardust se niega a ejecutar, sin tocar nada, cuando no puede garantizar que tod
 
 Durante la ejecución se detiene si OpenTofu fuera a destruir una máquina que el paso no espera, o si un nodo no vuelve tras redimensionarse; los nodos restantes no se tocan.
 
+### Cambiar el tamaño de las máquinas
+
+Ningún proveedor cambia la CPU o la RAM de una máquina encendida, así que cada nodo se reinicia al cambiar de tamaño. Por eso `rollout` lo hace de uno en uno. Volver a un tamaño más pequeño depende del proveedor:
+
+| Proveedor | Qué cambia | ¿Se puede volver a un tamaño más pequeño? |
+|---|---|---|
+| Hetzner | Solo CPU y RAM; el disco se queda como estaba | Sí, hasta el tamaño con el que se creó el nodo |
+| DigitalOcean | Solo CPU y RAM; el disco se queda como estaba | Sí, hasta el tamaño con el que se creó el nodo |
+| Vultr | CPU, RAM y disco | No: solo permite subir. `scale` y `rollout` lo rechazan antes de empezar |
+| Google Cloud | CPU y RAM; el disco es aparte (50 GB) | Sí, a cualquier tamaño |
+
+En Hetzner y DigitalOcean el disco no crece al subir de tamaño, porque un disco agrandado no se puede encoger y ya no se podría volver atrás. Así, un nodo creado como `small` y subido a `medium` conserva su disco de `small`. Los datos de las aplicaciones van en discos del proveedor ([volúmenes](docs/volumenes.md)), no en el de la máquina. Un nodo creado como `medium` no puede bajar a `small`, porque su disco no cabría. Tampoco los nodos que se subieron de tamaño antes de este cambio, porque su disco ya creció. Si el proveedor rechaza un nodo, `rollout` se detiene con ese nodo vaciado.
+
+Para bajar de tamaño en Vultr, o por debajo del tamaño de creación, cree un grupo nuevo del tamaño menor, mueva las cargas y retire el grupo viejo.
+
 ## Especificación
 
 ```yaml
@@ -187,6 +202,7 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 
 - El agente nunca ha corrido dentro de un clúster real, y su imagen de contenedor no se ha construido (no había Docker donde se desarrolló). Falta comprobar que desde un pod llega a la API de Talos de los nodos nuevos y que crea máquinas de verdad.
 - Nunca se ha ejecutado `plan`, `apply` ni `rollout` contra una nube real. En particular, falta confirmar que cada proveedor cambia el tamaño de una máquina sin recrearla; si la recreara, `rollout` se detiene antes de aplicar.
+- En Hetzner nunca se ha probado un cambio de tamaño, ni que `keep_disk` permita volver a un tamaño más pequeño. En DigitalOcean sí está probado (vea [docs/digitalocean.md](docs/digitalocean.md#cambio-de-tamaño-de-ida-y-vuelta)).
 - `rollout` no vigila las aplicaciones durante el cambio: confía en las réplicas y en los presupuestos de interrupción de Kubernetes. Un balanceador puede tardar unos segundos en dejar de enviar tráfico a un nodo que reinicia. El arranque de Talos y las reglas de firewall para balanceadores no se han probado en vivo.
 - En Hetzner, la página de precios mostraba la línea `cx` como "no disponible" en diciembre de 2026; puede faltar disponibilidad.
 

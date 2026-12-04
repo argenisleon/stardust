@@ -60,7 +60,7 @@ test("setting up MySQL keeps the bucket key and refuses another password", async
   const items = baseManifests(config, "shop") as any[];
   const secret = find(items, "Secret");
   assert.equal(secret.metadata.name, MYSQL.secret);
-  assert.deepEqual([secret.stringData.cluster, secret.stringData.region, secret.stringData["crypt-key"]], ["shop", "nyc3", encryptionKey(config.password)]);
+  assert.deepEqual([secret.stringData.cluster, secret.stringData.region, secret.stringData["crypt-key"]], ["shop", "us-east-1", encryptionKey(config.password)]);
   assert.ok(!JSON.stringify(items).includes(config.password), "only a key made from the password");
 
   await assert.rejects(installMysql(spec, config, cluster().run), /Run storage first/);

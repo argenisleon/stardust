@@ -94,6 +94,30 @@ test("scales horizontally and vertically without touching the input", () => {
   assert.throws(() => scale(spec, { target: "web" }), /Nothing to scale/);
 });
 
+test("resizing down depends on how each provider resizes", () => {
+  const sized = (name: string) => scale(example(name), { target: "web", size: "medium" }).spec;
+  const down = (name: string) => scale(sized(name), { target: "web", size: "small" });
+  // Hetzner and DigitalOcean change CPU and RAM only, so a node can go back to the size it was created with.
+  assert.match(down("hetzner-small").warnings.join(" "), /size it was created with/);
+  assert.equal(down("digitalocean-small").spec.pools[0]!.size, "small");
+  assert.match(down("digitalocean-small").warnings.join(" "), /size it was created with/);
+  // Google Cloud keeps the disk apart from the machine type.
+  assert.doesNotMatch(down("gcp-ha").warnings.join(" "), /created with|cannot/);
+  // Vultr only resizes up.
+  const vultr = example("vultr-ha");
+  assert.throws(() => scale({ ...vultr, pools: vultr.pools.map((p) => ({ ...p, size: "medium" as const })) }, { target: vultr.pools[0]!.name, size: "small" }), /only resizes up/);
+  assert.equal(scale(vultr, { target: vultr.pools[0]!.name, size: "large" }).spec.pools[0]!.size, "large");
+  // Resizing up never warns about the way down.
+  assert.doesNotMatch(scale(example("hetzner-small"), { target: "web", size: "medium" }).warnings.join(" "), /created with/);
+});
+
+test("Hetzner and DigitalOcean machines keep their disk when resized", () => {
+  const hetzner = compile(example("hetzner-small")) as any;
+  for (const server of Object.values<any>(hetzner.resource.hcloud_server)) assert.equal(server.keep_disk, true);
+  const digitalocean = compile(example("digitalocean-small")) as any;
+  for (const droplet of Object.values<any>(digitalocean.resource.digitalocean_droplet)) assert.equal(droplet.resize_disk, false);
+});
+
 test("diagram shows every node and highlights scaling changes", () => {
   const spec = example("vultr-ha");
   const diagram = toMermaid(spec);

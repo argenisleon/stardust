@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { hasAutoscaling } from "./autoscaler.js";
-import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES } from "./catalog.js";
+import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES, downsizeCheck } from "./catalog.js";
 import * as engine from "./engine.js";
 import { checkFirewalls } from "./firewalls.js";
 import { attachedTo } from "./storage.js";
-import { expandLbs, makeNode, type Members, type Node, type Size, type Spec } from "./spec.js";
+import { expandLbs, makeNode, SIZES, type Members, type Node, type Size, type Spec } from "./spec.js";
 
 /**
  * A rollout moves a running cluster from the applied spec to a new one while
@@ -153,6 +153,15 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
     }
 
     if (from !== undefined && from !== to && n > 0 && m > 0) {
+      if (SIZES.indexOf(to) < SIZES.indexOf(from)) {
+        // Checked before any step: a refusal halfway would leave a node drained and a temporary node running.
+        const down = downsizeCheck(target.provider, from, to);
+        if (down.error) {
+          blockers.push(`${label}: ${down.error}`);
+          continue;
+        }
+        if (down.warning) notes.push(`${label}: ${down.warning} If the provider rejects a node, the rollout stops there with that node drained.`);
+      }
       // When the pool also shrinks, the nodes about to go are not worth resizing.
       const keep = existing.slice(0, Math.min(n, m));
       if (name === "cp" && n === 1) {

@@ -37,6 +37,9 @@ When a rollout is refused, explain the reason and the way out; do not bypass it 
 - **Single control plane node being resized:** the Kubernetes API is offline while it reboots; workloads keep running. Set `allowControlPlaneOutage` only if the user accepts that.
 - **Moving the cluster to another provider or region:** create a new cluster there with its own spec, move the workloads, then remove the old cluster.
 - **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
+- **Resizing down on Vultr:** Vultr only resizes up. Suggest a new pool of the smaller size, moving the workloads, then removing the old pool.
+
+Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.
 
 ### Automatic node scaling
 
