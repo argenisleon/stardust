@@ -168,7 +168,10 @@ export function ingressManifests(): Obj[] {
           metadata: { labels: labels(name) },
           spec: {
             serviceAccountName: name,
-            topologySpreadConstraints: [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: { "app.kubernetes.io/name": name } } }],
+            // Counting the pods of the version being replaced would put the new ones together on the other node.
+            topologySpreadConstraints: [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: { "app.kubernetes.io/name": name } }, matchLabelKeys: ["pod-template-hash"] }],
+            // Longer than Traefik takes: what it keeps accepting connections, plus 10 s for the last requests.
+            terminationGracePeriodSeconds: 30,
             securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: "RuntimeDefault" } },
             containers: [{
               name, image: CANINE.traefikImage,
@@ -177,6 +180,8 @@ export function ingressManifests(): Obj[] {
                 "--entrypoints.web.address=:8000", "--entrypoints.web.allowacmebypass=true",
                 "--entrypoints.web.http.redirections.entrypoint.to=:443", "--entrypoints.web.http.redirections.entrypoint.scheme=https",
                 "--entrypoints.websecure.address=:8443", "--entrypoints.websecure.http.tls=true",
+                // While stopping, the nodes keep sending it connections until they learn of it.
+                ...["web", "websecure"].map((e) => `--entrypoints.${e}.transport.lifecycle.requestacceptgracetimeout=10s`),
                 "--entrypoints.ping.address=:8082", "--ping=true", "--ping.entrypoint=ping",
                 "--global.checknewversion=false", "--global.sendanonymoususage=false",
               ],

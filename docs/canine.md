@@ -47,9 +47,12 @@ Canine decide cuántos pods tiene una app; stardust, cuántos nodos tiene el cl�
 - **Use 2 réplicas o más.** Con 1, `rollout` se niega a vaciar nodos y quitar un nodo corta la app.
 - **Rellene CPU y memoria pedidas** en cada servicio. El autoscaler solo ve lo que los pods piden.
 - **Ponga una URL de healthcheck.** Sin ella, un pod cuenta como listo en cuanto arranca.
+- **Haga que la app espere unos segundos antes de apagarse** al recibir SIGTERM, y siga respondiendo mientras. Si se apaga al instante, Traefik le sigue enviando peticiones un momento, que fallan: en la prueba, entre 24 y 39 por vaciado (unas 20 por segundo), frente a 0 de la que esperaba 10 s.
 - **No use un HPA** sobre estas apps: cada despliegue de Canine vuelve a poner su número de réplicas.
 
 Cada 5 minutos, stardust crea un PodDisruptionBudget para los despliegues de Canine con 2 réplicas o más, para que vaciar un nodo no quite todas a la vez. Se borra con el despliegue. Si la app ya tiene uno, no crea otro; si quiere añadir el suyo después, borre antes el de stardust (`stardust-<app>`), porque dos sobre los mismos pods impiden vaciar el nodo. No cubre fallos repentinos de un nodo ni obliga a repartir los pods.
+
+Al apagarse, Traefik sigue aceptando conexiones 10 s, mientras los nodos dejan de enviárselas, y da otros 10 s a las peticiones en curso. Al actualizarse, sus copias nuevas se reparten entre los nodos sin contar las que van a sustituir. Una instalación anterior recibe ambas cosas al repetir el comando `canine`.
 
 ## Copia de seguridad
 
@@ -109,6 +112,19 @@ Con Talos 1.14.7, Kubernetes 1.37.0, el ejemplo `digitalocean-canine.yaml` y un 
 - Canine puede dejar el dominio en *comprobando DNS*, aunque funcione.
 - Canine dio por instalados Traefik, cert-manager y metrics-server.
 - En la primera prueba el worker arrancó antes de existir la base de datos; en la segunda, con el orden corregido, no hubo errores.
+
+### Traefik al vaciar y reiniciar
+
+2026-12-04, sin Canine: 2 nodos `web`, el balanceador y dos apps de 2 réplicas con PDB, una que tarda 10 s en apagarse y otra que se apaga al instante. Unas 40 conexiones HTTPS nuevas por segundo desde fuera, a través del balanceador. Solo cuentan los vaciados que se llevaron una copia de Traefik.
+
+| | Antes | Ahora |
+|---|---|---|
+| Reiniciar Traefik (`rollout restart`) | Fallos en 4 de 4 reinicios: 15 de 6.068 peticiones, casi todas conexiones cortadas | 0 de 6.072, en 4 reinicios |
+| Vaciar un nodo, app que espera | 7 conexiones cortadas en 3 vaciados; 0 en otros 2 en los que el nodo solo tenía Traefik | 0 en 10 vaciados |
+| Vaciar un nodo, app que se apaga al instante | De 23 a 39 fallos por vaciado | De 26 a 27: es la app, no Traefik |
+| Copias de Traefik tras actualizarlo | Las dos en el mismo nodo en 7 de 10 | Una en cada nodo en 10 de 10 |
+
+Vaciar un nodo con Traefik tarda unos 7 s más (11 s en vez de 4), lo que Traefik espera al apagarse.
 
 ## Lo que falta por probar
 

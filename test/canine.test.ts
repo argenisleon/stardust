@@ -23,6 +23,15 @@ test("nothing of Canine asks the cloud for volumes or load balancers, and the pa
   assert.deepEqual(find(items, "Service", "traefik").spec.ports.map((p: any) => [p.port, p.nodePort]), [[80, 30080], [443, 30443]]);
 });
 
+test("Traefik keeps accepting connections while it stops, within the time it is given, and spreads its new pods", () => {
+  const pod = find(ingressManifests() as any[], "Deployment", "traefik").spec.template.spec;
+  const graces = pod.containers[0].args.flatMap((a: string) => a.match(/^--entrypoints\.(\w+)\.transport\.lifecycle\.requestacceptgracetimeout=(\d+)s$/)?.slice(1, 3) ?? []);
+  assert.deepEqual(graces, ["web", "10", "websecure", "10"]);
+  // Traefik then gives the last requests 10 s by default.
+  assert.ok(pod.terminationGracePeriodSeconds > 10 + 10);
+  assert.deepEqual(pod.topologySpreadConstraints[0].matchLabelKeys, ["pod-template-hash"]);
+});
+
 test("only the database and the builder get a privileged namespace", () => {
   const items = [...ingressManifests(), ...canineManifests(spec(), secrets)] as any[];
   const levels = Object.fromEntries(items.filter((i) => i.kind === "Namespace").map((i) => [i.metadata.name, i.metadata.labels["pod-security.kubernetes.io/enforce"]]));
