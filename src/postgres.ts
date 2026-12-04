@@ -102,7 +102,10 @@ export function storeManifest(name: string, config: BackupConfig, cluster: strin
       },
       instanceSidecarConfiguration: {
         // Checksums that S3-compatible storage does not always accept.
-        env: [{ name: "AWS_REQUEST_CHECKSUM_CALCULATION", value: "when_required" }, { name: "AWS_RESPONSE_CHECKSUM_VALIDATION", value: "when_required" }],
+        env: [
+          { name: "AWS_REQUEST_CHECKSUM_CALCULATION", value: "when_required" }, { name: "AWS_RESPONSE_CHECKSUM_VALIDATION", value: "when_required" },
+          ...(config.region ? [{ name: "AWS_DEFAULT_REGION", value: config.region }] : []),
+        ],
       },
     },
   };

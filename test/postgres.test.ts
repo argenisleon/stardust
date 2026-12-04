@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
+import { baseManifests as mysqlManifests } from "../src/mysql.js";
 import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, storeManifest } from "../src/postgres.js";
 import { listFolders, signedHeaders } from "../src/s3.js";
 import { parseSpec } from "../src/spec.js";
@@ -56,11 +57,38 @@ function bucket(folders: string[]) {
 
 test("requests to the storage are signed as AWS documents", () => {
   // The same request signed by another implementation of signature version 4.
-  const headers = signedHeaders({ ...config, accessKey: "AKIDEXAMPLE", secretKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" }, "/my-backups/", "list-type=2", new Date("2026-12-03T22:15:00Z"));
+  const headers = signedHeaders({ ...config, region: "nyc3", accessKey: "AKIDEXAMPLE", secretKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" }, "/my-backups/", "list-type=2", new Date("2026-12-03T22:15:00Z"));
   assert.equal(headers["x-amz-date"], "20261203T221500Z");
   assert.match(headers.authorization!, /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20261203\/nyc3\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=e85f875456ff30b6a298474afea275e85e3412e6c2d989fe367b70bed5737bb0$/);
   assert.equal(headers.host, undefined, "fetch sets it");
   assert.ok(!JSON.stringify(headers).includes("wJalr"));
+});
+
+test("the region is never guessed from the host: us-east-1 unless one is given", () => {
+  const at = new Date("2026-12-03T22:15:00Z");
+  // R2 puts the account where Spaces puts the region; both accept us-east-1, as rclone and the plugin sign.
+  for (const endpoint of ["nyc3.digitaloceanspaces.com", "0f3227a26256044f535aba3abd9cfa26.r2.cloudflarestorage.com"]) {
+    assert.match(signedHeaders({ ...config, endpoint }, "/b/", "", at).authorization!, /\/20261203\/us-east-1\/s3\/aws4_request,/);
+  }
+  assert.match(signedHeaders({ ...config, region: "eu-west-1" }, "/b/", "", at).authorization!, /\/eu-west-1\/s3\//);
+});
+
+test("a region given reaches the listing, the PostgreSQL backups and the MySQL dumps alike", () => {
+  const vars = { STARDUST_BACKUP_ENDPOINT: "s3.eu-west-1.amazonaws.com", STARDUST_BACKUP_BUCKET: "b-1", STARDUST_BACKUP_ACCESS_KEY: "A", STARDUST_BACKUP_SECRET_KEY: "S", STARDUST_BACKUP_PASSWORD: "a-long-enough-password" };
+  const withRegion = backupConfig({ ...vars, STARDUST_BACKUP_REGION: "eu-west-1" })!;
+  assert.equal(withRegion.region, "eu-west-1");
+  const sidecar = (c: typeof config) => JSON.stringify((storeManifest("backups", c, "x", true) as any).spec.instanceSidecarConfiguration.env);
+  assert.match(sidecar(withRegion), /"AWS_DEFAULT_REGION","value":"eu-west-1"/);
+  const dumpRegion = (c: typeof config) => (mysqlManifests(c, "x")[1] as any).stringData.region;
+  assert.equal(dumpRegion(withRegion), "eu-west-1");
+  // Unset, nothing is added: the manifests stay as they were for clusters already backed up.
+  const without = backupConfig(vars)!;
+  assert.equal(without.region, undefined);
+  assert.doesNotMatch(sidecar(without), /AWS_DEFAULT_REGION/);
+  assert.equal(dumpRegion(without), "us-east-1", "not the first label of the host");
+  assert.throws(() => backupConfig({ ...vars, STARDUST_BACKUP_REGION: "https://eu-west-1" }), /STARDUST_BACKUP_REGION/);
+  // A region alone is half a configuration, not "no backups".
+  assert.throws(() => backupConfig({ STARDUST_BACKUP_REGION: "eu-west-1" }), /missing/);
 });
 
 test("folders are listed on every page, and a refusal is an error", async () => {
