@@ -182,6 +182,12 @@ export async function staleObjects(spec: Spec, run: Kubectl): Promise<string[]> 
   return existing.filter((k) => !wanted.has(k)).sort();
 }
 
+/** With the certificate of each ingress, which cert-manager keeps after the ingress is gone. */
+const withCertificates = (stale: string[]) => [
+  ...stale,
+  ...stale.filter((k) => k.startsWith("ingress/")).map((k) => `secret/${k.slice("ingress/".length)}-tls`),
+];
+
 /** Reasons the applications would not work as the spec says. */
 export function appWarnings(spec: Spec): string[] {
   const apps = spec.apps ?? [];
@@ -202,10 +208,9 @@ export async function previewApps(spec: Spec, run: Kubectl): Promise<string> {
   const stale = await staleObjects(spec, run);
   if (!apps.length && !stale.length) return "The spec has no apps and the cluster has none: nothing to do.";
   return [
-    `Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`,
-    ...apps.map((a) => `  ${describe(a)}`),
+    ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}`)] : [`Cluster '${spec.name}' would have no apps.`]),
     ...(apps.some((a) => a.domain) ? ["Would install or update Traefik and cert-manager."] : []),
-    ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${stale.join(", ")}.`] : []),
+    ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${withCertificates(stale).join(", ")}.`] : []),
     ...appWarnings(spec).map((w) => `warning: ${w}`),
     "Run it again with --yes to do it.",
   ].join("\n");
@@ -245,8 +250,8 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
   }
   const stale = await staleObjects(spec, run);
   if (stale.length) {
-    log(`Deleting ${stale.join(", ")}`);
-    await run(["delete", ...stale, "-n", APPS.namespace, "--ignore-not-found"]);
+    log(`Deleting ${withCertificates(stale).join(", ")}`);
+    await run(["delete", ...withCertificates(stale), "-n", APPS.namespace, "--ignore-not-found"]);
   }
   // After deleting the HPA of an app that no longer scales on its own, which would undo it.
   for (const app of apps) {
@@ -254,7 +259,7 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
     if (replicas !== undefined) await run(["scale", `deployment/${app.name}`, "-n", APPS.namespace, `--replicas=${replicas}`]);
   }
   for (const app of apps) await ready(app.name);
-  let following = "New images are deployed within a minute of being pushed.";
+  let following = apps.length ? "New images are deployed within a minute of being pushed." : "";
   try {
     await ready(APPS.deployer);
   } catch (err) {
@@ -264,7 +269,7 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
     ...(apps.length ? ["Running:", ...apps.map((a) => `  ${describe(a)}`)] : ["No apps are running."]),
     following,
     ...appWarnings(spec).map((w) => `Warning: ${w}`),
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 /** The GitHub Actions workflow that builds the image of an app and pushes it where the cluster looks. */

@@ -2,7 +2,7 @@
 
 La app se declara en el mismo archivo que el clúster. GitHub Actions construye la imagen en cada `push` y el clúster despliega la nueva en un minuto, sin Canine y sin base de datos propia.
 
-> **Sin probar en un clúster.** Solo pasan las pruebas locales y la consulta al registro de GitHub. Vea [Lo que falta por probar](#lo-que-falta-por-probar).
+> **Probado en DigitalOcean el 4 de diciembre de 2026** con la app de [`examples/apps/hello`](../examples/apps/hello). Vea [Prueba en DigitalOcean](#prueba-en-digitalocean).
 
 ```mermaid
 flowchart LR
@@ -50,6 +50,8 @@ npm run cli -- apps-workflow stardust.yaml --name tienda > deploy.yml
 ```
 
 Guarde ese archivo en el repositorio de la app como `.github/workflows/deploy.yml`. El repositorio necesita un `Dockerfile` en la raíz. En cada `push` a `main` (o a la rama de `--branch`) sube dos etiquetas: la que sigue el clúster y una con el commit, que nunca se mueve.
+
+Si la app vive en una carpeta de un repositorio más grande, añada `--context <carpeta>`: la imagen se construye con el `Dockerfile` de esa carpeta y solo cuando algo cambia dentro de ella. Así se construye la app de ejemplo de este repositorio ([`.github/workflows/hello-app.yml`](../.github/workflows/hello-app.yml)).
 
 ## Token para imágenes privadas
 
@@ -119,14 +121,22 @@ El desplegador es un pod con la imagen del agente de stardust. Solo puede leer y
 - **Un puerto y un contenedor por app.** No hay tareas programadas ni procesos de fondo sin puerto.
 - **La imagen de las apps es para `linux/amd64`**, que es lo que construye el archivo generado.
 
-## Lo que falta por probar
+## Prueba en DigitalOcean
 
-Todo lo que ocurre dentro de un clúster:
+Clúster de 1 nodo de control y 2 a 4 nodos `medium` en `nyc3`, con la imagen del agente `0.1.4-rc.1`. Tráfico de 8 a 10 clientes HTTPS sin pausa, con conexiones reutilizadas.
 
-- **La imagen del agente 0.1.4** no está publicada. Hay que construirla y subirla antes: sin ella, las apps arrancan pero las imágenes nuevas no se despliegan, y `apps` lo avisa.
-- **`push` hasta desplegado**, con imagen privada, y cuánto tarda.
-- **Dominio y certificado.**
-- **El HPA** con carga real.
-- **Vaciar un nodo y desplegar una versión con tráfico**, contando peticiones fallidas.
-- **Quitar una app del archivo** y pasar de `replicas` a `autoscale` y al revés.
-- **Canine y apps en el mismo clúster.** Comparten Traefik y cert-manager.
+| Qué | Resultado |
+|---|---|
+| `apps --yes` la primera vez | 39 s; certificado de Let's Encrypt 66 s después, con un dominio de `sslip.io` |
+| `git push` hasta servir la versión nueva | 42 s: 21 s de GitHub Actions, 17 s hasta la consulta del desplegador y 4 s de cambio. 0 fallos |
+| HPA con carga de CPU | De 2 a 8 réplicas en unos 75 s, repartidas 4 y 4. 0 fallos |
+| `cpu` de 250m a 1500m con 8 réplicas | El grupo creció de 2 a 4 nodos por sí solo. 0 fallos |
+| Vaciar un nodo con tráfico | 147 s, réplica a réplica. 11 de unas 82 000 peticiones fallaron, todas al apagarse la réplica de Traefik de ese nodo |
+| Volver a la versión 1 con la etiqueta del commit | 82 s |
+| Pasar de `autoscale` a `replicas: 3`, y quitar la app | Borra el HPA y luego la app; el desplegador queda |
+
+- **Los 11 fallos del vaciado** son conexiones reutilizadas que Traefik cierra al apagarse justo cuando llega una petición. La prueba de Traefik anterior, con una conexión nueva por petición, dio 0. Los navegadores reintentan estos casos; un cliente que reutilice conexiones y no reintente los verá.
+- **Si una carga bloquea el proceso de la app**, el healthcheck no responde, las réplicas dejan de estar listas y Traefik devuelve 404. Pasó con una carga mayor que la que la app de ejemplo, de un solo hilo, puede atender.
+- **El HPA no mide nada en los primeros segundos de réplicas nuevas**, así que justo después de un cambio de versión tarda algo más en subir.
+
+Sin probar: otros proveedores, Canine y apps en el mismo clúster (comparten Traefik y cert-manager), renovación del certificado, y una imagen privada: la de la prueba quedó pública porque el repositorio lo es.

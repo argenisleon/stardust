@@ -244,10 +244,12 @@ test("a deployer that does not start is reported, not hidden", async () => {
 test("the preview names what would be deleted and changes nothing", async () => {
   const c = cluster(["Deployment/shop", "Ingress/shop", "Deployment/gone"]);
   const out = await previewApps(spec(worker), c.run);
-  assert.match(out, /Would DELETE[^\n]*deployment\/gone, deployment\/shop, ingress\/shop/);
+  assert.match(out, /Would DELETE[^\n]*deployment\/gone, deployment\/shop, ingress\/shop, secret\/shop-tls\./);
   assert.ok(c.calls.every((x) => x.args[0] === "get"));
+  const none = parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['203.0.113.7/32']\ncontrolPlane: {}");
+  assert.match(await previewApps(none, cluster(["Deployment/shop"]).run), /^Cluster 'a' would have no apps\.\nWould DELETE[^\n]*deployment\/shop\./);
   assert.deepEqual(await staleObjects(spec(shop), cluster(["Deployment/shop", "Ingress/shop"]).run), []);
-  assert.match(await previewApps(parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['203.0.113.7/32']\ncontrolPlane: {}"), cluster().run), /nothing to do/);
+  assert.match(await previewApps(none, cluster().run), /nothing to do/);
 });
 
 test("the workflow pushes the tag the cluster follows and one that never moves", () => {
