@@ -1,6 +1,6 @@
 # MySQL
 
-> **Sin probar en un clúster.** Solo hay pruebas unitarias (`test/mysql.test.ts`).
+> **Probado en DigitalOcean el 4 de diciembre de 2026** con una copia de prueba de una app Laravel (web, cola y tareas programadas). `mysql`, `mysql-create`, `mysql-backup`, `mysql-backups` y `mysql-restore` funcionaron a la primera: una tabla de 400 filas con texto UTF-8 volvió con la misma suma de comprobación. `apps-env` cargó 31 variables en 3 apps y las reinició. Sin probar: perder el nodo de la base, y recuperar desde otro clúster.
 
 Una app que necesita MySQL tiene dos caminos, y en los dos recibe las mismas variables:
 

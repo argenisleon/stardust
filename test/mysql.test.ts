@@ -138,8 +138,10 @@ test("apps-env replaces each secret without a copy in annotations, and restarts 
   assert.deepEqual([secret.metadata.name, secret.metadata.namespace, secret.data.A], ["web-env", "stardust-apps", "MQ=="]);
   const c = cluster({ "get deployment web": "deployment/web" });
   const out = await setAppEnv(["web", "jobs"], { A: "1" }, c.run);
-  assert.equal(c.calls[0]!.args.slice(0, 2).join(" "), "apply --server-side");
-  assert.deepEqual(JSON.parse(c.calls[0]!.stdin!).items.map((i: any) => i.metadata.name), ["web-env", "jobs-env"]);
+  // The namespace first: the apps may not have been deployed yet.
+  assert.equal(JSON.parse(c.calls[0]!.stdin!).kind, "Namespace");
+  assert.equal(c.calls[1]!.args.slice(0, 2).join(" "), "apply --server-side");
+  assert.deepEqual(JSON.parse(c.calls[1]!.stdin!).items.map((i: any) => i.metadata.name), ["web-env", "jobs-env"]);
   assert.ok(c.calls.some((x) => x.args.join(" ") === "rollout restart deployment/web -n stardust-apps"));
   assert.ok(!c.calls.some((x) => x.args.join(" ").includes("deployment/jobs")));
   assert.match(out, /Restarted web\./);

@@ -409,6 +409,8 @@ export const envSecret = (app: string, vars: Record<string, string>): Obj => ({
  * restarts the apps that are running, so they read them.
  */
 export async function setAppEnv(names: string[], vars: Record<string, string>, run: Kubectl): Promise<string> {
+  // Before the first deployment of the apps, their namespace does not exist yet.
+  await run(["apply", "-f", "-"], JSON.stringify(deployerManifests()[0]));
   // Server-side: a client-side apply would keep a copy of every value in an annotation.
   await run(["apply", "--server-side", "--force-conflicts", "--field-manager=stardust", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: names.map((n) => envSecret(n, vars)) }));
   const restarted: string[] = [];
