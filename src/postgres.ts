@@ -27,6 +27,12 @@ export const POSTGRES = {
   /** Six fields: the first one is seconds. */
   schedule: "0 45 3 * * *",
   usdPerGib: 0.1,
+  /**
+   * Longest a change waits to reach the bucket: what a replica in another cluster
+   * lags at most, and what is lost if the cluster is lost. A quiet minute uploads
+   * an almost empty chunk, which compresses to little.
+   */
+  archiveSeconds: 60,
 };
 
 interface Release {
@@ -168,7 +174,7 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
         // The autoscaler keeps forever the nodes of pods it does not know how to move. With one instance, moving is an outage.
         ...(db.instances > 1 ? { inheritedMetadata: { annotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" } } } : {}),
         resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
-        postgresql: { parameters: { archive_timeout: "5min" } },
+        postgresql: { parameters: { archive_timeout: `${POSTGRES.archiveSeconds}s` } },
         plugins: [{ ...plugin(POSTGRES.store, archive), isWALArchiver: true }],
         ...(restore
           ? {
@@ -273,7 +279,7 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
   if (restore?.follow) {
     return [
       `Database '${db.name}' is running as a replica of '${restore.archive}'. It cannot be written to.`,
-      "It applies each change once the other cluster saves it, up to 5 minutes later.",
+      `It applies each change once the other cluster saves it, up to ${POSTGRES.archiveSeconds / 60} minute(s) later.`,
       `To make it the main one, when the other is lost: postgres-promote --name ${db.name} --yes`,
     ].join("\n");
   }
