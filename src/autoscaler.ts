@@ -15,7 +15,7 @@ export const AUTOSCALER = {
   address: "127.0.0.1:8086",
   // Cluster Autoscaler follows Kubernetes minor versions; this one matches the Kubernetes that the default Talos ships.
   clusterAutoscalerImage: process.env.STARDUST_CA_IMAGE ?? "registry.k8s.io/autoscaling/cluster-autoscaler:v1.37.0",
-  agentImage: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.3",
+  agentImage: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.4",
 };
 
 const PROBE = `require('net').connect(${AUTOSCALER.address.split(":")[1]}, '${AUTOSCALER.address.split(":")[0]}').on('connect', () => process.exit(0)).on('error', () => process.exit(1))`;

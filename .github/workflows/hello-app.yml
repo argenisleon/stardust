@@ -3,7 +3,7 @@
 name: Build and publish hello
 on:
   push:
-    branches: ["stardust/creo-que-el-proyecto-se-esta-complicando-FI756G"]
+    branches: ["ccr-363c524a-4lltyw"]
     # Only when the app changes, in a repository that holds more than this app.
     paths: ["examples/apps/hello/**"]
 permissions:
