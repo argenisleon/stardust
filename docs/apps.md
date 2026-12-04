@@ -121,6 +121,8 @@ Si la red pierde conexiones con la API del clúster, `kubectl` y las órdenes de
 
 ## Contraseñas
 
+> **Probado en DigitalOcean el 4 de diciembre de 2026:** `apply` creó el clúster y desplegó dos apps con su archivo cifrado en 207 s. Cambiar un valor con `secrets-set` modificó solo esa línea del archivo, y `apps --yes` reemplazó las réplicas de las dos apps con el valor nuevo en 42 s. Añadir `database:` dio a esa app las 6 variables de la base, que se alcanzó desde la app; la otra app no se reinició.
+
 Las variables secretas van **cifradas en el repositorio**, junto al spec. Con el repositorio y una contraseña, cualquier clúster de cualquier nube las recibe igual, y git guarda su historia.
 
 ```yaml
