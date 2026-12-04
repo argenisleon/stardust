@@ -66,19 +66,30 @@ El token se guarda en el clúster, en el namespace `stardust-apps`, y solo hay q
 
 ## Desplegar
 
-Con el clúster ya creado (`plan` y `apply`) y la primera imagen subida:
+`plan` y `apply` crean o cambian las máquinas y después despliegan las apps, con la primera imagen ya subida:
+
+```bash
+npm run cli -- plan stardust.yaml
+npm run cli -- apply stardust.yaml --plan-id <id> --email usted@dominio.com
+```
+
+Para cambiar solo las apps, sin un plan de las máquinas:
 
 ```bash
 npm run cli -- apps stardust.yaml                                  # muestra lo que haría
 npm run cli -- apps stardust.yaml --email usted@dominio.com --yes
 ```
 
-- Comprueba que todas las imágenes existen antes de cambiar nada.
+- Comprueba que todas las imágenes existen antes de cambiar las apps.
 - Si alguna app tiene `domain`, instala Traefik y cert-manager. El correo es opcional y se envía a Let's Encrypt; páselo cada vez, porque sin él se quita.
 - Instala el desplegador y crea las apps en `stardust-apps`.
-- **Borra las apps que ya no están en el archivo.** El primer comando las nombra antes.
+- **Borra las apps que ya no están en el archivo**, también al quitar la sección `apps` entera. `apps` sin `--yes` las nombra antes; `apply` no avisa.
+- Si `apply` cambia las máquinas pero las apps fallan (por ejemplo, una imagen que aún no existe), lo dice y termina con error; corríjalo y ejecute `apps --yes`.
+- `rollout` no toca las apps.
 
-Apunte el dominio a la IP del balanceador. Repita el comando después de cambiar `apps` en el archivo; `apply` y `rollout` no tocan las apps.
+Apunte el dominio a la IP del balanceador.
+
+Si la red pierde conexiones con la API del clúster, `kubectl` y las órdenes de OpenTofu que no cambian máquinas lo intentan hasta 5 veces en unos 40 s.
 
 ## Contraseñas
 
@@ -98,7 +109,7 @@ kubectl -n stardust-apps rollout restart deployment/tienda   # para que las lea
 | Más nodos cuando no caben | `autoscale` en el grupo de nodos |
 | Nodos más grandes | `size` del grupo, con `rollout` |
 
-Los dos primeros se aplican con `apps --yes`.
+Los dos primeros se aplican con `apps --yes` o con `apply`.
 
 ## Volver a una versión anterior
 

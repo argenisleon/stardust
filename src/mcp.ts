@@ -146,7 +146,7 @@ server.registerTool(
   "apply",
   {
     title: "Apply",
-    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money. Only call this after the user has seen the plan and explicitly approved that plan id.",
+    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then deploys the apps of the spec in that plan. Only call this after the user has seen the plan and explicitly approved that plan id.",
     inputSchema: {
       cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
       planId: z.string().describe("The id returned by plan"),
@@ -155,7 +155,8 @@ server.registerTool(
   },
   async ({ cluster, planId }) => {
     try {
-      return text(await engine.apply(engine.workdir({ name: cluster } as Spec), planId));
+      const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
+      return text((await applyWithApps(engine.workdir({ name: cluster } as Spec), planId, { auth: registryAuthFromEnv() })).text);
     } catch (err) {
       return fail(err);
     }

@@ -20,10 +20,10 @@ Commands that only read the spec:
 
 Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
-  apply      Apply a saved plan: --plan-id <id>
+  apply      Apply a saved plan, then deploy the apps of the spec: --plan-id <id>, optionally --email <address>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   storage    Install volumes on DigitalOcean disks: --yes
-  apps       Deploy the apps of the spec and delete the ones it no longer has: --yes, optionally --email <address>
+  apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
                  [--context <folder of the app in its repository>]
   postgres          Install PostgreSQL with continuous backups: --yes
@@ -117,12 +117,17 @@ async function main(): Promise<void> {
       check(spec);
       const summary = await engine.plan(spec, engine.workdir(spec));
       console.log(JSON.stringify(summary, null, 2));
+      if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
       break;
     }
-    case "apply":
+    case "apply": {
       if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
-      console.log(await engine.apply(engine.workdir(spec), values["plan-id"]));
+      const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
+      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFromEnv(), log: (m) => console.error(m) });
+      console.log(result.text);
+      if (result.appsFailed) process.exitCode = 1;
       break;
+    }
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
       if (values["keep-volumes"] && values["delete-volumes"]) throw new SpecError("Choose --keep-volumes or --delete-volumes, not both.");

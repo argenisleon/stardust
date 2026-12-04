@@ -1,5 +1,6 @@
 import { checkEmail, ingressWarnings, installIngress, type Kubectl } from "./ingress.js";
 import { FOLLOW } from "./deployer.js";
+import * as engine from "./engine.js";
 import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
 import { SpecError, type App, type Spec } from "./spec.js";
 
@@ -187,6 +188,32 @@ const withCertificates = (stale: string[]) => [
   ...stale,
   ...stale.filter((k) => k.startsWith("ingress/")).map((k) => `secret/${k.slice("ingress/".length)}-tls`),
 ];
+
+/**
+ * Whether `apply` deploys the apps after the machines: when the spec has an
+ * `apps` section (`apps: []` deletes them all), or the cluster had apps before.
+ */
+export const appsToApply = (applied: Spec | undefined, previous: Spec | undefined): applied is Spec =>
+  applied !== undefined && (applied.apps !== undefined || (previous?.apps?.length ?? 0) > 0);
+
+/**
+ * `apply`: the machines of a reviewed plan, then the apps of the spec in that
+ * plan. When only the apps fail, the machines stay changed and it says so.
+ */
+export async function applyWithApps(dir: string, planId: string, opts: DeployOptions = {}): Promise<{ text: string; appsFailed: boolean }> {
+  checkEmail(opts.email);
+  const previous = await engine.loadApplied(dir);
+  const out = await engine.apply(dir, planId);
+  const applied = await engine.loadApplied(dir);
+  if (!appsToApply(applied, previous)) return { text: out, appsFailed: false };
+  opts.log?.("Deploying the apps");
+  try {
+    return { text: [out, await deployApps(applied, (args, stdin) => engine.kubectl(dir, args, stdin), opts)].join("\n"), appsFailed: false };
+  } catch (err) {
+    const reason = (err as Error).message.split("\n")[0];
+    return { text: [out, `Warning: the cluster was changed, but its apps were not deployed: ${reason}\nFix that and run the apps command with --yes.`].join("\n"), appsFailed: true };
+  }
+}
 
 /** Reasons the applications would not work as the spec says. */
 export function appWarnings(spec: Spec): string[] {

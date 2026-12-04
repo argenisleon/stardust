@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import YAML from "yaml";
-import { APPS, appManifests, appWarnings, deployApps, deployerManifests, previewApps, registryAuthFromEnv, staleObjects, workflowFor } from "../src/apps.js";
+import { APPS, appManifests, appsToApply, appWarnings, deployApps, deployerManifests, previewApps, registryAuthFromEnv, staleObjects, workflowFor } from "../src/apps.js";
 import { autoscalerManifests } from "../src/autoscaler.js";
 import { followedApps, imagePatch, syncApps, type Followed } from "../src/deployer.js";
 import { lint } from "../src/lint.js";
@@ -275,4 +275,15 @@ test("the example with apps is valid and leads to the ingress", () => {
   assert.ok(example.apps!.length > 0);
   assert.deepEqual(appWarnings(example), []);
   assert.deepEqual(lint(example).filter((f) => f.level === "error"), []);
+});
+
+test("apply deploys the apps when the spec has the section, or the cluster had apps before", () => {
+  const none = parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['203.0.113.7/32']\ncontrolPlane: {}");
+  const empty = { ...none, apps: [] };
+  const some = spec(worker);
+  assert.equal(appsToApply(some, undefined), true);
+  assert.equal(appsToApply(empty, undefined), true, "apps: [] deletes them all");
+  assert.equal(appsToApply(none, undefined), false, "a cluster without apps is left alone");
+  assert.equal(appsToApply(none, some), true, "removing the section deletes the apps it had");
+  assert.equal(appsToApply(undefined, some), false);
 });

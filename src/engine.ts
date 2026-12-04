@@ -16,29 +16,58 @@ const TOFU = process.env.STARDUST_TOFU ?? "tofu";
 
 export class EngineError extends Error {}
 
-export async function tofu(dir: string, args: string[]): Promise<string> {
-  try {
-    const { stdout } = await run(TOFU, args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 });
-    return stdout;
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
-    if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
-    throw new EngineError(`tofu ${args[0]} failed:\n${e.stderr || e.stdout || e.message}`);
+/**
+ * The connection to the cluster's API was not made, so the request never
+ * reached it and trying again is safe. Some networks drop a share of new
+ * connections; right after a machine starts, so does the API.
+ */
+const UNREACHABLE = /dial tcp|connectex|Unable to connect to the server|i\/o timeout|TLS handshake timeout|connection refused|no route to host/i;
+export const RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000];
+
+export async function retryUnreachable<T>(
+  attempt: () => Promise<T>,
+  delays: readonly number[] = RETRY_DELAYS_MS,
+  sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (i >= delays.length || !(err instanceof EngineError) || !UNREACHABLE.test(err.message)) throw err;
+      await sleep(delays[i]!);
+    }
   }
+}
+
+/** Commands of OpenTofu that change no machine: they can run again. `apply` and `destroy` cannot. */
+const REPEATABLE = new Set(["init", "state", "output", "plan", "show", "validate"]);
+
+export async function tofu(dir: string, args: string[]): Promise<string> {
+  const once = async () => {
+    try {
+      const { stdout } = await run(TOFU, args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 });
+      return stdout;
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+      if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
+      throw new EngineError(`tofu ${args[0]} failed:\n${e.stderr || e.stdout || e.message}`);
+    }
+  };
+  return REPEATABLE.has(args[0]!) ? retryUnreachable(once) : once();
 }
 
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
 
 /** Runs kubectl against the cluster of a working directory, optionally feeding it a manifest. */
 export function kubectl(dir: string, args: string[], stdin?: string): Promise<string> {
-  return new Promise((resolve, reject) => {
+  return retryUnreachable(() => new Promise((resolve, reject) => {
     const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new EngineError(`kubectl not found ('${KUBECTL}'). Install it or set STARDUST_KUBECTL to its path.`));
       reject(new EngineError(`kubectl ${args[0]} failed: ${stderr || err.message}`));
     });
     child.stdin?.end(stdin ?? "");
-  });
+  }));
 }
 
 /** State and generated configuration live in one directory per cluster. */
