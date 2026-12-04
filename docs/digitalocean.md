@@ -117,7 +117,7 @@ Con Talos 1.14.7, Kubernetes 1.37.0 y la región `nyc3`:
 | Despliegue | 14 recursos, 3 nodos en `Ready` | 1 min 50 s, más el arranque |
 | Red | `kubectl top nodes`, tráfico entre pods de distintos nodos, servicio y DNS | – |
 | Horizontal (2 → 3) | `hello` siempre con 2 pods listos | 1 min 5 s |
-| Vertical (`small` → `medium`) | DigitalOcean redimensiona sin recrear; `hello` nunca bajó de 1 pod listo | 5 min 37 s |
+| Vertical (`small` → `medium`) | DigitalOcean redimensiona sin recrear; `hello` nunca bajó de 1 pod listo. Se hizo antes de que stardust conservara el disco (`resize_disk = false`): el disco creció y esos nodos ya no podrían volver a `small` | 5 min 37 s |
 | `destroy` | 16 de 16 recursos | 28 s |
 
 La prueba se hizo con `adminCidrs: ["0.0.0.0/0"]` porque la red de salida alternaba entre dos IP.

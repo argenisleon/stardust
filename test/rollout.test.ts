@@ -148,6 +148,21 @@ test("refuses changes that cannot be made online", () => {
   assert.match(formatRollout(planRollout(spec(1, 2), spec(3, 2))), /cannot be made online/);
 });
 
+test("resizing down is refused before any step where the provider cannot do it", () => {
+  const on = (provider: string, region: string, size: string) => ({ ...spec(3, 2, size), provider, region }) as Spec;
+  const vultr = planRollout(on("vultr", "ewr", "medium"), on("vultr", "ewr", "small"));
+  assert.match(vultr.blockers.join(" "), /pool web: .*only resizes up/);
+  assert.deepEqual(vultr.steps, []);
+  assert.deepEqual(planRollout(on("vultr", "ewr", "small"), on("vultr", "ewr", "medium")).blockers, []);
+  const hetzner = planRollout(spec(3, 2, "medium"), spec(3, 2, "small"));
+  assert.deepEqual(hetzner.blockers, []);
+  assert.match(hetzner.notes.join(" "), /size it was created with.*stops there/);
+  assert.doesNotMatch(planRollout(spec(3, 2, "small"), spec(3, 2, "medium")).notes.join(" "), /created with/);
+  const gcp = planRollout(on("gcp", "us-central1", "medium"), on("gcp", "us-central1", "small"));
+  assert.deepEqual(gcp.blockers, []);
+  assert.doesNotMatch(gcp.notes.join(" "), /created with/);
+});
+
 test("a highly available control plane is resized one node at a time", () => {
   const target = scale(spec(3, 2), { target: "controlPlane", size: "medium" }).spec;
   const plan = planRollout(spec(3, 2), target);
