@@ -31,7 +31,9 @@ apps:
 | Campo | Qué hace | Si falta |
 |---|---|---|
 | `image` | Imagen de GHCR. Con etiqueta, el clúster la sigue; con `@sha256:…` se queda en esa imagen | Obligatorio |
-| `port` | Puerto donde escucha la app; también lo recibe como `PORT` | Obligatorio |
+| `port` | Puerto donde escucha la app; también lo recibe como `PORT` | Es un [proceso de fondo](#procesos-de-fondo): sin tráfico, `domain` ni `healthcheck` |
+| `command` | Sustituye el `CMD` de la imagen, como en Docker Compose; el `ENTRYPOINT` se sigue ejecutando | El `CMD` de la imagen |
+| `stopSeconds` | Segundos para terminar su trabajo después de recibir la orden de apagarse (SIGTERM) | 30 |
 | `domain` | Publica la app en `https://<domain>` con certificado de Let's Encrypt | Solo se alcanza desde dentro del clúster |
 | `healthcheck` | Ruta que responde 200 cuando la réplica puede atender | Cuenta como lista en cuanto abre el puerto |
 | `cpu`, `memory` | Lo que pide cada réplica. La memoria es también su límite | `100m` y `256Mi` |
@@ -49,9 +51,35 @@ El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30
 npm run cli -- apps-workflow stardust.yaml --name tienda > deploy.yml
 ```
 
-Guarde ese archivo en el repositorio de la app como `.github/workflows/deploy.yml`. El repositorio necesita un `Dockerfile` en la raíz. En cada `push` a `main` (o a la rama de `--branch`) sube dos etiquetas: la que sigue el clúster y una con el commit, que nunca se mueve.
+Guarde ese archivo en el repositorio de la app como `.github/workflows/deploy.yml`. El repositorio necesita un `Dockerfile` en la raíz, o el que indique `--dockerfile <archivo>` (ruta desde la raíz del repositorio). En cada `push` a `main` (o a la rama de `--branch`) sube dos etiquetas: la que sigue el clúster y una con el commit, que nunca se mueve.
 
 Si la app vive en una carpeta de un repositorio más grande, añada `--context <carpeta>`: la imagen se construye con el `Dockerfile` de esa carpeta y solo cuando algo cambia dentro de ella. Así se construye la app de ejemplo de este repositorio ([`.github/workflows/hello-app.yml`](../.github/workflows/hello-app.yml)).
+
+## Procesos de fondo
+
+Una app sin `port` no recibe tráfico: sirve para colas y tareas programadas. Varias apps pueden usar la misma imagen con otro `command`, y el desplegador las cambia todas cuando llega una imagen nueva:
+
+```yaml
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/tienda:produccion
+    port: 80
+    domain: tienda.com
+    autoscale: { min: 2, max: 6 }
+  - name: cola
+    image: ghcr.io/su-usuario/tienda:produccion
+    command: [php, artisan, "queue:work", "--timeout=420"]
+    stopSeconds: 430          # termina el trabajo en curso antes de apagarse
+    replicas: 2
+  - name: tareas
+    image: ghcr.io/su-usuario/tienda:produccion
+    command: [php, artisan, "schedule:work"]
+    replicas: 1
+```
+
+- **Con `replicas: 1` y sin `port`**, la réplica vieja se apaga antes de que arranque la nueva, así que nunca corren dos a la vez. Es lo que necesita un programador de tareas; durante el cambio no hay ninguno.
+- **Con más réplicas** se cambian de una en una, como las demás apps.
+- Cada app tiene su propio secreto `<app>-env`.
 
 ## Token para imágenes privadas
 
@@ -117,7 +145,7 @@ Ponga en `image` la etiqueta del commit (`ghcr.io/su-usuario/tienda:<commit>`) y
 
 ## Qué crea por cada app
 
-- **Deployment:** sustituye las réplicas de una en una sin bajar de las que había, las reparte entre nodos y cada una sigue atendiendo 10 s después de recibir la orden de apagarse.
+- **Deployment:** sustituye las réplicas de una en una sin bajar de las que había y las reparte entre nodos. Con `port`, cada una sigue atendiendo 10 s después de recibir la orden de apagarse, y luego tiene `stopSeconds` para terminar.
 - **Service**, e **Ingress** con certificado si hay `domain`.
 - **HorizontalPodAutoscaler** si hay `autoscale`.
 - **PodDisruptionBudget** con 2 réplicas o más, para que vaciar un nodo no las quite todas a la vez.
@@ -129,7 +157,7 @@ El desplegador es un pod con la imagen del agente de stardust. Solo puede leer y
 - **Sin panel web:** los logs se ven con `kubectl -n stardust-apps logs deployment/tienda`.
 - **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md)).
 - **Con 1 réplica**, cambiar su nodo corta la app; `validate` lo avisa.
-- **Un puerto y un contenedor por app.** No hay tareas programadas ni procesos de fondo sin puerto.
+- **Un puerto y un contenedor por app.** Las tareas programadas van en un [proceso de fondo](#procesos-de-fondo) que las lanza, no como CronJob.
 - **La imagen de las apps es para `linux/amd64`**, que es lo que construye el archivo generado.
 
 ## Prueba en DigitalOcean

@@ -18,8 +18,8 @@ export const APPS = {
   registrySecret: "stardust-registry",
   // The agent image also carries the deployer.
   image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.4",
-  /** How long a replica keeps serving after it is told to stop, while the nodes stop sending it requests. */
-  stopSeconds: 10,
+  /** How long a replica with a port keeps serving after it is told to stop, while the nodes stop sending it requests. */
+  drainSeconds: 10,
   userEnv: "STARDUST_REGISTRY_USER",
   tokenEnv: "STARDUST_REGISTRY_TOKEN",
 };
@@ -31,12 +31,20 @@ export const fixedReplicas = (app: App) => (app.autoscale ? undefined : app.repl
 /** The fewest replicas it can have. */
 export const minReplicas = (app: App) => app.autoscale?.min ?? app.replicas ?? 2;
 
+/**
+ * An app without a port and with one fixed replica, such as a task scheduler:
+ * its old replica stops before the new one starts, so two never run at once.
+ */
+export const runsAlone = (app: App) => app.port === undefined && fixedReplicas(app) === 1;
+
 /** `image` is what its pods run first: the one the app follows, pinned to a digest. */
 export function appManifests(app: App, image: string, opts: { pullSecret?: boolean } = {}): Obj[] {
   const selector = { [APPS.label]: app.name };
   const labels = { "app.kubernetes.io/name": app.name, ...managed, ...selector };
   const metadata = { name: app.name, namespace: APPS.namespace, labels };
-  const env = { PORT: String(app.port), ...app.env };
+  const { port } = app;
+  const env = { ...(port !== undefined ? { PORT: String(port) } : {}), ...app.env };
+  const drain = port !== undefined ? APPS.drainSeconds : 0;
 
   const items: Obj[] = [
     {
@@ -45,7 +53,7 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
       // Without `replicas`: applying it again would undo what the HPA decided. See deployApps.
       spec: {
         // A new version never leaves fewer replicas serving than before.
-        strategy: { type: "RollingUpdate", rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
+        strategy: runsAlone(app) ? { type: "Recreate" } : { type: "RollingUpdate", rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
         selector: { matchLabels: selector },
         template: {
           metadata: { labels },
@@ -54,16 +62,19 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
             ...(opts.pullSecret ? { imagePullSecrets: [{ name: APPS.registrySecret }] } : {}),
             // Counting the pods of the version being replaced would put the new ones together on the other node.
             topologySpreadConstraints: [{ maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway", labelSelector: { matchLabels: selector }, matchLabelKeys: ["pod-template-hash"] }],
-            terminationGracePeriodSeconds: APPS.stopSeconds + 30,
+            terminationGracePeriodSeconds: drain + app.stopSeconds,
             containers: [{
               name: APPS.container, image,
-              ports: [{ containerPort: app.port }],
+              ...(app.command ? { args: app.command } : {}),
+              ...(port !== undefined ? { ports: [{ containerPort: port }] } : {}),
               env: Object.entries(env).map(([name, value]) => ({ name, value })),
               // For passwords, which do not belong in the spec. Created by hand; it may not exist.
               envFrom: [{ secretRef: { name: `${app.name}-env`, optional: true } }],
-              readinessProbe: { ...(app.healthcheck ? { httpGet: { path: app.healthcheck, port: app.port } } : { tcpSocket: { port: app.port } }), periodSeconds: 5 },
-              // Kubernetes waits before sending SIGTERM, so the image needs no `sleep` of its own.
-              lifecycle: { preStop: { sleep: { seconds: APPS.stopSeconds } } },
+              ...(port !== undefined ? {
+                readinessProbe: { ...(app.healthcheck ? { httpGet: { path: app.healthcheck, port } } : { tcpSocket: { port } }), periodSeconds: 5 },
+                // Kubernetes waits before sending SIGTERM, so the image needs no `sleep` of its own.
+                lifecycle: { preStop: { sleep: { seconds: drain } } },
+              } : {}),
               // No CPU limit: it would slow the app down while the node has CPU to spare.
               resources: { requests: { cpu: app.cpu, memory: app.memory }, limits: { memory: app.memory } },
               securityContext: { allowPrivilegeEscalation: false },
@@ -72,8 +83,8 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
         },
       },
     },
-    { apiVersion: "v1", kind: "Service", metadata, spec: { selector, ports: [{ port: 80, targetPort: app.port }] } },
   ];
+  if (port !== undefined) items.push({ apiVersion: "v1", kind: "Service", metadata, spec: { selector, ports: [{ port: 80, targetPort: port }] } });
   if (app.domain) {
     items.push({
       apiVersion: "networking.k8s.io/v1", kind: "Ingress",
@@ -220,13 +231,14 @@ export function appWarnings(spec: Spec): string[] {
   const apps = spec.apps ?? [];
   return [
     ...(apps.some((a) => a.domain) ? ingressWarnings(spec) : []),
-    ...apps.filter((a) => minReplicas(a) < 2).map((a) => `App '${a.name}' can have a single replica: replacing its node interrupts it.`),
+    ...apps.filter((a) => minReplicas(a) < 2 && !runsAlone(a)).map((a) => `App '${a.name}' can have a single replica: replacing its node interrupts it.`),
   ];
 }
 
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
-  return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${app.domain ? `at https://${app.domain}` : "not published"}`;
+  const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
+  return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}`;
 };
 
 /** What `deployApps` would do. Reads the cluster and changes nothing. */
@@ -300,11 +312,13 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
 }
 
 /** The GitHub Actions workflow that builds the image of an app and pushes it where the cluster looks. */
-export function workflowFor(app: App, branch = "main", context = "."): string {
+export function workflowFor(app: App, branch = "main", context = ".", dockerfile?: string): string {
   const ref = parseImage(app.image);
   if (ref.digest) throw new SpecError(`App '${app.name}' is pinned to a digest; give it a tag for the workflow to push to.`);
   const dir = context.replace(/\\/g, "/").replace(/^\.\/|\/+$/g, "") || ".";
   if (dir.startsWith("/") || dir.split("/").includes("..")) throw new SpecError(`--context must be a folder inside the repository, such as apps/${app.name}.`);
+  const file = dockerfile?.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (file !== undefined && (!file || file.startsWith("/") || file.split("/").includes(".."))) throw new SpecError("--dockerfile must be a file inside the repository, such as Dockerfile.production.");
   const repository = `${ref.registry}/${ref.repository}`;
   return `# Generated by stardust for app '${app.name}'. Save it in the repository of the app in
 # .github/workflows/. The cluster deploys ${repository}:${ref.tag} when it changes.
@@ -332,7 +346,8 @@ jobs:
           password: \${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
-          context: ${dir}
+          context: ${dir}${file ? `
+          file: ${file}` : ""}
           push: true
           # The second tag is never moved: put it in stardust.yaml to go back to this version.
           tags: |

@@ -25,7 +25,7 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   storage    Install volumes on DigitalOcean disks: --yes
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
-                 [--context <folder of the app in its repository>]
+                 [--context <folder of the app in its repository>] [--dockerfile <file>]
   postgres          Install PostgreSQL with continuous backups: --yes
   postgres-create   Create a database: --name <name> [--size <GiB>] [--instances N] --yes
   postgres-backup   Save a full copy of a database now: --name <name>
@@ -60,6 +60,7 @@ async function main(): Promise<void> {
       name: { type: "string" },
       branch: { type: "string" },
       context: { type: "string" },
+      dockerfile: { type: "string" },
       instances: { type: "string" },
       from: { type: "string" },
       "from-cluster": { type: "string" },
@@ -167,7 +168,7 @@ async function main(): Promise<void> {
       const { workflowFor } = await import("./apps.js");
       const app = (spec.apps ?? []).find((a) => a.name === values.name);
       if (!app) throw new SpecError(`apps-workflow needs --name with one of the apps of the spec: ${(spec.apps ?? []).map((a) => a.name).join(", ") || "it has none"}.`);
-      process.stdout.write(workflowFor(app, values.branch, values.context));
+      process.stdout.write(workflowFor(app, values.branch, values.context, values.dockerfile));
       break;
     }
     case "postgres":

@@ -50,8 +50,16 @@ const App = z.object({
     /^ghcr\.io\/[a-z0-9]+([._-]+[a-z0-9]+)*(\/[a-z0-9]+([._-]+[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})?$/,
     "must be an image in ghcr.io, in lowercase, such as ghcr.io/owner/app or ghcr.io/owner/app:main",
   ),
-  /** Where the application listens; it also receives it as PORT. */
-  port: Port,
+  /**
+   * Where the application listens; it also receives it as PORT. Without it the
+   * application is a background process, such as a queue worker: no traffic
+   * reaches it and it has no `domain` or `healthcheck`.
+   */
+  port: Port.optional(),
+  /** Replaces the CMD of the image, as in Docker Compose; its ENTRYPOINT still runs. */
+  command: z.array(z.string().min(1)).min(1).optional(),
+  /** How long it may take to finish its work after it is told to stop (SIGTERM), before it is killed. */
+  stopSeconds: z.number().int().min(1).max(3600).default(30),
   /** Published at https://<domain> with a certificate. Without it, only the cluster reaches the application. */
   domain: z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as app.example.com").optional(),
   /** What each replica asks for. Memory is also its limit. */
@@ -105,6 +113,10 @@ export const SpecSchema = z
       if (app.domain && domains.has(app.domain)) ctx.addIssue({ code: "custom", path: ["apps", i, "domain"], message: `domain '${app.domain}' is used by another app` });
       if (app.domain) domains.add(app.domain);
       if (app.replicas !== undefined && app.autoscale) ctx.addIssue({ code: "custom", path: ["apps", i, "replicas"], message: "give replicas or autoscale, not both" });
+      if (app.port === undefined) {
+        if (app.domain) ctx.addIssue({ code: "custom", path: ["apps", i, "domain"], message: "an app without port cannot have a domain" });
+        if (app.healthcheck) ctx.addIssue({ code: "custom", path: ["apps", i, "healthcheck"], message: "an app without port cannot have a healthcheck" });
+      }
       if (app.autoscale && app.autoscale.min > app.autoscale.max) ctx.addIssue({ code: "custom", path: ["apps", i, "autoscale"], message: "min must not be greater than max" });
     });
     const seen = new Set<string>();
