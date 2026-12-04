@@ -18,7 +18,7 @@ Los manifiestos de ambos se aceptan en una API de Kubernetes 1.37 real, sin nodo
 
 | | `pg_dump` diario | Continua |
 |---|---|---|
-| Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Como máximo unos 5 minutos; 122 s en la prueba |
+| Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Como máximo 1 minuto (eran 5; 122 s en la prueba con 5) |
 | Recuperar un momento exacto | No | Sí, dentro de la ventana de retención |
 | Cae un nodo | Se espera al disco | Pasa a la réplica: 25 s en la prueba |
 
@@ -77,7 +77,8 @@ Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket
 | Crear la réplica | `postgres-replica --name tienda --from tienda --from-cluster A --yes` |
 | Pasar a ella cuando A se pierde | `postgres-promote --name tienda --yes` |
 
-- **Retraso de hasta unos 5 minutos.** La principal guarda un trozo del registro cuando se llena (16 MB) o a los 5 minutos. Lo que no llegó al bucket se pierde al promover.
+- **Retraso de hasta 1 minuto.** La principal guarda un trozo del registro cuando se llena (16 MB) o al minuto (`archive_timeout`, `POSTGRES.archiveSeconds`). Lo que no llegó al bucket se pierde al promover. **Promover no espera a nada**: aplica lo que ya está en el bucket; 12 s hasta aceptar escrituras en la prueba.
+- **Las bases creadas antes de este cambio siguen con 5 minutos** hasta que se cambie su `archive_timeout` (`kubectl -n databases patch clusters.postgresql.cnpg.io <base> --type merge -p '{"spec":{"postgresql":{"parameters":{"archive_timeout":"60s"}}}}'`); PostgreSQL lo aplica sin reiniciar.
 - **La promoción es manual y no tiene vuelta atrás.** Desde ese momento son dos bases distintas. Si la antigua principal vuelve y alguien escribe en ella, esos datos no están en la nueva.
 - **Para volver al clúster A**, se borra allí la base antigua y se crea de nuevo con `postgres-replica`, siguiendo a la de B. No hay cambio ordenado sin pérdida: CloudNativePG lo permite con su «topología distribuida», que aquí no se usa.
 - **La réplica guarda sus propias copias desde el principio**, en su carpeta. Así, al promoverla no hay que cambiarle nada más. Ocupa en el bucket lo mismo que la principal.
@@ -96,7 +97,7 @@ Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket
 - **Con otra contraseña, `postgres` se niega a cambiar nada**: las bases existentes no podrían leer sus copias.
 - **Con 2 o más instancias, el autoescalado puede quitar el nodo de una**, y mover el principal corta unos segundos. Con 1 no lo quita, porque sería un corte.
 - **Al vaciar un nodo con todos los demás ocupados por la base, el autoescalado añade uno**: la instancia desalojada no cabe junto a la otra. Luego se quita solo.
-- **`--at` espera a que se guarde ese momento**, hasta 5 minutos.
+- **`--at` espera a que se guarde ese momento**, hasta 1 minuto.
 - **Memoria de cada instancia:** pide 512 MiB y como máximo 1 GiB. Por ahora no se puede cambiar.
 
 ## Costo

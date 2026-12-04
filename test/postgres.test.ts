@@ -127,6 +127,8 @@ test("a database runs on different nodes, saves every change and can be drained"
   assert.equal(c.spec.storage.storageClass, "stardust", "the disks outlive the database");
   assert.match(c.spec.imageName, /@sha256:[0-9a-f]{64}$/);
   assert.equal(c.spec.externalClusters, undefined);
+  // What a replica in another cluster lags, and what is lost with the cluster, at most.
+  assert.equal(c.spec.postgresql.parameters.archive_timeout, "60s");
   assert.equal(scheduled.spec.schedule.split(" ").length, 6);
   assert.deepEqual(c.spec.inheritedMetadata.annotations, { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" }, "or its nodes would never be removed");
   const alone = (databaseManifests({ ...db, instances: 1 }, "x") as any[])[0].spec;
