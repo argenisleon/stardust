@@ -160,6 +160,8 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
         affinity: { enablePodAntiAffinity: true, podAntiAffinityType: "required", topologyKey: "kubernetes.io/hostname" },
         // With one instance, a budget would keep its node from ever being drained.
         enablePDB: db.instances > 1,
+        // The autoscaler keeps forever the nodes of pods it does not know how to move. With one instance, moving is an outage.
+        ...(db.instances > 1 ? { inheritedMetadata: { annotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" } } } : {}),
         resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
         postgresql: { parameters: { archive_timeout: "5min" } },
         plugins: [{ ...plugin(POSTGRES.store, archive), isWALArchiver: true }],

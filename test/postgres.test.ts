@@ -100,7 +100,10 @@ test("a database runs on different nodes, saves every change and can be drained"
   assert.match(c.spec.imageName, /@sha256:[0-9a-f]{64}$/);
   assert.equal(c.spec.externalClusters, undefined);
   assert.equal(scheduled.spec.schedule.split(" ").length, 6);
-  assert.equal((databaseManifests({ ...db, instances: 1 }, "x") as any[])[0].spec.enablePDB, false);
+  assert.deepEqual(c.spec.inheritedMetadata.annotations, { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" }, "or its nodes would never be removed");
+  const alone = (databaseManifests({ ...db, instances: 1 }, "x") as any[])[0].spec;
+  assert.equal(alone.enablePDB, false);
+  assert.equal(alone.inheritedMetadata, undefined, "the autoscaler does not stop it");
 });
 
 test("names, sizes and instances are checked", () => {

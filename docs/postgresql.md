@@ -1,6 +1,6 @@
 # PostgreSQL con copias continuas
 
-**Implementado, pero sin probar en un clúster.** Es la fase 4 de [volumenes.md](volumenes.md).
+**[Probado en DigitalOcean](#prueba-en-digitalocean)** el 2026-12-03. Es la fase 4 de [volumenes.md](volumenes.md).
 
 ## Qué se usa
 
@@ -18,9 +18,9 @@ Los manifiestos de ambos se aceptan en una API de Kubernetes 1.37 real, sin nodo
 
 | | `pg_dump` diario (lo que tiene Canine) | Continua |
 |---|---|---|
-| Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Unos 5 minutos *(por medir)* |
+| Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Como máximo unos 5 minutos; 122 s en la prueba |
 | Recuperar un momento exacto | No | Sí, dentro de la ventana de retención |
-| Cae un nodo | Se espera al disco | Pasa a la réplica *(por medir)* |
+| Cae un nodo | Se espera al disco | Pasa a la réplica: 25 s en la prueba |
 
 La base de datos interna de Canine seguiría con su copia diaria.
 
@@ -64,7 +64,9 @@ Conexión desde una app de Canine: la dirección y la contraseña quedan en un s
 - **Imágenes fijadas por huella**, como el resto. Los manifiestos se descargan al instalar y se rechazan si no son los revisados.
 - **Cada base de datos guarda en su propia carpeta**, con la fecha de creación (`postgres/<clúster>/app-20261203t221500z`). Así, crear otra con el mismo nombre nunca pisa las copias de la anterior.
 - **Con otra contraseña, `postgres` se niega a cambiar nada**: las bases existentes no podrían leer sus copias.
-- **La reducción de nodos puede no quitar los que tengan una base de datos**: Cluster Autoscaler no reconoce al dueño de esos pods *(por comprobar)*.
+- **Con 2 o más instancias, el autoescalado puede quitar el nodo de una**, y mover el principal corta unos segundos. Con 1 no lo quita, porque sería un corte.
+- **Al vaciar un nodo con todos los demás ocupados por la base, el autoescalado añade uno**: la instancia desalojada no cabe junto a la otra. Luego se quita solo.
+- **`--at` espera a que se guarde ese momento**, hasta 5 minutos.
 - **Memoria de cada instancia:** pide 512 MiB y como máximo 1 GiB. Por ahora no se puede cambiar.
 - **Canine puede leerlo todo**: tiene control total del clúster.
 
@@ -82,4 +84,31 @@ Conexión desde una app de Canine: la dirección y la contraseña quedan en un s
 |---|---|---|
 | 4a | Spaces acepta SSE-C | Hecha |
 | 4b | Implementación y tests, también contra una API 1.37 real sin nodos | Hecha |
-| 4c (pendiente) | Crear, vaciar el nodo del principal, matar el principal, recuperar un momento exacto, **destruir el clúster y recuperar en otro** | DigitalOcean |
+| 4c | Hecha, [resultados](#prueba-en-digitalocean): crear, vaciar el nodo del principal, matar el principal, recuperar un momento exacto, **destruir el clúster y recuperar en otro** | DigitalOcean |
+
+## Prueba en DigitalOcean
+
+2026-12-03 y 04: dos clústeres, uno después de destruir el otro, con 1 control plane y 2 nodos `web` `medium`. Base de 2 GiB y 2 instancias, con un programa que escribía unas 4 filas por segundo y anotaba cada confirmación.
+
+| Prueba | Resultado |
+|---|---|
+| `postgres --yes` | 53 s, con cert-manager |
+| `postgres-create` | 2 min 18 s, con la primera copia completa |
+| Archivos en Spaces | 37 de 37 se rechazan sin la clave y se leen con ella |
+| Vaciar el nodo del principal | 7,5 s sin escribir |
+| Matar el principal (`--force`) | 25 s sin escribir; a los 61 s, al comprobarlo, ya había 2 instancias |
+| Escrituras confirmadas perdidas en ambas | 0 de 633 |
+| Recuperar una tabla borrada, a un momento exacto, en otra base | 1 000 filas idénticas; 4 min 9 s. La original siguió funcionando |
+| Destruir el clúster y sus discos mientras escribía, y recuperar en otro de otro nombre | 7 min 9 s desde que no había nada (2 min 46 s la base). Se perdieron los últimos 122 s (500 filas); sin huecos en las 11 767 anteriores, y se puede escribir con la contraseña nueva |
+
+## Problemas encontrados
+
+- **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**
+
+## Lo que falta por probar
+
+- Que el autoescalado quite el nodo del **principal**.
+- Perder un nodo de golpe, con su disco aún conectado.
+- Que se borren las copias de más de 30 días.
+- Una base grande: las copias y la recuperación tardan según su tamaño.
+- Actualizar CloudNativePG y PostgreSQL.
