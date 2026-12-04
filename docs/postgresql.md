@@ -51,8 +51,40 @@ Se usa **Barman Cloud + SSE-C**. Una copia que no se sabe recuperar no sirve, y 
 | `postgres-backup --name X` | Copia completa ahora |
 | `postgres-backups` | Lista lo que se puede recuperar |
 | `postgres-restore --name X --from Y [--at fecha] [--from-cluster C]` | Crea **otra** base de datos con los datos de `Y` en ese momento. Nunca escribe sobre la original |
+| `postgres-replica --name X --from Y --from-cluster C` | Crea una base de solo lectura que sigue a `Y` del clúster `C`; ver [Réplica en otro clúster](#réplica-en-otro-clúster) |
+| `postgres-promote --name X --yes` | Convierte esa réplica en la base principal. No se puede deshacer |
 
 Conexión desde una [app](apps.md): la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian como `DATABASE_URL` al secreto `<app>-env` de la app.
+
+## Réplica en otro clúster
+
+**[Probado en DigitalOcean](#prueba-de-la-réplica-entre-clústeres)** el 2026-12-04, entre dos regiones. Sirve para tener la base de datos lista en un segundo clúster, por ejemplo en otra nube, y pasar a él si se pierde el primero.
+
+La réplica no se conecta al otro clúster. Lee del bucket el registro de cambios que la base principal ya guarda como copia continua, y lo va aplicando. Por eso sigue funcionando cuando el otro clúster no responde, y no hay que abrir ningún puerto entre ellos.
+
+```mermaid
+flowchart LR
+  A[Base principal<br>clúster A] -- guarda cada cambio --> B[(Bucket de copias)]
+  B -- lee y aplica --> C[Réplica de solo lectura<br>clúster B]
+  C -- guarda sus propias copias --> B
+```
+
+Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket y la misma contraseña.
+
+| Paso | Orden, en el clúster B |
+|---|---|
+| Ver qué se puede seguir | `postgres-backups --from-cluster A` |
+| Crear la réplica | `postgres-replica --name tienda --from tienda --from-cluster A --yes` |
+| Pasar a ella cuando A se pierde | `postgres-promote --name tienda --yes` |
+
+- **Retraso de hasta unos 5 minutos.** La principal guarda un trozo del registro cuando se llena (16 MB) o a los 5 minutos. Lo que no llegó al bucket se pierde al promover.
+- **La promoción es manual y no tiene vuelta atrás.** Desde ese momento son dos bases distintas. Si la antigua principal vuelve y alguien escribe en ella, esos datos no están en la nueva.
+- **Para volver al clúster A**, se borra allí la base antigua y se crea de nuevo con `postgres-replica`, siguiendo a la de B. No hay cambio ordenado sin pérdida: CloudNativePG lo permite con su «topología distribuida», que aquí no se usa.
+- **La réplica guarda sus propias copias desde el principio**, en su carpeta. Así, al promoverla no hay que cambiarle nada más. Ocupa en el bucket lo mismo que la principal.
+- **La primera copia completa de la réplica no se espera**: termina con el siguiente cambio de la principal, y con la base sin uso puede tardar. `postgres-promote` guarda una completa antes de terminar.
+- **La contraseña cambia al promover.** Mientras es réplica valen los usuarios de la principal. Al promover, CloudNativePG pone la del secreto `<nombre>-app` del clúster B, que es la que deben usar las apps de ese clúster.
+- **El bucket debe estar fuera de la nube del clúster A.** Si están en la misma y cae, la réplica deja de recibir cambios, aunque se puede promover con lo que ya tenía.
+- **El disco** (`--size`) debe ser al menos como el de la principal.
 
 ## Decisiones
 
@@ -98,12 +130,30 @@ Conexión desde una [app](apps.md): la dirección y la contraseña quedan en un 
 | Recuperar una tabla borrada, a un momento exacto, en otra base | 1 000 filas idénticas; 4 min 9 s. La original siguió funcionando |
 | Destruir el clúster y sus discos mientras escribía, y recuperar en otro de otro nombre | 7 min 9 s desde que no había nada (2 min 46 s la base). Se perdieron los últimos 122 s (500 filas); sin huecos en las 11 767 anteriores, y se puede escribir con la contraseña nueva |
 
+## Prueba de la réplica entre clústeres
+
+2026-12-04: dos clústeres a la vez, A en `nyc3` y B en `sfo3`, cada uno con 1 control plane y 2 nodos `web` `medium`. Base de 2 GiB y 2 instancias en cada uno, bucket de Spaces en `nyc3`, y un programa que escribía unas 3 filas por segundo en A.
+
+| Prueba | Resultado |
+|---|---|
+| `postgres-replica` en B | 4 min 33 s hasta quedar lista, con sus 2 instancias. Su primera copia completa terminó sola |
+| Retraso de la réplica, 12 minutos de muestras | Entre 5 s y unos 4 min 30 s, en ciclos de 5 minutos: avanza de golpe cuando A guarda un trozo del registro |
+| Segunda instancia de la réplica | Siempre a 1 o 2 s de la primera. El fallo de PostgreSQL del que avisa CloudNativePG no apareció |
+| Destruir A y sus discos mientras escribía | 33 s |
+| `postgres-promote` en B | 59 s en total; aceptaba escrituras a los 12 s, y el resto fue la copia completa |
+| Filas tras promover | 3 711, sin huecos; la última, de menos de 1 s antes de destruir A |
+| Escribir en B con la contraseña de su secreto | Correcto, y la segunda instancia lo siguió |
+
+**La pérdida de menos de 1 s fue casualidad**: A acababa de guardar un trozo del registro. Según las muestras, lo normal es perder entre unos segundos y 5 minutos, según el momento. El registro local de escrituras confirmadas no se guardó, así que no se pudo contar una a una cuántas se perdieron.
+
 ## Problemas encontrados
 
 - **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**
 
 ## Lo que falta por probar
 
+- De la réplica entre clústeres: contar las escrituras confirmadas que se pierden al promover, volver al clúster original, una réplica que lleve días siguiendo, y dos nubes distintas (la prueba fue entre dos regiones de DigitalOcean).
+- Un bucket que no sea Spaces. La prueba de SSE-C para otro proveedor está escrita y pasa en Spaces; falta correrla en Cloudflare R2.
 - Que el autoescalado quite el nodo del **principal**.
 - Perder un nodo de golpe, con su disco aún conectado.
 - Que se borren las copias de más de 30 días.

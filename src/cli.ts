@@ -34,6 +34,10 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   postgres-backups  List the databases that can be recovered: [--from-cluster <name>]
   postgres-restore  Create another database from backups: --name <new> --from <name> [--at <moment>]
                     [--from-cluster <name>] [--size <GiB>] [--instances N] --yes
+  postgres-replica  Create a read-only database that follows one of another cluster, from its backups:
+                    --name <new> --from <name> --from-cluster <name> [--size <GiB>] [--instances N] --yes
+  postgres-promote  Make a replica the main database, for when the other cluster is lost:
+                    --name <name> --yes (there is no undo)
   mysql          Set up MySQL with a daily encrypted dump: --yes
   mysql-create   Create a MySQL database: --name <name> [--size <GiB>] --yes
   mysql-backup   Save a dump of a MySQL database now: --name <name>
@@ -258,7 +262,9 @@ async function main(): Promise<void> {
     case "postgres-create":
     case "postgres-backup":
     case "postgres-backups":
-    case "postgres-restore": {
+    case "postgres-restore":
+    case "postgres-replica":
+    case "postgres-promote": {
       const pg = await import("./postgres.js");
       const { backupConfig } = await import("./backup.js");
       const dir = engine.workdir(spec);
@@ -295,18 +301,27 @@ async function main(): Promise<void> {
         console.log(await pg.backupDatabase(values.name, run));
         break;
       }
+      if (command === "postgres-promote") {
+        if (!values.yes) throw new SpecError(`postgres-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
+        console.log(await pg.promoteDatabase(values.name, run, opts));
+        break;
+      }
       const number = (value: string | undefined, fallback: number) => (value === undefined ? fallback : Number(value));
       const db = { name: values.name, size: number(values.size, 10), instances: number(values.instances, 2) };
       pg.checkDatabase(spec, db);
-      if (command === "postgres-restore" && !values.from) throw new SpecError("postgres-restore needs --from <name>; see postgres-backups.");
+      if (command !== "postgres-create" && !values.from) throw new SpecError(`${command} needs --from <name>; see postgres-backups.`);
+      if (command === "postgres-replica" && !values["from-cluster"]) throw new SpecError("postgres-replica needs --from-cluster <name>, the cluster that has the database.");
       if (!values.yes) {
-        console.log(`Would create database '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
+        console.log(`Would create ${command === "postgres-replica" ? "read-only replica" : "database"} '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
         console.log("Run it again with --yes to create it.");
         break;
       }
+      const source = { ...db, from: values.from!, fromCluster: values["from-cluster"] };
       console.log(command === "postgres-create"
         ? await pg.createDatabase(await applied(), db, run, opts)
-        : await pg.restoreDatabase(await applied(), config(), { ...db, from: values.from!, fromCluster: values["from-cluster"], at: values.at }, run, opts));
+        : command === "postgres-replica"
+          ? await pg.replicateDatabase(await applied(), config(), source, run, opts)
+          : await pg.restoreDatabase(await applied(), config(), { ...source, at: values.at }, run, opts));
       break;
     }
     case "restore-state":

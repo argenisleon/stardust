@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
-import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, installPostgres, listArchives, pinRelease, POSTGRES, RELEASES, restoreDatabase, storeManifest } from "../src/postgres.js";
+import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, storeManifest } from "../src/postgres.js";
 import { listFolders, signedHeaders } from "../src/s3.js";
 import { parseSpec } from "../src/spec.js";
 
@@ -208,6 +208,81 @@ test("only folders of databases are listed", async () => {
   assert.equal(archiveName("shop", now()), "shop-20261203t221500z");
 });
 
+test("a replica follows the backups of another cluster, and saves its own elsewhere", async () => {
+  const c = cluster();
+  const databases: string[] = [];
+  const run = async (args: string[], stdin?: string) => {
+    if (args[0] === "apply" && stdin?.includes('"Cluster"')) databases.push("shop");
+    if (args[0] === "get" && args[1]!.startsWith("clusters.")) return databases.includes(args[2]!) ? "cluster/x" : "";
+    return c.run(args, stdin);
+  };
+  const request = bucket(["postgres/old/shop-20261101t000000z/", "postgres/old/shop-20261202t000000z/"]).request;
+  const out = await replicateDatabase(spec, config, { ...db, from: "shop", fromCluster: "old" }, run, { sleep, now, request });
+  assert.match(out, /replica of 'shop-20261202t000000z'.*\n.*\n.*postgres-promote --name shop --yes/);
+  // Waiting for a copy could take forever with the other database idle.
+  assert.deepEqual(c.applied.map((i) => i.kind), ["ObjectStore", "Cluster", "ScheduledBackup"]);
+  const [store, made, scheduled] = c.applied;
+  assert.deepEqual(made.spec.replica, { enabled: true, source: "source" });
+  assert.deepEqual(made.spec.externalClusters, [{ name: "source", plugin: { name: POSTGRES.plugin, parameters: { barmanObjectName: "from-old", serverName: "shop-20261202t000000z" } } }]);
+  assert.equal(made.spec.externalClusters[0].connectionParameters, undefined, "it never connects to the other cluster");
+  assert.equal(made.spec.bootstrap.recovery.recoveryTarget, undefined);
+  assert.deepEqual(made.spec.plugins[0].parameters, { barmanObjectName: "backups", serverName: "shop-20261203t221500z" }, "ready to be the main one");
+  assert.equal(store.spec.retentionPolicy, undefined, "the other cluster's backups are never deleted");
+  assert.equal(scheduled.spec.immediate, true);
+  assert.equal((databaseManifests(db, "x") as any[])[1].spec.immediate, undefined);
+  for (const fromCluster of [undefined, spec.name]) {
+    const same = cluster();
+    await assert.rejects(replicateDatabase(spec, config, { ...db, from: "shop", fromCluster }, same.run, { sleep, now, request }), /--from-cluster/);
+    assert.equal(same.calls.length, 0);
+  }
+  await assert.rejects(replicateDatabase(spec, config, { ...db, from: "nope", fromCluster: "old" }, cluster().run, { sleep, now, request }), /no backups of 'nope'/);
+});
+
+/** A stand-in replica that stops following some questions after it is told to. */
+function replica(opts: { replica?: boolean; answersAfter?: number } = {}) {
+  const c = cluster({ databases: ["shop"] });
+  let promoted = false;
+  let asked = 0;
+  const run = async (args: string[], stdin?: string) => {
+    const line = args.join(" ");
+    if (args[0] === "patch") promoted = true;
+    if (line.includes("jsonpath={.spec.replica.enabled}")) return opts.replica === false || promoted ? "" : "true";
+    if (line.includes("jsonpath={.status.currentPrimary}")) return "shop-1";
+    if (args[0] === "exec") {
+      c.calls.push(line);
+      if (asked++ === 0) throw new Error("container not found");
+      return promoted && asked > (opts.answersAfter ?? 2) ? "f\n" : "t\n";
+    }
+    return c.run(args, stdin);
+  };
+  return { ...c, run };
+}
+
+test("promoting stops following, waits until it accepts writes and saves a full copy", async () => {
+  const r = replica();
+  const out = await promoteDatabase("shop", r.run, { sleep, now });
+  assert.match(out, /now accepts writes/);
+  assert.match(out, /must not be written to again/);
+  const patch = r.calls.find((x) => x.startsWith("patch"))!;
+  assert.match(patch, /^patch clusters\.postgresql\.cnpg\.io shop -n databases --type=merge -p \{"spec":\{"replica":\{"enabled":false\}\}\}$/);
+  const execs = r.calls.filter((x) => x.startsWith("exec"));
+  assert.equal(execs.length, 3, "asks again while the instance restarts or still follows");
+  assert.match(execs[0]!, /^exec shop-1 -n databases -c postgres -- psql .*pg_is_in_recovery/);
+  assert.deepEqual(r.applied.map((i) => i.kind), ["Backup"]);
+  assert.ok(r.calls.findIndex((x) => x.startsWith("apply")) > r.calls.lastIndexOf(execs[2]!), "the copy comes after");
+});
+
+test("promoting refuses what is not a replica, and says so when it does not end", async () => {
+  const main = replica({ replica: false });
+  await assert.rejects(promoteDatabase("shop", main.run, { sleep, now }), /not a replica/);
+  await assert.rejects(promoteDatabase("nope", cluster().run, { sleep, now }), /no database 'nope'/);
+  await assert.rejects(promoteDatabase("shop", cluster({ installed: false }).run, { sleep, now }), /Run postgres first/);
+  for (const c of [main]) assert.ok(!c.calls.some((x) => x.startsWith("patch") || x.startsWith("apply")));
+  const stuck = replica({ answersAfter: Infinity });
+  await assert.rejects(promoteDatabase("shop", stuck.run, { sleep, now }), /did not start accepting writes in time/);
+  assert.equal(stuck.applied.length, 0);
+});
+
 // ---- Against a real API server ----
 
 const kubeconfig = process.env.STARDUST_TEST_KUBECONFIG;
@@ -227,7 +302,7 @@ test("the published manifests and ours are accepted by a real API server", { ski
   kubectl(["apply", "--server-side", "-f", "-"], only(pinned.get("plugin")!));
   for (const crd of ["clusters.postgresql.cnpg.io", "backups.postgresql.cnpg.io", "scheduledbackups.postgresql.cnpg.io", "objectstores.barmancloud.cnpg.io"]) kubectl(["wait", `crd/${crd}`, "--for=condition=Established", "--timeout=60s"]);
   const restore = { archive: "shop-20261101t000000z", store: "from-old", at: "2026-11-15T00:00:00Z" };
-  const items = [...baseManifests(config, "apps-do"), storeManifest("from-old", config, "old", false), ...databaseManifests(db, "shop-20261203t221500z"), ...databaseManifests({ ...db, name: "copy" }, "copy-20261203t221500z", restore)];
+  const items = [...baseManifests(config, "apps-do"), storeManifest("from-old", config, "old", false), ...databaseManifests(db, "shop-20261203t221500z"), ...databaseManifests({ ...db, name: "copy" }, "copy-20261203t221500z", restore), ...databaseManifests({ ...db, name: "far" }, "far-20261203t221500z", { archive: restore.archive, store: restore.store, follow: true })];
   // Fields that do not exist are errors.
   kubectl(["apply", "--validate=strict", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
   assert.equal(JSON.parse(kubectl(["get", "clusters.postgresql.cnpg.io", "copy", "-n", "databases", "-o", "json"])).spec.bootstrap.recovery.recoveryTarget.targetTime, restore.at);
