@@ -43,6 +43,9 @@ Commands that run OpenTofu (provider tokens must be in the environment):
                     [--from-cluster <name>] [--size <GiB>] [--instances N] --yes
   postgres-replica  Create a read-only database that follows one of another cluster, from its backups:
                     --name <new> --from <name> --from-cluster <name> [--size <GiB>] [--instances N] --yes
+                    With --sync --from-spec <file>, it also receives each change straight from the other
+                    cluster, which confirms each commit only once this replica has it; run it again
+                    every month to renew the certificate it copies (docs/postgresql.md)
   postgres-promote  Make a replica the main database, for when the other cluster is lost:
                     --name <name> --yes (there is no undo)
   mysql          Set up MySQL with a daily encrypted dump: --yes
@@ -87,6 +90,8 @@ async function main(): Promise<void> {
       instances: { type: "string" },
       from: { type: "string" },
       "from-cluster": { type: "string" },
+      "from-spec": { type: "string" },
+      sync: { type: "boolean", default: false },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
@@ -376,6 +381,10 @@ async function main(): Promise<void> {
       const db = { name: values.name, size: number(values.size, 10), instances: number(values.instances, 2) };
       pg.checkDatabase(spec, db);
       if (command !== "postgres-create" && !values.from) throw new SpecError(`${command} needs --from <name>; see postgres-backups.`);
+      if (command === "postgres-replica" && values.sync) {
+        if (!values["from-spec"]) throw new SpecError("postgres-replica --sync needs --from-spec <file>, the spec of the cluster that has the database: it changes that cluster too.");
+        values["from-cluster"] ??= parseSpec(await readFile(values["from-spec"], "utf8")).name;
+      }
       if (command === "postgres-replica" && !values["from-cluster"]) throw new SpecError("postgres-replica needs --from-cluster <name>, the cluster that has the database.");
       if (!values.yes) {
         console.log(`Would create ${command === "postgres-replica" ? "read-only replica" : "database"} '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
@@ -383,6 +392,15 @@ async function main(): Promise<void> {
         break;
       }
       const source = { ...db, from: values.from!, fromCluster: values["from-cluster"] };
+      if (command === "postgres-replica" && values.sync) {
+        const other = parseSpec(await readFile(values["from-spec"]!, "utf8"));
+        const otherDir = engine.workdir(other);
+        const otherApplied = await engine.loadApplied(otherDir);
+        if (!otherApplied) throw new SpecError(`Cluster '${other.name}' is not deployed from here. Run this where its plan and apply were run.`);
+        const peer = { spec: other, applied: otherApplied, addresses: await engine.nodeAddresses(otherDir), run: (args: string[], stdin?: string) => engine.kubectl(otherDir, args, stdin) };
+        console.log(await pg.syncReplica(await applied(), config(), source, run, peer, await engine.nodeAddresses(dir), opts));
+        break;
+      }
       console.log(command === "postgres-create"
         ? await pg.createDatabase(await applied(), db, run, opts)
         : command === "postgres-replica"

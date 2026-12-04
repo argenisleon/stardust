@@ -249,3 +249,37 @@ test("DigitalOcean nodes are only created once their firewall is seen to be atta
     assert.ok(droplet.depends_on.includes("data.digitalocean_firewall.before"));
   }
 });
+
+test("an inbound port opens on every provider, only to the addresses given", () => {
+  const withInbound = (provider: Provider) => parseSpec(`
+name: t-${provider}
+adminCidrs: ["203.0.113.7/32"]
+provider: ${provider}
+region: ${REGION[provider]}
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+inbound: [{ port: 30432, note: Replica in another cluster, from: ["198.51.100.4/32", "198.51.100.5/32"] }]
+providers: { digitalocean: { sshKeys: ["1"] } }
+`);
+  for (const provider of PROVIDERS) {
+    const tf = compile(withInbound(provider)) as any;
+    const firewalls = JSON.stringify(Object.entries(tf.resource).filter(([type]) => /firewall/.test(type)));
+    assert.match(firewalls, /30432/, provider);
+    // Vultr keeps the mask apart, in subnet_size.
+    assert.match(firewalls, /198\.51\.100\.4(\/32|","subnet_size":32)/, provider);
+    assert.match(firewalls, /198\.51\.100\.5(\/32|","subnet_size":32)/, provider);
+  }
+  const gcp = compile(withInbound("gcp")) as any;
+  assert.deepEqual(gcp.resource.google_compute_firewall.inbound_30432.source_ranges, ["198.51.100.4/32", "198.51.100.5/32"]);
+  assert.deepEqual(gcp.resource.google_compute_firewall.inbound_30432.allow, [{ protocol: "tcp", ports: ["30432"] }]);
+  // Without it nothing changes for the clusters that exist.
+  for (const provider of PROVIDERS) assert.doesNotMatch(JSON.stringify(compile(allOn(provider, REGION[provider]))), /inbound_\d|30432/, provider);
+});
+
+test("inbound refuses the cluster's own ports and a port twice, and warns when open to all", () => {
+  const spec = (inbound: string) => `name: t\nadminCidrs: ["203.0.113.7/32"]\nprovider: hetzner\nregion: nbg1\ncontrolPlane: {}\ninbound: ${inbound}\n`;
+  assert.throws(() => parseSpec(spec(`[{ port: 6443, from: ["198.51.100.4/32"] }]`)), /6443 is used by the cluster/);
+  assert.throws(() => parseSpec(spec(`[{ port: 30432, from: ["198.51.100.4/32"] }, { port: 30432, from: ["198.51.100.5/32"] }]`)), /listed twice/);
+  assert.throws(() => parseSpec(spec(`[{ port: 30432, from: [] }]`)));
+  assert.match(lint(parseSpec(spec(`[{ port: 30432, from: ["0.0.0.0/0"] }]`))).map((f) => f.message).join("\n"), /30432 to the whole internet/);
+});

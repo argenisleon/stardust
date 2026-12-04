@@ -17,6 +17,9 @@ const Ipv4Cidr = z
 
 const Port = z.number().int().min(1).max(65535);
 
+/** Talos API, trustd, Kubernetes API and KubeSpan: their own rules decide who reaches them. */
+export const RESERVED_PORTS = [50000, 50001, 6443, 51820];
+
 const LoadBalancer = z.object({
   ports: z.array(z.object({ listen: Port, target: Port }).strict()).min(1),
 }).strict();
@@ -114,6 +117,16 @@ export const SpecSchema = z
     adminCidrs: z.array(Ipv4Cidr).min(1),
     controlPlane: ControlPlane,
     pools: z.array(Pool).default([]),
+    /**
+     * More ports open on every node, each only to the addresses given: for
+     * example the nodes of another cluster that follows a database of this one
+     * (postgres-replica --sync). What answers on the port is up to the cluster.
+     */
+    inbound: z.array(z.object({
+      port: Port,
+      from: z.array(Ipv4Cidr).min(1),
+      note: z.string().regex(/^[ -~]{1,60}$/, "up to 60 plain characters").optional(),
+    }).strict()).optional(),
     providers: z
       .object({
         hetzner: z.object({ imageSelector: z.string().default("os=talos") }).strict().optional(),
@@ -130,6 +143,12 @@ export const SpecSchema = z
   })
   .strict()
   .superRefine((spec, ctx) => {
+    const ports = new Set<number>();
+    (spec.inbound ?? []).forEach((rule, i) => {
+      if (RESERVED_PORTS.includes(rule.port)) ctx.addIssue({ code: "custom", path: ["inbound", i, "port"], message: `port ${rule.port} is used by the cluster itself` });
+      if (ports.has(rule.port)) ctx.addIssue({ code: "custom", path: ["inbound", i, "port"], message: `port ${rule.port} is listed twice; put all its addresses in one entry` });
+      ports.add(rule.port);
+    });
     const apps = new Set<string>();
     const domains = new Set<string>();
     (spec.apps ?? []).forEach((app, i) => {

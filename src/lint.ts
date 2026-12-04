@@ -34,6 +34,9 @@ export function lint(spec: Spec): Finding[] {
       findings.push({ level: "warning", message: "On Vultr the API load balancer is restricted to adminCidrs and the nodes, but this has not been tested: check from another address that it does not answer, over IPv6 too." });
     }
   }
+  for (const rule of spec.inbound ?? []) {
+    if (rule.from.some((c) => c.endsWith("/0"))) findings.push({ level: "warning", message: `inbound opens port ${rule.port} to the whole internet; list only the addresses that need it.` });
+  }
   if (spec.adminCidrs.includes("0.0.0.0/0")) {
     findings.push({ level: "warning", message: "adminCidrs contains 0.0.0.0/0: the Talos API is unauthenticated until a node is configured, so anyone could take over a booting node." });
   }

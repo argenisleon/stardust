@@ -52,6 +52,7 @@ Se usa **Barman Cloud + SSE-C**. Una copia que no se sabe recuperar no sirve, y 
 | `postgres-backups` | Lista lo que se puede recuperar |
 | `postgres-restore --name X --from Y [--at fecha] [--from-cluster C]` | Crea **otra** base de datos con los datos de `Y` en ese momento. Nunca escribe sobre la original |
 | `postgres-replica --name X --from Y --from-cluster C` | Crea una base de solo lectura que sigue a `Y` del clúster `C`; ver [Réplica en otro clúster](#réplica-en-otro-clúster) |
+| `postgres-replica ... --sync --from-spec a.yaml` | Igual, pero recibe cada cambio en el momento y la principal no confirma sin ella; ver [Réplica síncrona](#réplica-síncrona-en-otro-clúster) |
 | `postgres-promote --name X --yes` | Convierte esa réplica en la base principal. No se puede deshacer |
 
 Conexión desde una [app](apps.md): la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian como `DATABASE_URL` al secreto `<app>-env` de la app.
@@ -86,6 +87,47 @@ Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket
 - **La contraseña cambia al promover.** Mientras es réplica valen los usuarios de la principal. Al promover, CloudNativePG pone la del secreto `<nombre>-app` del clúster B, que es la que deben usar las apps de ese clúster.
 - **El bucket debe estar fuera de la nube del clúster A.** Si están en la misma y cae, la réplica deja de recibir cambios, aunque se puede promover con lo que ya tenía.
 - **El disco** (`--size`) debe ser al menos como el de la principal.
+
+## Réplica síncrona en otro clúster
+
+**Sin probar en la nube todavía.** Con `--sync`, la réplica del clúster B recibe cada cambio de A en el momento, por una conexión directa, y A **no confirma un commit hasta que B lo tiene en disco**. Si A se pierde mientras B estaba conectada, no se pierde nada de lo confirmado.
+
+```mermaid
+flowchart LR
+  A[Principal<br>clúster A] -- cada commit espera a B --> B[Réplica<br>clúster B]
+  A -. si B no responde, espera a su réplica local .-> A2[Réplica local<br>clúster A]
+  A -- cada cambio, en menos de 1 min --> S[(Bucket)]
+  S -. si la conexión se corta .-> B
+```
+
+| Paso | Dónde | Qué |
+|---|---|---|
+| 1 | Spec de A | `inbound` con el puerto `30432` abierto **solo** a las IP de los nodos de B (la orden del paso 2 dice exactamente qué poner si falta); luego `plan` y `apply` de A |
+| 2 | Clúster B | `postgres-replica b.yaml --name tienda --from tienda --from-spec a.yaml --sync --yes` |
+| Cada mes | Clúster B | La misma orden: renueva el certificado copiado y las direcciones |
+| Si A se pierde | Clúster B | `postgres-promote --name tienda --yes` |
+
+Qué hace la orden:
+
+- **En A**: añade a la base un servicio `NodePort` en el puerto `30432` que apunta siempre a la instancia principal, y la lista síncrona `FIRST 1 ("<B>-tienda", tienda-1, tienda-2)`.
+- **En B**: copia la autoridad de certificados de A (`ca.crt`, nunca su llave) y el certificado de replicación, y crea la réplica con la conexión directa además del bucket.
+- **Al final**: espera hasta que A muestre la réplica como `streaming sync` en `pg_stat_replication`. Si no llega en 10 minutos, lo dice; la réplica sigue funcionando desde el bucket.
+
+Cómo se comporta:
+
+| Situación | Datos confirmados que se pierden | Escrituras en A |
+|---|---|---|
+| Todo funciona | Ninguno | Cada commit espera una ida y vuelta a B |
+| B cortada o atrasada | Hasta 1 minuto si A se pierde en ese tiempo | Siguen: espera a su réplica local |
+| B y la réplica local de A caídas | – | **Se detienen** hasta que una vuelva: nunca se confirma un commit con una sola copia |
+
+- **Latencia**: cada `INSERT`, `UPDATE` o `COMMIT` suma la ida y vuelta entre las nubes: 1 a 5 ms en la misma zona, unos 65 ms entre Nueva York y San Francisco. Las lecturas no cambian.
+- **Lo garantizado es el disco de B, no lo que se lee en B**: una lectura en B puede ir milisegundos atrás.
+- **A necesita 2 instancias**; con una sola la orden se niega, porque cada corte de B detendría sus escrituras.
+- **La conexión va cifrada y con certificado**: CloudNativePG solo deja entrar al usuario de replicación con un certificado firmado por la autoridad de A. El cortafuegos es una segunda barrera.
+- **Hay que repetir la orden cada mes**: CloudNativePG renueva sus certificados (duran unos 3 meses) y el copiado en B caduca. Si caduca, B sigue desde el bucket y A escribe con su réplica local; no se para nada, pero se pierde la sincronía. También hay que repetirla si cambian las IP de los nodos de cualquiera de los dos clústeres (autoescalado, reemplazo de una máquina), y antes actualizar `inbound` en A.
+- **Volver a A tras promover B** es lo mismo de antes: borrar la base en A y crearla como réplica de B, ahora con `--sync` en sentido contrario.
+- **Por qué no `dataDurability: preferred`**: CloudNativePG no lo admite con réplicas de fuera del clúster. La prioridad `FIRST` con la réplica local detrás da el mismo efecto.
 
 ## Decisiones
 

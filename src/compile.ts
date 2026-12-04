@@ -81,6 +81,10 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       ],
     },
     ...(mesh ? [{ id: "kubespan", note: "KubeSpan WireGuard", proto: "udp", port: 51820, sources: [{ kind: "any" }] } as Rule] : []),
+    ...(spec.inbound ?? []).map((r): Rule => ({
+      id: `inbound_${r.port}`, note: r.note ?? `Port ${r.port}`, proto: "tcp", port: r.port,
+      sources: r.from.map((cidr) => ({ kind: "cidr", cidr }) as Source),
+    })),
     ...lbs.filter((l) => l.kind === "pool").flatMap((lb) =>
       lb.ports.map((p): Rule => ({ id: `${lb.key}_${p.target}`, note: `Load balancer ${lb.name}`, proto: "tcp", port: p.target, sources: [{ kind: "lb", lb }] })),
     ),

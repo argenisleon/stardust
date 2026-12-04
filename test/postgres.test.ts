@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
 import { baseManifests as mysqlManifests } from "../src/mysql.js";
-import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, storeManifest } from "../src/postgres.js";
+import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, sourcePatch, storeManifest, SYNC } from "../src/postgres.js";
 import { listFolders, signedHeaders } from "../src/s3.js";
 import { parseSpec } from "../src/spec.js";
 
@@ -333,6 +333,12 @@ test("the published manifests and ours are accepted by a real API server", { ski
   for (const crd of ["clusters.postgresql.cnpg.io", "backups.postgresql.cnpg.io", "scheduledbackups.postgresql.cnpg.io", "objectstores.barmancloud.cnpg.io"]) kubectl(["wait", `crd/${crd}`, "--for=condition=Established", "--timeout=60s"]);
   const restore = { archive: "shop-20261101t000000z", store: "from-old", at: "2026-11-15T00:00:00Z" };
   const items = [...baseManifests(config, "apps-do"), storeManifest("from-old", config, "old", false), ...databaseManifests(db, "shop-20261203t221500z"), ...databaseManifests({ ...db, name: "copy" }, "copy-20261203t221500z", restore), ...databaseManifests({ ...db, name: "far" }, "far-20261203t221500z", { archive: restore.archive, store: restore.store, follow: true })];
+  // A replica in sync with another cluster, and the main database that waits for it.
+  const stream = { hosts: ["192.0.2.1", "192.0.2.2"], port: SYNC.port, applicationName: "apps-do-near", caSecret: "near-source-ca", certSecret: "near-source-replication" };
+  items.push(...databaseManifests({ ...db, name: "near" }, "near-20261203t221500z", { archive: restore.archive, store: restore.store, follow: true, stream }));
+  const main = databaseManifests({ ...db, name: "main" }, "main-20261203t221500z")[0] as any;
+  const patch = sourcePatch("main", "apps-do-near") as any;
+  items.push({ ...main, spec: { ...main.spec, managed: patch.spec.managed, postgresql: { ...main.spec.postgresql, ...patch.spec.postgresql } } });
   // Fields that do not exist are errors.
   kubectl(["apply", "--validate=strict", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
   assert.equal(JSON.parse(kubectl(["get", "clusters.postgresql.cnpg.io", "copy", "-n", "databases", "-o", "json"])).spec.bootstrap.recovery.recoveryTarget.targetTime, restore.at);

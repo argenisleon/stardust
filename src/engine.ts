@@ -101,6 +101,14 @@ export async function loadMembers(spec: Spec, dir: string): Promise<Members> {
   return members;
 }
 
+/** Public addresses of the nodes, as the last apply left them. */
+export async function nodeAddresses(dir: string): Promise<string[]> {
+  const nodes = JSON.parse(await tofu(dir, ["output", "-json", "nodes"])) as Record<string, string>;
+  const found = Object.values(nodes).filter((ip) => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip));
+  if (!found.length) throw new EngineError(`The state in ${dir} has no node addresses. Run plan and apply first.`);
+  return found;
+}
+
 /** The spec of the last successful apply or rollout, or undefined if the cluster was never deployed. */
 export async function loadApplied(dir: string): Promise<Spec | undefined> {
   try {

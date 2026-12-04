@@ -143,6 +143,20 @@ export interface RestorePoint {
   at?: string;
   /** Keeps applying the changes saved there, read-only, until it is promoted. */
   follow?: boolean;
+  /** Also receives each change straight from the other cluster, as it happens. */
+  stream?: Stream;
+}
+
+/** A direct connection to the database of another cluster, besides its backups. */
+export interface Stream {
+  /** Public addresses of the nodes of the other cluster; the first that answers is used. */
+  hosts: string[];
+  port: number;
+  /** How this replica names itself there: the other database waits for it by this name. */
+  applicationName: string;
+  /** Secrets here with the other cluster's certificate authority, and its certificate for replication. */
+  caSecret: string;
+  certSecret: string;
 }
 
 export function checkDatabase(spec: Spec, db: Database): void {
@@ -179,8 +193,12 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
         ...(restore
           ? {
               bootstrap: { recovery: { source: "source", database: "app", owner: "app", ...(restore.at ? { recoveryTarget: { targetTime: restore.at } } : {}) } },
-              externalClusters: [{ name: "source", plugin: plugin(restore.store, restore.archive) }],
-              // It reads the changes from the bucket: nothing connects to the other cluster.
+              externalClusters: [{
+                name: "source", plugin: plugin(restore.store, restore.archive),
+                // Each change as it happens; when the connection fails, from the bucket again.
+                ...(restore.stream ? streamSource(restore.stream) : {}),
+              }],
+              // Without a stream it reads the changes from the bucket: nothing connects to the other cluster.
               ...(restore.follow ? { replica: { enabled: true, source: "source" } } : {}),
             }
           : { bootstrap: { initdb: { database: "app", owner: "app" } } }),
@@ -195,6 +213,19 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
       },
     },
   ];
+}
+
+function streamSource(stream: Stream): Obj {
+  return {
+    connectionParameters: {
+      host: stream.hosts.join(","), port: String(stream.port), user: "streaming_replica", dbname: "postgres",
+      // The other cluster's own authority signs its server certificate; its names are those of its services, not these addresses.
+      sslmode: "verify-ca", application_name: stream.applicationName, connect_timeout: "10",
+    },
+    sslRootCert: { name: stream.caSecret, key: "ca.crt" },
+    sslCert: { name: stream.certSecret, key: "tls.crt" },
+    sslKey: { name: stream.certSecret, key: "tls.key" },
+  };
 }
 
 export interface Options {
@@ -322,7 +353,7 @@ export interface RestoreRequest extends Database {
 }
 
 /** Creates another database with the data of one that was backed up. Never writes over it. */
-export async function restoreDatabase(spec: Spec, config: BackupConfig, req: RestoreRequest, run: Kubectl, opts: Options = {}, follow = false): Promise<string> {
+export async function restoreDatabase(spec: Spec, config: BackupConfig, req: RestoreRequest, run: Kubectl, opts: Options = {}, follow = false, stream?: Stream): Promise<string> {
   const { now = () => new Date(), log = () => {} } = opts;
   checkDatabase(spec, req);
   const at = checkMoment(req.at, now());
@@ -341,7 +372,7 @@ export async function restoreDatabase(spec: Spec, config: BackupConfig, req: Res
     await apply(run, [storeManifest(store, config, cluster, false)]);
   }
   const { name, size, instances } = req;
-  return create({ name, size, instances }, run, opts, { archive, store, at, follow });
+  return create({ name, size, instances }, run, opts, { archive, store, at, follow, ...(stream ? { stream } : {}) });
 }
 
 /**
@@ -385,5 +416,152 @@ export async function promoteDatabase(name: string, run: Kubectl, opts: Options 
     `  kubectl -n ${namespace} get secret ${name}-app -o jsonpath='{.data.uri}' | base64 -d`,
     "The database it followed must not be written to again: what it gets from now on is not here.",
     "If its cluster comes back, delete that database there and create it again with postgres-replica.",
+  ].join("\n");
+}
+
+// ---- Synchronous replica in another cluster ---------------------------------
+
+export const SYNC = {
+  /** Where the main database answers the replica, on every node of its cluster. */
+  port: 30432,
+  /** How long the main database is given to see the replica caught up. */
+  waitSeconds: 600,
+};
+
+/** How a replica names itself to the database it follows: unique across both clusters. */
+export const peerName = (cluster: string, db: string): string => `${cluster}-${db}`;
+
+/** The cluster that has the main database, seen from the one that follows it. */
+export interface Peer {
+  spec: Spec;
+  run: Kubectl;
+  /** Public addresses of its nodes. */
+  addresses: string[];
+  /** As last applied: the firewall that is really there, not the one in the file. */
+  applied: Spec;
+}
+
+/**
+ * What the main database gets: a fixed port on every node, and the list of who
+ * must have each change before a commit is confirmed. The replica of the other
+ * cluster goes first; when it is not connected and caught up, PostgreSQL takes
+ * the next one, a replica of its own cluster, so writes do not stop for it.
+ */
+export function sourcePatch(db: string, standby: string): Obj {
+  return {
+    spec: {
+      managed: {
+        services: {
+          additional: [{
+            selectorType: "rw",
+            serviceTemplate: {
+              metadata: { name: `${db}-peer`, labels },
+              spec: { type: "NodePort", ports: [{ name: "postgres", protocol: "TCP", port: 5432, targetPort: 5432, nodePort: SYNC.port }] },
+            },
+          }],
+        },
+      },
+      postgresql: { synchronous: { method: "first", number: 1, standbyNamesPre: [standby] } },
+    },
+  };
+}
+
+const ipv4 = (text: string): number => text.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+
+/** Addresses that no rule of `inbound` for the port lets in. */
+export function notAllowed(applied: Spec, port: number, addresses: string[]): string[] {
+  const cidrs = (applied.inbound ?? []).filter((r) => r.port === port).flatMap((r) => r.from);
+  return addresses.filter((ip) => !cidrs.some((cidr) => {
+    const [base, bits] = cidr.split("/");
+    const mask = Number(bits) === 0 ? 0 : (0xffffffff << (32 - Number(bits))) >>> 0;
+    return ((ipv4(ip) & mask) >>> 0) === ((ipv4(base!) & mask) >>> 0);
+  }));
+}
+
+export interface SyncRequest extends Database {
+  /** The database of the other cluster. */
+  from: string;
+}
+
+/**
+ * A replica in this cluster that receives each change of a database of
+ * another cluster as it happens, and that the other database waits for before
+ * confirming a commit. It also keeps reading the bucket, so it catches up on
+ * its own when the connection comes back. Run again, it renews what it
+ * copied: the certificate, which the other cluster renews every few months,
+ * and the addresses, if the nodes changed.
+ */
+export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncRequest, run: Kubectl, peer: Peer, ownAddresses: string[], opts: Options = {}): Promise<string> {
+  const { log = () => {}, sleep = realSleep } = opts;
+  if (peer.spec.name === spec.name) throw new SpecError("--from-spec is the spec of another cluster, the one that has the database.");
+  checkDatabase(spec, req);
+  await requireInstalled(run);
+  await requireInstalled(peer.run);
+  const there = async (path: string) => (await peer.run(["get", CLUSTERS, req.from, ...inDb, "--ignore-not-found", "-o", `jsonpath={${path}}`])).trim();
+  if (!(await there(".metadata.name"))) throw new SpecError(`Cluster '${peer.spec.name}' has no database '${req.from}'.`);
+  if ((await there(".spec.replica.enabled")) === "true") throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' is itself a replica; follow the main one.`);
+  // With one instance a commit would wait for this replica alone, and stop whenever this cluster is cut off.
+  if (Number(await there(".spec.instances")) < 2) throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' has one instance. It needs 2, so that its writes go on when this cluster is cut off.`);
+  const missing = notAllowed(peer.applied, SYNC.port, ownAddresses);
+  if (missing.length) {
+    throw new SpecError([
+      `The firewall of cluster '${peer.spec.name}' does not let ${missing.join(", ")} reach port ${SYNC.port}. In its spec, have:`,
+      "inbound:",
+      `  - port: ${SYNC.port}`,
+      `    note: Replica of ${req.from} in ${spec.name}`,
+      `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
+      "Then run plan and apply for that cluster, and this again. Nothing was changed.",
+    ].join("\n"));
+  }
+
+  const renewing = await exists(run, req.name);
+  if (renewing) {
+    const mine = async (path: string) => (await run(["get", CLUSTERS, req.name, ...inDb, "-o", `jsonpath={${path}}`])).trim();
+    // Promoted, it is a database of its own: the other one must not wait for it.
+    if ((await mine(".spec.replica.enabled")) !== "true") throw new SpecError(`Database '${req.name}' accepts writes: it is not a replica any more. Nothing was changed.`);
+    if (!(await mine(".spec.externalClusters[0].connectionParameters.host"))) throw new SpecError(`There is already a database '${req.name}', and it follows only from the bucket. Nothing was changed.`);
+  }
+
+  const standby = peerName(spec.name, req.name);
+  const stream: Stream = { hosts: peer.addresses, port: SYNC.port, applicationName: standby, caSecret: `${req.name}-source-ca`, certSecret: `${req.name}-source-replication` };
+  log(`Copying the certificates of '${req.from}' from cluster '${peer.spec.name}'`);
+  const copy = async (from: string, to: string, keys: string[]): Promise<Obj> => {
+    const { data = {} } = JSON.parse(await peer.run(["get", "secret", from, ...inDb, "-o", "json"])) as { data?: Record<string, string> };
+    const absent = keys.filter((k) => !data[k]);
+    if (absent.length) throw new SpecError(`Secret ${from} of cluster '${peer.spec.name}' has no ${absent.join(", ")}.`);
+    return { apiVersion: "v1", kind: "Secret", metadata: meta(to), type: "Opaque", data: Object.fromEntries(keys.map((k) => [k, data[k]!])) };
+  };
+  await apply(run, [await copy(`${req.from}-ca`, stream.caSecret, ["ca.crt"]), await copy(`${req.from}-replication`, stream.certSecret, ["tls.crt", "tls.key"])]);
+
+  log(`Opening port ${SYNC.port} for '${req.from}' and making its commits wait for '${standby}'`);
+  await peer.run(["patch", CLUSTERS, req.from, ...inDb, "--type=merge", "-p", JSON.stringify(sourcePatch(req.from, standby))]);
+
+  if (renewing) {
+    // The addresses may have changed; the certificates are read again on reconnecting.
+    await run(["patch", CLUSTERS, req.name, ...inDb, "--type=json", "-p", JSON.stringify([{ op: "replace", path: "/spec/externalClusters/0/connectionParameters/host", value: stream.hosts.join(",") }])]);
+  } else {
+    await restoreDatabase(spec, config, { ...req, fromCluster: peer.spec.name, at: undefined }, run, opts, true, stream);
+  }
+
+  log("Waiting until the main database confirms each commit with this replica");
+  const primary = await there(".status.currentPrimary");
+  let state = "";
+  for (let waited = 0; ; waited += 10) {
+    state = (await peer.run(["exec", primary, ...inDb, "-c", "postgres", "--", "psql", "-U", "postgres", "-tAc",
+      `select state || ' ' || sync_state from pg_stat_replication where application_name = '${standby}'`]).catch(() => "")).trim();
+    if (state === "streaming sync" || waited >= SYNC.waitSeconds) break;
+    await sleep(10_000);
+  }
+  if (state !== "streaming sync") {
+    throw new SpecError([
+      `'${req.name}' was ${renewing ? "renewed" : "created"}, but '${req.from}' does not wait for it yet (${state || "not connected"}). Meanwhile it follows from the bucket, up to ${POSTGRES.archiveSeconds / 60} minute(s) behind.`,
+      `Check that port ${SYNC.port} of cluster '${peer.spec.name}' is reachable from here, and see kubectl -n ${namespace} logs ${req.name}-1 -c postgres.`,
+    ].join("\n"));
+  }
+  return [
+    `Database '${req.name}' ${renewing ? "was renewed, and" : `is running as a replica of '${req.from}' of cluster '${peer.spec.name}', and`} receives each change as it happens.`,
+    `'${req.from}' confirms a commit only once '${req.name}' has it on disk; when this cluster is cut off, once a replica of its own has it.`,
+    "Run this again every month: the certificate copied here expires when the other cluster renews its own.",
+    `To make it the main one, when the other is lost: postgres-promote --name ${req.name} --yes`,
   ].join("\n");
 }
