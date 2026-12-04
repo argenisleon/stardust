@@ -20,21 +20,30 @@ Commands that only read the spec:
 
 Commands that run OpenTofu (provider tokens must be in the environment):
   plan       Save a plan and print its id and changes (first deployment)
-  apply      Apply a saved plan: --plan-id <id>
+  apply      Apply a saved plan, then deploy the apps of the spec: --plan-id <id>, optionally --email <address>
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   storage    Install volumes on DigitalOcean disks: --yes
-  apps       Deploy the apps of the spec and delete the ones it no longer has: --yes, optionally --email <address>
+  apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
-                 [--context <folder of the app in its repository>]
-  canine     Install Canine, which deploys GitHub repositories: --yes, optionally --email <address>
-  canine-backup   Back up Canine's database now
-  canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
+                 [--context <folder of the app in its repository>] [--dockerfile <file>]
+  apps-env   Replace the secret variables of apps with a .env file and restart them:
+             --name <app>[,<app>...] --env-file <file> [--database <name of a database of the cluster>] --yes
   postgres          Install PostgreSQL with continuous backups: --yes
   postgres-create   Create a database: --name <name> [--size <GiB>] [--instances N] --yes
   postgres-backup   Save a full copy of a database now: --name <name>
   postgres-backups  List the databases that can be recovered: [--from-cluster <name>]
   postgres-restore  Create another database from backups: --name <new> --from <name> [--at <moment>]
                     [--from-cluster <name>] [--size <GiB>] [--instances N] --yes
+  postgres-replica  Create a read-only database that follows one of another cluster, from its backups:
+                    --name <new> --from <name> --from-cluster <name> [--size <GiB>] [--instances N] --yes
+  postgres-promote  Make a replica the main database, for when the other cluster is lost:
+                    --name <name> --yes (there is no undo)
+  mysql          Set up MySQL with a daily encrypted dump: --yes
+  mysql-create   Create a MySQL database: --name <name> [--size <GiB>] --yes
+  mysql-backup   Save a dump of a MySQL database now: --name <name>
+  mysql-backups  List the dumps that can be loaded: [--from-cluster <name>]
+  mysql-restore  Create another MySQL database from a dump: --name <new> --from <name> [--at <moment>]
+                 [--from-cluster <name>] [--size <GiB>] --yes
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -60,10 +69,12 @@ async function main(): Promise<void> {
       yes: { type: "boolean", default: false },
 
       email: { type: "string" },
-      backup: { type: "string" },
       name: { type: "string" },
       branch: { type: "string" },
       context: { type: "string" },
+      dockerfile: { type: "string" },
+      "env-file": { type: "string" },
+      database: { type: "string" },
       instances: { type: "string" },
       from: { type: "string" },
       "from-cluster": { type: "string" },
@@ -121,12 +132,17 @@ async function main(): Promise<void> {
       check(spec);
       const summary = await engine.plan(spec, engine.workdir(spec));
       console.log(JSON.stringify(summary, null, 2));
+      if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
       break;
     }
-    case "apply":
+    case "apply": {
       if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
-      console.log(await engine.apply(engine.workdir(spec), values["plan-id"]));
+      const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
+      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFromEnv(), log: (m) => console.error(m) });
+      console.log(result.text);
+      if (result.appsFailed) process.exitCode = 1;
       break;
+    }
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
       if (values["keep-volumes"] && values["delete-volumes"]) throw new SpecError("Choose --keep-volumes or --delete-volumes, not both.");
@@ -137,7 +153,7 @@ async function main(): Promise<void> {
       storageToken(spec);
       if (!values.yes) {
         console.log(`Would install the DigitalOcean volume driver in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
-        console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account, and Canine can read it.`);
+        console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account.`);
         console.log("Run it again with --yes to install it.");
         break;
       }
@@ -166,45 +182,89 @@ async function main(): Promise<void> {
       const { workflowFor } = await import("./apps.js");
       const app = (spec.apps ?? []).find((a) => a.name === values.name);
       if (!app) throw new SpecError(`apps-workflow needs --name with one of the apps of the spec: ${(spec.apps ?? []).map((a) => a.name).join(", ") || "it has none"}.`);
-      process.stdout.write(workflowFor(app, values.branch, values.context));
+      process.stdout.write(workflowFor(app, values.branch, values.context, values.dockerfile));
       break;
     }
-    case "canine": {
-      const { CANINE, canineWarnings, installCanine } = await import("./canine.js");
+    case "apps-env": {
+      const { parseEnvFile, databaseEnv, setAppEnv } = await import("./apps.js");
+      const names = (values.name ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+      const known = (spec.apps ?? []).map((a) => a.name);
+      if (!names.length || names.some((n) => !known.includes(n))) throw new SpecError(`apps-env needs --name with apps of the spec, separated by commas: ${known.join(", ") || "it has none"}.`);
+      if (!values["env-file"]) throw new SpecError("apps-env needs --env-file <file> with KEY=value lines.");
+      const vars = parseEnvFile(await readFile(values["env-file"], "utf8"));
+      const dir = engine.workdir(spec);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      if (values.database) {
+        const { POSTGRES } = await import("./postgres.js");
+        const secret = await run(["get", "secret", `${values.database}-app`, "-n", POSTGRES.namespace, "--ignore-not-found", "-o", "json"]);
+        if (!secret.trim()) throw new SpecError(`The cluster has no database '${values.database}'.`);
+        // The database of the cluster wins over the one the file names.
+        Object.assign(vars, databaseEnv(secret, POSTGRES.namespace));
+      }
       if (!values.yes) {
-        console.log(`Would install in cluster '${spec.name}': Traefik, cert-manager, PostgreSQL and Canine.`);
-        console.log("Canine gets full access to the cluster, including the secrets in kube-system (OpenTofu state, provider token).");
-        console.log(`Namespaces: ${[CANINE.ingressNamespace, "cert-manager", CANINE.dbNamespace, CANINE.namespace, CANINE.buildNamespace].join(", ")}.`);
-        for (const w of canineWarnings(spec)) console.log(`warning: ${w}`);
-        console.log("Run it again with --yes to install it. --email <address> is optional: it is sent to Let's Encrypt.");
+        console.log(`Would replace the secret variables of ${names.join(", ")} with ${Object.keys(vars).length}: ${Object.keys(vars).sort().join(", ")}.`);
+        console.log("Variables they had and the file does not are removed. The running apps restart, one replica at a time.");
+        console.log("Run it again with --yes to do it.");
         break;
       }
-      const { backupConfig } = await import("./backup.js");
-      const backup = backupConfig();
-      const applied = await engine.loadApplied(engine.workdir(spec));
-      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      console.log(await installCanine(applied, engine.workdir(spec), values.email, { log: (m) => console.error(m), backup }));
+      console.log(await setAppEnv(names, vars, run));
       break;
     }
-    case "canine-backup":
-    case "canine-restore": {
-      const { backupNow, restoreBackup, restoreManifest } = await import("./backup.js");
-      const run = (args: string[], stdin?: string) => engine.kubectl(engine.workdir(spec), args, stdin);
-      if (command === "canine-backup") {
-        console.log(await backupNow(run));
+    case "mysql":
+    case "mysql-create":
+    case "mysql-backup":
+    case "mysql-backups":
+    case "mysql-restore": {
+      const my = await import("./mysql.js");
+      const { backupConfig } = await import("./backup.js");
+      const dir = engine.workdir(spec);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      const opts = { log: (m: string) => console.error(m) };
+      const config = () => {
+        const found = backupConfig();
+        if (!found) throw new SpecError("MySQL needs the STARDUST_BACKUP_ variables for its dumps; see docs/mysql.md.");
+        return found;
+      };
+      if (command === "mysql-backups") {
+        const found = await my.listDumps(config(), values["from-cluster"] ?? spec.name);
+        console.log(found.length ? found.join("\n") : "There are none.");
         break;
       }
-      if (!values.backup) throw new SpecError("canine-restore needs --backup <name|latest>.");
-      restoreManifest(values.backup);
-      if (!values.yes) throw new SpecError(`canine-restore replaces everything in Canine's database in cluster '${spec.name}' with '${values.backup}'. Run it again with --yes to confirm.`);
-      console.log(await restoreBackup(values.backup, run));
+      if (command === "mysql") {
+        const backup = config();
+        if (!values.yes) {
+          console.log(`Would keep in cluster '${spec.name}' the key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD, to dump MySQL databases.`);
+          console.log("Run it again with --yes to do it.");
+          break;
+        }
+        console.log(await my.installMysql(spec, backup, run));
+        break;
+      }
+      if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
+      if (command === "mysql-backup") {
+        console.log(await my.backupDatabase(values.name, run));
+        break;
+      }
+      const db = { name: values.name, size: values.size === undefined ? 10 : Number(values.size) };
+      my.checkDatabase(db);
+      if (command === "mysql-restore" && !values.from) throw new SpecError("mysql-restore needs --from <name>; see mysql-backups.");
+      if (!values.yes) {
+        console.log(`Would create MySQL database '${db.name}' in cluster '${spec.name}': 1 instance with a disk of ${db.size} GiB, about ${(db.size * my.MYSQL.usdPerGib).toFixed(2)} USD per month.`);
+        console.log("Run it again with --yes to create it.");
+        break;
+      }
+      console.log(command === "mysql-create"
+        ? await my.createDatabase(db, run, opts)
+        : await my.restoreDatabase(spec, config(), { ...db, from: values.from!, fromCluster: values["from-cluster"], at: values.at }, run, opts));
       break;
     }
     case "postgres":
     case "postgres-create":
     case "postgres-backup":
     case "postgres-backups":
-    case "postgres-restore": {
+    case "postgres-restore":
+    case "postgres-replica":
+    case "postgres-promote": {
       const pg = await import("./postgres.js");
       const { backupConfig } = await import("./backup.js");
       const dir = engine.workdir(spec);
@@ -229,7 +289,7 @@ async function main(): Promise<void> {
         const backup = config();
         if (!values.yes) {
           console.log(`Would install CloudNativePG and its backups plugin in cluster '${spec.name}', and cert-manager if it is missing.`);
-          console.log("The key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD would be kept in the cluster. Canine can read them.");
+          console.log("The key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD would be kept in the cluster.");
           console.log("Run it again with --yes to install it.");
           break;
         }
@@ -241,18 +301,27 @@ async function main(): Promise<void> {
         console.log(await pg.backupDatabase(values.name, run));
         break;
       }
+      if (command === "postgres-promote") {
+        if (!values.yes) throw new SpecError(`postgres-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
+        console.log(await pg.promoteDatabase(values.name, run, opts));
+        break;
+      }
       const number = (value: string | undefined, fallback: number) => (value === undefined ? fallback : Number(value));
       const db = { name: values.name, size: number(values.size, 10), instances: number(values.instances, 2) };
       pg.checkDatabase(spec, db);
-      if (command === "postgres-restore" && !values.from) throw new SpecError("postgres-restore needs --from <name>; see postgres-backups.");
+      if (command !== "postgres-create" && !values.from) throw new SpecError(`${command} needs --from <name>; see postgres-backups.`);
+      if (command === "postgres-replica" && !values["from-cluster"]) throw new SpecError("postgres-replica needs --from-cluster <name>, the cluster that has the database.");
       if (!values.yes) {
-        console.log(`Would create database '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
+        console.log(`Would create ${command === "postgres-replica" ? "read-only replica" : "database"} '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
         console.log("Run it again with --yes to create it.");
         break;
       }
+      const source = { ...db, from: values.from!, fromCluster: values["from-cluster"] };
       console.log(command === "postgres-create"
         ? await pg.createDatabase(await applied(), db, run, opts)
-        : await pg.restoreDatabase(await applied(), config(), { ...db, from: values.from!, fromCluster: values["from-cluster"], at: values.at }, run, opts));
+        : command === "postgres-replica"
+          ? await pg.replicateDatabase(await applied(), config(), source, run, opts)
+          : await pg.restoreDatabase(await applied(), config(), { ...source, at: values.at }, run, opts));
       break;
     }
     case "restore-state":

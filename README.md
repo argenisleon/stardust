@@ -107,7 +107,7 @@ pools:
 
 Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
-La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. Vea [docs/apps.md](docs/apps.md) (sin probar en un clúster todavía).
+La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. `apply` las despliega después de las máquinas. Vea [docs/apps.md](docs/apps.md) ([probado en DigitalOcean](docs/apps.md#prueba-en-digitalocean)).
 
 | Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
 |---|---|---|---|---|
@@ -157,7 +157,7 @@ npm run mcp
 | `estimate` | Costo mensual estimado | No |
 | `scale` | Especificación nueva, costo antes y después, diagrama con los nodos afectados | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador | No |
-| `apply` | Aplica el plan con ese identificador | **Sí** |
+| `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
 

@@ -1,6 +1,6 @@
 import { createHash, scryptSync } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
-import { CANINE, type Kubectl } from "./canine.js";
+import { INGRESS, type Kubectl } from "./ingress.js";
 import { listFolders } from "./s3.js";
 import { SpecError, type Spec } from "./spec.js";
 
@@ -24,7 +24,7 @@ export const POSTGRES = {
   store: "backups",
   image: "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:642f8994614f9cd395c59d29092d2c4b6e8d36694b27c76f16a3a5fecfb0343d",
   keepDays: 30,
-  /** Six fields: the first one is seconds. After Canine's. */
+  /** Six fields: the first one is seconds. */
   schedule: "0 45 3 * * *",
   usdPerGib: 0.1,
 };
@@ -83,7 +83,7 @@ const SECRET = "stardust-backups";
 const CLUSTERS = "clusters.postgresql.cnpg.io";
 const BACKUPS = "backups.postgresql.cnpg.io";
 
-/** Apart from the folders of Canine's backups, which are at the root of the bucket. */
+/** In its own folder, so other backups can share the bucket. */
 const folder = (cluster: string) => `postgres/${cluster}`;
 
 export function storeManifest(name: string, config: BackupConfig, cluster: string, keep: boolean): Obj {
@@ -102,7 +102,10 @@ export function storeManifest(name: string, config: BackupConfig, cluster: strin
       },
       instanceSidecarConfiguration: {
         // Checksums that S3-compatible storage does not always accept.
-        env: [{ name: "AWS_REQUEST_CHECKSUM_CALCULATION", value: "when_required" }, { name: "AWS_RESPONSE_CHECKSUM_VALIDATION", value: "when_required" }],
+        env: [
+          { name: "AWS_REQUEST_CHECKSUM_CALCULATION", value: "when_required" }, { name: "AWS_RESPONSE_CHECKSUM_VALIDATION", value: "when_required" },
+          ...(config.region ? [{ name: "AWS_DEFAULT_REGION", value: config.region }] : []),
+        ],
       },
     },
   };
@@ -132,6 +135,8 @@ export interface RestorePoint {
   store: string;
   /** Undefined means up to the last change saved. */
   at?: string;
+  /** Keeps applying the changes saved there, read-only, until it is promoted. */
+  follow?: boolean;
 }
 
 export function checkDatabase(spec: Spec, db: Database): void {
@@ -169,13 +174,19 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
           ? {
               bootstrap: { recovery: { source: "source", database: "app", owner: "app", ...(restore.at ? { recoveryTarget: { targetTime: restore.at } } : {}) } },
               externalClusters: [{ name: "source", plugin: plugin(restore.store, restore.archive) }],
+              // It reads the changes from the bucket: nothing connects to the other cluster.
+              ...(restore.follow ? { replica: { enabled: true, source: "source" } } : {}),
             }
           : { bootstrap: { initdb: { database: "app", owner: "app" } } }),
       },
     },
     {
       apiVersion: "postgresql.cnpg.io/v1", kind: "ScheduledBackup", metadata: meta(`${db.name}-daily`),
-      spec: { schedule: POSTGRES.schedule, cluster: { name: db.name }, method: "plugin", pluginConfiguration: { name: POSTGRES.plugin }, backupOwnerReference: "cluster" },
+      spec: {
+        schedule: POSTGRES.schedule, cluster: { name: db.name }, method: "plugin", pluginConfiguration: { name: POSTGRES.plugin }, backupOwnerReference: "cluster",
+        // The copy of a replica ends with the next change of the database it follows, which may take long: nobody waits for it.
+        ...(restore?.follow ? { immediate: true } : {}),
+      },
     },
   ];
 }
@@ -206,7 +217,7 @@ export async function installPostgres(spec: Spec, config: BackupConfig, run: Kub
   const applyText = (text: string) => run(["apply", "--server-side", "--force-conflicts", "-f", "-"], text);
   if (!(await run(["get", "deployment", "cert-manager-webhook", "-n", "cert-manager", "--ignore-not-found", "-o", "name"])).trim()) {
     log("Installing cert-manager");
-    await run(["apply", "-f", CANINE.certManager]);
+    await run(["apply", "-f", INGRESS.certManager]);
   }
   await ready("cert-manager", "cert-manager-webhook");
   log("Installing CloudNativePG");
@@ -259,6 +270,13 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
   await apply(run, databaseManifests(db, archiveName(db.name, now()), restore));
   log(restore ? "Recovering the data" : "Creating the database");
   await run(["wait", `${CLUSTERS}/${db.name}`, ...inDb, "--for=condition=Ready", "--timeout=30m"]);
+  if (restore?.follow) {
+    return [
+      `Database '${db.name}' is running as a replica of '${restore.archive}'. It cannot be written to.`,
+      "It applies each change once the other cluster saves it, up to 5 minutes later.",
+      `To make it the main one, when the other is lost: postgres-promote --name ${db.name} --yes`,
+    ].join("\n");
+  }
   // Until there is a first full copy nothing can be recovered.
   log("Saving the first full copy");
   await backupDatabase(db.name, run, opts);
@@ -266,7 +284,7 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
     `Database '${db.name}' is running and backed up.`,
     "Its address, with the password:",
     `  kubectl -n ${namespace} get secret ${db.name}-app -o jsonpath='{.data.uri}' | base64 -d`,
-    "It only works inside the cluster. In Canine, put it in DATABASE_URL.",
+    "It only works inside the cluster. Give it to an app in its secret <app>-env, as DATABASE_URL (see docs/apps.md).",
   ].join("\n");
 }
 
@@ -298,7 +316,7 @@ export interface RestoreRequest extends Database {
 }
 
 /** Creates another database with the data of one that was backed up. Never writes over it. */
-export async function restoreDatabase(spec: Spec, config: BackupConfig, req: RestoreRequest, run: Kubectl, opts: Options = {}): Promise<string> {
+export async function restoreDatabase(spec: Spec, config: BackupConfig, req: RestoreRequest, run: Kubectl, opts: Options = {}, follow = false): Promise<string> {
   const { now = () => new Date(), log = () => {} } = opts;
   checkDatabase(spec, req);
   const at = checkMoment(req.at, now());
@@ -310,12 +328,56 @@ export async function restoreDatabase(spec: Spec, config: BackupConfig, req: Res
   // The newest that already existed at that moment.
   const archive = same.filter((a) => a === req.from || !at || a.slice(-16, -1) <= stamp(new Date(at))).at(-1);
   if (!archive) throw new SpecError(`There are no backups of '${req.from}'${at && same.length ? ` from before ${at}` : ""} in cluster '${cluster}'. There are: ${all.join(", ") || "none"}.`);
-  log(`Recovering from '${archive}' of cluster '${cluster}'${at ? ` at ${at}` : ""}`);
+  log(`${follow ? "Following" : "Recovering from"} '${archive}' of cluster '${cluster}'${at ? ` at ${at}` : ""}`);
   let store = POSTGRES.store;
   if (cluster !== spec.name) {
     store = `from-${cluster}`.slice(0, 63);
     await apply(run, [storeManifest(store, config, cluster, false)]);
   }
   const { name, size, instances } = req;
-  return create({ name, size, instances }, run, opts, { archive, store, at });
+  return create({ name, size, instances }, run, opts, { archive, store, at, follow });
+}
+
+/**
+ * A read-only database in this cluster that keeps up with one of another
+ * cluster, from the changes that one saves in the bucket. The two clusters
+ * never connect to each other, so it goes on with the other one unreachable.
+ */
+export async function replicateDatabase(spec: Spec, config: BackupConfig, req: Omit<RestoreRequest, "at">, run: Kubectl, opts: Options = {}): Promise<string> {
+  // In the same cluster the instances of a database already do this, and faster.
+  if (!req.fromCluster || req.fromCluster === spec.name) throw new SpecError("postgres-replica needs --from-cluster <name> with another cluster, the one that has the database.");
+  return restoreDatabase(spec, config, { ...req, at: undefined }, run, opts, true);
+}
+
+/**
+ * Makes a replica the main database. There is no way back: from here on it
+ * and the one it followed are two different databases.
+ */
+export async function promoteDatabase(name: string, run: Kubectl, opts: Options = {}): Promise<string> {
+  const { log = () => {}, sleep = realSleep } = opts;
+  await requireInstalled(run);
+  if (!(await exists(run, name))) throw new SpecError(`There is no database '${name}'.`);
+  const field = async (path: string) => (await run(["get", CLUSTERS, name, ...inDb, "-o", `jsonpath={${path}}`])).trim();
+  if ((await field(".spec.replica.enabled")) !== "true") throw new SpecError(`Database '${name}' is not a replica: it already accepts writes. Nothing was changed.`);
+  log("Applying the last changes saved and promoting");
+  await run(["patch", CLUSTERS, name, ...inDb, "--type=merge", "-p", JSON.stringify({ spec: { replica: { enabled: false } } })]);
+  for (let i = 0; ; i++) {
+    // The instance restarts on the way, and refuses the question meanwhile.
+    const following = await field(".status.currentPrimary")
+      .then((pod) => run(["exec", pod, ...inDb, "-c", "postgres", "--", "psql", "-U", "postgres", "-tAc", "select pg_is_in_recovery()"]))
+      .catch(() => "t");
+    if (following.trim() === "f") break;
+    if (i === 120) throw new SpecError(`Database '${name}' did not start accepting writes in time; see kubectl -n ${namespace} get ${CLUSTERS} ${name}.`);
+    await sleep(5_000);
+  }
+  // Its copy as a replica may not have ended, and without a full copy nothing can be recovered.
+  log("Saving a full copy");
+  await backupDatabase(name, run, opts);
+  return [
+    `Database '${name}' now accepts writes, and is backed up on its own.`,
+    "Its address, with the password, which is not the one of the database it followed:",
+    `  kubectl -n ${namespace} get secret ${name}-app -o jsonpath='{.data.uri}' | base64 -d`,
+    "The database it followed must not be written to again: what it gets from now on is not here.",
+    "If its cluster comes back, delete that database there and create it again with postgres-replica.",
+  ].join("\n");
 }

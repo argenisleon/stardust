@@ -10,19 +10,17 @@ Son piezas ya hechas; stardust solo las instala y las configura.
 |---|---|---|
 | [CloudNativePG](https://cloudnative-pg.io) | 1.30.2 | Crea PostgreSQL, sus réplicas y el cambio automático de principal |
 | [Complemento Barman Cloud](https://cloudnative-pg.io/plugin-barman-cloud/) | 0.16.0 | Copias continuas a Spaces y recuperación |
-| cert-manager | el de Canine | Lo necesita el complemento. Si falta, `postgres` lo instala |
+| cert-manager | el de las [apps](apps.md) | Lo necesita el complemento. Si falta, `postgres` lo instala |
 
 Los manifiestos de ambos se aceptan en una API de Kubernetes 1.37 real, sin nodos. **CloudNativePG 1.30 dice «probado, pero no soportado» para Kubernetes 1.37**; la 1.31, prevista para diciembre de 2026, sí lo soporta.
 
 ## Copia diaria y copia continua
 
-| | `pg_dump` diario (lo que tiene Canine) | Continua |
+| | `pg_dump` diario | Continua |
 |---|---|---|
 | Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Como máximo unos 5 minutos; 122 s en la prueba |
 | Recuperar un momento exacto | No | Sí, dentro de la ventana de retención |
 | Cae un nodo | Se espera al disco | Pasa a la réplica: 25 s en la prueba |
-
-La base de datos interna de Canine seguiría con su copia diaria.
 
 ## Cifrado
 
@@ -53,8 +51,40 @@ Se usa **Barman Cloud + SSE-C**. Una copia que no se sabe recuperar no sirve, y 
 | `postgres-backup --name X` | Copia completa ahora |
 | `postgres-backups` | Lista lo que se puede recuperar |
 | `postgres-restore --name X --from Y [--at fecha] [--from-cluster C]` | Crea **otra** base de datos con los datos de `Y` en ese momento. Nunca escribe sobre la original |
+| `postgres-replica --name X --from Y --from-cluster C` | Crea una base de solo lectura que sigue a `Y` del clúster `C`; ver [Réplica en otro clúster](#réplica-en-otro-clúster) |
+| `postgres-promote --name X --yes` | Convierte esa réplica en la base principal. No se puede deshacer |
 
-Conexión desde una app de Canine: la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian a `DATABASE_URL` en las variables del proyecto.
+Conexión desde una [app](apps.md): la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian como `DATABASE_URL` al secreto `<app>-env` de la app.
+
+## Réplica en otro clúster
+
+**[Probado en DigitalOcean](#prueba-de-la-réplica-entre-clústeres)** el 2026-12-04, entre dos regiones. Sirve para tener la base de datos lista en un segundo clúster, por ejemplo en otra nube, y pasar a él si se pierde el primero.
+
+La réplica no se conecta al otro clúster. Lee del bucket el registro de cambios que la base principal ya guarda como copia continua, y lo va aplicando. Por eso sigue funcionando cuando el otro clúster no responde, y no hay que abrir ningún puerto entre ellos.
+
+```mermaid
+flowchart LR
+  A[Base principal<br>clúster A] -- guarda cada cambio --> B[(Bucket de copias)]
+  B -- lee y aplica --> C[Réplica de solo lectura<br>clúster B]
+  C -- guarda sus propias copias --> B
+```
+
+Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket y la misma contraseña.
+
+| Paso | Orden, en el clúster B |
+|---|---|
+| Ver qué se puede seguir | `postgres-backups --from-cluster A` |
+| Crear la réplica | `postgres-replica --name tienda --from tienda --from-cluster A --yes` |
+| Pasar a ella cuando A se pierde | `postgres-promote --name tienda --yes` |
+
+- **Retraso de hasta unos 5 minutos.** La principal guarda un trozo del registro cuando se llena (16 MB) o a los 5 minutos. Lo que no llegó al bucket se pierde al promover.
+- **La promoción es manual y no tiene vuelta atrás.** Desde ese momento son dos bases distintas. Si la antigua principal vuelve y alguien escribe en ella, esos datos no están en la nueva.
+- **Para volver al clúster A**, se borra allí la base antigua y se crea de nuevo con `postgres-replica`, siguiendo a la de B. No hay cambio ordenado sin pérdida: CloudNativePG lo permite con su «topología distribuida», que aquí no se usa.
+- **La réplica guarda sus propias copias desde el principio**, en su carpeta. Así, al promoverla no hay que cambiarle nada más. Ocupa en el bucket lo mismo que la principal.
+- **La primera copia completa de la réplica no se espera**: termina con el siguiente cambio de la principal, y con la base sin uso puede tardar. `postgres-promote` guarda una completa antes de terminar.
+- **La contraseña cambia al promover.** Mientras es réplica valen los usuarios de la principal. Al promover, CloudNativePG pone la del secreto `<nombre>-app` del clúster B, que es la que deben usar las apps de ese clúster.
+- **El bucket debe estar fuera de la nube del clúster A.** Si están en la misma y cae, la réplica deja de recibir cambios, aunque se puede promover con lo que ya tenía.
+- **El disco** (`--size`) debe ser al menos como el de la principal.
 
 ## Decisiones
 
@@ -68,7 +98,6 @@ Conexión desde una app de Canine: la dirección y la contraseña quedan en un s
 - **Al vaciar un nodo con todos los demás ocupados por la base, el autoescalado añade uno**: la instancia desalojada no cabe junto a la otra. Luego se quita solo.
 - **`--at` espera a que se guarde ese momento**, hasta 5 minutos.
 - **Memoria de cada instancia:** pide 512 MiB y como máximo 1 GiB. Por ahora no se puede cambiar.
-- **Canine puede leerlo todo**: tiene control total del clúster.
 
 ## Costo
 
@@ -101,12 +130,50 @@ Conexión desde una app de Canine: la dirección y la contraseña quedan en un s
 | Recuperar una tabla borrada, a un momento exacto, en otra base | 1 000 filas idénticas; 4 min 9 s. La original siguió funcionando |
 | Destruir el clúster y sus discos mientras escribía, y recuperar en otro de otro nombre | 7 min 9 s desde que no había nada (2 min 46 s la base). Se perdieron los últimos 122 s (500 filas); sin huecos en las 11 767 anteriores, y se puede escribir con la contraseña nueva |
 
+## Prueba de la réplica entre clústeres
+
+2026-12-04: dos clústeres a la vez, A en `nyc3` y B en `sfo3`, cada uno con 1 control plane y 2 nodos `web` `medium`. Base de 2 GiB y 2 instancias en cada uno, bucket de Spaces en `nyc3`, y un programa que escribía unas 3 filas por segundo en A.
+
+| Prueba | Resultado |
+|---|---|
+| `postgres-replica` en B | 4 min 33 s hasta quedar lista, con sus 2 instancias. Su primera copia completa terminó sola |
+| Retraso de la réplica, 12 minutos de muestras | Entre 5 s y unos 4 min 30 s, en ciclos de 5 minutos: avanza de golpe cuando A guarda un trozo del registro |
+| Segunda instancia de la réplica | Siempre a 1 o 2 s de la primera. El fallo de PostgreSQL del que avisa CloudNativePG no apareció |
+| Destruir A y sus discos mientras escribía | 33 s |
+| `postgres-promote` en B | 59 s en total; aceptaba escrituras a los 12 s, y el resto fue la copia completa |
+| Filas tras promover | 3 711, sin huecos; la última, de menos de 1 s antes de destruir A |
+| Escribir en B con la contraseña de su secreto | Correcto, y la segunda instancia lo siguió |
+
+**La pérdida de menos de 1 s fue casualidad**: A acababa de guardar un trozo del registro. Según las muestras, lo normal es perder entre unos segundos y 5 minutos, según el momento. El registro local de escrituras confirmadas no se guardó, así que no se pudo contar una a una cuántas se perdieron.
+
+## Prueba con Cloudflare R2
+
+2026-12-04: un clúster en `nyc3` (1 control plane, 2 nodos `web` `medium`) con las copias en un bucket de R2 en vez de Spaces. Las variables `STARDUST_BACKUP_` son las mismas; solo cambian sus valores:
+
+```
+STARDUST_BACKUP_ENDPOINT=<id de la cuenta>.r2.cloudflarestorage.com
+STARDUST_BACKUP_BUCKET=stardust-backups
+STARDUST_BACKUP_ACCESS_KEY / STARDUST_BACKUP_SECRET_KEY = una llave de R2 con "Object Read & Write" solo para ese bucket
+```
+
+**Región.** Todo lo que habla con el bucket (el listado de stardust, el plugin de PostgreSQL y rclone en los volcados de MySQL) firman con `us-east-1` salvo que se defina `STARDUST_BACKUP_REGION`. Spaces y R2 aceptan `us-east-1` (comprobado en los dos); solo hace falta la variable con almacenamiento que exija la suya, como Amazon S3 fuera de `us-east-1`. Si se define, llega igual a todos.
+
+| Prueba | Resultado |
+|---|---|
+| `postgres-create` de 2 GiB, con su primera copia completa | 2 min 44 s |
+| Copia completa y registro de cambios en R2 | Llegaron, cifrados con SSE-C; sin la clave R2 no los entrega |
+| `postgres-backups` | Fallaba: stardust deducía la región del nombre del servidor, y en R2 ahí está el ID de la cuenta. Ya no se deduce (ver abajo) |
+| `postgres-restore` desde R2 a otra base | 2 min 8 s; 1 999 filas sin huecos, idénticas a la original, y acepta escrituras |
+| La llave fuera de su bucket | No puede listar los demás buckets de la cuenta |
+
 ## Problemas encontrados
 
 - **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**
 
 ## Lo que falta por probar
 
+- De la réplica entre clústeres: contar las escrituras confirmadas que se pierden al promover, volver al clúster original, una réplica que lleve días siguiendo, y dos nubes distintas (la prueba fue entre dos regiones de DigitalOcean).
+- Una réplica entre clústeres que lea de R2 (la réplica se probó con Spaces, y R2 con una sola base).
 - Que el autoescalado quite el nodo del **principal**.
 - Perder un nodo de golpe, con su disco aún conectado.
 - Que se borren las copias de más de 30 días.

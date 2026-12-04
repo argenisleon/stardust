@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import YAML from "yaml";
-import { APPS, appManifests, appWarnings, deployApps, deployerManifests, previewApps, registryAuthFromEnv, staleObjects, workflowFor } from "../src/apps.js";
+import { APPS, appManifests, appsToApply, appWarnings, deployApps, deployerManifests, previewApps, registryAuthFromEnv, staleObjects, workflowFor } from "../src/apps.js";
 import { autoscalerManifests } from "../src/autoscaler.js";
 import { followedApps, imagePatch, syncApps, type Followed } from "../src/deployer.js";
 import { lint } from "../src/lint.js";
@@ -111,6 +111,37 @@ test("an app with one replica has no budget, so its node can drain, and says so"
   assert.ok(lint(s).some((f) => f.level === "warning" && /single replica/.test(f.message)));
   assert.deepEqual(appWarnings(spec(shop)), []);
   assert.match(appWarnings(spec(shop, "[{ listen: 443, target: 30443 }]"))[0]!, /certificates/);
+});
+
+test("an app without port runs in the background, with its own command and time to stop", () => {
+  const jobs = "  - { name: jobs, image: ghcr.io/acme/shop, command: [php, artisan, 'queue:work'], stopSeconds: 420, replicas: 2 }";
+  const clock = "  - { name: clock, image: ghcr.io/acme/shop, command: [php, artisan, 'schedule:work'], replicas: 1 }";
+  const s = spec(`${shop}
+${jobs}
+${clock}`);
+  const [, j, c] = s.apps!;
+  const items = appManifests(j!, `ghcr.io/acme/shop@${DIGEST}`) as any[];
+  assert.deepEqual(items.map((i) => i.kind), ["Deployment", "PodDisruptionBudget"]);
+  const deployment = find(items, "Deployment");
+  const pod = deployment.spec.template.spec;
+  const container = pod.containers[0];
+  assert.deepEqual(container.args, ["php", "artisan", "queue:work"]);
+  assert.equal(container.command, undefined, "the ENTRYPOINT of the image still runs");
+  for (const field of ["ports", "readinessProbe", "lifecycle"]) assert.equal(container[field], undefined, field);
+  assert.deepEqual(container.env, []);
+  assert.equal(pod.terminationGracePeriodSeconds, 420);
+  assert.equal(deployment.spec.strategy.type, "RollingUpdate");
+
+  // A single scheduler: the new one starts after the old one stops, and that is not a warning.
+  const alone = find(appManifests(c!, `ghcr.io/acme/shop@${DIGEST}`), "Deployment") as any;
+  assert.deepEqual(alone.spec.strategy, { type: "Recreate" });
+  assert.equal(alone.spec.template.spec.terminationGracePeriodSeconds, 30);
+  assert.deepEqual(appWarnings(s), []);
+  assert.equal(find(appManifests(s.apps![0]!, "x"), "Deployment").spec.template.spec.terminationGracePeriodSeconds, 40);
+
+  assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, domain: jobs.example.com }"), /without port cannot have a domain/);
+  assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, healthcheck: /up }"), /without port cannot have a healthcheck/);
+  assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, command: [] }"), /command/);
 });
 
 test("the deployer can only change deployments of its namespace", () => {
@@ -268,6 +299,12 @@ test("the workflow pushes the tag the cluster follows and one that never moves",
   assert.deepEqual(nested.on.push.paths, ["apps/worker/**"]);
   assert.equal(nested.jobs.image.steps.at(-1).with.context, "apps/worker");
   assert.throws(() => workflowFor(spec(worker).apps![0]!, "main", "../other"), /inside the repository/);
+
+  // Another Dockerfile, as a path from the root of the repository.
+  const other = YAML.parse(workflowFor(spec(worker).apps![0]!, "main", ".", ".\\Dockerfile.production"));
+  assert.deepEqual([other.jobs.image.steps.at(-1).with.context, other.jobs.image.steps.at(-1).with.file], [".", "Dockerfile.production"]);
+  assert.equal(build.file, undefined);
+  assert.throws(() => workflowFor(spec(worker).apps![0]!, "main", ".", "../Dockerfile"), /--dockerfile/);
 });
 
 test("the example with apps is valid and leads to the ingress", () => {
@@ -275,4 +312,15 @@ test("the example with apps is valid and leads to the ingress", () => {
   assert.ok(example.apps!.length > 0);
   assert.deepEqual(appWarnings(example), []);
   assert.deepEqual(lint(example).filter((f) => f.level === "error"), []);
+});
+
+test("apply deploys the apps when the spec has the section, or the cluster had apps before", () => {
+  const none = parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['203.0.113.7/32']\ncontrolPlane: {}");
+  const empty = { ...none, apps: [] };
+  const some = spec(worker);
+  assert.equal(appsToApply(some, undefined), true);
+  assert.equal(appsToApply(empty, undefined), true, "apps: [] deletes them all");
+  assert.equal(appsToApply(none, undefined), false, "a cluster without apps is left alone");
+  assert.equal(appsToApply(none, some), true, "removing the section deletes the apps it had");
+  assert.equal(appsToApply(undefined, some), false);
 });

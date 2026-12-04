@@ -6,7 +6,11 @@ export interface BucketConfig {
   bucket: string;
   accessKey: string;
   secretKey: string;
+  /** Unset: us-east-1, as the other backup tools sign. The host name says nothing reliable about it. */
+  region?: string;
 }
+
+export const DEFAULT_REGION = "us-east-1";
 
 const sha256 = (data: string) => createHash("sha256").update(data).digest("hex");
 const hmac = (key: string | Buffer, data: string) => createHmac("sha256", key).update(data).digest();
@@ -16,7 +20,7 @@ const encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "
 export function signedHeaders(config: BucketConfig, path: string, query: string, now: Date): Record<string, string> {
   const date = now.toISOString().replace(/[-:]|\.\d{3}/g, "");
   const day = date.slice(0, 8);
-  const region = config.endpoint.split(".")[0]!;
+  const region = config.region ?? DEFAULT_REGION;
   const headers: Record<string, string> = { host: config.endpoint, "x-amz-content-sha256": sha256(""), "x-amz-date": date };
   const names = Object.keys(headers).sort();
   const canonical = ["GET", path, query, names.map((n) => `${n}:${headers[n]}\n`).join(""), names.join(";"), sha256("")].join("\n");
@@ -27,19 +31,31 @@ export function signedHeaders(config: BucketConfig, path: string, query: string,
   return { ...send, authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKey}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` };
 }
 
-/** Names of the folders right under a folder, which ends in a slash. */
-export async function listFolders(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
-  const found: string[] = [];
+/** Every page of a listing of the bucket, as the XML it answers. */
+async function listPages(config: BucketConfig, extra: Record<string, string>, request: typeof fetch, now: () => Date): Promise<string[]> {
+  const pages: string[] = [];
   let token = "";
   do {
-    const params: Record<string, string> = { delimiter: "/", "list-type": "2", prefix, ...(token ? { "continuation-token": token } : {}) };
+    const params: Record<string, string> = { "list-type": "2", ...extra, ...(token ? { "continuation-token": token } : {}) };
     const query = Object.keys(params).sort().map((k) => `${encode(k)}=${encode(params[k]!)}`).join("&");
     const path = `/${config.bucket}/`;
     const res = await request(`https://${config.endpoint}${path}?${query}`, { headers: signedHeaders(config, path, query, now()), signal: AbortSignal.timeout(30_000) });
     const body = await res.text();
     if (!res.ok) throw new Error(`The backup storage answered HTTP ${res.status} ${/<Code>([^<]*)/.exec(body)?.[1] ?? ""}`.trim());
-    for (const m of body.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]*)<\/Prefix>/g)) found.push(m[1]!.slice(prefix.length).replace(/\/$/, ""));
+    pages.push(body);
     token = /<IsTruncated>true</.test(body) ? (/<NextContinuationToken>([^<]*)</.exec(body)?.[1] ?? "") : "";
   } while (token);
-  return found;
+  return pages;
+}
+
+/** Names of the folders right under a folder, which ends in a slash. */
+export async function listFolders(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
+  const pages = await listPages(config, { delimiter: "/", prefix }, request, now);
+  return pages.flatMap((body) => [...body.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]*)<\/Prefix>/g)].map((m) => m[1]!.slice(prefix.length).replace(/\/$/, "")));
+}
+
+/** Every file under a folder, which ends in a slash, without the folder. */
+export async function listKeys(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
+  const pages = await listPages(config, { prefix }, request, now);
+  return pages.flatMap((body) => [...body.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1]!.slice(prefix.length)));
 }

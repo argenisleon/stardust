@@ -3,7 +3,6 @@ import { hasAutoscaling } from "./autoscaler.js";
 import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES, downsizeCheck } from "./catalog.js";
 import * as engine from "./engine.js";
 import { checkFirewalls } from "./firewalls.js";
-import { DISK_LABEL } from "./canine-volumes.js";
 import { attachedTo } from "./storage.js";
 import { expandLbs, makeNode, SIZES, type Members, type Node, type Size, type Spec } from "./spec.js";
 
@@ -342,8 +341,7 @@ async function singleReplicaWorkloads(runner: Runner): Promise<string[]> {
   const raw = await runner.kubectl(["get", "deployments,statefulsets", "--all-namespaces", "-o", "json"]);
   const list = JSON.parse(raw) as { items: { kind: string; metadata: { namespace: string; name: string }; spec: { replicas?: number; template?: { metadata?: { labels?: Record<string, string> } } } }[] };
   const isAddon = (w: (typeof list.items)[number]) => ADDON_NAMESPACES.includes(w.metadata.namespace) || w.kind === "Deployment" && ADDON_DEPLOYMENTS.includes(`${w.metadata.namespace}/${w.metadata.name}`);
-  // Replicas that share a disk are on the same node and go down together.
-  const alone = (w: (typeof list.items)[number]) => (w.spec.replicas ?? 1) === 1 || ((w.spec.replicas ?? 1) > 1 && w.spec.template?.metadata?.labels?.[DISK_LABEL] === "true");
+  const alone = (w: (typeof list.items)[number]) => (w.spec.replicas ?? 1) === 1;
   return [
     ...list.items.filter((w) => alone(w) && !isAddon(w)).map((w) => `${w.kind} ${w.metadata.namespace}/${w.metadata.name}`),
     ...(await singleInstanceDatabases(runner)),
@@ -389,7 +387,7 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
     const single = await singleReplicaWorkloads(runner);
     if (single.length && !opts.allowDisruption) {
       throw new RolloutError(
-        `These workloads have a single replica, or share a disk, and would be offline while their node is drained:\n${single.map((s) => `- ${s}`).join("\n")}\nRun them with at least 2 replicas, or allow the disruption explicitly. Nothing was changed.`,
+        `These workloads have a single replica and would be offline while their node is drained:\n${single.map((s) => `- ${s}`).join("\n")}\nRun them with at least 2 replicas, or allow the disruption explicitly. Nothing was changed.`,
       );
     }
   }

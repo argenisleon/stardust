@@ -44,7 +44,7 @@ Hay que adaptar sus manifiestos, así que stardust los incluiría con las imáge
 
 ### 1. El token dentro del clúster
 
-El controlador necesita un token de DigitalOcean en un secreto. Cualquiera que lea secretos de `kube-system`, **incluido Canine**, podría usarlo.
+El controlador necesita un token de DigitalOcean en un secreto. Cualquiera que lea secretos de `kube-system` podría usarlo.
 
 - Token **aparte** del de stardust, en `STARDUST_CSI_TOKEN`, limitado a volúmenes. Bastó con `block_storage` (create, read, delete), `block_storage_action` (create, read), `block_storage_snapshot` (create, read, delete), `tag` (create, read) y lectura de `droplet`, `actions` y `account`. Son los permisos que se pidieron al crearlo; no se comprobó si sobra alguno.
 - Solo lo recibe el controlador: en los nodos, el programa funciona sin token.
@@ -70,34 +70,11 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 - Si se apaga un nodo, la app tardó unos 6 minutos en recuperarse sola en otro.
 - La imagen publicada del agente tendría que actualizarse antes.
 
-### 4. Canine
+### 4. Canine (retirado)
 
-**Instalar CSI no basta para los volúmenes de Canine.** Su plantilla crea cada volumen con la clase fija `manual` y una carpeta del nodo (`/data/volumes`), sin opción para cambiarla.
+Canine se retiró el 4 de diciembre de 2026, en favor de las [apps de `stardust.yaml`](apps.md). Con él se quitaron las reglas de admisión que adaptaban sus volúmenes a los discos; `storage --yes` ya no las instala. Las pruebas con Canine de más abajo quedan como registro.
 
-| Caso | Con CSI |
-|---|---|
-| Bases de datos instaladas como *add-on* (charts de Helm) | Usan la clase predeterminada (comprobado con PostgreSQL) |
-| Volumen añadido a un servicio | **No funciona** sin otro cambio |
-
-Para el segundo caso, en orden de preferencia:
-
-1. Proponer el cambio a Canine: que la clase sea configurable.
-2. Reglas de admisión de Kubernetes sobre los objetos que Canine marca como suyos. **[Probadas en un clúster](#tercera-prueba-canine).** Las instala `storage --yes`.
-
-| Problema de Canine con un disco | Regla |
-|---|---|
-| Pide la clase fija `manual` | Las reclamaciones **nuevas** usan `stardust`; las que ya existen no cambian |
-| Arranca la versión nueva antes de parar la vieja; en otro nodo se bloquearía | Para la vieja antes: **cada despliegue corta la app**: 71 y 62 s en la prueba (30 porque la app no atendía la orden de parar y 30 de la espera de Canine) |
-| Monta los volúmenes del proyecto en **todos** sus servicios | Todo lo que los usa va al mismo nodo. Si usted define una afinidad en Canine, se respeta la suya |
-
-Consecuencias:
-
-- Con 2 réplicas, ambas van al mismo nodo y caen juntas. `rollout` las trata como una sola y no se les crea presupuesto de interrupción.
-- El volumen que crea Canine (`manual`) queda sin usar; no cuesta nada.
-- **Los volúmenes de Canine deben tener nombres distintos en todo el clúster**: su nombre es global, y dos proyectos con el mismo chocan. Es así también sin discos.
-- Pasar un volumen de Canine ya existente a un disco es manual.
-- Borrar el volumen o el proyecto en Canine **no borra el disco**, que sigue cobrando.
-- Los volúmenes nacen vacíos, con el grupo 1001 que pone Canine.
+Las apps de `stardust.yaml` no tienen discos: los datos van en [PostgreSQL](postgresql.md).
 
 ### 5. Copias de los datos
 
@@ -113,7 +90,7 @@ storage:
   enabled: true
 ```
 
-El agente 0.1.0 rechaza claves desconocidas. Por eso, como con Canine, la primera versión sería un comando aparte (`storage --yes`) y no cambiaría la especificación.
+El agente 0.1.0 rechaza claves desconocidas. Por eso la primera versión sería un comando aparte (`storage --yes`) y no cambiaría la especificación.
 
 ## Fases
 
@@ -121,7 +98,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso, como con Canine, la primer
 |---|---|---|
 | 1 | Controlador en DigitalOcean con un comando, y `destroy` que se detiene si hay discos | Escribir, mover el pod de nodo y leer |
 | 2 | `rollout` y agente esperan a los discos; imagen nueva | Vaciar y borrar un nodo con un disco |
-| 3 | Canine | Un *add-on* de PostgreSQL y un servicio con volumen |
+| 3 | Canine (retirado) | Un *add-on* de PostgreSQL y un servicio con volumen |
 | 4 | [CloudNativePG y copias](postgresql.md) | Perder el clúster y recuperar |
 | 5 | Hetzner, Vultr y Google Cloud | Lo mismo en cada uno |
 
@@ -129,7 +106,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso, como con Canine, la primer
 
 1. Para pruebas, un token limitado a volúmenes; para producción, además, un equipo de DigitalOcean aparte.
 2. El disco se conserva al borrar su reclamación, aunque siga cobrando.
-3. En la fase 3 se usan reglas de admisión en lugar de esperar a Canine.
+3. En la fase 3 se usaron reglas de admisión en lugar de esperar a Canine; se quitaron con Canine.
 
 ## Lo que está comprobado
 
