@@ -355,3 +355,71 @@ jobs:
             ${repository}:\${{ github.sha }}
 `;
 }
+
+/**
+ * Variables in a .env file: KEY=value lines, with `#` comments, an optional
+ * `export`, and values in quotes. Nothing is expanded.
+ */
+export function parseEnvFile(text: string): Record<string, string> {
+  const vars: Record<string, string> = {};
+  text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) throw new SpecError(`Line ${i + 1} of the env file is not KEY=value.`);
+    let value = m[2]!;
+    const quote = value[0];
+    if ((quote === '"' || quote === "'") && value.length > 1 && value.endsWith(quote)) {
+      value = value.slice(1, -1);
+      if (quote === '"') value = value.replace(/\\n/g, "\n").replace(/\\(["\\])/g, "$1");
+    } else value = value.replace(/\s+#.*$/, "");
+    vars[m[1]!] = value;
+  });
+  return vars;
+}
+
+/**
+ * How an app reaches a database of the cluster, from the secret `<name>-app`
+ * of its namespace (MySQL or PostgreSQL): as DATABASE_URL and as the DB_
+ * variables that frameworks such as Laravel read.
+ */
+export function databaseEnv(secret: string, namespace: string): Record<string, string> {
+  const data = (JSON.parse(secret) as { data?: Record<string, string> }).data ?? {};
+  const get = (key: string) => {
+    if (!data[key]) throw new SpecError(`The secret of the database has no '${key}'.`);
+    return Buffer.from(data[key]!, "base64").toString("utf8");
+  };
+  // From the namespace of the apps a short name does not reach it.
+  const short = get("host");
+  const host = short.includes(".") ? short : `${short}.${namespace}.svc.cluster.local`;
+  return {
+    DATABASE_URL: get("uri").replace(`@${short}:`, `@${host}:`).replace(`@${short}/`, `@${host}/`),
+    DB_HOST: host, DB_PORT: get("port"), DB_DATABASE: get("dbname"), DB_USERNAME: get("username"), DB_PASSWORD: get("password"),
+  };
+}
+
+export const envSecret = (app: string, vars: Record<string, string>): Obj => ({
+  apiVersion: "v1", kind: "Secret", type: "Opaque",
+  metadata: { name: `${app}-env`, namespace: APPS.namespace, labels: { ...managed, [APPS.label]: app } },
+  data: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, Buffer.from(v, "utf8").toString("base64")])),
+});
+
+/**
+ * Replaces the secret `<app>-env` of each app with these variables and
+ * restarts the apps that are running, so they read them.
+ */
+export async function setAppEnv(names: string[], vars: Record<string, string>, run: Kubectl): Promise<string> {
+  // Server-side: a client-side apply would keep a copy of every value in an annotation.
+  await run(["apply", "--server-side", "--force-conflicts", "--field-manager=stardust", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: names.map((n) => envSecret(n, vars)) }));
+  const restarted: string[] = [];
+  for (const name of names) {
+    if (!(await run(["get", "deployment", name, "-n", APPS.namespace, "--ignore-not-found", "-o", "name"])).trim()) continue;
+    await run(["rollout", "restart", `deployment/${name}`, "-n", APPS.namespace]);
+    restarted.push(name);
+  }
+  for (const name of restarted) await run(["rollout", "status", `deployment/${name}`, "-n", APPS.namespace, "--timeout=10m"]);
+  return [
+    `Saved ${Object.keys(vars).length} variable(s) for ${names.join(", ")}.`,
+    restarted.length ? `Restarted ${restarted.join(", ")}.` : "No app was running yet; they read them when they start.",
+  ].join("\n");
+}

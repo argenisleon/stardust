@@ -26,12 +26,20 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
                  [--context <folder of the app in its repository>] [--dockerfile <file>]
+  apps-env   Replace the secret variables of apps with a .env file and restart them:
+             --name <app>[,<app>...] --env-file <file> [--database <name of a database of the cluster>] --yes
   postgres          Install PostgreSQL with continuous backups: --yes
   postgres-create   Create a database: --name <name> [--size <GiB>] [--instances N] --yes
   postgres-backup   Save a full copy of a database now: --name <name>
   postgres-backups  List the databases that can be recovered: [--from-cluster <name>]
   postgres-restore  Create another database from backups: --name <new> --from <name> [--at <moment>]
                     [--from-cluster <name>] [--size <GiB>] [--instances N] --yes
+  mysql          Set up MySQL with a daily encrypted dump: --yes
+  mysql-create   Create a MySQL database: --name <name> [--size <GiB>] --yes
+  mysql-backup   Save a dump of a MySQL database now: --name <name>
+  mysql-backups  List the dumps that can be loaded: [--from-cluster <name>]
+  mysql-restore  Create another MySQL database from a dump: --name <new> --from <name> [--at <moment>]
+                 [--from-cluster <name>] [--size <GiB>] --yes
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -61,6 +69,8 @@ async function main(): Promise<void> {
       branch: { type: "string" },
       context: { type: "string" },
       dockerfile: { type: "string" },
+      "env-file": { type: "string" },
+      database: { type: "string" },
       instances: { type: "string" },
       from: { type: "string" },
       "from-cluster": { type: "string" },
@@ -169,6 +179,79 @@ async function main(): Promise<void> {
       const app = (spec.apps ?? []).find((a) => a.name === values.name);
       if (!app) throw new SpecError(`apps-workflow needs --name with one of the apps of the spec: ${(spec.apps ?? []).map((a) => a.name).join(", ") || "it has none"}.`);
       process.stdout.write(workflowFor(app, values.branch, values.context, values.dockerfile));
+      break;
+    }
+    case "apps-env": {
+      const { parseEnvFile, databaseEnv, setAppEnv } = await import("./apps.js");
+      const names = (values.name ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+      const known = (spec.apps ?? []).map((a) => a.name);
+      if (!names.length || names.some((n) => !known.includes(n))) throw new SpecError(`apps-env needs --name with apps of the spec, separated by commas: ${known.join(", ") || "it has none"}.`);
+      if (!values["env-file"]) throw new SpecError("apps-env needs --env-file <file> with KEY=value lines.");
+      const vars = parseEnvFile(await readFile(values["env-file"], "utf8"));
+      const dir = engine.workdir(spec);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      if (values.database) {
+        const { POSTGRES } = await import("./postgres.js");
+        const secret = await run(["get", "secret", `${values.database}-app`, "-n", POSTGRES.namespace, "--ignore-not-found", "-o", "json"]);
+        if (!secret.trim()) throw new SpecError(`The cluster has no database '${values.database}'.`);
+        // The database of the cluster wins over the one the file names.
+        Object.assign(vars, databaseEnv(secret, POSTGRES.namespace));
+      }
+      if (!values.yes) {
+        console.log(`Would replace the secret variables of ${names.join(", ")} with ${Object.keys(vars).length}: ${Object.keys(vars).sort().join(", ")}.`);
+        console.log("Variables they had and the file does not are removed. The running apps restart, one replica at a time.");
+        console.log("Run it again with --yes to do it.");
+        break;
+      }
+      console.log(await setAppEnv(names, vars, run));
+      break;
+    }
+    case "mysql":
+    case "mysql-create":
+    case "mysql-backup":
+    case "mysql-backups":
+    case "mysql-restore": {
+      const my = await import("./mysql.js");
+      const { backupConfig } = await import("./backup.js");
+      const dir = engine.workdir(spec);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      const opts = { log: (m: string) => console.error(m) };
+      const config = () => {
+        const found = backupConfig();
+        if (!found) throw new SpecError("MySQL needs the STARDUST_BACKUP_ variables for its dumps; see docs/mysql.md.");
+        return found;
+      };
+      if (command === "mysql-backups") {
+        const found = await my.listDumps(config(), values["from-cluster"] ?? spec.name);
+        console.log(found.length ? found.join("\n") : "There are none.");
+        break;
+      }
+      if (command === "mysql") {
+        const backup = config();
+        if (!values.yes) {
+          console.log(`Would keep in cluster '${spec.name}' the key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD, to dump MySQL databases.`);
+          console.log("Run it again with --yes to do it.");
+          break;
+        }
+        console.log(await my.installMysql(spec, backup, run));
+        break;
+      }
+      if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
+      if (command === "mysql-backup") {
+        console.log(await my.backupDatabase(values.name, run));
+        break;
+      }
+      const db = { name: values.name, size: values.size === undefined ? 10 : Number(values.size) };
+      my.checkDatabase(db);
+      if (command === "mysql-restore" && !values.from) throw new SpecError("mysql-restore needs --from <name>; see mysql-backups.");
+      if (!values.yes) {
+        console.log(`Would create MySQL database '${db.name}' in cluster '${spec.name}': 1 instance with a disk of ${db.size} GiB, about ${(db.size * my.MYSQL.usdPerGib).toFixed(2)} USD per month.`);
+        console.log("Run it again with --yes to create it.");
+        break;
+      }
+      console.log(command === "mysql-create"
+        ? await my.createDatabase(db, run, opts)
+        : await my.restoreDatabase(spec, config(), { ...db, from: values.from!, fromCluster: values["from-cluster"], at: values.at }, run, opts));
       break;
     }
     case "postgres":

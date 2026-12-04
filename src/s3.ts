@@ -27,19 +27,31 @@ export function signedHeaders(config: BucketConfig, path: string, query: string,
   return { ...send, authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKey}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` };
 }
 
-/** Names of the folders right under a folder, which ends in a slash. */
-export async function listFolders(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
-  const found: string[] = [];
+/** Every page of a listing of the bucket, as the XML it answers. */
+async function listPages(config: BucketConfig, extra: Record<string, string>, request: typeof fetch, now: () => Date): Promise<string[]> {
+  const pages: string[] = [];
   let token = "";
   do {
-    const params: Record<string, string> = { delimiter: "/", "list-type": "2", prefix, ...(token ? { "continuation-token": token } : {}) };
+    const params: Record<string, string> = { "list-type": "2", ...extra, ...(token ? { "continuation-token": token } : {}) };
     const query = Object.keys(params).sort().map((k) => `${encode(k)}=${encode(params[k]!)}`).join("&");
     const path = `/${config.bucket}/`;
     const res = await request(`https://${config.endpoint}${path}?${query}`, { headers: signedHeaders(config, path, query, now()), signal: AbortSignal.timeout(30_000) });
     const body = await res.text();
     if (!res.ok) throw new Error(`The backup storage answered HTTP ${res.status} ${/<Code>([^<]*)/.exec(body)?.[1] ?? ""}`.trim());
-    for (const m of body.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]*)<\/Prefix>/g)) found.push(m[1]!.slice(prefix.length).replace(/\/$/, ""));
+    pages.push(body);
     token = /<IsTruncated>true</.test(body) ? (/<NextContinuationToken>([^<]*)</.exec(body)?.[1] ?? "") : "";
   } while (token);
-  return found;
+  return pages;
+}
+
+/** Names of the folders right under a folder, which ends in a slash. */
+export async function listFolders(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
+  const pages = await listPages(config, { delimiter: "/", prefix }, request, now);
+  return pages.flatMap((body) => [...body.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]*)<\/Prefix>/g)].map((m) => m[1]!.slice(prefix.length).replace(/\/$/, "")));
+}
+
+/** Every file under a folder, which ends in a slash, without the folder. */
+export async function listKeys(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
+  const pages = await listPages(config, { prefix }, request, now);
+  return pages.flatMap((body) => [...body.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1]!.slice(prefix.length)));
 }

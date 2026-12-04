@@ -121,12 +121,13 @@ Si la red pierde conexiones con la API del clúster, `kubectl` y las órdenes de
 
 ## Contraseñas
 
-Créelas a mano en un secreto llamado `<app>-env`; la app las recibe como variables de entorno:
+Van en el secreto `<app>-env`, que la app recibe como variables de entorno. Para crearlo desde un archivo `.env`, también para varias apps a la vez:
 
 ```bash
-kubectl -n stardust-apps create secret generic tienda-env --from-literal=DATABASE_URL=...
-kubectl -n stardust-apps rollout restart deployment/tienda   # para que las lea
+npm run cli -- apps-env stardust.yaml --name tienda --env-file produccion.env --yes
 ```
+
+Sustituye las variables que tenía y reinicia la app. Con `--database <nombre>` añade la conexión a una base del clúster; para una externa, ponga sus credenciales en el archivo. Vea [mysql.md](mysql.md#dar-la-base-a-las-apps).
 
 ## Escalar
 
@@ -155,7 +156,7 @@ El desplegador es un pod con la imagen del agente de stardust. Solo puede leer y
 ## Límites
 
 - **Sin panel web:** los logs se ven con `kubectl -n stardust-apps logs deployment/tienda`.
-- **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md)).
+- **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md), [MySQL](mysql.md) o un servicio externo).
 - **Con 1 réplica**, cambiar su nodo corta la app; `validate` lo avisa.
 - **Un puerto y un contenedor por app.** Las tareas programadas van en un [proceso de fondo](#procesos-de-fondo) que las lanza, no como CronJob.
 - **La imagen de las apps es para `linux/amd64`**, que es lo que construye el archivo generado.
