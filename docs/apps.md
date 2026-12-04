@@ -1,6 +1,6 @@
 # Apps en `stardust.yaml`
 
-La app se declara en el mismo archivo que el clúster. GitHub Actions construye la imagen en cada `push` y el clúster despliega la nueva en un minuto, sin Canine y sin base de datos propia.
+La app se declara en el mismo archivo que el clúster. GitHub Actions construye la imagen en cada `push` y el clúster despliega la nueva en un minuto. Sustituye a Canine, retirado el 4 de diciembre de 2026.
 
 > **Probado en DigitalOcean el 4 de diciembre de 2026** con la app de [`examples/apps/hello`](../examples/apps/hello). Vea [Prueba en DigitalOcean](#prueba-en-digitalocean).
 
@@ -139,4 +139,4 @@ Clúster de 1 nodo de control y 2 a 4 nodos `medium` en `nyc3`, con la imagen de
 - **Si una carga bloquea el proceso de la app**, el healthcheck no responde, las réplicas dejan de estar listas y Traefik devuelve 404. Pasó con una carga mayor que la que la app de ejemplo, de un solo hilo, puede atender.
 - **El HPA no mide nada en los primeros segundos de réplicas nuevas**, así que justo después de un cambio de versión tarda algo más en subir.
 
-Sin probar: otros proveedores, Canine y apps en el mismo clúster (comparten Traefik y cert-manager), renovación del certificado, y una imagen privada: la de la prueba quedó pública porque el repositorio lo es.
+Sin probar: otros proveedores, renovación del certificado, y una imagen privada: la de la prueba quedó pública porque el repositorio lo es.

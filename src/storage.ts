@@ -1,6 +1,5 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { canineVolumeManifests } from "./canine-volumes.js";
 import { expandNodes, SpecError, type Spec } from "./spec.js";
 
 /**
@@ -75,7 +74,6 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
     // Deleting a claim keeps the disk, and its cost, unless the other class was asked for.
     storageClass("stardust", "Retain", true),
     storageClass("stardust-delete", "Delete", false),
-    ...canineVolumeManifests("stardust"),
     { apiVersion: "v1", kind: "Secret", metadata: meta("csi-do-token"), type: "Opaque", stringData: { "access-token": token } },
     account("csi-do-controller"),
     account("csi-do-node"),

@@ -26,9 +26,6 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   apps       Deploy the apps of the spec and delete the ones it no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
                  [--context <folder of the app in its repository>]
-  canine     Install Canine, which deploys GitHub repositories: --yes, optionally --email <address>
-  canine-backup   Back up Canine's database now
-  canine-restore  Replace Canine's database with a backup: --backup <name|latest> --yes
   postgres          Install PostgreSQL with continuous backups: --yes
   postgres-create   Create a database: --name <name> [--size <GiB>] [--instances N] --yes
   postgres-backup   Save a full copy of a database now: --name <name>
@@ -60,7 +57,6 @@ async function main(): Promise<void> {
       yes: { type: "boolean", default: false },
 
       email: { type: "string" },
-      backup: { type: "string" },
       name: { type: "string" },
       branch: { type: "string" },
       context: { type: "string" },
@@ -137,7 +133,7 @@ async function main(): Promise<void> {
       storageToken(spec);
       if (!values.yes) {
         console.log(`Would install the DigitalOcean volume driver in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
-        console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account, and Canine can read it.`);
+        console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account.`);
         console.log("Run it again with --yes to install it.");
         break;
       }
@@ -169,37 +165,6 @@ async function main(): Promise<void> {
       process.stdout.write(workflowFor(app, values.branch, values.context));
       break;
     }
-    case "canine": {
-      const { CANINE, canineWarnings, installCanine } = await import("./canine.js");
-      if (!values.yes) {
-        console.log(`Would install in cluster '${spec.name}': Traefik, cert-manager, PostgreSQL and Canine.`);
-        console.log("Canine gets full access to the cluster, including the secrets in kube-system (OpenTofu state, provider token).");
-        console.log(`Namespaces: ${[CANINE.ingressNamespace, "cert-manager", CANINE.dbNamespace, CANINE.namespace, CANINE.buildNamespace].join(", ")}.`);
-        for (const w of canineWarnings(spec)) console.log(`warning: ${w}`);
-        console.log("Run it again with --yes to install it. --email <address> is optional: it is sent to Let's Encrypt.");
-        break;
-      }
-      const { backupConfig } = await import("./backup.js");
-      const backup = backupConfig();
-      const applied = await engine.loadApplied(engine.workdir(spec));
-      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      console.log(await installCanine(applied, engine.workdir(spec), values.email, { log: (m) => console.error(m), backup }));
-      break;
-    }
-    case "canine-backup":
-    case "canine-restore": {
-      const { backupNow, restoreBackup, restoreManifest } = await import("./backup.js");
-      const run = (args: string[], stdin?: string) => engine.kubectl(engine.workdir(spec), args, stdin);
-      if (command === "canine-backup") {
-        console.log(await backupNow(run));
-        break;
-      }
-      if (!values.backup) throw new SpecError("canine-restore needs --backup <name|latest>.");
-      restoreManifest(values.backup);
-      if (!values.yes) throw new SpecError(`canine-restore replaces everything in Canine's database in cluster '${spec.name}' with '${values.backup}'. Run it again with --yes to confirm.`);
-      console.log(await restoreBackup(values.backup, run));
-      break;
-    }
     case "postgres":
     case "postgres-create":
     case "postgres-backup":
@@ -229,7 +194,7 @@ async function main(): Promise<void> {
         const backup = config();
         if (!values.yes) {
           console.log(`Would install CloudNativePG and its backups plugin in cluster '${spec.name}', and cert-manager if it is missing.`);
-          console.log("The key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD would be kept in the cluster. Canine can read them.");
+          console.log("The key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD would be kept in the cluster.");
           console.log("Run it again with --yes to install it.");
           break;
         }

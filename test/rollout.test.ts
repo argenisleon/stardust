@@ -167,8 +167,6 @@ interface FakeOptions {
   singleReplica?: boolean;
   /** The database of each instance that is running. */
   databases?: string[];
-  /** An application with several replicas that share a disk. */
-  sharedDisk?: boolean;
   addons?: boolean;
   /** OpenTofu reports this machine as destroyed on every plan. */
   destroys?: { type: string; name: string };
@@ -221,7 +219,6 @@ function fakeRunner(opts: FakeOptions = {}) {
           const items = ADDON_DEPLOYMENTS.map((id) => ({ kind: "Deployment", metadata: { namespace: id.split("/")[0], name: id.split("/")[1] }, spec: { replicas: 1 } }));
           return JSON.stringify({ items });
         }
-        if (opts.sharedDisk) return JSON.stringify({ items: [{ kind: "Deployment", metadata: { namespace: "shop", name: "files" }, spec: { replicas: 2, template: { metadata: { labels: { "stardust.dev/canine-disk": "true" } } } } }] });
         return JSON.stringify({ items: opts.singleReplica ? [{ kind: "Deployment", metadata: { namespace: "shop", name: "api" }, spec: { replicas: 1 } }] : [] });
       }
       if (args[0] === "drain") drained = args[1];
@@ -343,13 +340,6 @@ test("a machine is not changed until the disks of its node are released", async 
   const kubectl = blind.runner.kubectl;
   blind.runner.kubectl = async (args) => { if (args[1] === "volumeattachments") throw new Error("forbidden"); return kubectl(args); };
   await assert.rejects(runRollout(plan, target, tmp(), blind.runner, { detachTimeoutMs: 0 }), /could not be listed \(forbidden\)/);
-});
-
-test("replicas that share a disk count as one, because they go down together", async () => {
-  const target = spec(3, 2, "medium");
-  const { runner, calls } = fakeRunner({ sharedDisk: true });
-  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), runner), /share a disk[\s\S]*shop\/files/);
-  assert.ok(!calls.some((c) => c.startsWith("tofu")));
 });
 
 test("a database with one instance would be offline while its node is drained; one with two would not", async () => {

@@ -139,7 +139,7 @@ for (const provider of PROVIDERS) {
     await engine.validate(allOn(provider, REGION[provider]), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
 }
-for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "digitalocean-canine", "gcp-ha"]) {
+for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "digitalocean-apps", "gcp-ha"]) {
   test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
     await engine.validate(example(name), mkdtempSync(path.join(tmpdir(), "stardust-")));
   });
@@ -216,10 +216,10 @@ test("cost counts what Google bills apart from the machine", () => {
 });
 
 test("DigitalOcean nodes are only created once their firewall is seen to be attached", () => {
-  const spec = example("digitalocean-canine");
+  const spec = example("digitalocean-apps");
   const config = compile(spec) as any;
   const check = config.data.digitalocean_firewall.before;
-  assert.match(check.lifecycle.postcondition[0].condition, /contains\(self\.tags, "stardust-canine-do"\)/);
+  assert.match(check.lifecycle.postcondition[0].condition, /contains\(self\.tags, "stardust-apps-do"\)/);
   assert.ok(check.depends_on.includes("digitalocean_custom_image.talos"), "as late as possible: the tag is dropped after a while");
   for (const droplet of Object.values<any>(config.resource.digitalocean_droplet)) {
     assert.ok(droplet.depends_on.includes("data.digitalocean_firewall.before"));

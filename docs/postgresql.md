@@ -10,19 +10,17 @@ Son piezas ya hechas; stardust solo las instala y las configura.
 |---|---|---|
 | [CloudNativePG](https://cloudnative-pg.io) | 1.30.2 | Crea PostgreSQL, sus réplicas y el cambio automático de principal |
 | [Complemento Barman Cloud](https://cloudnative-pg.io/plugin-barman-cloud/) | 0.16.0 | Copias continuas a Spaces y recuperación |
-| cert-manager | el de Canine | Lo necesita el complemento. Si falta, `postgres` lo instala |
+| cert-manager | el de las [apps](apps.md) | Lo necesita el complemento. Si falta, `postgres` lo instala |
 
 Los manifiestos de ambos se aceptan en una API de Kubernetes 1.37 real, sin nodos. **CloudNativePG 1.30 dice «probado, pero no soportado» para Kubernetes 1.37**; la 1.31, prevista para diciembre de 2026, sí lo soporta.
 
 ## Copia diaria y copia continua
 
-| | `pg_dump` diario (lo que tiene Canine) | Continua |
+| | `pg_dump` diario | Continua |
 |---|---|---|
 | Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Como máximo unos 5 minutos; 122 s en la prueba |
 | Recuperar un momento exacto | No | Sí, dentro de la ventana de retención |
 | Cae un nodo | Se espera al disco | Pasa a la réplica: 25 s en la prueba |
-
-La base de datos interna de Canine seguiría con su copia diaria.
 
 ## Cifrado
 
@@ -54,7 +52,7 @@ Se usa **Barman Cloud + SSE-C**. Una copia que no se sabe recuperar no sirve, y 
 | `postgres-backups` | Lista lo que se puede recuperar |
 | `postgres-restore --name X --from Y [--at fecha] [--from-cluster C]` | Crea **otra** base de datos con los datos de `Y` en ese momento. Nunca escribe sobre la original |
 
-Conexión desde una app de Canine: la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian a `DATABASE_URL` en las variables del proyecto.
+Conexión desde una [app](apps.md): la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian como `DATABASE_URL` al secreto `<app>-env` de la app.
 
 ## Decisiones
 
@@ -68,7 +66,6 @@ Conexión desde una app de Canine: la dirección y la contraseña quedan en un s
 - **Al vaciar un nodo con todos los demás ocupados por la base, el autoescalado añade uno**: la instancia desalojada no cabe junto a la otra. Luego se quita solo.
 - **`--at` espera a que se guarde ese momento**, hasta 5 minutos.
 - **Memoria de cada instancia:** pide 512 MiB y como máximo 1 GiB. Por ahora no se puede cambiar.
-- **Canine puede leerlo todo**: tiene control total del clúster.
 
 ## Costo
 

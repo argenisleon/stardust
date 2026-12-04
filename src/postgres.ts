@@ -1,6 +1,6 @@
 import { createHash, scryptSync } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
-import { CANINE, type Kubectl } from "./canine.js";
+import { INGRESS, type Kubectl } from "./ingress.js";
 import { listFolders } from "./s3.js";
 import { SpecError, type Spec } from "./spec.js";
 
@@ -24,7 +24,7 @@ export const POSTGRES = {
   store: "backups",
   image: "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:642f8994614f9cd395c59d29092d2c4b6e8d36694b27c76f16a3a5fecfb0343d",
   keepDays: 30,
-  /** Six fields: the first one is seconds. After Canine's. */
+  /** Six fields: the first one is seconds. */
   schedule: "0 45 3 * * *",
   usdPerGib: 0.1,
 };
@@ -83,7 +83,7 @@ const SECRET = "stardust-backups";
 const CLUSTERS = "clusters.postgresql.cnpg.io";
 const BACKUPS = "backups.postgresql.cnpg.io";
 
-/** Apart from the folders of Canine's backups, which are at the root of the bucket. */
+/** In its own folder, so other backups can share the bucket. */
 const folder = (cluster: string) => `postgres/${cluster}`;
 
 export function storeManifest(name: string, config: BackupConfig, cluster: string, keep: boolean): Obj {
@@ -206,7 +206,7 @@ export async function installPostgres(spec: Spec, config: BackupConfig, run: Kub
   const applyText = (text: string) => run(["apply", "--server-side", "--force-conflicts", "-f", "-"], text);
   if (!(await run(["get", "deployment", "cert-manager-webhook", "-n", "cert-manager", "--ignore-not-found", "-o", "name"])).trim()) {
     log("Installing cert-manager");
-    await run(["apply", "-f", CANINE.certManager]);
+    await run(["apply", "-f", INGRESS.certManager]);
   }
   await ready("cert-manager", "cert-manager-webhook");
   log("Installing CloudNativePG");
@@ -266,7 +266,7 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
     `Database '${db.name}' is running and backed up.`,
     "Its address, with the password:",
     `  kubectl -n ${namespace} get secret ${db.name}-app -o jsonpath='{.data.uri}' | base64 -d`,
-    "It only works inside the cluster. In Canine, put it in DATABASE_URL.",
+    "It only works inside the cluster. Give it to an app in its secret <app>-env, as DATABASE_URL (see docs/apps.md).",
   ].join("\n");
 }
 

@@ -1,4 +1,4 @@
-import { canineWarnings, checkEmail, installIngress, type Kubectl } from "./canine.js";
+import { checkEmail, ingressWarnings, installIngress, type Kubectl } from "./ingress.js";
 import { FOLLOW } from "./deployer.js";
 import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
 import { SpecError, type App, type Spec } from "./spec.js";
@@ -192,7 +192,7 @@ const withCertificates = (stale: string[]) => [
 export function appWarnings(spec: Spec): string[] {
   const apps = spec.apps ?? [];
   return [
-    ...(apps.some((a) => a.domain) ? canineWarnings(spec) : []),
+    ...(apps.some((a) => a.domain) ? ingressWarnings(spec) : []),
     ...apps.filter((a) => minReplicas(a) < 2).map((a) => `App '${a.name}' can have a single replica: replacing its node interrupts it.`),
   ];
 }

@@ -5,7 +5,7 @@ import { checkFirewalls, ensureFirewalls, firewallApi, type FirewallApi } from "
 import { parseSpec } from "../src/spec.js";
 
 const example = (name: string) => parseSpec(readFileSync(new URL(`../examples/${name}.yaml`, import.meta.url), "utf8"));
-const spec = example("digitalocean-canine");
+const spec = example("digitalocean-apps");
 const sleep = async () => {};
 
 /** A DigitalOcean where attaching again makes a firewall apply, as seen in the real test. */
@@ -17,7 +17,7 @@ function fake(applied: Record<number, string[]>, opts: { heals?: boolean; tags?:
       opts.after?.(++checks, applied);
       return Object.keys(applied).map((id) => ({ id: Number(id), name: `node-${id}` }));
     },
-    firewalls: async () => ["base", "peers"].map((k) => ({ id: k, name: `canine-do-${k}`, tags: opts.tags ?? ["stardust-canine-do"] })),
+    firewalls: async () => ["base", "peers"].map((k) => ({ id: k, name: `apps-do-${k}`, tags: opts.tags ?? ["stardust-apps-do"] })),
     appliedTo: async (id) => applied[id],
     untag: async (id) => void calls.push(`untag ${id}`),
     tag: async (id) => {
@@ -30,7 +30,7 @@ function fake(applied: Record<number, string[]>, opts: { heals?: boolean; tags?:
 
 test("a firewall that has its tag but does not apply is attached again", async () => {
   const f = fake({ 1: ["peers"], 2: ["peers"] });
-  assert.match(await ensureFirewalls(spec, { api: f.api, sleep }), /canine-do-base.*attached again/);
+  assert.match(await ensureFirewalls(spec, { api: f.api, sleep }), /apps-do-base.*attached again/);
   assert.deepEqual(f.calls, ["untag base", "tag base"]);
 });
 
@@ -60,7 +60,7 @@ test("the only firewall of a node is never taken off", async () => {
 });
 
 test("firewalls and machines that are not clearly of the cluster are left alone", async () => {
-  const shared = fake({ 1: ["peers"] }, { tags: ["stardust-canine-do", "other"] });
+  const shared = fake({ 1: ["peers"] }, { tags: ["stardust-apps-do", "other"] });
   await assert.rejects(ensureFirewalls(spec, { api: shared.api, sleep }), /not of this cluster/);
   const twice = fake({ 1: ["peers"] });
   const api = { ...twice.api, firewalls: async () => [...await twice.api.firewalls(), ...await twice.api.firewalls()] };

@@ -7,7 +7,7 @@ import { parseSpec } from "../src/spec.js";
 import { guardVolumes, installStorage, markStorage, STORAGE, storageManifests, storageToken, volumeApi, volumeTag, type Volume } from "../src/storage.js";
 
 const example = (name: string) => parseSpec(readFileSync(new URL(`../examples/${name}.yaml`, import.meta.url), "utf8"));
-const spec = example("digitalocean-canine");
+const spec = example("digitalocean-apps");
 const env = { DIGITALOCEAN_TOKEN: "main", STARDUST_CSI_TOKEN: "volumes-only" };
 const temp = () => mkdtempSync(path.join(tmpdir(), "stardust-"));
 const disk: Volume = { id: "1", name: "pvc-1", size_gigabytes: 10, tags: [volumeTag(spec.name)] };
@@ -43,7 +43,7 @@ test("the token only reaches the controller, and disks are tagged and kept by de
   assert.doesNotMatch(JSON.stringify(items.filter((i) => i.kind !== "Secret")), /volumes-only/);
   assert.doesNotMatch(JSON.stringify(find("DaemonSet")), /token=|secretKeyRef|udev/);
   const plugin = find("StatefulSet").spec.template.spec.containers.at(-1);
-  assert.ok(plugin.args.includes(`--do-tag=${volumeTag("canine-do")}`));
+  assert.ok(plugin.args.includes(`--do-tag=${volumeTag("apps-do")}`));
   const classes = items.filter((i) => i.kind === "StorageClass");
   const byDefault = classes.filter((c) => c.metadata.annotations["storageclass.kubernetes.io/is-default-class"] === "true");
   assert.deepEqual(byDefault.map((c) => c.reclaimPolicy), ["Retain"]);
@@ -122,7 +122,7 @@ test("a check that fails once the machines are gone says so, and destroy can be 
 
 test("only the disks of this cluster are listed, on every page", async () => {
   const pages = [
-    { volumes: [disk, { ...disk, id: "x", tags: [volumeTag("canine-do-2")] }], links: { pages: { next: "more" } } },
+    { volumes: [disk, { ...disk, id: "x", tags: [volumeTag("apps-do-2")] }], links: { pages: { next: "more" } } },
     { volumes: [{ ...disk, id: "2" }, { ...disk, id: "y", tags: null }], links: {} },
   ];
   const urls: string[] = [];
