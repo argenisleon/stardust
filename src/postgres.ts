@@ -418,7 +418,18 @@ export async function promoteDatabase(name: string, run: Kubectl, opts: Options 
   }
   // Its copy as a replica may not have ended, and without a full copy nothing can be recovered.
   log("Saving a full copy");
-  await backupDatabase(name, run, opts);
+  // Found on DigitalOcean: right after promoting, the instances restart, and a copy then fails to connect.
+  await run(["wait", `${CLUSTERS}/${name}`, ...inDb, "--for=condition=Ready", "--timeout=10m"]);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await backupDatabase(name, run, opts);
+      break;
+    } catch (err) {
+      if (attempt === 3) throw err;
+      log("The copy failed; trying again");
+      await sleep(30_000);
+    }
+  }
   // A replica in sync was given the other database's credentials (syncReplica).
   const same = (await field(".spec.bootstrap.recovery.secret.name")) !== "";
   return [

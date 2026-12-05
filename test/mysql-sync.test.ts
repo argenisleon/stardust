@@ -23,7 +23,8 @@ function source(opts: { joinsAfter?: number; installed?: string[] } = {}) {
     if (s) {
       statements.push(s);
       if (/^INSTALL PLUGIN (\w+)/.test(s) && opts.installed?.includes(/^INSTALL PLUGIN (\w+)/.exec(s)![1]!)) throw new Error("ERROR 1968 (HY000): Plugin 'x' is already installed");
-      if (s.includes("Rpl_semi_sync_source_status")) return ++asked > (opts.joinsAfter ?? 1) ? "1\nON\n" : "0\nON\n";
+      if (s.includes("Rpl_semi_sync_source_clients")) return ++asked > (opts.joinsAfter ?? 1) ? "1\n" : "0\n";
+      if (s === "SELECT @@gtid_executed") return "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-12\n";
       return "";
     }
     if (args[0] === "exec") return "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n";
@@ -34,8 +35,8 @@ function source(opts: { joinsAfter?: number; installed?: string[] } = {}) {
   return { run, calls, statements };
 }
 
-/** The cluster where the replica goes; `existing` says whether it is already there, and if it follows. */
-function target(existing?: { follows: boolean }) {
+/** The cluster where the replica goes; `existing` describes a database `shop` already there. */
+function target(existing?: { follows: boolean; marks?: Record<string, string>; writable?: boolean }) {
   const calls: string[] = [];
   const statements: string[] = [];
   const applied: any[] = [];
@@ -47,10 +48,16 @@ function target(existing?: { follows: boolean }) {
       statements.push(s);
       if (s.startsWith("CLONE INSTANCE")) throw new Error("ERROR 3707 (HY000): Restart server failed (mysqld is not managed by supervisor process).");
       if (s.includes("replication_connection_configuration")) return existing?.follows === false ? "0" : "1";
+      if (s === "SELECT @@super_read_only") return existing?.writable ? "0" : "1";
+      // Caught up with the other: what it executed is all here.
+      if (s === "SELECT GTID_SUBSET('3e11fa47-71ca-11e1-9e33-c80aa9429562:1-12', @@gtid_executed)") return "1";
       return "";
     }
     if (args[0] === "get" && args[1] === "secret") return `secret/${args[2]}`;
-    if (args[0] === "get" && args[1] === "statefulset") return existing ? "statefulset.apps/shop" : "";
+    if (args[0] === "get" && args[1] === "statefulset") {
+      if (!existing) return "";
+      return args.some((a) => a.includes("annotations")) ? JSON.stringify(existing.marks ?? {}) : "statefulset.apps/shop";
+    }
     return "";
   };
   return { run, calls, statements, applied };
@@ -82,7 +89,11 @@ test("a MySQL replica clones the other database over TLS with its passwords, and
   assert.ok(here.statements.includes(`SET GLOBAL clone_valid_donor_list = '192.0.2.1:${MYSQL_SYNC.port}'`));
   assert.ok(here.statements.includes(`SET GLOBAL clone_ssl_ca = '${SOURCE_DIR}/ca.pem'`));
   assert.ok(here.calls.includes("delete pod shop-0 -n databases --wait=true"), "restarted to finish the clone");
-  assert.deepEqual(here.statements.slice(-replicaStatements(["192.0.2.1", "192.0.2.2"], "repl-pass", 1).length), replicaStatements(["192.0.2.1", "192.0.2.2"], "repl-pass", serverId("here", "shop")));
+  const follow = replicaStatements(["192.0.2.1", "192.0.2.2"], "repl-pass", serverId("here", "shop"));
+  const from = here.statements.lastIndexOf("STOP REPLICA");
+  assert.deepEqual(here.statements.slice(from, from + follow.length), follow);
+  // Then it waits until it has everything the other executed.
+  assert.ok(here.statements.slice(from + follow.length).some((s) => s.startsWith("SELECT GTID_SUBSET")));
 });
 
 test("the replica follows every node of the other cluster over verified TLS, and is read-only once set up", () => {
@@ -101,6 +112,8 @@ test("the replica follows every node of the other cluster over verified TLS, and
   assert.equal(statements.at(-1), "SET PERSIST super_read_only = ON");
   assert.ok(statements.includes("SET PERSIST rpl_semi_sync_replica_enabled = ON"));
   assert.ok(statements.includes("SET PERSIST server_id = 7"));
+  // Found on DigitalOcean: the clone does not carry gtid_mode, and auto position needs it.
+  assert.ok(statements.indexOf("SET @@PERSIST.gtid_mode = 'ON'") < statements.findIndex((s) => s.startsWith("CHANGE REPLICATION SOURCE")));
   assert.notEqual(serverId("a", "shop"), serverId("b", "shop"));
   assert.ok(serverId("a", "shop") > 1, "1 is what every database starts with");
 });
@@ -116,10 +129,15 @@ test("the main database gets identities of changes step by step, semi-synchronou
   assert.deepEqual((sourceService("shop") as any).spec.selector, { "stardust.dev/mysql": "shop" });
 });
 
-test("nothing is changed when the other cluster's port is closed, or the database here follows none", async () => {
+const marked = { "stardust.dev/replica-of": "there/shop" };
+const cloned = { ...marked, "stardust.dev/cloned": "true" };
+
+test("nothing is changed when the other cluster's port is closed, or the database here is another, or was promoted", async () => {
   for (const [applied, existing, expected] of [
     [{ ...other, inbound: [] }, undefined, /inbound:\n {2}- port: 30306/],
-    [other, { follows: false }, /follows no other/],
+    [other, { follows: false }, /not a replica of 'shop' of cluster 'there'/],
+    [other, { follows: false, marks: { "stardust.dev/replica-of": "elsewhere/shop" } }, /not a replica of/],
+    [other, { follows: false, marks: { ...cloned, "stardust.dev/promoted": "true" }, writable: true }, /it was promoted/],
   ] as const) {
     const there = source();
     const here = target(existing);
@@ -131,11 +149,36 @@ test("nothing is changed when the other cluster's port is closed, or the databas
 
 test("run again, it renews the user and addresses without cloning again", async () => {
   const there = source();
-  const here = target({ follows: true });
+  const here = target({ follows: true, marks: cloned });
   await mysqlSyncReplica(spec, { name: "shop", size: 10, from: "shop" }, here.run, peer(there.run), mine, fixed);
   assert.ok(!here.statements.some((s) => s.startsWith("CLONE")));
   assert.ok(!here.applied.some((o) => o.kind === "StatefulSet"));
   assert.ok(here.statements.some((s) => s.startsWith("CHANGE REPLICATION SOURCE")));
+});
+
+test("after a run that stopped once cloned, writable and following none, it goes on and follows", async () => {
+  // Found on DigitalOcean: this looked like a promoted database.
+  const here = target({ follows: false, marks: cloned, writable: true });
+  await mysqlSyncReplica(spec, { name: "shop", size: 10, from: "shop" }, here.run, peer(source().run), mine, fixed);
+  assert.ok(!here.statements.some((s) => s.startsWith("CLONE")));
+  assert.ok(here.statements.some((s) => s.startsWith("CHANGE REPLICATION SOURCE")));
+});
+
+test("after a run that stopped before the clone ended, it clones again into the database it made", async () => {
+  const here = target({ follows: false, marks: marked });
+  await mysqlSyncReplica(spec, { name: "shop", size: 10, from: "shop" }, here.run, peer(source().run), mine, fixed);
+  assert.ok(!here.applied.some((o) => o.kind === "StatefulSet"), "not created again");
+  assert.ok(here.statements.some((s) => s.startsWith("CLONE INSTANCE")));
+  assert.ok(here.calls.includes("annotate statefulset shop -n databases --overwrite stardust.dev/cloned=true"));
+});
+
+test("a new replica is marked with what it follows before the clone, and as cloned after it", async () => {
+  const here = target();
+  await mysqlSyncReplica(spec, { name: "shop", size: 10, from: "shop" }, here.run, peer(source().run), mine, fixed);
+  const mark = here.calls.indexOf("annotate statefulset shop -n databases stardust.dev/replica-of=there/shop");
+  const clone = here.calls.findIndex((c) => c.includes("CLONE INSTANCE"));
+  const done = here.calls.indexOf("annotate statefulset shop -n databases --overwrite stardust.dev/cloned=true");
+  assert.ok(mark >= 0 && mark < clone && clone < done);
 });
 
 test("a replica that never joins says why", async () => {

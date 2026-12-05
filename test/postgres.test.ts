@@ -269,13 +269,19 @@ test("a replica follows the backups of another cluster, and saves its own elsewh
 });
 
 /** A stand-in replica that stops following some questions after it is told to. */
-function replica(opts: { replica?: boolean; answersAfter?: number } = {}) {
+function replica(opts: { replica?: boolean; answersAfter?: number; backupFailures?: number } = {}) {
   const c = cluster({ databases: ["shop"] });
   let promoted = false;
   let asked = 0;
+  let failures = opts.backupFailures ?? 0;
   const run = async (args: string[], stdin?: string) => {
     const line = args.join(" ");
     if (args[0] === "patch") promoted = true;
+    if (args[0] === "get" && args[1]?.startsWith("backups.") && failures > 0) {
+      failures--;
+      c.calls.push(line);
+      return JSON.stringify({ status: { phase: "failed", error: "Cannot connect to postgres" } });
+    }
     if (line.includes("jsonpath={.spec.replica.enabled}")) return opts.replica === false || promoted ? "" : "true";
     if (line.includes("jsonpath={.status.currentPrimary}")) return "shop-1";
     if (args[0] === "exec") {
@@ -300,6 +306,16 @@ test("promoting stops following, waits until it accepts writes and saves a full 
   assert.match(execs[0]!, /^exec shop-1 -n databases -c postgres -- psql .*pg_is_in_recovery/);
   assert.deepEqual(r.applied.map((i) => i.kind), ["Backup"]);
   assert.ok(r.calls.findIndex((x) => x.startsWith("apply")) > r.calls.lastIndexOf(execs[2]!), "the copy comes after");
+});
+
+test("promoting waits for the restarted instances before the copy, and tries the copy again", async () => {
+  // Found on DigitalOcean: the copy right after promoting could not connect while the instances restarted.
+  const r = replica({ backupFailures: 1 });
+  assert.match(await promoteDatabase("shop", r.run, { sleep, now }), /now accepts writes/);
+  assert.ok(r.calls.includes("wait clusters.postgresql.cnpg.io/shop -n databases --for=condition=Ready --timeout=10m"));
+  assert.ok(r.calls.indexOf("wait clusters.postgresql.cnpg.io/shop -n databases --for=condition=Ready --timeout=10m") < r.calls.findIndex((x) => x.startsWith("apply")));
+  assert.deepEqual(r.applied.map((i) => i.kind), ["Backup", "Backup"]);
+  await assert.rejects(promoteDatabase("shop", replica({ backupFailures: 3 }).run, { sleep, now }), /The backup of 'shop' failed/);
 });
 
 test("promoting refuses what is not a replica, and says so when it does not end", async () => {

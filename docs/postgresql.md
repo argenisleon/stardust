@@ -227,6 +227,8 @@ STARDUST_BACKUP_ACCESS_KEY / STARDUST_BACKUP_SECRET_KEY = una llave de R2 con "O
 | Destruir A mientras un programa en B escribía en ella | 33 s. La última fila que A confirmó (31 471) ya estaba en B antes de promoverla |
 | `postgres-promote` en B | 68 s. **0 de las 330 filas confirmadas al programa faltaban**; 31 471 filas sin huecos, y B acepta escrituras |
 
+2026-12-05, segunda prueba ([en mysql.md](mysql.md#prueba-de-la-réplica-en-otro-clúster)): con la contraseña copiada, **el usuario `app` de B entró con la contraseña de A tras promover**, y de nuevo no faltó ninguna de las 291 filas confirmadas.
+
 **Arreglo de kube-proxy.** Con `inbound` en la spec, Talos configura kube-proxy con `--nodeport-addresses=0.0.0.0/0`, para que el puerto responda también en la IP pública. Talos solo escribe kube-proxy al crear el clúster, así que en uno existente `apply` cambia ese parámetro directamente. Probado así en A. El cortafuegos del proveedor sigue dejando pasar solo los puertos y direcciones de `inbound`.
 
 ## Problemas encontrados

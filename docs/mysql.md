@@ -43,7 +43,7 @@ kubectl -n databases exec -i X-0 -- sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD
 
 ## Réplica en otro clúster
 
-**Sin probar en la nube todavía.** Una réplica en el clúster B recibe cada cambio de la base de A en el momento, con la replicación de MySQL en modo **semisíncrono**. A confirma un commit cuando B lo recibió. Si B no responde en 5 s, A sigue sola hasta que B vuelve, así que sus escrituras no se detienen por B.
+**[Probado en DigitalOcean](#prueba-de-la-réplica-en-otro-clúster)** el 2026-12-05, entre Nueva York y Toronto: al destruir A mientras se escribía, no se perdió ninguna fila confirmada. Una réplica en el clúster B recibe cada cambio de la base de A en el momento, con la replicación de MySQL en modo **semisíncrono**. A confirma un commit cuando B lo recibió. Si B no responde en 5 s, A sigue sola hasta que B vuelve, así que sus escrituras no se detienen por B.
 
 | Paso | Dónde | Qué |
 |---|---|---|
@@ -68,6 +68,26 @@ Qué hace la orden:
 - **GTID con `enforce_gtid_consistency`**: MySQL rechaza unas pocas sentencias que no se pueden replicar con seguridad, como `CREATE TABLE ... SELECT` dentro de una transacción. Laravel no las usa en sus migraciones normales.
 - **Sin copia continua al bucket**: si A y B se pierden a la vez, queda el volcado diario.
 - **Otro nombre en B** (`--name` distinto de `--from`) también funciona; el secreto `X-app` de B tiene su propia dirección.
+- **Si la orden se corta a medias**, se repite igual: la base de B queda marcada con lo que sigue (`stardust.dev/replica-of`) y si ya se clonó (`stardust.dev/cloned`), y sigue desde ahí. `mysql-promote` la marca como promovida, y entonces la orden se niega a tocarla.
+
+### Prueba de la réplica en otro clúster
+
+2026-12-05: A en `nyc3` y B en `tor1`, cada uno con 1 control plane y 2 nodos `web` `medium`. Base MySQL `tienda` de 2 GiB.
+
+| Prueba | Resultado |
+|---|---|
+| Orden con el puerto cerrado en A | Se negó sin cambiar nada y mostró el bloque `inbound` con las 3 IP de B |
+| `apply` de A con `inbound` | Cortafuegos y kube-proxy en el mismo `apply`; nada reemplazado |
+| Primera ejecución | **Falló** dos veces, por dos errores que se arreglaron: la contraseña del usuario de replicación pasaba de 32 caracteres, y el clon no lleva `gtid_mode` a B |
+| Repetir tras el fallo | Siguió desde el clon ya hecho, en 29 s |
+| Desde cero, de una vez | Creó, clonó y conectó. **Falló la espera final**: tras quedarse sola, A no vuelve a marcar el modo semisíncrono como activo hasta el siguiente commit. Ahora espera a que B esté conectada y al día |
+| Latencia por commit | 8,9 ms sin esperar a B; **29 ms** esperándola |
+| B apagada | El primer commit tardó 5,0 s; los siguientes, 7,9 ms. A no se detuvo |
+| B encendida de nuevo | Volvió a semisíncrona a los 16 s, con las mismas 652 filas que A |
+| Destruir A mientras un programa en B escribía en ella | 33 s, con sus 3 discos |
+| `mysql-promote` en B | 11 s. **0 de las 218 filas confirmadas faltaban**; acepta escrituras con las mismas contraseñas |
+
+En la misma prueba, una réplica de PostgreSQL con `--sync`: **0 de 291 filas confirmadas faltaban**. Tras promoverla, el usuario `app` entró con la contraseña de A sin cambiar nada. `postgres-promote` falló al guardar la copia completa porque las instancias se estaban reiniciando. Repetida a mano, la copia salió bien. Ahora espera a que la base esté lista y reintenta la copia.
 
 ## Dar la base a las apps
 

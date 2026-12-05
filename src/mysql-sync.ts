@@ -32,6 +32,11 @@ export const MYSQL_SYNC = {
   waitSeconds: 600,
 };
 
+/** On the replica's StatefulSet: which database it follows, and whether it was cloned already. */
+const REPLICA_OF = "stardust.dev/replica-of";
+const CLONED = "stardust.dev/cloned";
+const PROMOTED = "stardust.dev/promoted";
+
 const { namespace } = MYSQL;
 const inDb = ["-n", namespace];
 const labels = { "app.kubernetes.io/managed-by": "stardust" };
@@ -49,15 +54,23 @@ export const serverId = (cluster: string, db: string): number => 2 + (createHash
 
 const quote = (s: string) => `'${s.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
 
+/**
+ * Each change gets an identity, so the replica resumes where it was after any
+ * cut. Turned on in the steps MySQL allows on a running server. A clone does
+ * not carry it: the replica needs it too.
+ */
+export const GTID_ON = [
+  "SET PERSIST enforce_gtid_consistency = ON",
+  "SET @@PERSIST.gtid_mode = IF(@@gtid_mode = 'OFF', 'OFF_PERMISSIVE', @@gtid_mode)",
+  "SET @@PERSIST.gtid_mode = IF(@@gtid_mode = 'OFF_PERMISSIVE', 'ON_PERMISSIVE', @@gtid_mode)",
+  "SET @@PERSIST.gtid_mode = 'ON'",
+];
+
 /** What the main database needs, safe to run again: GTIDs, the plugins, semi-synchronous commits and the user of the replica. */
 export function sourceStatements(password: string): string[] {
   const user = `${quote(MYSQL_SYNC.user)}@'%'`;
   return [
-    // Each change gets an identity, so the replica resumes where it was after any cut.
-    "SET PERSIST enforce_gtid_consistency = ON",
-    "SET @@PERSIST.gtid_mode = IF(@@gtid_mode = 'OFF', 'OFF_PERMISSIVE', @@gtid_mode)",
-    "SET @@PERSIST.gtid_mode = IF(@@gtid_mode = 'OFF_PERMISSIVE', 'ON_PERMISSIVE', @@gtid_mode)",
-    "SET @@PERSIST.gtid_mode = 'ON'",
+    ...GTID_ON,
     "INSTALL PLUGIN clone SONAME 'mysql_clone.so'",
     "INSTALL PLUGIN rpl_semi_sync_source SONAME 'semisync_source.so'",
     "SET PERSIST rpl_semi_sync_source_enabled = ON",
@@ -84,6 +97,7 @@ export function replicaStatements(hosts: string[], password: string, id: number)
     // Read-only also stops root from installing plugins and editing its tables: off while it is set up.
     "SET GLOBAL super_read_only = OFF",
     `SET PERSIST server_id = ${id}`,
+    ...GTID_ON,
     "INSTALL PLUGIN rpl_semi_sync_replica SONAME 'semisync_replica.so'",
     "SET PERSIST rpl_semi_sync_replica_enabled = ON",
     [
@@ -144,7 +158,8 @@ export function mysqlCredentials(source: { data?: Record<string, string> }, from
  * cluster, and makes the other one wait for it before confirming each commit.
  */
 export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: Kubectl, peer: Peer, ownAddresses: string[], opts: Options = {}): Promise<string> {
-  const { log = () => {}, sleep = realSleep, password = () => randomBytes(24).toString("hex") } = opts;
+  // MySQL takes up to 32 characters for the password of a replication user.
+  const { log = () => {}, sleep = realSleep, password = () => randomBytes(16).toString("hex") } = opts;
   if (peer.spec.name === spec.name) throw new SpecError("--from-spec is the spec of another cluster, the one that has the database.");
   checkDatabase(req);
   const installed = async (r: Kubectl) => (await r(["get", "secret", MYSQL.secret, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
@@ -162,10 +177,17 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
       "Then run plan and apply for that cluster, and this again. Nothing was changed.",
     ].join("\n"));
   }
-  const renewing = (await run(["get", "statefulset", req.name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
-  if (renewing && (await sql(run, req.name, "SELECT COUNT(*) FROM performance_schema.replication_connection_configuration")) === "0") {
-    throw new SpecError(`There is already a database '${req.name}', and it follows no other. Nothing was changed.`);
+  // How far an earlier run got: a database here marked as a replica of this one, and whether it was cloned.
+  const origin = `${peer.spec.name}/${req.from}`;
+  const marks = (await run(["get", "statefulset", req.name, ...inDb, "--ignore-not-found", "-o", "jsonpath={.metadata.annotations}"])).trim();
+  const exists = marks !== "" || (await run(["get", "statefulset", req.name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
+  const annotations = marks ? (JSON.parse(marks) as Record<string, string>) : {};
+  if (exists && annotations[REPLICA_OF] !== origin) {
+    throw new SpecError(`There is already a database '${req.name}', and it is not a replica of '${req.from}' of cluster '${peer.spec.name}'. Nothing was changed.`);
   }
+  // A clone that never got to follow is also writable and follows none: only the mark tells them apart.
+  if (annotations[PROMOTED] === "true") throw new SpecError(`MySQL database '${req.name}' accepts writes: it was promoted. Nothing was changed.`);
+  const renewing = annotations[CLONED] === "true";
 
   const replPassword = password();
   log(`Preparing '${req.from}' of cluster '${peer.spec.name}': identities of changes, semi-synchronous commits, and a user for the replica`);
@@ -177,9 +199,12 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
   await apply(run, [{ apiVersion: "v1", kind: "Secret", metadata: meta(`${req.name}-source`), type: "Opaque", stringData: { "ca.pem": `${ca}\n` } }]);
 
   if (!renewing) {
-    log(`Creating '${req.name}' with the passwords of '${req.from}'`);
-    await apply(run, databaseManifests({ name: req.name, size: req.size }, creds.password, creds.root));
-    await run(["rollout", "status", `statefulset/${req.name}`, ...inDb, "--timeout=15m"]);
+    if (!exists) {
+      log(`Creating '${req.name}' with the passwords of '${req.from}'`);
+      await apply(run, databaseManifests({ name: req.name, size: req.size }, creds.password, creds.root));
+      await run(["annotate", "statefulset", req.name, ...inDb, `${REPLICA_OF}=${origin}`]);
+      await run(["rollout", "status", `statefulset/${req.name}`, ...inDb, "--timeout=15m"]);
+    }
     log(`Cloning '${req.from}' over TLS`);
     const donor = `${peer.addresses[0]}:${MYSQL_SYNC.port}`;
     await runAll(run, req.name, [
@@ -200,20 +225,28 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
       if (i === 60) throw new SpecError(`'${req.name}' did not start after the clone; see kubectl -n ${namespace} logs ${req.name}-0.`);
       await sleep(5_000);
     }
+    // From here on a run again only renews: the data is not cloned again.
+    await run(["annotate", "statefulset", req.name, ...inDb, "--overwrite", `${CLONED}=true`]);
   }
   log(`Following '${req.from}'`);
   await runAll(run, req.name, replicaStatements(peer.addresses, replPassword, serverId(spec.name, req.name)), sleep);
 
   log("Waiting until the main database waits for this replica on each commit");
-  let state = "";
+  // Joined, and with everything the other has. Rpl_semi_sync_source_status is no use here: after
+  // going on alone, the other turns it ON again only on its next commit, which may take long.
+  const ready = async () => {
+    const clients = Number(await sql(peer.run, req.from, "SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Rpl_semi_sync_source_clients'").catch(() => "0"));
+    if (!(clients >= 1)) return false;
+    const executed = (await sql(peer.run, req.from, "SELECT @@gtid_executed")).replace(/\\n|\s/g, "");
+    return (await sql(run, req.name, `SELECT GTID_SUBSET(${quote(executed)}, @@gtid_executed)`).catch(() => "0")) === "1";
+  };
+  let joined = false;
   for (let waited = 0; ; waited += 10) {
-    state = await sql(peer.run, req.from, "SELECT CONCAT(VARIABLE_VALUE, '') FROM performance_schema.global_status WHERE VARIABLE_NAME IN ('Rpl_semi_sync_source_status', 'Rpl_semi_sync_source_clients') ORDER BY VARIABLE_NAME")
-      .then((out) => out.split(/\s+/).join(" "), () => "");
-    // Clients first, then status.
-    if (/^[1-9]\d* ON$/.test(state) || waited >= MYSQL_SYNC.waitSeconds) break;
+    joined = await ready().catch(() => false);
+    if (joined || waited >= MYSQL_SYNC.waitSeconds) break;
     await sleep(10_000);
   }
-  if (!/^[1-9]\d* ON$/.test(state)) {
+  if (!joined) {
     const why = await sql(run, req.name, "SELECT CONCAT(SERVICE_STATE, ' ', LAST_ERROR_MESSAGE) FROM performance_schema.replication_connection_status").catch(() => "");
     throw new SpecError([
       `'${req.name}' was ${renewing ? "renewed" : "created"}, but '${req.from}' does not wait for it yet${why ? ` (${why})` : ""}.`,
@@ -250,6 +283,7 @@ export async function mysqlPromote(name: string, run: Kubectl): Promise<string> 
     "DELETE FROM mysql.replication_asynchronous_connection_failover",
     "SET PERSIST rpl_semi_sync_replica_enabled = OFF",
   ]);
+  await run(["annotate", "statefulset", name, ...inDb, "--overwrite", `${PROMOTED}=true`]);
   return [
     `MySQL database '${name}' now accepts writes, with the users and passwords it had: the apps of this cluster need no change.`,
     `Its address is in the secret ${name}-app (${hostOf(name)}). It is dumped every day, now in this cluster's folder.`,
