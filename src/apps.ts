@@ -245,7 +245,8 @@ export async function applyWithApps(dir: string, planId: string, opts: DeployOpt
       const { standbyStep } = await import("./standby.js");
       parts.push("Standby:", ...(await standbyStep(applied, dir, run, opts)).map((l) => `  ${l}`));
     } catch (err) {
-      const reason = (err as Error).message.split("\n")[0];
+      // Whole: it may say what to put in the main cluster's spec.
+      const reason = (err as Error).message;
       parts.push(`Warning: the cluster was changed, but it does not follow the main cluster's databases, and its apps were not deployed: ${reason}\nFix that and run apply again.`);
       return { text: parts.join("\n"), appsFailed: true };
     }

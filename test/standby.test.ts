@@ -112,7 +112,7 @@ test("failover: stops the main cluster's apps when it answers, then promotes, st
     startApps: async () => (order.push("apps"), "Running: web, cola"),
     switchTraffic: async () => (order.push("traffic"), ["shop.example.com: only to 'b'."]),
   });
-  assert.deepEqual(a.calls, ["delete horizontalpodautoscalers --all -n apps --ignore-not-found", "scale deployment --all -n apps --replicas=0"]);
+  assert.deepEqual(a.calls, ["delete horizontalpodautoscalers --all -n stardust-apps --ignore-not-found", "scale deployment -n stardust-apps -l stardust.dev/app --replicas=0"]);
   assert.deepEqual(order, ["promoted", "apps", "traffic"]);
   assert.match(text, /its apps were stopped/);
   assert.match(text, /mysql: \[\{ name: ventas, size: 3 \}\]/);
