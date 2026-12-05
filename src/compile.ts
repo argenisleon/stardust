@@ -459,6 +459,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     output: {
       api_endpoint: { value: `https://${endpoint}` },
       nodes: { value: Object.fromEntries(nodes.map((n) => [n.name, ipOf(n)])) },
+      // Where the visitors of a pool arrive: what Cloudflare sends them to (standby.ts).
+      load_balancers: { value: Object.fromEntries(lbs.filter((l) => l.kind === "pool").map((l) => [l.group, lbIp[l.provider](l)])) },
       kubeconfig: { value: "${talos_cluster_kubeconfig.this.kubeconfig_raw}", sensitive: true },
       talosconfig: { value: "${data.talos_client_configuration.this.talos_config}", sensitive: true },
     },

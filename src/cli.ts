@@ -71,6 +71,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  happens and that the other waits for on each commit (docs/mysql.md):
                  --name <new> --from <name> --from-spec <file> [--size <GiB>] --yes
   mysql-promote  Make a MySQL replica the main database: --name <name> --yes (there is no undo)
+  failover   Make a cluster with a standby section the main one, when the main cluster is lost or
+             on purpose: promotes its databases, starts its apps and sends the visitors to it
+             (docs/standby.md). --yes; there is no undo
   monitor    Watch from Cloudflare that the database replicas of this cluster stay in sync, and
              email when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
              With --remove --yes, stop watching it
@@ -187,6 +190,7 @@ async function main(): Promise<void> {
         // Before the machines are created, not after.
         platformNeeds(spec);
       }
+      if (spec.standby) console.error(`apply then follows, in sync, ${spec.standby.databases.join(", ")} of the cluster of ${spec.standby.of}${spec.standby.traffic ? ", and puts Cloudflare in front of both clusters" : ""}.`);
       if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
       break;
     }
@@ -218,6 +222,50 @@ async function main(): Promise<void> {
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
       const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m) });
       console.log(lines.join("\n"));
+      break;
+    }
+    case "failover": {
+      const sb = await import("./standby.js");
+      const baseDir = path.dirname(path.resolve(file));
+      const main = await sb.readMain(spec, baseDir);
+      const names = spec.standby!.databases.join(", ");
+      if (!values.yes) {
+        console.log(`Would make cluster '${spec.name}' the main one instead of '${main.name}':`);
+        console.log(`  - if '${main.name}' still answers, stop its apps first, so that nothing writes in two places;`);
+        console.log(`  - promote ${names}: they accept writes and stop following '${main.name}', which must not be used again;`);
+        console.log(`  - start the apps of '${spec.name}' that were stopped while it stood by${spec.standby!.traffic ? ";\n  - send every visitor of its domains here, and none to '" + main.name + "' even if it comes back" : ""}.`);
+        console.log("There is no undo. Run it again with --yes to do it.");
+        break;
+      }
+      const dir = engine.workdir(spec);
+      const applied = await engine.loadApplied(dir);
+      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
+      const mainDir = engine.workdir(main);
+      const mainRun = (args: string[], stdin?: string) => engine.kubectl(mainDir, args, stdin);
+      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      const log = (m: string) => console.error(m);
+      const { deployApps, registryAuthFromEnv } = await import("./apps.js");
+      const promotedSpec = { ...applied, standby: undefined };
+      const domains = (applied.apps ?? []).flatMap((a) => (a.domain ? [a.domain] : []));
+      console.log(await sb.failover(applied, run, { spec: main, run: mainRun }, {
+        log,
+        reachable: async () => {
+          try {
+            await engine.kubectl(mainDir, ["get", "--raw", "/readyz", "--request-timeout=10s"]);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        startApps: () => deployApps(promotedSpec, run, { auth: registryAuthFromEnv(), log, baseDir }),
+        ...(applied.standby?.traffic ? {
+          switchTraffic: async () => {
+            const { cloudflareAccount } = await import("./cloudflare.js");
+            const { switchTraffic } = await import("./traffic.js");
+            return switchTraffic(cloudflareAccount(), domains, spec.name, main.name);
+          },
+        } : {}),
+      }));
       break;
     }
     case "monitor": {

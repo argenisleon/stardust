@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { backupConfig } from "../src/backup.js";
+import { CERT_EXPIRES } from "../src/postgres.js";
+import { applyStandby, databasesOf, failover, RENEW_DAYS } from "../src/standby.js";
+import { parseSpec, type Spec } from "../src/spec.js";
+import { ensureTraffic, routesOf, switchTraffic } from "../src/traffic.js";
+
+const base = (name: string, region: string, extra = "") => `name: ${name}
+provider: digitalocean
+region: ${region}
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2, loadBalancer: { ports: [{ listen: 443, target: 30443 }, { listen: 80, target: 30080 }] } }]
+providers: { digitalocean: { sshKeys: ["1"] } }
+${extra}`;
+const apps = `apps:
+  - { name: web, image: ghcr.io/acme/shop:main, port: 8080, domain: shop.example.com, healthcheck: /up, database: tienda }
+  - { name: cola, image: ghcr.io/acme/shop:main, command: [php, artisan, queue:work], database: tienda }`;
+const main = parseSpec(base("a", "nyc3", `platform: { storage: true, postgres: [{ name: tienda, size: 5 }], mysql: [{ name: ventas, size: 3 }] }\n${apps}`));
+const standby = parseSpec(base("b", "tor1", `platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda, ventas], traffic: cloudflare }\n${apps}`));
+const config = backupConfig({
+  STARDUST_BACKUP_ENDPOINT: "nyc3.digitaloceanspaces.com", STARDUST_BACKUP_BUCKET: "my-backups",
+  STARDUST_BACKUP_ACCESS_KEY: "ACCESSKEY", STARDUST_BACKUP_SECRET_KEY: "SECRETKEY", STARDUST_BACKUP_PASSWORD: "a-long-enough-password",
+})!;
+const now = new Date("2026-12-05T12:00:00Z");
+const day = 86_400;
+
+test("spec: a standby needs disks, cannot also create its copies empty, and needs a domain for traffic", () => {
+  assert.throws(() => parseSpec(base("b", "tor1", "standby: { of: a.yaml, databases: [tienda] }")), /platform.storage: true/);
+  assert.throws(() => parseSpec(base("b", "tor1", "platform: { storage: true, postgres: [{ name: tienda }] }\nstandby: { of: a.yaml, databases: [tienda] }")), /also in platform/);
+  assert.throws(() => parseSpec(base("b", "tor1", "platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda], traffic: cloudflare }")), /no app has a domain/);
+  assert.throws(() => parseSpec(base("b", "tor1", "platform: { storage: true }\nstandby: { of: /etc/a.yaml, databases: [tienda] }")), /folder of this spec/);
+});
+
+test("databasesOf: the engine and size come from the main cluster's platform", () => {
+  assert.deepEqual(databasesOf(standby, main), [
+    { name: "tienda", engine: "postgres", size: 5, instances: 2 },
+    { name: "ventas", engine: "mysql", size: 3, instances: 1 },
+  ]);
+  const other = parseSpec(base("b", "tor1", "platform: { storage: true }\nstandby: { of: a.yaml, databases: [nada] }"));
+  assert.throws(() => databasesOf(other, main), /has no database 'nada'/);
+});
+
+/** Cluster B as kubectl sees it. */
+function cluster(state: { pg?: "replica" | "promoted"; expires?: number; mysql?: Record<string, string> }) {
+  const calls: string[] = [];
+  const run = async (args: string[]) => {
+    const line = args.join(" ");
+    calls.push(line);
+    if (line.startsWith("get deployment barman-cloud")) return "deployment.apps/barman-cloud\n";
+    if (line.startsWith("get storageclass stardust")) return "storageclass.storage.k8s.io/stardust\n";
+    if (line.startsWith("get clusters.postgresql.cnpg.io tienda")) {
+      if (!state.pg) return "";
+      if (line.includes("-o name")) return "cluster.postgresql.cnpg.io/tienda\n";
+      return state.pg === "replica" ? "true" : "false";
+    }
+    if (line.startsWith("get secret tienda-source-replication")) return JSON.stringify({ metadata: { annotations: state.expires ? { [CERT_EXPIRES]: String(state.expires) } : {} } });
+    if (line.startsWith("get statefulset ventas")) {
+      if (!state.mysql) return "";
+      return line.includes("-o name") ? "statefulset.apps/ventas\n" : JSON.stringify({ metadata: { annotations: state.mysql } });
+    }
+    if (args[0] === "exec") {
+      const sql = args.at(-1)!;
+      if (sql.includes("replication_connection_configuration")) return "1\n";
+      return "";
+    }
+    return "";
+  };
+  return { calls, run };
+}
+
+const mainSide = () => {
+  const calls: string[] = [];
+  return { calls, main: { spec: main, applied: main, addresses: ["198.51.100.1"], run: async (args: string[]) => (calls.push(args.join(" ")), "") } };
+};
+
+test("applyStandby: leaves alone copies that follow, with a certificate far from expiring", async () => {
+  const b = cluster({ pg: "replica", expires: now.getTime() / 1000 + (RENEW_DAYS + 5) * day, mysql: { "stardust.dev/cloned": "true" } });
+  const { main: m } = mainSide();
+  const lines = await applyStandby(standby, config, b.run, m, ["203.0.113.9"], { now: () => now });
+  assert.deepEqual(lines, ["PostgreSQL 'tienda': follows 'a' in sync.", "MySQL 'ventas': follows 'a' semi-synchronously."]);
+  assert.ok(!b.calls.some((c) => c.startsWith("patch") || c.startsWith("delete")), "nothing changed");
+});
+
+test("applyStandby: refuses a cluster whose copy was promoted, because it is the main one now", async () => {
+  const { main: m } = mainSide();
+  await assert.rejects(applyStandby(standby, config, cluster({ pg: "promoted" }).run, m, [], { now: () => now }), /was promoted: this cluster is the main one now/);
+  const my = cluster({ pg: "replica", expires: now.getTime() / 1000 + 90 * day, mysql: { "stardust.dev/cloned": "true", "stardust.dev/promoted": "true" } });
+  await assert.rejects(applyStandby(standby, config, my.run, m, [], { now: () => now }), /'ventas' of cluster 'b' was promoted/);
+});
+
+test("failover: changes nothing when a copy is missing", async () => {
+  const b = cluster({ pg: "replica" });
+  const a = mainSide();
+  let started = false;
+  await assert.rejects(failover(standby, b.run, a.main, { reachable: async () => false, startApps: async () => ((started = true), "") }), /no copy of ventas/);
+  assert.equal(started, false);
+  assert.deepEqual(a.calls, []);
+});
+
+test("failover: stops the main cluster's apps when it answers, then promotes, starts the apps and moves the visitors", async () => {
+  const order: string[] = [];
+  const onlyMysql = parseSpec(base("b", "tor1", `platform: { storage: true }\nstandby: { of: a.yaml, databases: [ventas], traffic: cloudflare }\n${apps}`));
+  const b = cluster({ mysql: { "stardust.dev/cloned": "true" } });
+  const a = mainSide();
+  const text = await failover(onlyMysql, async (args) => {
+    if (args[0] === "annotate") order.push("promoted");
+    return b.run(args);
+  }, a.main, {
+    reachable: async () => true,
+    startApps: async () => (order.push("apps"), "Running: web, cola"),
+    switchTraffic: async () => (order.push("traffic"), ["shop.example.com: only to 'b'."]),
+  });
+  assert.deepEqual(a.calls, ["delete horizontalpodautoscalers --all -n apps --ignore-not-found", "scale deployment --all -n apps --replicas=0"]);
+  assert.deepEqual(order, ["promoted", "apps", "traffic"]);
+  assert.match(text, /its apps were stopped/);
+  assert.match(text, /mysql: \[\{ name: ventas, size: 3 \}\]/);
+});
+
+test("failover: when a promotion fails, the apps and the visitors are left as they were", async () => {
+  const onlyMysql = parseSpec(base("b", "tor1", `platform: { storage: true }\nstandby: { of: a.yaml, databases: [ventas] }\n${apps}`));
+  const b = cluster({ mysql: { "stardust.dev/cloned": "true" } });
+  let started = false;
+  const failing = async (args: string[]) => {
+    if (args[0] === "exec" && args.at(-1) === "STOP REPLICA") throw new Error("ERROR 2013: Lost connection");
+    return b.run(args);
+  };
+  await assert.rejects(failover(onlyMysql, failing, mainSide().main, { reachable: async () => false, startApps: async () => ((started = true), "") }), /Not every database was promoted/);
+  assert.equal(started, false);
+});
+
+// --- Cloudflare
+
+const lbs = (ip: string) => ({ web: ip });
+
+test("routesOf: both clusters must serve the same domains, from a pool that receives HTTPS", () => {
+  const routes = routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2"));
+  assert.deepEqual(routes, { domains: ["shop.example.com"], check: { host: "shop.example.com", path: "/up" }, main: { cluster: "a", address: "192.0.2.1" }, standby: { cluster: "b", address: "192.0.2.2" } });
+  const bare = parseSpec(base("a", "nyc3", "platform: { storage: true, postgres: [{ name: tienda }] }"));
+  assert.throws(() => routesOf(bare, lbs("192.0.2.1"), standby, lbs("192.0.2.2")), /no app for shop.example.com/);
+  assert.throws(() => routesOf(main, {}, standby, lbs("192.0.2.2")), /not known yet/);
+});
+
+/** Cloudflare's API, keeping what was created. */
+function cloudflareFake() {
+  const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  const store: Record<string, { id: string; [k: string]: unknown }[]> = { monitors: [], pools: [], lbs: [] };
+  let n = 0;
+  const request = (async (url: string, init: RequestInit) => {
+    const path = url.replace("https://api.cloudflare.com/client/v4", "");
+    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    calls.push({ method: init.method!, path, body });
+    const ok = (result: unknown) => new Response(JSON.stringify({ success: true, result }));
+    if (path === "/zones?name=shop.example.com") return ok([]);
+    if (path === "/zones?name=example.com") return ok([{ id: "z1", name: "example.com" }]);
+    const kind = path.includes("/monitors") ? "monitors" : path.includes("/pools") ? "pools" : "lbs";
+    const id = path.split("/").at(-1)!;
+    if (init.method === "GET") return ok(store[kind]);
+    if (init.method === "POST") { const item = { id: `${kind}-${++n}`, ...body }; store[kind]!.push(item); return ok(item); }
+    const item = store[kind]!.find((x) => x.id === id)!;
+    Object.assign(item, body);
+    return ok(item);
+  }) as unknown as typeof fetch;
+  return { calls, store, request };
+}
+
+const cf = { token: "t", account: "0123456789abcdef0123456789abcdef" };
+
+test("ensureTraffic: one pool per cluster, checked over HTTPS, and the domain to the main one first", async () => {
+  const fake = cloudflareFake();
+  const routes = routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2"));
+  await ensureTraffic(cf, routes, fake.request);
+  assert.equal(fake.store.monitors!.length, 2);
+  assert.deepEqual(fake.store.monitors![0]!.header, { Host: ["shop.example.com"] });
+  assert.equal(fake.store.monitors![0]!.path, "/up");
+  assert.deepEqual(fake.store.pools!.map((p) => [p.name, (p.origins as { address: string }[])[0]!.address]), [["stardust-a", "192.0.2.1"], ["stardust-b", "192.0.2.2"]]);
+  const [lb] = fake.store.lbs!;
+  assert.equal(lb!.name, "shop.example.com");
+  assert.equal(lb!.proxied, true);
+  assert.deepEqual([lb!.default_pools, lb!.fallback_pool], [[fake.store.pools![0]!.id], fake.store.pools![1]!.id]);
+
+  // Again: updated, not duplicated.
+  await ensureTraffic(cf, routesOf(main, lbs("192.0.2.9"), standby, lbs("192.0.2.2")), fake.request);
+  assert.equal(fake.store.pools!.length, 2);
+  assert.equal(fake.store.lbs!.length, 1);
+  assert.equal((fake.store.pools![0]!.origins as { address: string }[])[0]!.address, "192.0.2.9");
+});
+
+test("switchTraffic: every domain only to the new main cluster, and the old one disabled", async () => {
+  const fake = cloudflareFake();
+  await ensureTraffic(cf, routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")), fake.request);
+  const lines = await switchTraffic(cf, ["shop.example.com"], "b", "a", fake.request);
+  const [poolA, poolB] = fake.store.pools!;
+  assert.deepEqual([fake.store.lbs![0]!.default_pools, fake.store.lbs![0]!.fallback_pool], [[poolB!.id], poolB!.id]);
+  assert.equal(poolA!.enabled, false);
+  assert.match(lines.join("\n"), /receives no visitors even if it comes back/);
+});
+
+// Keeps the type import used when the file is checked alone.
+export type { Spec };

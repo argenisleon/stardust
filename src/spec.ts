@@ -140,6 +140,19 @@ export const SpecSchema = z
     platform: Platform.optional(),
     /** Deployed by `apply` after the platform, and by the `apps` command alone. */
     apps: z.array(App).optional(),
+    /**
+     * This cluster stands by for another, in another cloud (standby.ts): `apply`
+     * keeps a copy in sync of the databases named, and `failover` makes this
+     * cluster the main one when the other is lost.
+     */
+    standby: z.object({
+      /** The spec of the main cluster, from the folder of this one. Deployed from the same place. */
+      of: z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml"),
+      /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
+      databases: z.array(DbName).min(1),
+      /** Sends the visitors of the domains of the apps to the cluster that works, with Cloudflare Load Balancing. */
+      traffic: z.literal("cloudflare").optional(),
+    }).strict().optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {
@@ -178,6 +191,15 @@ export const SpecSchema = z
       platform.postgres.forEach((db, i) => {
         if (db.instances > nodes) ctx.addIssue({ code: "custom", path: ["platform", "postgres", i, "instances"], message: `${db.instances} instances need as many nodes outside the control plane, and the pools have ${nodes}` });
       });
+    }
+    if (spec.standby) {
+      const own = new Set([...(platform?.mysql ?? []), ...(platform?.postgres ?? [])].map((d) => d.name));
+      spec.standby.databases.forEach((name, i) => {
+        if (own.has(name)) ctx.addIssue({ code: "custom", path: ["standby", "databases", i], message: `'${name}' is also in platform: a copy of the main cluster's cannot be created empty too` });
+        if (spec.standby!.databases.indexOf(name) !== i) ctx.addIssue({ code: "custom", path: ["standby", "databases", i], message: `'${name}' is listed twice` });
+      });
+      if (!platform?.storage) ctx.addIssue({ code: "custom", path: ["standby"], message: "the copies of the databases need platform.storage: true for their disks" });
+      if (spec.standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) ctx.addIssue({ code: "custom", path: ["standby", "traffic"], message: "no app has a domain to send visitors to" });
     }
     const seen = new Set<string>();
     spec.pools.forEach((pool, i) => {

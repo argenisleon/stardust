@@ -107,7 +107,7 @@ pools:
 
 Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
-La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder.
+La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. Un [clúster suplente](docs/standby.md) (`standby` en su spec) mantiene esas copias solo, toma el lugar del principal con `failover` y puede tener Cloudflare delante de los dos. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder.
 
 La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. `apply` las despliega después de las máquinas. Vea [docs/apps.md](docs/apps.md) ([probado en DigitalOcean](docs/apps.md#prueba-en-digitalocean)).
 
