@@ -122,25 +122,25 @@ Los precios del catálogo ([`src/catalog.ts`](src/catalog.ts)) son precios de li
 ## Uso
 
 ```bash
-npm install
+bun install
 
-npm run cli -- validate examples/hetzner-small.yaml
-npm run cli -- diagram  examples/vultr-ha.yaml          # Mermaid
-npm run cli -- cost     examples/vultr-ha.yaml
-npm run cli -- scale    examples/hetzner-small.yaml --pool web --count 4          # horizontal
-npm run cli -- scale    examples/hetzner-small.yaml --pool web --size medium      # vertical
-npm run cli -- compile  examples/hetzner-small.yaml     # configuración de OpenTofu
+bun run cli -- validate examples/hetzner-small.yaml
+bun run cli -- diagram  examples/vultr-ha.yaml          # Mermaid
+bun run cli -- cost     examples/vultr-ha.yaml
+bun run cli -- scale    examples/hetzner-small.yaml --pool web --count 4          # horizontal
+bun run cli -- scale    examples/hetzner-small.yaml --pool web --size medium      # vertical
+bun run cli -- compile  examples/hetzner-small.yaml     # configuración de OpenTofu
 
 # Primer despliegue (necesita OpenTofu y tokens)
-npm run cli -- plan  stardust.yaml
-npm run cli -- apply stardust.yaml --plan-id <id>
+bun run cli -- plan  stardust.yaml
+bun run cli -- apply stardust.yaml --plan-id <id>
 
 # Cambios sobre un clúster en marcha, sin salir de línea (necesita además kubectl)
-npm run cli -- rollout stardust.yaml                          # muestra los pasos y un identificador
-npm run cli -- rollout stardust.yaml --run --rollout-id <id>
+bun run cli -- rollout stardust.yaml                          # muestra los pasos y un identificador
+bun run cli -- rollout stardust.yaml --run --rollout-id <id>
 
 # Borrar el clúster entero (sin vuelta atrás)
-npm run cli -- destroy stardust.yaml --yes
+bun run cli -- destroy stardust.yaml --yes
 ```
 
 `scale` imprime la especificación nueva; con `--write` la guarda en el archivo.
@@ -148,7 +148,7 @@ npm run cli -- destroy stardust.yaml --yes
 ## Servidor MCP
 
 ```bash
-npm run mcp
+bun run mcp
 ```
 
 | Herramienta | Qué hace | ¿Cambia algo en la nube? |
@@ -192,7 +192,7 @@ La carpeta `.stardust/<nombre>/` contiene secretos del clúster (la copia del es
 
 **Verificado**
 
-- La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean, Google Cloud y Talos, para cada proveedor y para cada ejemplo (`npm test`).
+- La configuración generada pasa `tofu validate` con los proveedores reales de Hetzner, Vultr, DigitalOcean, Google Cloud y Talos, para cada proveedor y para cada ejemplo (`bun run test`).
 - Validación, costos, escalado y diagrama tienen pruebas; los diagramas se dibujan sin errores en Mermaid 11.
 - El servidor MCP responde a un cliente MCP real.
 - En una cuenta real de DigitalOcean: `plan` calcula los recursos del ejemplo pequeño, y la imagen de Talos se registra directamente desde la fábrica de imágenes (2 minutos y 19 segundos). Las máquinas todavía no se han creado.
@@ -231,9 +231,9 @@ Para usar otra imagen, defina `STARDUST_AGENT_IMAGE` al ejecutar `apply` o `roll
 ## Desarrollo
 
 ```bash
-npm test          # las pruebas que necesitan herramientas externas se omiten si faltan
-npm run typecheck
-npm run build
+bun run test          # las pruebas que necesitan herramientas externas se omiten si faltan
+bun run typecheck
+bun run build
 ```
 
 Pruebas que usan herramientas reales, activadas con variables de entorno:

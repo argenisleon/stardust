@@ -61,10 +61,10 @@ providers:
 
 ```bash
 cp examples/gcp-ha.yaml stardust.yaml      # ponga su IP en adminCidrs
-npm run cli -- validate stardust.yaml
-npm run cli -- cost     stardust.yaml
-npm run cli -- plan     stardust.yaml
-npm run cli -- apply    stardust.yaml --plan-id <planId>
+bun run cli -- validate stardust.yaml
+bun run cli -- cost     stardust.yaml
+bun run cli -- plan     stardust.yaml
+bun run cli -- apply    stardust.yaml --plan-id <planId>
 ```
 
 El resto (comprobar, escalar con `rollout`, borrar con `destroy`) es igual que en [la guía de Hetzner](primer-despliegue.md), desde el paso 5.

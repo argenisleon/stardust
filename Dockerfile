@@ -1,13 +1,16 @@
 # The stardust agent: runs next to Cluster Autoscaler inside a cluster and
 # creates or deletes machines with OpenTofu when the autoscaler asks.
-FROM node:22-slim AS build
-WORKDIR /app
-COPY package.json package-lock.json tsconfig.json ./
-RUN npm ci
-COPY src src
-RUN npm run build && npm prune --omit=dev
+# Bun runs the TypeScript sources directly, so there is no build step.
+# The canary tags float: pass --build-arg BUN_IMAGE=oven/bun:canary-slim@sha256:...
+# to pin the exact build.
+ARG BUN_IMAGE=oven/bun:canary-slim
 
-FROM node:22-slim
+FROM ${BUN_IMAGE} AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+FROM ${BUN_IMAGE}
 ARG TOFU_VERSION=1.13.11
 ARG TARGETARCH=amd64
 RUN apt-get update \
@@ -17,10 +20,10 @@ RUN apt-get update \
  && rm /tmp/tofu.zip \
  && apt-get purge -y curl unzip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=build /app/node_modules node_modules
-COPY --from=build /app/dist dist
+COPY --from=deps /app/node_modules node_modules
+COPY src src
 COPY proto proto
-COPY package.json ./
-USER node
-# As the first process of the container, Node would ignore the order to stop until its code is loaded.
-ENTRYPOINT ["tini", "--", "node", "dist/agent-main.js"]
+COPY package.json tsconfig.json ./
+USER bun
+# As the first process of the container, Bun would ignore the order to stop until its code is loaded.
+ENTRYPOINT ["tini", "--", "bun", "src/agent-main.ts"]

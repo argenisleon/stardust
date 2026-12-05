@@ -23,8 +23,8 @@ apps:
 Con el repositorio y dos contraseñas (`STARDUST_SECRETS_PASSWORD` y `STARDUST_BACKUP_PASSWORD`), el mismo clúster se levanta en cualquier momento:
 
 ```bash
-npm run cli -- plan  stardust.yaml               # dice qué instalará, y falla ya si falta alguna variable
-npm run cli -- apply stardust.yaml --plan-id <id>
+bun run cli -- plan  stardust.yaml               # dice qué instalará, y falla ya si falta alguna variable
+bun run cli -- apply stardust.yaml --plan-id <id>
 ```
 
 | Pieza | Necesita | Detalle |

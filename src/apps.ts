@@ -150,7 +150,7 @@ export function deployerManifests(): Obj[] {
             securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: "RuntimeDefault" } },
             containers: [{
               name: "deployer", image: APPS.image,
-              command: ["tini", "--", "node", "dist/deployer-main.js"],
+              command: ["tini", "--", "bun", "src/deployer-main.ts"],
               env: [
                 { name: "STARDUST_NAMESPACE", value: namespace },
                 { name: "NODE_EXTRA_CA_CERTS", value: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" },

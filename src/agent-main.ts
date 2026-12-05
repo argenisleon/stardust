@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { readFile } from "node:fs/promises";
 import { Autoscaler, createServer, listen } from "./agent.js";
 import * as engine from "./engine.js";

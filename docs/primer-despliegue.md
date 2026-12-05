@@ -8,7 +8,7 @@ Es la primera prueba real de stardust. Si algo falla, guarde la salida completa 
 
 Instale:
 
-- Node.js 20 o superior
+- Bun 1.4.6 canary o superior (`bun upgrade --canary`)
 - [OpenTofu](https://opentofu.org/docs/intro/install/) 1.8 o superior
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [hcloud-upload-image](https://github.com/apricote/hcloud-upload-image) (v1.5.0 o superior)
@@ -17,7 +17,7 @@ En Hetzner Cloud, cree un **proyecto vacío solo para pruebas** y, dentro de él
 
 ```bash
 git clone https://github.com/argenisleon/stardust && cd stardust
-npm install
+bun install
 export HCLOUD_TOKEN=...   # el token del proyecto de pruebas
 ```
 
@@ -45,21 +45,21 @@ curl -s https://ifconfig.me    # su IP pública
 En `stardust.yaml`, ponga esa IP en `adminCidrs` (por ejemplo `["198.51.100.23/32"]`). Solo esa IP podrá administrar el clúster.
 
 ```bash
-npm run cli -- validate stardust.yaml
-npm run cli -- diagram  stardust.yaml
-npm run cli -- cost     stardust.yaml
+bun run cli -- validate stardust.yaml
+bun run cli -- diagram  stardust.yaml
+bun run cli -- cost     stardust.yaml
 ```
 
 ## 4. Desplegar
 
 ```bash
-npm run cli -- plan stardust.yaml
+bun run cli -- plan stardust.yaml
 ```
 
 Revise la lista de recursos y copie el `planId`. Después:
 
 ```bash
-npm run cli -- apply stardust.yaml --plan-id <planId>
+bun run cli -- apply stardust.yaml --plan-id <planId>
 ```
 
 Tarda entre 5 y 10 minutos: crea los servidores, aplica la configuración de Talos, inicia el clúster e instala metrics-server.
@@ -88,9 +88,9 @@ kubectl get pods -o wide
 Escale el grupo `web` de `small` a `medium`:
 
 ```bash
-npm run cli -- scale   stardust.yaml --pool web --size medium --write
-npm run cli -- rollout stardust.yaml                                   # revise los pasos y copie el id
-npm run cli -- rollout stardust.yaml --run --rollout-id <id>
+bun run cli -- scale   stardust.yaml --pool web --size medium --write
+bun run cli -- rollout stardust.yaml                                   # revise los pasos y copie el id
+bun run cli -- rollout stardust.yaml --run --rollout-id <id>
 ```
 
 En otra terminal, mientras corre:
@@ -104,7 +104,7 @@ Al terminar, los dos nodos de `web` deben ser `cx33` y `hello` no debe haber dej
 ## 7. Borrar todo
 
 ```bash
-npm run cli -- destroy stardust.yaml --yes
+bun run cli -- destroy stardust.yaml --yes
 ```
 
 Borre también el snapshot de Talos en la consola de Hetzner si no lo va a reutilizar (cuesta céntimos al mes) y revise que el proyecto quedó vacío.

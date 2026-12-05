@@ -106,7 +106,7 @@ test("the startup probe reaches an agent that only listens on the loopback addre
   const server = createTcpServer((socket) => socket.on("error", () => {})).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const free = (server.address() as { port: number }).port;
-  const command = ["node", "-e", script.replace(port, String(free))];
+  const command = ["bun", "-e", script.replace(port, String(free))];
   assert.equal(await run(command), 0, "ready while the agent listens");
   await new Promise((resolve) => server.close(resolve));
   assert.equal(await run(command), 1, "not ready otherwise");

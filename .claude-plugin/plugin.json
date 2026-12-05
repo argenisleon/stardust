@@ -4,8 +4,8 @@
   "description": "Design, diagram, cost and scale self-managed Kubernetes clusters on Hetzner, Vultr, DigitalOcean and Google Cloud, one cluster per provider.",
   "mcpServers": {
     "stardust": {
-      "command": "npx",
-      "args": ["--prefix", "${CLAUDE_PLUGIN_ROOT}", "tsx", "${CLAUDE_PLUGIN_ROOT}/src/mcp.ts"]
+      "command": "bun",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/mcp.ts"]
     }
   }
 }

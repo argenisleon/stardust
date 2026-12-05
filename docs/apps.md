@@ -48,7 +48,7 @@ El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30
 ## Construir la imagen
 
 ```bash
-npm run cli -- apps-workflow stardust.yaml --name tienda > deploy.yml
+bun run cli -- apps-workflow stardust.yaml --name tienda > deploy.yml
 ```
 
 Guarde ese archivo en el repositorio de la app como `.github/workflows/deploy.yml`. El repositorio necesita un `Dockerfile` en la raíz, o el que indique `--dockerfile <archivo>` (ruta desde la raíz del repositorio). En cada `push` a `main` (o a la rama de `--branch`) sube dos etiquetas: la que sigue el clúster y una con el commit, que nunca se mueve.
@@ -97,15 +97,15 @@ El token se guarda en el clúster, en el namespace `stardust-apps`, y solo hay q
 `plan` y `apply` crean o cambian las máquinas y después despliegan las apps, con la primera imagen ya subida:
 
 ```bash
-npm run cli -- plan stardust.yaml
-npm run cli -- apply stardust.yaml --plan-id <id> --email usted@dominio.com
+bun run cli -- plan stardust.yaml
+bun run cli -- apply stardust.yaml --plan-id <id> --email usted@dominio.com
 ```
 
 Para cambiar solo las apps, sin un plan de las máquinas:
 
 ```bash
-npm run cli -- apps stardust.yaml                                  # muestra lo que haría
-npm run cli -- apps stardust.yaml --email usted@dominio.com --yes
+bun run cli -- apps stardust.yaml                                  # muestra lo que haría
+bun run cli -- apps stardust.yaml --email usted@dominio.com --yes
 ```
 
 - Comprueba que todas las imágenes existen antes de cambiar las apps.
@@ -155,7 +155,7 @@ En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster
 `apps-env` carga un `.env` en el secreto de apps que no tienen `secrets` ni `database`. No queda en el repositorio: en otro clúster hay que volver a ejecutarlo.
 
 ```bash
-npm run cli -- apps-env stardust.yaml --name tienda --env-file produccion.env --yes
+bun run cli -- apps-env stardust.yaml --name tienda --env-file produccion.env --yes
 ```
 
 ## Escalar

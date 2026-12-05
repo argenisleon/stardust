@@ -3,8 +3,8 @@
 > Las **fases 1 y 2** están [probadas en DigitalOcean](#lo-que-está-comprobado) (3 de diciembre de 2026). El resto es una propuesta. Lo marcado con *(por comprobar)* es una suposición.
 
 ```bash
-npm run cli -- storage stardust.yaml --yes                    # necesita STARDUST_CSI_TOKEN
-npm run cli -- destroy stardust.yaml --yes --keep-volumes     # o --delete-volumes
+bun run cli -- storage stardust.yaml --yes                    # necesita STARDUST_CSI_TOKEN
+bun run cli -- destroy stardust.yaml --yes --keep-volumes     # o --delete-volumes
 ```
 
 ## Qué se quiere

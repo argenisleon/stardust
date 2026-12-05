@@ -96,8 +96,8 @@ Lo más sencillo es `database: <nombre>` en la app del spec, que la conecta en c
 `apps-env` sustituye las variables secretas de una o varias apps por las de un archivo `.env`, y reinicia las que están corriendo:
 
 ```bash
-npm run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file produccion.env --database X        # muestra los nombres
-npm run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file produccion.env --database X --yes
+bun run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file produccion.env --database X        # muestra los nombres
+bun run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file produccion.env --database X --yes
 ```
 
 - Con `--database X` añade `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo. Funciona con bases MySQL y PostgreSQL del clúster.

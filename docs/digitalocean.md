@@ -10,7 +10,7 @@ Se hace desde su computadora: stardust necesita llegar a los nodos por los puert
 
 Instale:
 
-- Node.js 20 o superior
+- Bun 1.4.6 canary o superior (`bun upgrade --canary`)
 - [OpenTofu](https://opentofu.org/docs/intro/install/) 1.8 o superior
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 
@@ -23,7 +23,7 @@ En DigitalOcean:
 ```bash
 git clone https://github.com/argenisleon/stardust && cd stardust
 git checkout ccr-363c524a-4lltyw
-npm install
+bun install
 export DIGITALOCEAN_TOKEN=...   # el token de pruebas
 ```
 
@@ -41,21 +41,21 @@ En `stardust.yaml`:
 - En `providers.digitalocean.sshKeys`, ponga la huella de su llave SSH.
 
 ```bash
-npm run cli -- validate stardust.yaml
-npm run cli -- diagram  stardust.yaml
-npm run cli -- cost     stardust.yaml
+bun run cli -- validate stardust.yaml
+bun run cli -- diagram  stardust.yaml
+bun run cli -- cost     stardust.yaml
 ```
 
 ## 3. Desplegar
 
 ```bash
-npm run cli -- plan stardust.yaml
+bun run cli -- plan stardust.yaml
 ```
 
 Revise la lista de recursos y copie el `planId`. Después:
 
 ```bash
-npm run cli -- apply stardust.yaml --plan-id <planId>
+bun run cli -- apply stardust.yaml --plan-id <planId>
 ```
 
 No hay que subir la imagen de Talos a mano: stardust la registra en su cuenta desde la fábrica de imágenes de Talos. Ese paso tardó entre 1 y 2,5 minutos en las pruebas; el despliegue completo, unos 3.
@@ -80,17 +80,17 @@ kubectl get pods -o wide
 **Horizontal** (de 2 a 3 nodos):
 
 ```bash
-npm run cli -- scale   stardust.yaml --pool web --count 3 --write
-npm run cli -- rollout stardust.yaml                                   # revise los pasos y copie el id
-npm run cli -- rollout stardust.yaml --run --rollout-id <id>
+bun run cli -- scale   stardust.yaml --pool web --count 3 --write
+bun run cli -- rollout stardust.yaml                                   # revise los pasos y copie el id
+bun run cli -- rollout stardust.yaml --run --rollout-id <id>
 ```
 
 **Vertical** (de `small` a `medium`):
 
 ```bash
-npm run cli -- scale   stardust.yaml --pool web --size medium --write
-npm run cli -- rollout stardust.yaml
-npm run cli -- rollout stardust.yaml --run --rollout-id <id>
+bun run cli -- scale   stardust.yaml --pool web --size medium --write
+bun run cli -- rollout stardust.yaml
+bun run cli -- rollout stardust.yaml --run --rollout-id <id>
 ```
 
 En otra terminal, mientras corre, `kubectl get nodes -w` muestra los nodos entrando y saliendo. Al terminar, `hello` no debe haber dejado de tener al menos un pod listo.
@@ -98,7 +98,7 @@ En otra terminal, mientras corre, `kubectl get nodes -w` muestra los nodos entra
 ## 6. Borrar todo
 
 ```bash
-npm run cli -- destroy stardust.yaml --yes
+bun run cli -- destroy stardust.yaml --yes
 ```
 
 Después revise en el panel de DigitalOcean que no queden máquinas (*droplets*), imágenes propias (Images → Custom Images), firewalls ni etiquetas `stardust-demo-do`.

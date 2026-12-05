@@ -1,9 +1,8 @@
-// Lists the test files itself: npm on Windows does not expand test/*.test.ts, and neither does Node 20.
+// Prepares the provider mirror, then runs `bun test` with it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { register } from "tsx/esm/api";
 
 /**
  * Keeps the providers on disk, so `tofu init` does not ask the registry on
@@ -13,7 +12,6 @@ import { register } from "tsx/esm/api";
 async function providerMirror() {
   const tofu = process.env.STARDUST_TOFU ?? "tofu";
   if (process.env.TF_CLI_CONFIG_FILE || spawnSync(tofu, ["version"]).status !== 0) return undefined;
-  register();
   const { compile } = await import("../src/compile.ts");
   const { parseSpec } = await import("../src/spec.ts");
   const required = {};
@@ -44,8 +42,7 @@ async function providerMirror() {
 }
 
 const mirror = await providerMirror();
-const files = readdirSync("test").filter((f) => f.endsWith(".test.ts")).map((f) => `test/${f}`);
-const { status } = spawnSync(process.execPath, ["--import", "tsx", "--test", ...files], {
+const { status } = spawnSync(process.execPath, ["test", ...process.argv.slice(2)], {
   stdio: "inherit",
   env: mirror ? { ...process.env, TF_CLI_CONFIG_FILE: mirror } : process.env,
 });

@@ -100,7 +100,7 @@ export function autoscalerManifests(spec: Spec, credentials: Record<string, stri
               ],
               envFrom: [{ secretRef: { name: `${name}-credentials` } }],
               // From inside the container: the agent only listens on the loopback address, which the kubelet cannot reach.
-              startupProbe: { exec: { command: ["node", "-e", PROBE] }, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 60 },
+              startupProbe: { exec: { command: ["bun", "-e", PROBE] }, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 60 },
               volumeMounts: [{ name: "spec", mountPath: "/etc/stardust" }, { name: "work", mountPath: "/work" }],
             }],
             containers: [{
