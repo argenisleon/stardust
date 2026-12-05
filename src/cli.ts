@@ -54,6 +54,10 @@ Commands that run OpenTofu (provider tokens must be in the environment):
   mysql-backups  List the dumps that can be loaded: [--from-cluster <name>]
   mysql-restore  Create another MySQL database from a dump: --name <new> --from <name> [--at <moment>]
                  [--from-cluster <name>] [--size <GiB>] --yes
+  mysql-replica  Create a MySQL replica of a database of another cluster, which receives each change as it
+                 happens and that the other waits for on each commit (docs/mysql.md):
+                 --name <new> --from <name> --from-spec <file> [--size <GiB>] --yes
+  mysql-promote  Make a MySQL replica the main database: --name <name> --yes (there is no undo)
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -285,7 +289,9 @@ async function main(): Promise<void> {
     case "mysql-create":
     case "mysql-backup":
     case "mysql-backups":
-    case "mysql-restore": {
+    case "mysql-restore":
+    case "mysql-replica":
+    case "mysql-promote": {
       const my = await import("./mysql.js");
       const { backupConfig } = await import("./backup.js");
       const dir = engine.workdir(spec);
@@ -314,6 +320,29 @@ async function main(): Promise<void> {
       if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
       if (command === "mysql-backup") {
         console.log(await my.backupDatabase(values.name, run));
+        break;
+      }
+      if (command === "mysql-promote") {
+        if (!values.yes) throw new SpecError(`mysql-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
+        const { mysqlPromote } = await import("./mysql-sync.js");
+        console.log(await mysqlPromote(values.name, run));
+        break;
+      }
+      if (command === "mysql-replica") {
+        if (!values["from-spec"] || !values.from) throw new SpecError("mysql-replica needs --from <name> and --from-spec <file>, the spec of the cluster that has the database: it changes that cluster too.");
+        const size = values.size === undefined ? 10 : Number(values.size);
+        if (!values.yes) {
+          console.log(`Would create MySQL replica '${values.name}' in cluster '${spec.name}' of '${values.from}' of the cluster of ${values["from-spec"]}, with a disk of ${size} GiB, about ${(size * my.MYSQL.usdPerGib).toFixed(2)} USD per month.`);
+          console.log("It also turns on, without a restart, change identities and semi-synchronous commits in that database. Run it again with --yes to do it.");
+          break;
+        }
+        const { mysqlSyncReplica } = await import("./mysql-sync.js");
+        const other = parseSpec(await readFile(values["from-spec"], "utf8"));
+        const otherDir = engine.workdir(other);
+        const otherApplied = await engine.loadApplied(otherDir);
+        if (!otherApplied) throw new SpecError(`Cluster '${other.name}' is not deployed from here. Run this where its plan and apply were run.`);
+        const peer = { spec: other, applied: otherApplied, addresses: await engine.nodeAddresses(otherDir), run: (args: string[], stdin?: string) => engine.kubectl(otherDir, args, stdin) };
+        console.log(await mysqlSyncReplica(spec, { name: values.name, size, from: values.from }, run, peer, await engine.nodeAddresses(dir), opts));
         break;
       }
       const db = { name: values.name, size: values.size === undefined ? 10 : Number(values.size) };

@@ -42,6 +42,9 @@ const SUFFIX = ".sql.gz";
 const STAMP = /^\d{8}t\d{6}z$/;
 const stamp = (at: Date): string => `${at.toISOString().slice(0, 19).replace(/[-:]/g, "").toLowerCase()}z`;
 
+/** Where a replica of another cluster reads that cluster's certificate authority. */
+export const SOURCE_DIR = "/etc/mysql-source";
+
 /** Inside the bucket: one folder per cluster, one per database. */
 export const folder = (cluster: string) => `mysql/${cluster}`;
 export const hostOf = (name: string) => `${name}.${namespace}.svc.cluster.local`;
@@ -147,8 +150,10 @@ export function databaseManifests(db: Database, password: string, root: string):
               // While it prepares a new disk it does not listen on the network.
               readinessProbe: { tcpSocket: { port: 3306 }, periodSeconds: 5 },
               resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
-              volumeMounts: [{ name: "data", mountPath: "/var/lib/mysql" }],
+              volumeMounts: [{ name: "data", mountPath: "/var/lib/mysql" }, { name: "source", mountPath: SOURCE_DIR, readOnly: true }],
             }],
+            // The certificate authority of the database it follows, if it is a replica of another cluster (mysql-sync.ts).
+            volumes: [{ name: "source", secret: { secretName: `${db.name}-source`, optional: true } }],
           },
         },
         volumeClaimTemplates: [{

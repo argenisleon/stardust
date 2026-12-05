@@ -20,7 +20,7 @@ Una instancia de MySQL 8.4 con su disco (`storage`), y un volcado diario a Space
 | Cifrado | rclone cifra cada volcado con una clave derivada de `STARDUST_BACKUP_PASSWORD`. Con la clave del bucket sola no se leen. Sin la contraseña no se recupera nada |
 | Retención | 30 días; los volcados viejos se borran después de guardar uno nuevo |
 
-Si hace falta perder menos datos o no cortar al caer un nodo, use un MySQL gestionado como servicio externo.
+Para no perder datos si se pierde el clúster, añada una [réplica en otro clúster](#réplica-en-otro-clúster). Para no cortar al caer un nodo, use un MySQL gestionado como servicio externo.
 
 Necesita las variables `STARDUST_BACKUP_*` de [postgresql.md](postgresql.md) y los discos (`storage --yes`).
 
@@ -40,6 +40,34 @@ La dirección y las contraseñas quedan en el secreto `X-app` del espacio `datab
 mysqldump --single-transaction --routines --triggers --set-gtid-purged=OFF -h <origen> -u <usuario> -p <base> > volcado.sql
 kubectl -n databases exec -i X-0 -- sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD" app' < volcado.sql
 ```
+
+## Réplica en otro clúster
+
+**Sin probar en la nube todavía.** Una réplica en el clúster B recibe cada cambio de la base de A en el momento, con la replicación de MySQL en modo **semisíncrono**. A confirma un commit cuando B lo recibió. Si B no responde en 5 s, A sigue sola hasta que B vuelve, así que sus escrituras no se detienen por B.
+
+| Paso | Dónde | Qué |
+|---|---|---|
+| 1 | Spec de A | `inbound` con el puerto `30306` abierto **solo** a las IP de los nodos de B (la orden del paso 2 dice qué poner); luego `plan` y `apply` de A |
+| 2 | Clúster B | `mysql-replica b.yaml --name tienda --from tienda --from-spec a.yaml --yes` |
+| Si A se pierde | Clúster B | `mysql-promote b.yaml --name tienda --yes` |
+
+Qué hace la orden:
+
+- **En A, sin reiniciarla**: activa los identificadores de cambio (GTID, por los pasos que MySQL permite en marcha), los complementos `clone` y semisíncrono, y un usuario `stardust_repl` que solo entra por TLS. Todo con `SET PERSIST`. También abre el puerto `30306` en sus nodos.
+- **En B**: crea la base con las contraseñas de A y **la clona** por TLS, verificando la autoridad de certificados de A. Luego la deja en solo lectura y la conecta a A. Conoce las IP de todos los nodos de A y pasa a otro si uno falla.
+- **Al final**: espera a que A cuente a B como réplica semisíncrona.
+- **Al promover**: aplica todo lo que B ya recibió, deja de seguir a A y acepta escrituras. **Las contraseñas no cambian**, porque B es un clon de A: las apps de B no se tocan.
+
+| Situación | Datos confirmados que se pierden si A se pierde |
+|---|---|
+| B conectada | Ninguno: B ya recibió cada commit confirmado |
+| B cortada | Lo escrito desde el corte. B se pone al día sola al volver; A guarda su registro 30 días |
+
+- **Latencia**: cada commit suma la ida y vuelta entre las nubes, como en PostgreSQL (23 ms entre Nueva York y Toronto).
+- **El primer commit tras perder a B tarda 5 s**: es lo que A espera antes de seguir sola.
+- **GTID con `enforce_gtid_consistency`**: MySQL rechaza unas pocas sentencias que no se pueden replicar con seguridad, como `CREATE TABLE ... SELECT` dentro de una transacción. Laravel no las usa en sus migraciones normales.
+- **Sin copia continua al bucket**: si A y B se pierden a la vez, queda el volcado diario.
+- **Otro nombre en B** (`--name` distinto de `--from`) también funciona; el secreto `X-app` de B tiene su propia dirección.
 
 ## Dar la base a las apps
 
