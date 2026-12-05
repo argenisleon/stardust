@@ -157,6 +157,8 @@ export interface Stream {
   /** Secrets here with the other cluster's certificate authority, and its certificate for replication. */
   caSecret: string;
   certSecret: string;
+  /** The credentials of the other database's app user, here: promoted, it keeps that password. */
+  appSecret?: string;
 }
 
 export function checkDatabase(spec: Spec, db: Database): void {
@@ -192,7 +194,14 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
         plugins: [{ ...plugin(POSTGRES.store, archive), isWALArchiver: true }],
         ...(restore
           ? {
-              bootstrap: { recovery: { source: "source", database: "app", owner: "app", ...(restore.at ? { recoveryTarget: { targetTime: restore.at } } : {}) } },
+              bootstrap: {
+                recovery: {
+                  source: "source", database: "app", owner: "app",
+                  ...(restore.at ? { recoveryTarget: { targetTime: restore.at } } : {}),
+                  // Its own secret otherwise, with another password: the apps would need a change on promotion.
+                  ...(restore.stream?.appSecret ? { secret: { name: restore.stream.appSecret } } : {}),
+                },
+              },
               externalClusters: [{
                 name: "source", plugin: plugin(restore.store, restore.archive),
                 // Each change as it happens; when the connection fails, from the bucket again.
@@ -410,9 +419,13 @@ export async function promoteDatabase(name: string, run: Kubectl, opts: Options 
   // Its copy as a replica may not have ended, and without a full copy nothing can be recovered.
   log("Saving a full copy");
   await backupDatabase(name, run, opts);
+  // A replica in sync was given the other database's credentials (syncReplica).
+  const same = (await field(".spec.bootstrap.recovery.secret.name")) !== "";
   return [
     `Database '${name}' now accepts writes, and is backed up on its own.`,
-    "Its address, with the password, which is not the one of the database it followed:",
+    same
+      ? "Its user and password are those of the database it followed, so the apps of this cluster need no change. Its address:"
+      : "Its address, with the password, which is not the one of the database it followed:",
     `  kubectl -n ${namespace} get secret ${name}-app -o jsonpath='{.data.uri}' | base64 -d`,
     "The database it followed must not be written to again: what it gets from now on is not here.",
     "If its cluster comes back, delete that database there and create it again with postgres-replica.",
@@ -478,6 +491,23 @@ export function notAllowed(applied: Spec, port: number, addresses: string[]): st
   }));
 }
 
+/**
+ * The app user's secret of the other database, for this one: the same user and
+ * password, and the addresses of this database. The apps here use it as they
+ * are, before and after a promotion.
+ */
+export function appCredentials(source: { type?: string; data?: Record<string, string> }, from: string, name: string): Obj {
+  const data = source.data ?? {};
+  if (!data.username || !data.password) throw new SpecError(`Secret ${from}-app of the other cluster has no username or password.`);
+  // tienda-rw.databases, tienda-r..., in the uris and the host: this database's services instead.
+  const services = new RegExp(`\\b${from}-(rw|ro|r)\\b`, "g");
+  const local = (value: string) => Buffer.from(Buffer.from(value, "base64").toString().replace(services, `${name}-$1`)).toString("base64");
+  return {
+    apiVersion: "v1", kind: "Secret", metadata: meta(`${name}-app`), type: source.type ?? "kubernetes.io/basic-auth",
+    data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, local(v)])),
+  };
+}
+
 export interface SyncRequest extends Database {
   /** The database of the other cluster. */
   from: string;
@@ -523,7 +553,10 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
   }
 
   const standby = peerName(spec.name, req.name);
-  const stream: Stream = { hosts: peer.addresses, port: SYNC.port, applicationName: standby, caSecret: `${req.name}-source-ca`, certSecret: `${req.name}-source-replication` };
+  const stream: Stream = {
+    hosts: peer.addresses, port: SYNC.port, applicationName: standby,
+    caSecret: `${req.name}-source-ca`, certSecret: `${req.name}-source-replication`, appSecret: `${req.name}-app`,
+  };
   log(`Copying the certificates of '${req.from}' from cluster '${peer.spec.name}'`);
   const copy = async (from: string, to: string, keys: string[]): Promise<Obj> => {
     const { data = {} } = JSON.parse(await peer.run(["get", "secret", from, ...inDb, "-o", "json"])) as { data?: Record<string, string> };
@@ -531,7 +564,11 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
     if (absent.length) throw new SpecError(`Secret ${from} of cluster '${peer.spec.name}' has no ${absent.join(", ")}.`);
     return { apiVersion: "v1", kind: "Secret", metadata: meta(to), type: "Opaque", data: Object.fromEntries(keys.map((k) => [k, data[k]!])) };
   };
-  await apply(run, [await copy(`${req.from}-ca`, stream.caSecret, ["ca.crt"]), await copy(`${req.from}-replication`, stream.certSecret, ["tls.crt", "tls.key"])]);
+  await apply(run, [
+    await copy(`${req.from}-ca`, stream.caSecret, ["ca.crt"]),
+    await copy(`${req.from}-replication`, stream.certSecret, ["tls.crt", "tls.key"]),
+    appCredentials(JSON.parse(await peer.run(["get", "secret", `${req.from}-app`, ...inDb, "-o", "json"])), req.from, req.name),
+  ]);
 
   log(`Opening port ${SYNC.port} for '${req.from}' and making its commits wait for '${standby}'`);
   await peer.run(["patch", CLUSTERS, req.from, ...inDb, "--type=merge", "-p", JSON.stringify(sourcePatch(req.from, standby))]);

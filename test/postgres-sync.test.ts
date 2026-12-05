@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
-import { notAllowed, sourcePatch, SYNC, syncReplica, type Peer } from "../src/postgres.js";
+import { appCredentials, notAllowed, sourcePatch, SYNC, syncReplica, type Peer } from "../src/postgres.js";
 import { parseSpec } from "../src/spec.js";
 
 const spec = parseSpec(readFileSync(new URL("../examples/digitalocean-apps.yaml", import.meta.url), "utf8"));
@@ -15,6 +15,13 @@ const now = () => new Date("2026-12-03T22:15:00.500Z");
 const sleep = async () => {};
 const CLUSTERS = "clusters.postgresql.cnpg.io";
 
+const b64 = (s: string) => Buffer.from(s).toString("base64");
+const APP_SECRET = {
+  username: b64("app"), password: b64("s3cret"), host: b64("shop-rw"),
+  uri: b64("postgresql://app:s3cret@shop-rw.databases:5432/app"),
+  "fqdn-uri": b64("postgresql://app:s3cret@shop-rw.databases.svc.cluster.local:5432/app"),
+};
+
 /** The cluster that has the database: what the replica asks it, and what it is told. */
 function source(opts: { instances?: number; replica?: boolean; connectedAfter?: number } = {}) {
   const calls: string[] = [];
@@ -24,6 +31,7 @@ function source(opts: { instances?: number; replica?: boolean; connectedAfter?: 
     const path = args.find((a) => a.startsWith("jsonpath="))?.slice("jsonpath=".length);
     if (args[0] === "get" && args[1] === "deployment") return "deployment/barman-cloud";
     if (args[0] === "get" && args[1] === "secret") {
+      if (args[2] === "shop-app") return JSON.stringify({ type: "kubernetes.io/basic-auth", data: APP_SECRET });
       return JSON.stringify({ data: args[2] === "shop-ca" ? { "ca.crt": "Q0E=", "ca.key": "S0VZ" } : { "tls.crt": "Q1JU", "tls.key": "S0VZ" } });
     }
     if (args[0] === "get" && path) {
@@ -84,8 +92,13 @@ test("a replica in sync gets the certificates, and the other database waits for 
   assert.equal(patch.spec.managed.services.additional[0].selectorType, "rw", "always the main instance, wherever it moves");
   // Here: only the certificates it needs, never the key of the other's authority.
   const secrets = here.applied.filter((o) => o.kind === "Secret");
-  assert.deepEqual(secrets.map((s) => [s.metadata.name, Object.keys(s.data)]), [["shop-source-ca", ["ca.crt"]], ["shop-source-replication", ["tls.crt", "tls.key"]]]);
+  assert.deepEqual(secrets.map((s) => [s.metadata.name, Object.keys(s.data)]), [["shop-source-ca", ["ca.crt"]], ["shop-source-replication", ["tls.crt", "tls.key"]], ["shop-app", Object.keys(APP_SECRET)]]);
+  // The same password, so the apps here need no change when it is promoted.
+  const app = secrets.find((s) => s.metadata.name === "shop-app");
+  assert.equal(app.type, "kubernetes.io/basic-auth");
+  assert.equal(Buffer.from(app.data.password, "base64").toString(), "s3cret");
   const made = here.applied.find((o) => o.kind === "Cluster");
+  assert.deepEqual(made.spec.bootstrap.recovery.secret, { name: "shop-app" });
   assert.deepEqual(made.spec.replica, { enabled: true, source: "source" });
   const ext = made.spec.externalClusters[0];
   assert.equal(ext.plugin.parameters.serverName, "shop-20261101t000000z", "the bucket stays, for when the connection fails");
@@ -119,7 +132,8 @@ test("run again, it renews the certificates and addresses of a replica in sync, 
   await syncReplica(spec, config, { ...db, from: "shop" }, here.run, peer(there.run), mine, { sleep });
   assert.ok(here.calls.some((c) => c.includes('"path":"/spec/externalClusters/0/connectionParameters/host","value":"192.0.2.1,192.0.2.2"')));
   assert.equal(here.applied.filter((o) => o.kind === "Cluster").length, 0, "the database is not created again");
-  assert.equal(here.applied.filter((o) => o.kind === "Secret").length, 2);
+  // The certificates, and the credentials in case the other database's password changed.
+  assert.deepEqual(here.applied.filter((o) => o.kind === "Secret").map((s) => s.metadata.name), ["shop-source-ca", "shop-source-replication", "shop-app"]);
 
   for (const [state, expected] of [[{ enabled: "false", host: "192.0.2.9" }, /not a replica any more/], [{ enabled: "true", host: "" }, /only from the bucket/]] as const) {
     const untouched = source();
@@ -135,6 +149,17 @@ test("a replica that never gets in sync says so, and that it goes on from the bu
     syncReplica(spec, config, { ...db, from: "shop" }, target().run, peer(source({ connectedAfter: 1e9 }).run), mine, { sleep, now, request }),
     /does not wait for it yet \(startup potential\)\. Meanwhile it follows from the bucket, up to 1 minute/,
   );
+});
+
+test("the copied credentials point at this database's services, under another name too", () => {
+  const copied = appCredentials({ type: "kubernetes.io/basic-auth", data: APP_SECRET }, "shop", "store") as any;
+  const text = (k: string) => Buffer.from(copied.data[k], "base64").toString();
+  assert.equal(copied.metadata.name, "store-app");
+  assert.equal(text("uri"), "postgresql://app:s3cret@store-rw.databases:5432/app");
+  assert.equal(text("fqdn-uri"), "postgresql://app:s3cret@store-rw.databases.svc.cluster.local:5432/app");
+  assert.equal(text("host"), "store-rw");
+  assert.equal(text("password"), "s3cret");
+  assert.throws(() => appCredentials({ data: { username: b64("app") } }, "shop", "shop"), /no username or password/);
 });
 
 test("the firewall check reads ranges, not only single addresses", () => {

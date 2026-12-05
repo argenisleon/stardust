@@ -110,7 +110,7 @@ flowchart LR
 Qué hace la orden:
 
 - **En A**: añade a la base un servicio `NodePort` en el puerto `30432` que apunta siempre a la instancia principal, y la lista síncrona `FIRST 1 ("<B>-tienda", tienda-1, tienda-2)`.
-- **En B**: copia la autoridad de certificados de A (`ca.crt`, nunca su llave) y el certificado de replicación, y crea la réplica con la conexión directa además del bucket.
+- **En B**: copia la autoridad de certificados de A (`ca.crt`, nunca su llave), el certificado de replicación y el secreto `tienda-app` con el usuario y la contraseña de A (con las direcciones de B). Luego crea la réplica con la conexión directa además del bucket. **Al promover, la contraseña no cambia**: las apps de B usan el mismo secreto antes y después.
 - **Al final**: espera hasta que A muestre la réplica como `streaming sync` en `pg_stat_replication`. Si no llega en 10 minutos, lo dice; la réplica sigue funcionando desde el bucket.
 
 Cómo se comporta:
