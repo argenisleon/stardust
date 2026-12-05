@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { ADDON_DEPLOYMENTS } from "../src/catalog.js";
@@ -246,7 +245,7 @@ function fakeRunner(opts: FakeOptions = {}) {
   return { runner, calls };
 }
 
-const tmp = () => mkdtempSync(path.join(tmpdir(), "stardust-rollout-"));
+const tmp = () => tempDir("stardust-rollout-");
 
 test("runs the steps in order and records the new spec", async () => {
   const target = spec(3, 2, "medium");

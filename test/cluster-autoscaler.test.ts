@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { after, test } from "node:test";
 import { Autoscaler, createServer, listen } from "../src/agent.js";
@@ -84,7 +84,7 @@ pools:
 
   // Install what stardust would install, and run both programs with the permissions it grants.
   kubectl(["apply", "-f", "-"], { apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, { HCLOUD_TOKEN: "test-token" }) });
-  const dir = mkdtempSync(path.join(tmpdir(), "stardust-ca-"));
+  const dir = tempDir("stardust-ca-");
   const token = kubectl(["create", "token", AUTOSCALER.name, "-n", AUTOSCALER.namespace]).trim();
   const asServiceAccount = path.join(dir, "kubeconfig");
   writeFileSync(asServiceAccount, readFileSync(kubeconfig!, "utf8").replace(/token: [^}\s]+/, `token: ${token}`));

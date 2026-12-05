@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { compile } from "../src/compile.js";
@@ -47,7 +47,7 @@ const skip = (!kubeconfig || !hasTofu) && "needs STARDUST_TEST_KUBECONFIG and Op
 
 /** A stand-in cluster: one resource, with the same backend handling as a real one. */
 function standIn(name: string) {
-  const dir = mkdtempSync(path.join(tmpdir(), "stardust-state-"));
+  const dir = tempDir("stardust-state-");
   if (kubeconfig) copyFileSync(kubeconfig, path.join(dir, "kubeconfig"));
   const rewrite = async () => {
     const backend = state.backendBlock(name, await state.backendOf(dir));

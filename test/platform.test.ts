@@ -1,6 +1,5 @@
 ﻿import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { estimate } from "../src/cost.js";
@@ -75,7 +74,7 @@ test("the cost counts the disks of the databases", () => {
 });
 
 test("apply installs in order what is missing, and keeps the databases the spec dropped", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "stardust-platform-"));
+  const dir = tempDir("stardust-platform-");
   const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }, { name: vieja }], postgres: [{ name: blog }] }");
   const c = cluster({ mysql: ["vieja", "olvidada"], postgres: ["antigua"], operator: true });
   const lines = await applyPlatform(s, c.run, { dir, env });
@@ -95,7 +94,7 @@ test("apply installs in order what is missing, and keeps the databases the spec 
 });
 
 test("a name taken by the other engine stops before creating anything", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "stardust-platform-"));
+  const dir = tempDir("stardust-platform-");
   const c = cluster({ postgres: ["tienda"] });
   await assert.rejects(applyPlatform(spec("{ storage: true, mysql: [{ name: tienda }] }"), c.run, { dir, env }), /PostgreSQL database in this cluster/);
   assert.ok(!c.created.includes("StatefulSet/tienda"));

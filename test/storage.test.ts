@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { parseSpec } from "../src/spec.js";
@@ -9,7 +9,7 @@ import { guardVolumes, installStorage, markStorage, STORAGE, storageManifests, s
 const example = (name: string) => parseSpec(readFileSync(new URL(`../examples/${name}.yaml`, import.meta.url), "utf8"));
 const spec = example("digitalocean-apps");
 const env = { DIGITALOCEAN_TOKEN: "main", STARDUST_CSI_TOKEN: "volumes-only" };
-const temp = () => mkdtempSync(path.join(tmpdir(), "stardust-"));
+const temp = () => tempDir("stardust-");
 const disk: Volume = { id: "1", name: "pvc-1", size_gigabytes: 10, tags: [volumeTag(spec.name)] };
 const noSleep = async () => {};
 

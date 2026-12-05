@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { APPS, appEnvs, appManifests, deployApps, previewApps } from "../src/apps.js";
@@ -77,7 +77,7 @@ test("the spec points apps at a secrets file inside its folder and at a database
 });
 
 test("deploying gives each app its file and its database, and restarts it when either changes", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "stardust-secrets-"));
+  const dir = tempDir("stardust-secrets-");
   await updateSecretsFile(path.join(dir, "secrets", "shop.env"), PW, { set: { API_KEY: "s3cret", DB_HOST: "old-host" } });
   const s = spec([
     "  - { name: web, image: ghcr.io/acme/shop, port: 80, secrets: secrets/shop.env, database: shop }",
@@ -114,7 +114,7 @@ test("deploying gives each app its file and its database, and restarts it when e
 });
 
 test("nothing changes when a secret cannot be read, and the preview says why without values", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "stardust-secrets-"));
+  const dir = tempDir("stardust-secrets-");
   const s = spec("  - { name: web, image: ghcr.io/acme/shop, port: 80, secrets: secrets/shop.env, database: shop }");
   const c = cluster("");
   await assert.rejects(deployApps(s, c.run, { baseDir: dir, secretsPassword: PW, fetch: registry as any }), /does not exist\. Create it with secrets-set/);

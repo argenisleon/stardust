@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { compile } from "../src/compile.js";
@@ -160,18 +160,18 @@ try {
 
 for (const provider of PROVIDERS) {
   test(`generated configuration passes tofu validate: ${provider}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
-    await engine.validate(allOn(provider, REGION[provider]), mkdtempSync(path.join(tmpdir(), "stardust-")));
+    await engine.validate(allOn(provider, REGION[provider]), tempDir("stardust-"));
   });
 }
 for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "digitalocean-apps", "gcp-ha"]) {
   test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
-    await engine.validate(example(name), mkdtempSync(path.join(tmpdir(), "stardust-")));
+    await engine.validate(example(name), tempDir("stardust-"));
   });
 }
 
 test("Talos config is a single document, so the patches cannot conflict with it", { skip: !hasTofu && "OpenTofu not installed" }, async () => {
   const tf = compile(example("digitalocean-small")) as any;
-  const dir = mkdtempSync(path.join(tmpdir(), "stardust-talos-"));
+  const dir = tempDir("stardust-talos-");
   const data = tf.data.talos_machine_configuration;
   const apply = tf.resource.talos_machine_configuration_apply;
   for (const [type, node] of [["controlplane", "cp_1"], ["worker", "web_1"]] as const) {
