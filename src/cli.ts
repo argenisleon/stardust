@@ -58,6 +58,9 @@ Commands that run OpenTofu (provider tokens must be in the environment):
                  happens and that the other waits for on each commit (docs/mysql.md):
                  --name <new> --from <name> --from-spec <file> [--size <GiB>] --yes
   mysql-promote  Make a MySQL replica the main database: --name <name> --yes (there is no undo)
+  monitor    Watch from Cloudflare that the database replicas of this cluster stay in sync, and
+             email when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
+             With --remove --yes, stop watching it
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -96,6 +99,7 @@ async function main(): Promise<void> {
       "from-cluster": { type: "string" },
       "from-spec": { type: "string" },
       sync: { type: "boolean", default: false },
+      remove: { type: "boolean", default: false },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
@@ -188,6 +192,35 @@ async function main(): Promise<void> {
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
       const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m) });
       console.log(lines.join("\n"));
+      break;
+    }
+    case "monitor": {
+      const mon = await import("./monitor.js");
+      const { backupConfig } = await import("./backup.js");
+      const config = mon.monitorConfig();
+      const backup = backupConfig();
+      if (!backup) throw new SpecError("The monitor needs the STARDUST_BACKUP_ variables: its key comes from STARDUST_BACKUP_PASSWORD, which every cluster has.");
+      const dir = engine.workdir(spec);
+      const reachable = Boolean(await engine.loadApplied(dir));
+      const run = reachable ? (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin) : undefined;
+      if (values.remove) {
+        if (!values.yes) {
+          console.log(`Would stop watching cluster '${spec.name}'${reachable ? " and delete its check job" : ""}. Run it again with --yes to do it.`);
+          break;
+        }
+        console.log(await mon.removeCheck(spec, config, backup.password, run));
+        break;
+      }
+      if (!values.yes) {
+        console.log(`Would create or update the Cloudflare Worker '${mon.MONITOR.worker}' and its D1 database in account ${config.account} (free plan),`);
+        console.log(`and install in cluster '${spec.name}' a job that reports to it every minute whether its database replicas are in sync.`);
+        console.log(`Emails go from ${config.from} to ${config.to}. Run it again with --yes to do it.`);
+        break;
+      }
+      if (!run) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
+      const deployed = await mon.deployMonitor(config, backup.password);
+      console.error(`Monitor at ${deployed.url}`);
+      console.log(await mon.installCheck(spec, backup, deployed.url, run));
       break;
     }
     case "storage": {
