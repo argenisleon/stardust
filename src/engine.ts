@@ -109,6 +109,18 @@ export async function nodeAddresses(dir: string): Promise<string[]> {
   return found;
 }
 
+/** Public address of the load balancer of each pool that has one, as the last apply left them. */
+export async function poolAddresses(dir: string): Promise<Record<string, string>> {
+  let raw: string;
+  try {
+    raw = await tofu(dir, ["output", "-json", "load_balancers"]);
+  } catch {
+    // Applied before stardust kept them: the next plan and apply add them, changing nothing else.
+    throw new EngineError(`The state in ${dir} does not list the addresses of the load balancers yet. Run plan and apply of that cluster once.`);
+  }
+  return JSON.parse(raw) as Record<string, string>;
+}
+
 /** The spec of the last successful apply or rollout, or undefined if the cluster was never deployed. */
 export async function loadApplied(dir: string): Promise<Spec | undefined> {
   try {

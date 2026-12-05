@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
+import { cloudflare, type Request } from "./cloudflare.js";
 import type { Kubectl } from "./ingress.js";
 import { CERT_EXPIRES, POSTGRES } from "./postgres.js";
 import { SpecError, type Spec } from "./spec.js";
@@ -150,21 +151,10 @@ export function monitorConfig(env: Record<string, string | undefined> = process.
   return config;
 }
 
-type Request = typeof fetch;
-
-/** Cloudflare's API, failing with its own message. */
+/** Cloudflare's API, in the account. */
 function api(config: MonitorConfig, request: Request) {
-  return async <T>(method: string, path: string, body?: unknown, raw?: BodyInit, type?: string): Promise<T> => {
-    const res = await request(`https://api.cloudflare.com/client/v4/accounts/${config.account}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${config.token}`, ...(raw ? (type ? { "content-type": type } : {}) : { "content-type": "application/json" }) },
-      body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
-      signal: AbortSignal.timeout(60_000),
-    });
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean; result?: T; errors?: { message?: string }[] };
-    if (!res.ok || json.success === false) throw new SpecError(`Cloudflare answered ${method} ${path}: HTTP ${res.status} ${(json.errors ?? []).map((e) => e.message).join("; ")}`.trim());
-    return json.result as T;
-  };
+  const call = cloudflare(config.token, request);
+  return <T>(method: string, path: string, body?: unknown, raw?: BodyInit) => call<T>(method, `/accounts/${config.account}${path}`, body, raw);
 }
 
 /** The Worker's address, once deployed. */
@@ -247,7 +237,7 @@ EOF
       # postgres-replica --sync writes down when the copy expires; copies made before it did are not checked.
       expires=$(kubectl get secret -n "$ns" "$name-source-replication" -o jsonpath='{.metadata.annotations.${CERT_EXPIRES.replaceAll(".", "\\.")}}' 2>/dev/null)
       if [ -n "$expires" ] && [ "$expires" -lt $(( $(date +%s) + ${MONITOR.certificateDays * 86400} )) ]; then
-        add "PostgreSQL $name: su certificado copiado vence en menos de ${MONITOR.certificateDays} días; repita postgres-replica --sync"
+        add "PostgreSQL $name: su certificado copiado vence en menos de ${MONITOR.certificateDays} días; repita apply de este clúster (o postgres-replica --sync)"
       fi
     fi
   elif [ -n "$standby" ]; then

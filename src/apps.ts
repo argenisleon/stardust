@@ -238,14 +238,39 @@ export async function applyWithApps(dir: string, planId: string, opts: DeployOpt
       return { text: parts.join("\n"), appsFailed: true };
     }
   }
-  if (!appsToApply(applied, previous)) return { text: parts.join("\n"), appsFailed: false };
-  opts.log?.("Deploying the apps");
-  try {
-    return { text: [...parts, await deployApps(applied, run, opts)].join("\n"), appsFailed: false };
-  } catch (err) {
-    const reason = (err as Error).message.split("\n")[0];
-    return { text: [...parts, `Warning: the cluster was changed, but its apps were not deployed: ${reason}\nFix that and run the apps command with --yes.`].join("\n"), appsFailed: true };
+  // The copies of the main cluster's databases, before the apps that use them.
+  if (applied?.standby) {
+    opts.log?.(`Following the databases of the main cluster`);
+    try {
+      const { standbyStep } = await import("./standby.js");
+      parts.push("Standby:", ...(await standbyStep(applied, dir, run, opts)).map((l) => `  ${l}`));
+    } catch (err) {
+      const reason = (err as Error).message.split("\n")[0];
+      parts.push(`Warning: the cluster was changed, but it does not follow the main cluster's databases, and its apps were not deployed: ${reason}\nFix that and run apply again.`);
+      return { text: parts.join("\n"), appsFailed: true };
+    }
   }
+  if (appsToApply(applied, previous)) {
+    opts.log?.("Deploying the apps");
+    try {
+      parts.push(await deployApps(applied, run, opts));
+    } catch (err) {
+      const reason = (err as Error).message.split("\n")[0];
+      return { text: [...parts, `Warning: the cluster was changed, but its apps were not deployed: ${reason}\nFix that and run the apps command with --yes.`].join("\n"), appsFailed: true };
+    }
+  }
+  // Once the apps answer here, Cloudflare may send visitors to them.
+  if (applied?.standby?.traffic) {
+    opts.log?.("Putting Cloudflare in front of both clusters");
+    try {
+      const { trafficStep } = await import("./standby.js");
+      parts.push("Visitors:", ...(await trafficStep(applied, dir, { baseDir: opts.baseDir })).map((l) => `  ${l}`));
+    } catch (err) {
+      const reason = (err as Error).message.split("\n")[0];
+      return { text: [...parts, `Warning: the cluster and its apps are ready, but Cloudflare does not send it visitors: ${reason}\nFix that and run apply again.`].join("\n"), appsFailed: true };
+    }
+  }
+  return { text: parts.join("\n"), appsFailed: false };
 }
 
 /** Reasons the applications would not work as the spec says. */
@@ -373,7 +398,8 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
   }
   // After deleting the HPA of an app that no longer scales on its own, which would undo it.
   for (const app of apps) {
-    const replicas = fixedReplicas(app);
+    // While the cluster stands by its databases only read: queues and schedulers would fail.
+    const replicas = spec.standby && app.port === undefined ? 0 : fixedReplicas(app);
     if (replicas !== undefined) await run(["scale", `deployment/${app.name}`, "-n", APPS.namespace, `--replicas=${replicas}`]);
   }
   for (const app of apps) await ready(app.name);
@@ -383,8 +409,10 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
   } catch (err) {
     following = `Warning: the deployer did not start, so new images will not be deployed: ${(err as Error).message.split("\n")[0]}`;
   }
+  const stopped = spec.standby ? apps.filter((a) => a.port === undefined) : [];
   return [
     ...(apps.length ? ["Running:", ...apps.map((a) => `  ${describe(a)}`)] : ["No apps are running."]),
+    ...(stopped.length ? [`Stopped while this cluster stands by, until failover: ${stopped.map((a) => a.name).join(", ")}.`] : []),
     following,
     ...appWarnings(spec).map((w) => `Warning: ${w}`),
   ].filter(Boolean).join("\n");

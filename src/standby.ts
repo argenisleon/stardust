@@ -1,0 +1,227 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import type { BackupConfig } from "./backup.js";
+import type { Kubectl } from "./ingress.js";
+import { parseSpec, SpecError, type Spec } from "./spec.js";
+
+/**
+ * A cluster that stands by for another one, in another cloud (`standby` in its
+ * spec). `apply` keeps a copy in sync of the databases named, as
+ * postgres-replica --sync and mysql-replica do, and renews what they need.
+ * While it stands by, its apps without a port (queues, schedulers) stay
+ * stopped: its databases only read. `failover` makes it the main cluster.
+ */
+
+const NS = "databases";
+const CLUSTERS = "clusters.postgresql.cnpg.io";
+const inDb = ["-n", NS];
+/** Renewed by apply this long before the certificate copied from the main cluster expires. */
+export const RENEW_DAYS = 30;
+
+/** The main cluster, seen from the one that stands by for it. */
+export interface Main {
+  spec: Spec;
+  /** As last applied: the firewall that is really there. */
+  applied: Spec;
+  run: Kubectl;
+  /** Public addresses of its nodes. */
+  addresses: string[];
+}
+
+export interface StandbyOptions {
+  log?: (message: string) => void;
+  now?: () => Date;
+}
+
+export type Engine = "postgres" | "mysql";
+
+/** Reads the spec of the main cluster, from the folder of the standby's. */
+export async function readMain(spec: Spec, baseDir: string): Promise<Spec> {
+  if (!spec.standby) throw new SpecError(`Cluster '${spec.name}' stands by for none: its spec has no standby section.`);
+  const main = parseSpec(await readFile(path.resolve(baseDir, spec.standby.of), "utf8"));
+  if (main.name === spec.name) throw new SpecError("standby.of is the spec of another cluster, the main one.");
+  if (main.standby) throw new SpecError(`Cluster '${main.name}' stands by for another itself: follow the main one.`);
+  return main;
+}
+
+/** Each database of the standby section, with its engine and size in the main cluster. */
+export function databasesOf(spec: Spec, main: Spec): { name: string; engine: Engine; size: number; instances: number }[] {
+  return spec.standby!.databases.map((name) => {
+    const pg = main.platform?.postgres.find((d) => d.name === name);
+    if (pg) return { name, engine: "postgres" as const, size: pg.size, instances: pg.instances };
+    const my = main.platform?.mysql.find((d) => d.name === name);
+    if (my) return { name, engine: "mysql" as const, size: my.size, instances: 1 };
+    throw new SpecError(`The platform of cluster '${main.name}' has no database '${name}'.`);
+  });
+}
+
+const annotationsOf = async (run: Kubectl, kind: string, name: string): Promise<Record<string, string> | undefined> => {
+  const raw = await run(["get", kind, name, ...inDb, "--ignore-not-found", "-o", "json"]);
+  if (!raw.trim()) return undefined;
+  return (JSON.parse(raw) as { metadata?: { annotations?: Record<string, string> } }).metadata?.annotations ?? {};
+};
+
+/** The main cluster, from the state of its last apply here. */
+export async function loadMain(spec: Spec, baseDir: string): Promise<Main & { dir: string }> {
+  const engine = await import("./engine.js");
+  const mainSpec = await readMain(spec, baseDir);
+  const dir = engine.workdir(mainSpec);
+  const applied = await engine.loadApplied(dir);
+  if (!applied) throw new SpecError(`Cluster '${mainSpec.name}' is not deployed from here. Run this where its plan and apply were run.`);
+  return { spec: mainSpec, applied, dir, run: (args, stdin) => engine.kubectl(dir, args, stdin), addresses: await engine.nodeAddresses(dir) };
+}
+
+/** `apply` of a standby cluster: its copies of the main cluster's databases. */
+export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: { baseDir?: string; log?: (m: string) => void }): Promise<string[]> {
+  const engine = await import("./engine.js");
+  const { backupConfig } = await import("./backup.js");
+  if (!opts.baseDir) throw new SpecError("A standby cluster is applied from the command line, from the folder of its spec.");
+  const config = backupConfig();
+  if (!config) throw new SpecError("The copies of the databases need the STARDUST_BACKUP_ variables; see docs/postgresql.md.");
+  const main = await loadMain(spec, opts.baseDir);
+  return applyStandby(spec, config, run, main, await engine.nodeAddresses(dir), { log: opts.log });
+}
+
+/** `apply` of a standby cluster with traffic: Cloudflare in front of both. */
+export async function trafficStep(spec: Spec, dir: string, opts: { baseDir?: string; request?: typeof fetch }): Promise<string[]> {
+  if (!spec.standby?.traffic) return [];
+  const engine = await import("./engine.js");
+  const { cloudflareAccount } = await import("./cloudflare.js");
+  const { ensureTraffic, routesOf } = await import("./traffic.js");
+  const main = await loadMain(spec, opts.baseDir ?? ".");
+  const routes = routesOf(main.applied, await engine.poolAddresses(main.dir), spec, await engine.poolAddresses(dir));
+  return ensureTraffic(cloudflareAccount(), routes, opts.request);
+}
+
+/** What `apply` does for the standby section. One line per database. */
+export async function applyStandby(spec: Spec, config: BackupConfig, run: Kubectl, main: Main, ownAddresses: string[], opts: StandbyOptions = {}): Promise<string[]> {
+  const log = opts.log ?? (() => {});
+  const now = (opts.now ?? (() => new Date()))();
+  const dbs = databasesOf(spec, main.spec);
+  const peer = { spec: main.spec, applied: main.applied, run: main.run, addresses: main.addresses };
+  const lines: string[] = [];
+
+  if (dbs.some((d) => d.engine === "postgres")) {
+    const pg = await import("./postgres.js");
+    if (!(await run(["get", "deployment", "barman-cloud", "-n", pg.POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) {
+      log("Installing PostgreSQL");
+      await pg.installPostgres(spec, config, run, { log });
+    }
+    for (const db of dbs.filter((d) => d.engine === "postgres")) {
+      const raw = await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "jsonpath={.spec.replica.enabled}"]);
+      const exists = (await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
+      if (exists && raw.trim() !== "true") throw promoted(spec, db.name);
+      if (exists) {
+        const expires = Number((await annotationsOf(run, "secret", `${db.name}-source-replication`))?.[pg.CERT_EXPIRES] ?? 0);
+        if (expires * 1000 > now.getTime() + RENEW_DAYS * 86_400_000) {
+          lines.push(`PostgreSQL '${db.name}': follows '${main.spec.name}' in sync.`);
+          continue;
+        }
+        log(`Renewing the certificate of '${db.name}' copied from '${main.spec.name}'`);
+      } else {
+        log(`Creating '${db.name}', a copy in sync of the one of '${main.spec.name}'`);
+      }
+      await pg.syncReplica(spec, config, { name: db.name, from: db.name, size: db.size, instances: db.instances }, run, peer, ownAddresses, { log });
+      lines.push(`PostgreSQL '${db.name}': ${exists ? "certificate renewed" : "created"}, follows '${main.spec.name}' in sync.`);
+    }
+  }
+
+  if (dbs.some((d) => d.engine === "mysql")) {
+    const my = await import("./mysql.js");
+    const sync = await import("./mysql-sync.js");
+    await my.installMysql(spec, config, run);
+    for (const db of dbs.filter((d) => d.engine === "mysql")) {
+      const notes = await annotationsOf(run, "statefulset", db.name);
+      if (notes?.[sync.PROMOTED] === "true") throw promoted(spec, db.name);
+      if (notes?.[sync.CLONED] === "true") {
+        lines.push(`MySQL '${db.name}': follows '${main.spec.name}' semi-synchronously.`);
+        continue;
+      }
+      log(`Creating MySQL '${db.name}', a copy in sync of the one of '${main.spec.name}'`);
+      await sync.mysqlSyncReplica(spec, { name: db.name, from: db.name, size: db.size }, run, peer, ownAddresses, { log });
+      lines.push(`MySQL '${db.name}': created, follows '${main.spec.name}' semi-synchronously.`);
+    }
+  }
+  return lines;
+}
+
+const promoted = (spec: Spec, name: string) => new SpecError(
+  `'${name}' of cluster '${spec.name}' was promoted: this cluster is the main one now. Take standby out of its spec and put its databases in its platform (failover printed how).`,
+);
+
+export interface FailoverSteps {
+  /** Whether the main cluster answers. */
+  reachable: () => Promise<boolean>;
+  /** Starts the apps this cluster kept stopped while it stood by. */
+  startApps: () => Promise<string>;
+  /** Sends every visitor here, and none to the main cluster. */
+  switchTraffic?: () => Promise<string[]>;
+  /** Anything else after the switch, such as telling the monitor; failures are reported, not thrown. */
+  after?: () => Promise<string[]>;
+  log?: (message: string) => void;
+}
+
+/**
+ * Makes the standby cluster the main one. When the main cluster still answers,
+ * its apps are stopped first, so that nothing writes in two places.
+ */
+export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run: Kubectl }, steps: FailoverSteps): Promise<string> {
+  const log = steps.log ?? (() => {});
+  const dbs = databasesOf(spec, main.spec);
+  const lines: string[] = [];
+
+  // Before any change. Promoted ones are from a failover that stopped half way: it goes on with the rest.
+  const pg = await import("./postgres.js");
+  const sync = await import("./mysql-sync.js");
+  const state = async (db: (typeof dbs)[number]): Promise<"replica" | "promoted" | "missing"> => {
+    if (db.engine === "postgres") {
+      if (!(await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) return "missing";
+      return (await run(["get", CLUSTERS, db.name, ...inDb, "-o", "jsonpath={.spec.replica.enabled}"])).trim() === "true" ? "replica" : "promoted";
+    }
+    const notes = await annotationsOf(run, "statefulset", db.name);
+    if (notes?.[sync.CLONED] !== "true") return "missing";
+    return notes[sync.PROMOTED] === "true" ? "promoted" : "replica";
+  };
+  const states = await Promise.all(dbs.map(state));
+  const missing = dbs.filter((_, i) => states[i] === "missing").map((d) => d.name);
+  if (missing.length) throw new SpecError(`Cluster '${spec.name}' has no copy of ${missing.join(", ")}: run its apply first. Nothing was changed.`);
+  const pending = dbs.filter((_, i) => states[i] === "replica");
+
+  log(`Asking whether cluster '${main.spec.name}' answers`);
+  if (await steps.reachable()) {
+    log(`'${main.spec.name}' answers: stopping its apps, so that only this cluster writes`);
+    await main.run(["delete", "horizontalpodautoscalers", "--all", "-n", "apps", "--ignore-not-found"]);
+    await main.run(["scale", "deployment", "--all", "-n", "apps", "--replicas=0"]);
+    lines.push(`'${main.spec.name}' answered: its apps were stopped. Its databases are still there; do not use them again.`);
+  } else {
+    lines.push(`'${main.spec.name}' does not answer. If it comes back, its apps will run against its old databases: stop them, or destroy it.`);
+  }
+
+  log(`Promoting ${pending.map((d) => d.name).join(", ") || "nothing: every database already was"}`);
+  // At once: the apps are down until the last one is.
+  const results = await Promise.allSettled(pending.map((db) => (db.engine === "postgres" ? pg.promoteDatabase(db.name, run, { log }) : sync.mysqlPromote(db.name, run))));
+  const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${pending[i]!.name}: ${(r.reason as Error).message.split("\n")[0]}`] : []));
+  if (failed.length) {
+    throw new SpecError(`Not every database was promoted, so the apps and the visitors were left as they were:\n${failed.join("\n")}\nFix that and run failover again: it goes on with the ones left.`);
+  }
+  lines.push(`Promoted, they accept writes: ${dbs.map((d) => d.name).join(", ")}.`);
+
+  log("Starting the apps");
+  lines.push(await steps.startApps());
+  if (steps.switchTraffic) {
+    log("Sending the visitors here");
+    lines.push(...(await steps.switchTraffic()));
+  }
+  if (steps.after) lines.push(...(await steps.after()));
+
+  const pgs = dbs.filter((d) => d.engine === "postgres").map((d) => `{ name: ${d.name}, size: ${d.size}, instances: ${d.instances} }`);
+  const mys = dbs.filter((d) => d.engine === "mysql").map((d) => `{ name: ${d.name}, size: ${d.size} }`);
+  lines.push(
+    "",
+    `Cluster '${spec.name}' is the main one. In its spec, take out the standby section and add to platform:`,
+    ...(pgs.length ? [`  postgres: [${pgs.join(", ")}]`] : []),
+    ...(mys.length ? [`  mysql: [${mys.join(", ")}]`] : []),
+    `To be protected again, create a cluster in another cloud with standby: { of: <this spec>, databases: [...] }.`,
+  );
+  return lines.join("\n");
+}
