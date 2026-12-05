@@ -263,8 +263,40 @@ export async function resumeAutoscaler(dir: string): Promise<void> {
 }
 
 /** After a change: settle where the state lives and bring node autoscaling in line with the spec. */
+export const NODEPORT_ADDRESSES = "--nodeport-addresses=0.0.0.0/0";
+
+/**
+ * The JSON patch that makes kube-proxy serve node ports on every address, or
+ * undefined if it already does. Talos sets it in a new cluster from its
+ * configuration (compile.ts), but writes kube-proxy only at bootstrap: in a
+ * cluster that already exists, the change has to be made here.
+ */
+export function kubeProxyPatch(command: string[]): object[] | undefined {
+  if (command.includes(NODEPORT_ADDRESSES)) return undefined;
+  const at = command.findIndex((arg) => arg.startsWith("--nodeport-addresses="));
+  return at >= 0
+    ? [{ op: "replace", path: `/spec/template/spec/containers/0/command/${at}`, value: NODEPORT_ADDRESSES }]
+    : [{ op: "add", path: "/spec/template/spec/containers/0/command/-", value: NODEPORT_ADDRESSES }];
+}
+
+async function openNodePorts(dir: string): Promise<string> {
+  const command = JSON.parse((await kubectl(dir, ["get", "daemonset", "kube-proxy", "-n", "kube-system", "-o", "jsonpath={.spec.template.spec.containers[0].command}"])) || "[]") as string[];
+  const patch = kubeProxyPatch(command);
+  if (!patch) return "";
+  await kubectl(dir, ["patch", "daemonset", "kube-proxy", "-n", "kube-system", "--type=json", "-p", JSON.stringify(patch)]);
+  await kubectl(dir, ["rollout", "status", "daemonset/kube-proxy", "-n", "kube-system", "--timeout=5m"]);
+  return "kube-proxy now serves the inbound ports on the public addresses too.";
+}
+
 export async function settle(spec: Spec, dir: string, previous?: Spec): Promise<string> {
   const messages = [await settleState(spec, dir)];
+  if (spec.inbound?.length) {
+    try {
+      messages.push(await openNodePorts(dir));
+    } catch (err) {
+      messages.push(`Warning: the inbound ports may answer only on the private addresses (${(err as Error).message.split("\n")[0]}). Run apply again.`);
+    }
+  }
   if (hasAutoscaling(spec) || (previous && hasAutoscaling(previous))) {
     try {
       messages.push(await deployAutoscaler(spec, dir));

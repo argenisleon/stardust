@@ -273,7 +273,10 @@ providers: { digitalocean: { sshKeys: ["1"] } }
   assert.deepEqual(gcp.resource.google_compute_firewall.inbound_30432.source_ranges, ["198.51.100.4/32", "198.51.100.5/32"]);
   assert.deepEqual(gcp.resource.google_compute_firewall.inbound_30432.allow, [{ protocol: "tcp", ports: ["30432"] }]);
   // Without it nothing changes for the clusters that exist.
-  for (const provider of PROVIDERS) assert.doesNotMatch(JSON.stringify(compile(allOn(provider, REGION[provider]))), /inbound_\d|30432/, provider);
+  for (const provider of PROVIDERS) assert.doesNotMatch(JSON.stringify(compile(allOn(provider, REGION[provider]))), /inbound_\d|30432|nodeport-addresses/, provider);
+  // Found on DigitalOcean: kube-proxy answered node ports only on the private address.
+  const patch = JSON.parse((compile(withInbound("digitalocean")) as any).data.talos_machine_configuration.controlplane.config_patches[0]);
+  assert.deepEqual(patch.cluster.proxy, { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } });
 });
 
 test("inbound refuses the cluster's own ports and a port twice, and warns when open to all", () => {
@@ -282,4 +285,11 @@ test("inbound refuses the cluster's own ports and a port twice, and warns when o
   assert.throws(() => parseSpec(spec(`[{ port: 30432, from: ["198.51.100.4/32"] }, { port: 30432, from: ["198.51.100.5/32"] }]`)), /listed twice/);
   assert.throws(() => parseSpec(spec(`[{ port: 30432, from: [] }]`)));
   assert.match(lint(parseSpec(spec(`[{ port: 30432, from: ["0.0.0.0/0"] }]`))).map((f) => f.message).join("\n"), /30432 to the whole internet/);
+});
+
+test("kube-proxy of a cluster that exists gets the node port addresses once, and keeps the rest of its flags", () => {
+  const base = ["/usr/local/bin/kube-proxy", "--cluster-cidr=10.244.0.0/16", "--proxy-mode=nftables"];
+  assert.deepEqual(engine.kubeProxyPatch(base), [{ op: "add", path: "/spec/template/spec/containers/0/command/-", value: engine.NODEPORT_ADDRESSES }]);
+  assert.equal(engine.kubeProxyPatch([...base, engine.NODEPORT_ADDRESSES]), undefined);
+  assert.deepEqual(engine.kubeProxyPatch([...base, "--nodeport-addresses=primary"]), [{ op: "replace", path: "/spec/template/spec/containers/0/command/3", value: engine.NODEPORT_ADDRESSES }]);
 });

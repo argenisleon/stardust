@@ -90,7 +90,7 @@ Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket
 
 ## Réplica síncrona en otro clúster
 
-**Sin probar en la nube todavía.** Con `--sync`, la réplica del clúster B recibe cada cambio de A en el momento, por una conexión directa, y A **no confirma un commit hasta que B lo tiene en disco**. Si A se pierde mientras B estaba conectada, no se pierde nada de lo confirmado.
+**[Probado en DigitalOcean](#prueba-de-la-réplica-síncrona)** el 2026-12-04, entre Nueva York y Toronto: al destruir A mientras se escribía, no se perdió ninguna fila confirmada. Con `--sync`, la réplica del clúster B recibe cada cambio de A en el momento, por una conexión directa, y A **no confirma un commit hasta que B lo tiene en disco**. Si A se pierde mientras B estaba conectada, no se pierde nada de lo confirmado.
 
 ```mermaid
 flowchart LR
@@ -209,13 +209,34 @@ STARDUST_BACKUP_ACCESS_KEY / STARDUST_BACKUP_SECRET_KEY = una llave de R2 con "O
 | `postgres-restore` desde R2 a otra base | 2 min 8 s; 1 999 filas sin huecos, idénticas a la original, y acepta escrituras |
 | La llave fuera de su bucket | No puede listar los demás buckets de la cuenta |
 
+## Prueba de la réplica síncrona
+
+2026-12-04: A en `nyc3` y B en `tor1`, cada uno con 1 control plane y 2 nodos `web` `medium`. Base `tienda` de 2 GiB con 2 instancias en cada uno; copias en Spaces.
+
+| Prueba | Resultado |
+|---|---|
+| `--sync` con el puerto aún cerrado en A | Se negó sin cambiar nada y mostró el bloque `inbound` exacto, con las 3 IP de B |
+| `plan` de A tras añadir `inbound` | Solo cambió el cortafuegos; nada reemplazado |
+| Primera conexión | **Falló**: kube-proxy (modo nftables) solo atendía el puerto en la IP privada de los nodos. La orden esperó 10 minutos, lo dijo y la réplica siguió desde el bucket. Arreglado, ver abajo |
+| Tras el arreglo | B conectada como `streaming sync`; la réplica local de A, `potential` |
+| Repetir la orden (renovar) | 10 s; confirmó la sincronía sola |
+| Latencia por commit, 1 conexión | 1,55 ms sin `--sync`; **23 ms** con B en Toronto |
+| Latencia con 8 conexiones a la vez | 27 ms cada commit, 296 por segundo en total |
+| B apagada (hibernación) | A siguió escribiendo, esperando a su réplica local: 7 ms por commit |
+| B encendida de nuevo | En sincronía otra vez a los 24 s, con la misma última fila que A |
+| Destruir A mientras un programa en B escribía en ella | 33 s. La última fila que A confirmó (31 471) ya estaba en B antes de promoverla |
+| `postgres-promote` en B | 68 s. **0 de las 330 filas confirmadas al programa faltaban**; 31 471 filas sin huecos, y B acepta escrituras |
+
+**Arreglo de kube-proxy.** Con `inbound` en la spec, Talos configura kube-proxy con `--nodeport-addresses=0.0.0.0/0`, para que el puerto responda también en la IP pública. Talos solo escribe kube-proxy al crear el clúster, así que en uno existente `apply` cambia ese parámetro directamente. Probado así en A. El cortafuegos del proveedor sigue dejando pasar solo los puertos y direcciones de `inbound`.
+
 ## Problemas encontrados
 
 - **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**
 
 ## Lo que falta por probar
 
-- De la réplica entre clústeres: contar las escrituras confirmadas que se pierden al promover, volver al clúster original, una réplica que lleve días siguiendo, y dos nubes distintas (la prueba fue entre dos regiones de DigitalOcean).
+- De la réplica entre clústeres: volver al clúster original, una réplica que lleve días siguiendo, y dos nubes distintas (las pruebas fueron entre regiones de DigitalOcean). Contar las escrituras perdidas ya está hecho para `--sync` (ninguna); sin `--sync` sigue sin contar.
+- De la réplica síncrona: un clúster nuevo creado con `inbound` desde el principio (el arreglo de kube-proxy por configuración de Talos solo se probó en uno existente), la renovación tras caducar de verdad el certificado, y otros proveedores (`inbound` compila para los cuatro, pero solo se probó en DigitalOcean).
 - Una réplica entre clústeres que lea de R2 (la réplica se probó con Spaces, y R2 con una sola base).
 - Que el autoescalado quite el nodo del **principal**.
 - Perder un nodo de golpe, con su disco aún conectado.
