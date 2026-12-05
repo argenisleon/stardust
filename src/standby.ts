@@ -190,8 +190,10 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
   log(`Asking whether cluster '${main.spec.name}' answers`);
   if (await steps.reachable()) {
     log(`'${main.spec.name}' answers: stopping its apps, so that only this cluster writes`);
-    await main.run(["delete", "horizontalpodautoscalers", "--all", "-n", "apps", "--ignore-not-found"]);
-    await main.run(["scale", "deployment", "--all", "-n", "apps", "--replicas=0"]);
+    const { FOLLOW } = await import("./deployer.js");
+    await main.run(["delete", "horizontalpodautoscalers", "--all", "-n", FOLLOW.namespace, "--ignore-not-found"]);
+    // Only the apps: the deployer that follows their images would start nothing new.
+    await main.run(["scale", "deployment", "-n", FOLLOW.namespace, "-l", FOLLOW.label, "--replicas=0"]);
     lines.push(`'${main.spec.name}' answered: its apps were stopped. Its databases are still there; do not use them again.`);
   } else {
     lines.push(`'${main.spec.name}' does not answer. If it comes back, its apps will run against its old databases: stop them, or destroy it.`);
