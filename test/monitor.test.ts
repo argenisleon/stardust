@@ -169,6 +169,9 @@ test("CHECK_SCRIPT: looks at both engines and reports to the monitor", () => {
   assert.match(CHECK_SCRIPT, /Rpl_semi_sync_source_clients/);
   assert.match(CHECK_SCRIPT, /replication_connection_status/);
   assert.match(CHECK_SCRIPT, /"\$URL\/ping\/\$CLUSTER"/);
+  // The image has no openssl: the expiry comes from the secret, with the dot escaped for kubectl.
+  assert.ok(CHECK_SCRIPT.includes("{.metadata.annotations.stardust\\.dev/expires}"));
+  assert.doesNotMatch(CHECK_SCRIPT, /openssl/);
   // The heredocs end at the start of a line, or the shell never finds their end.
   assert.equal(CHECK_SCRIPT.match(/^EOF$/gm)?.length, 2);
 });

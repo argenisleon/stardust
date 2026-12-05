@@ -16,6 +16,8 @@ const sleep = async () => {};
 const CLUSTERS = "clusters.postgresql.cnpg.io";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
+/** A throwaway self-signed certificate, valid until 2126-11-11T07:23:23Z. */
+const CERT = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJqakNDQVRXZ0F3SUJBZ0lVYU4zc2llbkh2T2tmN3M2NG11eWVvVFE2ZzVnd0NnWUlLb1pJemowRUF3SXcKSERFYU1CZ0dBMVVFQXd3UmMzUnlaV0Z0YVc1blgzSmxjR3hwWTJFd0lCY05Nall4TWpBMU1EY3lNekl6V2hnUApNakV5TmpFeE1URXdOekl6TWpOYU1Cd3hHakFZQmdOVkJBTU1FWE4wY21WaGJXbHVaMTl5WlhCc2FXTmhNRmt3CkV3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFaWFRdU05cXlCdjEwZWdUc0xsOHlaWXpCUmp0UEVsMUMKM2l2cWpIcU5KeUdTSGk2MUNnK1hTNXBxYlRxZzJvblhmSEY4djlWV1M5SWY0OUlKWUpWcUNxTlRNRkV3SFFZRApWUjBPQkJZRUZFTVh2NFZFTnZsSFpzTXEwNXlmc2FNeEdYMjZNQjhHQTFVZEl3UVlNQmFBRkVNWHY0VkVOdmxIClpzTXEwNXlmc2FNeEdYMjZNQThHQTFVZEV3RUIvd1FGTUFNQkFmOHdDZ1lJS29aSXpqMEVBd0lEUndBd1JBSWcKWXJXdHBtQTVLQU1tWEhFaHgvOWxXejF4Uit2OTl3SUxRWEhmN1EzSFYxSUNJRldFQnkxUHlvZU1VS0hrZDBHUApORlVCb3NQR1FySkloRHRoR2dtRFFLVmsKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=";
 const APP_SECRET = {
   username: b64("app"), password: b64("s3cret"), host: b64("shop-rw"),
   uri: b64("postgresql://app:s3cret@shop-rw.databases:5432/app"),
@@ -32,7 +34,7 @@ function source(opts: { instances?: number; replica?: boolean; connectedAfter?: 
     if (args[0] === "get" && args[1] === "deployment") return "deployment/barman-cloud";
     if (args[0] === "get" && args[1] === "secret") {
       if (args[2] === "shop-app") return JSON.stringify({ type: "kubernetes.io/basic-auth", data: APP_SECRET });
-      return JSON.stringify({ data: args[2] === "shop-ca" ? { "ca.crt": "Q0E=", "ca.key": "S0VZ" } : { "tls.crt": "Q1JU", "tls.key": "S0VZ" } });
+      return JSON.stringify({ data: args[2] === "shop-ca" ? { "ca.crt": "Q0E=", "ca.key": "S0VZ" } : { "tls.crt": CERT, "tls.key": "S0VZ" } });
     }
     if (args[0] === "get" && path) {
       const fields: Record<string, string> = { "{.metadata.name}": "shop", "{.spec.replica.enabled}": opts.replica ? "true" : "", "{.spec.instances}": String(opts.instances ?? 2), "{.status.currentPrimary}": "shop-1" };
@@ -93,6 +95,9 @@ test("a replica in sync gets the certificates, and the other database waits for 
   // Here: only the certificates it needs, never the key of the other's authority.
   const secrets = here.applied.filter((o) => o.kind === "Secret");
   assert.deepEqual(secrets.map((s) => [s.metadata.name, Object.keys(s.data)]), [["shop-source-ca", ["ca.crt"]], ["shop-source-replication", ["tls.crt", "tls.key"]], ["shop-app", Object.keys(APP_SECRET)]]);
+  // When the copy expires, for the monitor, whose image has no openssl.
+  assert.equal(secrets[1]!.metadata.annotations["stardust.dev/expires"], String(Date.UTC(2126, 10, 11, 7, 23, 23) / 1000));
+  assert.equal(secrets[0]!.metadata.annotations, undefined);
   // The same password, so the apps here need no change when it is promoted.
   const app = secrets.find((s) => s.metadata.name === "shop-app");
   assert.equal(app.type, "kubernetes.io/basic-auth");

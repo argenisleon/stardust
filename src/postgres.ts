@@ -1,4 +1,4 @@
-import { createHash, scryptSync } from "node:crypto";
+import { createHash, scryptSync, X509Certificate } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
 import { INGRESS, type Kubectl } from "./ingress.js";
 import { listFolders } from "./s3.js";
@@ -84,6 +84,18 @@ export const encryptionKey = (password: string): string =>
 const { namespace } = POSTGRES;
 const labels = { "app.kubernetes.io/managed-by": "stardust" };
 const meta = (name: string) => ({ name, namespace, labels });
+
+/** Where a copied certificate says when it expires, in seconds since 1970: the monitor reads it without openssl. */
+export const CERT_EXPIRES = "stardust.dev/expires";
+
+function expiry(pem64: string | undefined): Record<string, string> | undefined {
+  if (!pem64) return undefined;
+  try {
+    return { [CERT_EXPIRES]: String(Math.floor(Date.parse(new X509Certificate(Buffer.from(pem64, "base64")).validTo) / 1000)) };
+  } catch {
+    return undefined;
+  }
+}
 const inDb = ["-n", namespace];
 const SECRET = "stardust-backups";
 const CLUSTERS = "clusters.postgresql.cnpg.io";
@@ -573,7 +585,7 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
     const { data = {} } = JSON.parse(await peer.run(["get", "secret", from, ...inDb, "-o", "json"])) as { data?: Record<string, string> };
     const absent = keys.filter((k) => !data[k]);
     if (absent.length) throw new SpecError(`Secret ${from} of cluster '${peer.spec.name}' has no ${absent.join(", ")}.`);
-    return { apiVersion: "v1", kind: "Secret", metadata: meta(to), type: "Opaque", data: Object.fromEntries(keys.map((k) => [k, data[k]!])) };
+    return { apiVersion: "v1", kind: "Secret", metadata: { ...meta(to), annotations: expiry(data["tls.crt"]) }, type: "Opaque", data: Object.fromEntries(keys.map((k) => [k, data[k]!])) };
   };
   await apply(run, [
     await copy(`${req.from}-ca`, stream.caSecret, ["ca.crt"]),

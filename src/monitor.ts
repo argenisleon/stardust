@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
-import { POSTGRES } from "./postgres.js";
+import { CERT_EXPIRES, POSTGRES } from "./postgres.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
@@ -244,7 +244,9 @@ EOF
     if [ -n "$host" ]; then
       s=$(psql_on "$primary" "select status from pg_stat_wal_receiver")
       [ "$s" = streaming ] || add "PostgreSQL $name: no recibe del otro clúster (\${s:-sin conexión})"
-      if command -v openssl >/dev/null && ! kubectl get secret -n "$ns" "$name-source-replication" -o jsonpath='{.data.tls\\.crt}' 2>/dev/null | base64 -d | openssl x509 -noout -checkend ${MONITOR.certificateDays * 86400} >/dev/null 2>&1; then
+      # postgres-replica --sync writes down when the copy expires; copies made before it did are not checked.
+      expires=$(kubectl get secret -n "$ns" "$name-source-replication" -o jsonpath='{.metadata.annotations.${CERT_EXPIRES.replaceAll(".", "\\.")}}' 2>/dev/null)
+      if [ -n "$expires" ] && [ "$expires" -lt $(( $(date +%s) + ${MONITOR.certificateDays * 86400} )) ]; then
         add "PostgreSQL $name: su certificado copiado vence en menos de ${MONITOR.certificateDays} días; repita postgres-replica --sync"
       fi
     fi
