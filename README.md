@@ -173,6 +173,10 @@ bun run mcp
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
 | `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos) falta instalar, con un identificador | No |
+| `database_backups` | Copias de las bases PostgreSQL o MySQL que se pueden recuperar | No |
+| `database_backup` | Guarda una copia completa de una base ahora | No (no cambia datos) |
+| `database_restore_plan` | Qué crearía restaurar una copia en una base **nueva**, y su costo, con un identificador | No |
+| `database_restore` | Crea esa base nueva con los datos de la copia; nunca escribe sobre otra | **Sí** |
 | `platform_apply` | Instala lo que falta con ese identificador; nunca borra una base de datos | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |

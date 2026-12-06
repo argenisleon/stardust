@@ -104,3 +104,20 @@ bun run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file producci
 - **Para un servicio externo**, no pase `--database`: ponga sus credenciales en el archivo.
 - Las variables que la app tenía y el archivo no tiene se quitan.
 - Los valores no quedan en ninguna anotación del clúster ni se muestran sin `--yes`. El archivo sí los tiene: no lo suba al repositorio.
+
+## Desde Claude Code, con las herramientas MCP (2026-12-06)
+
+Clúster `mcpdb-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con `platform: { storage: true, mysql: [{ name: tienda }] }` y las copias en Cloudflare R2, todo por el servidor MCP como lo usa el agente:
+
+| Paso | Resultado |
+|---|---|
+| Una fila en `tienda` | `1, antes de la migracion` |
+| `database_backup` | "Saved a dump of 'tienda'." |
+| `database_backups` | Listó `tienda/20261206t201349z` |
+| `database_restore_plan` (a `tienda2`) | Dijo qué crearía y su costo, 1 USD al mes, y dio un identificador |
+| `database_restore` con otros argumentos | Se negó |
+| `database_restore` | `tienda2` tenía la fila |
+| `destroy_plan` y `destroy` sin decir qué hacer con los discos | Listó los 2 discos con su costo y se negó a borrar |
+| `destroy` con `volumes: delete` | Borró los 12 recursos y los 2 discos; no quedó nada |
+
+PostgreSQL usa las mismas herramientas (`engine: postgres`); no se probó por el MCP.

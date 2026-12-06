@@ -32,6 +32,7 @@ CLI commands with no MCP tool yet, so a user in Claude Code cannot do them witho
 
 `apps` and `platform` are covered by `apps_plan`/`apps_apply` and `platform_plan`/`platform_apply` (`storage` is part of the platform). `apps-env`, which puts variables in the cluster without keeping them in the repository, has no tool on purpose: from the agent, variables go in the app's secrets file (`app_secrets_edit`).
 
-1. Databases: `postgres-*` and `mysql-*` backups, restores, replicas and promotion.
-2. `monitor`, `witness` and `failover` (watching a cluster, and a standby taking over).
-3. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).
+Databases are covered by `database_backups`, `database_backup` and `database_restore_plan`/`database_restore`; creating them is the platform, and replicas in another cluster and their promotion are the standby section and `failover` (below).
+
+1. `monitor`, `witness` and `failover` (watching a cluster, and a standby taking over).
+2. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).

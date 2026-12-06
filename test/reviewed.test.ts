@@ -12,7 +12,7 @@ test("a change goes ahead only with the id of its last preview, once, fresh, and
   const id = await saveReview(dir, "apps", ["spec v1", "secrets v1"], clock);
   await assert.rejects(takeReview(dir, "apps", "0123456789abcdef", ["spec v1", "secrets v1"], clock), /not the id of the last apps_plan/);
   await assert.rejects(takeReview(dir, "platform", id, ["spec v1", "secrets v1"], clock), /platform_plan/, "a review of another kind does not count");
-  await assert.rejects(takeReview(dir, "apps", id, ["spec v1", "secrets v2"], clock), /changed since that apps_plan/);
+  await assert.rejects(takeReview(dir, "apps", id, ["spec v1", "secrets v2"], clock), /that apps_plan was made for changed since/);
   await takeReview(dir, "apps", id, ["spec v1", "secrets v1"], clock);
   await assert.rejects(takeReview(dir, "apps", id, ["spec v1", "secrets v1"], clock), /not the id/, "used once");
   const again = await saveReview(dir, "apps", ["spec v1"], clock);

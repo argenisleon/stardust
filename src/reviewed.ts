@@ -32,6 +32,6 @@ export async function takeReview(dir: string, kind: string, id: string, inputs: 
   const saved = JSON.parse(await readFile(fileOf(dir, kind), "utf8").catch(() => "null")) as { id: string; at: number; inputs: string } | null;
   if (!saved || saved.id !== id) throw new SpecError(`That is not the id of the last ${tool} of this cluster. Run ${tool} again and show it to the user.`);
   if (clock.now() - saved.at > VALID_MS) throw new SpecError(`That ${tool} is more than 15 minutes old. Run it again and show it to the user.`);
-  if (saved.inputs !== digest(inputs)) throw new SpecError(`The spec or its secrets files changed since that ${tool}. Run it again and show it to the user.`);
+  if (saved.inputs !== digest(inputs)) throw new SpecError(`What that ${tool} was made for changed since (the spec, its secrets files or the arguments). Run it again and show it to the user.`);
   await rm(fileOf(dir, kind), { force: true });
 }

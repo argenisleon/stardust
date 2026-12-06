@@ -70,6 +70,13 @@ When `apply` fails:
 
 **The platform only** (a `platform` section added to a cluster already deployed: volumes, databases): call `platform_plan`, show it, and after approval `platform_apply`. It installs only what is missing and never deletes a database. Credentials it needs (the volumes token, the backup storage) must be saved first: `requirements` and `credentials`.
 
+**Databases** (PostgreSQL or MySQL of the platform section):
+
+- To see which copies exist, or check that backups happen: `database_backups`.
+- Before a risky change (a migration, a big import): offer `database_backup`, which saves a copy now.
+- To recover data (a bad migration, rows deleted, a cluster lost): `database_backups` to find the copy and moment, then `database_restore_plan` into a **new** database, never the same name; show it and, after approval, `database_restore`. Then point the app at the new database (its `database` in the spec, or its secrets) with `apps_plan`/`apps_apply`, and add the new database to the `platform` section so the spec says what runs. A restore never writes over a database.
+- Creating a database is not a restore: add it to `platform` and use `platform_plan`/`platform_apply`. Copies in another cluster that take over when this one is lost are the `standby` section of that cluster.
+
 For any other change, never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
 
 1. Get the new spec (with the stardust-design skill, or `scale` for more nodes or bigger nodes), and show the cost before and after with `estimate`.

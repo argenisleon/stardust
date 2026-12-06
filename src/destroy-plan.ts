@@ -54,5 +54,11 @@ export async function previewDestroy(dir: string, deps: DestroyDeps = defaults):
 export async function destroyReviewed(dir: string, id: string, volumes: VolumeChoice, deps: DestroyDeps = defaults): Promise<string> {
   const spec = await engine.loadApplied(dir);
   await takeReview(dir, "destroy", id, spec?.name, deps);
-  return deps.destroy(dir, volumes);
+  try {
+    return await deps.destroy(dir, volumes);
+  } catch (err) {
+    // The engine speaks to the command line; here the choice is the volumes argument.
+    const message = (err as Error).message.replace(/--keep-volumes/g, "volumes: keep").replace(/--delete-volumes/g, "volumes: delete");
+    throw new SpecError(`${message}${/volumes: (keep|delete)/.test(message) ? " Run destroy_plan again for a new id." : ""}`);
+  }
 }

@@ -421,6 +421,90 @@ server.registerTool(
   },
 );
 
+const engineArg = z.enum(["postgres", "mysql"]).describe("The kind of database");
+const restoreArgs = {
+  specFile: specFileArg,
+  engine: engineArg,
+  name: z.string().describe("Name of the new database; never an existing one"),
+  from: z.string().describe("The database whose copies are used (see database_backups)"),
+  fromCluster: z.string().optional().describe("The cluster that had it, when it is another one (for example a cluster that was lost)"),
+  at: z.string().optional().describe("Use the newest copy from before this moment (ISO date and time); without it, the newest"),
+  size: z.number().int().positive().optional().describe("Disk of each instance in GiB. Default: 10"),
+  instances: z.number().int().positive().optional().describe("PostgreSQL only: copies kept in sync. Default: 2"),
+};
+
+server.registerTool(
+  "database_backups",
+  {
+    title: "Database backups",
+    description: "Lists the copies of the PostgreSQL or MySQL databases of a cluster that can be recovered, from the backup storage. Reads only. Use it before database_restore_plan, or to check that backups are happening.",
+    inputSchema: { specFile: specFileArg, engine: engineArg, fromCluster: z.string().optional().describe("Another cluster whose copies to list, for example one that was lost") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, engine: which, fromCluster }) => {
+    try {
+      const { listBackups } = await import("./database-tools.js");
+      return text(await listBackups((await targetAt(specFile)).spec, which, fromCluster));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "database_backup",
+  {
+    title: "Back up a database now",
+    description: "Saves a full copy of a database of the running cluster now, besides the automatic ones (continuous for PostgreSQL, daily for MySQL). It changes no data. Use it before a risky change, such as a migration.",
+    inputSchema: { specFile: specFileArg, engine: engineArg, name: z.string().describe("The database") },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, engine: which, name }) => {
+    try {
+      const { backupNow } = await import("./database-tools.js");
+      return text(await backupNow((await targetAt(specFile)).spec, which, name));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "database_restore_plan",
+  {
+    title: "Database restore plan",
+    description: "Says what restoring a copy into a NEW database would create, and its cost, and returns an id. Changes nothing. A restore never writes over a database: the app is pointed at the new one afterwards. Show it to the user before database_restore.",
+    inputSchema: restoreArgs,
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, ...args }) => {
+    try {
+      const { previewRestore } = await import("./database-tools.js");
+      return text(await previewRestore((await targetAt(specFile)).spec, args));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "database_restore",
+  {
+    title: "Restore a database",
+    description: "Creates the new database database_restore_plan described, with the data of the copy. Only call it with the id of a database_restore_plan the user has seen and approved, and the same arguments; it can take several minutes.",
+    inputSchema: { ...restoreArgs, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, planId, ...args }) => {
+    try {
+      const { restore } = await import("./database-tools.js");
+      return text(await restore((await targetAt(specFile)).spec, args, planId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
 server.registerTool(
   "destroy_plan",
   {

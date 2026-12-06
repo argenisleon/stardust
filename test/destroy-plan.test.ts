@@ -72,6 +72,13 @@ test("disks are looked for when volumes were installed on a running cluster, tho
   assert.match((await previewDestroy(s.dir, s.deps)).text, /1 disk\(s\)/);
 });
 
+test("when destroy refuses for the disks, it says the choice in the words of the tool", async () => {
+  const s = setup();
+  s.deps.destroy = async () => { throw new Error("Cluster 'shop' has 1 disk(s). Nothing was destroyed. Add --keep-volumes to keep them, or --delete-volumes to delete them."); };
+  const { id } = await previewDestroy(s.dir, s.deps);
+  await assert.rejects(destroyReviewed(s.dir, id, undefined, s.deps), /Add volumes: keep to keep them, or volumes: delete .* Run destroy_plan again/);
+});
+
 test("a cluster that was never applied from here has nothing to destroy", async () => {
   const s = setup();
   await assert.rejects(previewDestroy(tempDir("stardust-destroy-"), s.deps), /nothing to destroy/);
