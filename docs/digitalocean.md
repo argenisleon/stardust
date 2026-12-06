@@ -107,7 +107,7 @@ Después revise en el panel de DigitalOcean que no queden máquinas (*droplets*)
 
 Las máquinas ya creadas se siguen cobrando. `destroy` borra lo que el estado conozca; lo que quede, bórrelo en el panel.
 
-Con un grupo con `autoscale`, el autoscaler del clúster escribe el estado cada vez que agrega o quita un nodo, y OpenTofu rechaza un plan hecho antes ("Saved plan is stale"). `apply` entonces pausa el autoscaler y planifica de nuevo: si salen los mismos cambios que se revisaron, los aplica; si no, pide un plan nuevo.
+Con un grupo con `autoscale`, el autoscaler del clúster escribe el estado cada vez que agrega o quita un nodo, y OpenTofu rechaza un plan hecho antes ("Saved plan is stale"). `apply` entonces pausa el autoscaler y planifica de nuevo: si salen los mismos cambios que se revisaron, los aplica; si no, pide un plan nuevo. Probado el 2026-12-06: un plan sin cambios hecho antes de que el autoscaler agregara `web-2` se aplicó con "planned again with the same changes", y `web-2` siguió en el clúster.
 
 ## Lo que ya está comprobado en una cuenta real
 
