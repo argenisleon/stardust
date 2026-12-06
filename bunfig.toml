@@ -1,0 +1,3 @@
+# stardust takes its tokens from the environment or from its encrypted credentials
+# (credentials-set), never from a .env file Bun would otherwise load on its own.
+env = false

@@ -64,6 +64,10 @@ En un archivo cifrado por clúster, **fuera del repo**: `~/.stardust/credentials
 - Si esa contraseña no está en el entorno, la página la pide la primera vez y el servidor MCP la guarda en memoria mientras corre. Nunca se escribe en disco.
 - `credentials` también sirve para cambiar o borrar un token.
 
+### Sin archivos `.env`
+
+Bun carga por su cuenta el `.env` de la carpeta donde se ejecuta. stardust lo desactiva (`--no-env-file` en los scripts, el plugin y los shebangs; `env = false` en `bunfig.toml`): si no, el `.env` de la app de la persona, con tokens en texto plano, se mezclaría con el entorno de stardust y ganaría sobre lo guardado. Para pasar un `.env` existente al archivo cifrado: `bun run cli -- credentials-set stardust.yaml --env-file .env`, y después borrar del `.env` esos tokens.
+
 ## Permisos: un token para desplegar, otros para el clúster
 
 Hay dos tipos de token por proveedor:

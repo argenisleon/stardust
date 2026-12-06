@@ -22,9 +22,9 @@
     "build": "bun node_modules/typescript/bin/tsc -p .",
     "typecheck": "bun node_modules/typescript/bin/tsc -p . --noEmit",
     "lint": "bun scripts/lint.ts .",
-    "test": "bun test/run.mjs",
-    "cli": "bun src/cli.ts",
-    "mcp": "bun src/mcp.ts",
+    "test": "bun --no-env-file test/run.mjs",
+    "cli": "bun --no-env-file src/cli.ts",
+    "mcp": "bun --no-env-file src/mcp.ts",
     "prepare": "test -f scripts/install-hooks.sh && sh scripts/install-hooks.sh || true"
   },
   "dependencies": {

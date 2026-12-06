@@ -5,7 +5,7 @@
   "mcpServers": {
     "stardust": {
       "command": "bun",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/src/mcp.ts"]
+      "args": ["--no-env-file", "${CLAUDE_PLUGIN_ROOT}/src/mcp.ts"]
     }
   }
 }

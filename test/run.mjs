@@ -42,7 +42,7 @@ async function providerMirror() {
 }
 
 const mirror = await providerMirror();
-const { status } = spawnSync(process.execPath, ["test", ...process.argv.slice(2)], {
+const { status } = spawnSync(process.execPath, ["test", "--no-env-file", ...process.argv.slice(2)], {
   stdio: "inherit",
   env: mirror ? { ...process.env, TF_CLI_CONFIG_FILE: mirror } : process.env,
 });
