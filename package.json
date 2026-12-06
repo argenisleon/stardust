@@ -19,8 +19,8 @@
     "bun": ">=1.4.6"
   },
   "scripts": {
-    "build": "tsc -p .",
-    "typecheck": "tsc -p . --noEmit",
+    "build": "bun node_modules/typescript/bin/tsc -p .",
+    "typecheck": "bun node_modules/typescript/bin/tsc -p . --noEmit",
     "test": "bun test/run.mjs",
     "cli": "bun src/cli.ts",
     "mcp": "bun src/mcp.ts"
