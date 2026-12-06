@@ -14,10 +14,11 @@ const disk: Volume = { id: "1", name: "pvc-1", size_gigabytes: 10, tags: [volume
 const noSleep = async () => {};
 
 function fakeApi(volumes: Volume[], failures = 0) {
-  const state = { volumes: [...volumes], removed: [] as string[], failures };
+  const state = { volumes: [...volumes], removed: [] as string[], failures, forgotten: 0 };
   return {
     state,
     api: () => ({
+      forget: async () => { state.forgotten++; },
       list: async () => state.volumes,
       remove: async (id: string) => {
         if (state.failures-- > 0) throw new Error("409");
@@ -97,12 +98,14 @@ test("keeping disks says so; deleting them retries while they leave the machine"
   const kept = fakeApi([disk]);
   assert.match(await (await guardVolumes(dir, spec, "keep", unreachable, { api: kept.api }))(), /Kept 1 disk/);
   assert.deepEqual(kept.state.removed, []);
+  assert.equal(kept.state.forgotten, 0, "the tag stays with the disks it marks");
 
   const busy = fakeApi([disk], 2);
   const finish = await guardVolumes(dir, undefined, "delete", unreachable, { api: busy.api, sleep: noSleep });
   assert.deepEqual(busy.state.removed, [], "nothing is deleted before the machines are");
   busy.state.volumes.push({ ...disk, id: "2" });
   assert.match(await finish(), /Deleted 2/, "also the ones created meanwhile");
+  assert.equal(busy.state.forgotten, 1, "and then their tag, so nothing is left in DigitalOcean");
   assert.ok(!existsSync(path.join(dir, "storage.json")));
 
   await markStorage(dir, spec.name);
@@ -135,4 +138,16 @@ test("only the disks of this cluster are listed, on every page", async () => {
   await assert.rejects(volumeApi(spec.name, env, broken).list(), /unexpected/);
   const gone = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
   await volumeApi(spec.name, env, gone).remove("1");
+});
+
+test("the tag of the disks is deleted with the deploy token, and a failure does not stop destroy", async () => {
+  const calls: { url: string; method?: string; auth?: string }[] = [];
+  const request = (async (url: string, init: RequestInit) => {
+    calls.push({ url, method: init.method, auth: (init.headers as Record<string, string>).authorization });
+    return new Response("", { status: 403 });
+  }) as unknown as typeof fetch;
+  await volumeApi(spec.name, env, request).forget?.();
+  assert.deepEqual(calls, [{ url: `https://api.digitalocean.com/v2/tags/${volumeTag(spec.name)}`, method: "DELETE", auth: "Bearer main" }]);
+  const offline = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
+  await volumeApi(spec.name, env, offline).forget?.();
 });

@@ -59,6 +59,7 @@ Los discos no están en OpenTofu. Si `destroy` no los mira, quedan cobrando; si 
 2. Si hay alguno, **se detiene** y muestra nombre, tamaño y costo.
 3. `--keep-volumes` los conserva; `--delete-volumes` los borra. No hay valor por defecto.
 4. Si no puede consultar los discos (por ejemplo, 403), también se detiene.
+5. Cuando ya no queda ningún disco, borra también la etiqueta (`stardust-<nombre>-volumes`) con el token de despliegue, porque el de volúmenes no puede borrar etiquetas. Si eso falla, `destroy` sigue: una etiqueta vacía no cuesta nada. Con los discos conservados, la etiqueta se queda para poder encontrarlos.
 
 Con los discos conservados, el clúster se puede recrear, pero **reconectarlos es manual** en la primera versión.
 

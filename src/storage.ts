@@ -201,6 +201,8 @@ export interface Volume {
 export interface VolumeApi {
   list(): Promise<Volume[]>;
   remove(id: string): Promise<void>;
+  /** Deletes the tag the disks were found by, once none is left. Never fails. */
+  forget?(): Promise<void>;
 }
 
 /** Volumes of the cluster, through the DigitalOcean API. */
@@ -225,6 +227,12 @@ export function volumeApi(cluster: string, env: Record<string, string | undefine
     },
     async remove(id) {
       await call("DELETE", `/${id}`);
+    },
+    async forget() {
+      // With the deploy token: the volumes token cannot delete tags. Left behind, it costs nothing.
+      const deploy = env.DIGITALOCEAN_TOKEN?.trim() || token;
+      if (!deploy) return;
+      await request(`https://api.digitalocean.com/v2/tags/${volumeTag(cluster)}`, { method: "DELETE", headers: { authorization: `Bearer ${deploy}` }, signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
     },
   };
 }
@@ -273,6 +281,7 @@ export async function guardVolumes(
       throw new SpecError(`The machines were destroyed, but the disks could not be checked again (${err.message}). Any there are were kept, and are still charged. Run destroy again.`);
     });
     if (!now.length) {
+      await api.forget?.();
       await rm(markerFile(dir), { force: true });
       return "";
     }
@@ -294,6 +303,7 @@ export async function guardVolumes(
       }
     }
     if (left.length) throw new SpecError(`The machines were destroyed, but these disks could not be deleted and are still charged:\n${describeVolumes(left)}\nRun destroy again with --delete-volumes.`);
+    await api.forget?.();
     await rm(markerFile(dir), { force: true });
     return `Deleted ${now.length} disk(s).`;
   };
