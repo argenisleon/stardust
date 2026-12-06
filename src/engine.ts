@@ -178,7 +178,63 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {
     summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time.");
   }
+  await writeFile(summaryFile(dir), JSON.stringify(summary));
   return summary;
+}
+
+const summaryFile = (dir: string) => path.join(dir, "plan-summary.json");
+
+/** Whether two plans make the same changes to the same resources. */
+function sameChanges(a: PlanSummary, b: PlanSummary): boolean {
+  const key = (s: PlanSummary) => JSON.stringify([s.create, s.update, s.replace, s.delete].map((l) => [...l].sort()));
+  return key(a) === key(b);
+}
+
+const applyArgs = ["apply", "-input=false", "-no-color", "-lock-timeout=10m", "plan.bin"];
+
+/**
+ * The saved plan, applied. The autoscaler in the cluster writes the state each
+ * time it adds or removes a node, and OpenTofu then refuses a plan made
+ * before: "Saved plan is stale". Then, with the autoscaler paused, it plans
+ * again; if that makes the same changes as the plan that was reviewed, it
+ * applies it, and otherwise asks for a new plan. apply puts the autoscaler
+ * back afterwards (settle).
+ */
+async function applySaved(spec: Spec, dir: string): Promise<string> {
+  return applyReviewed({
+    apply: () => tofu(dir, applyArgs),
+    reviewed: async () => JSON.parse(await readFile(summaryFile(dir), "utf8").catch(() => "null")) as PlanSummary | null,
+    pause: async () => hasAutoscaling(spec) && (await stopAutoscaler(false, (args) => kubectl(dir, args)).catch(() => false)),
+    replan: () => plan(spec, dir),
+    resume: () => resumeAutoscaler(dir),
+  });
+}
+
+/** What applySaved does, apart from OpenTofu and the cluster. */
+export async function applyReviewed(d: {
+  apply: () => Promise<string>;
+  reviewed: () => Promise<PlanSummary | null>;
+  pause: () => Promise<boolean>;
+  replan: () => Promise<PlanSummary>;
+  resume: () => Promise<void>;
+}): Promise<string> {
+  try {
+    return await d.apply();
+  } catch (err) {
+    if (!/Saved plan is stale/.test((err as Error).message)) throw err;
+  }
+  const reviewed = await d.reviewed();
+  const paused = await d.pause();
+  try {
+    const again = await d.replan();
+    if (!reviewed || !sameChanges(reviewed, again)) {
+      throw new EngineError("The cluster changed after the plan (node autoscaling added or removed a machine), and planning again gives other changes. Run plan again and review it.");
+    }
+    return `The cluster changed after the plan (node autoscaling); planned again with the same changes.\n${await d.apply()}`;
+  } catch (err) {
+    if (paused) await d.resume().catch(() => undefined);
+    throw err;
+  }
 }
 
 /** Deletes every machine, load balancer and firewall of the cluster. Disks of applications only when asked. */
@@ -370,8 +426,8 @@ export async function apply(dir: string, planId: string): Promise<string> {
   if (actual !== planId) {
     throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Run plan again and review it.`);
   }
-  const out = await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", "plan.bin"]);
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
+  const out = await applySaved(spec, dir);
   const previous = await loadApplied(dir);
   // Before anything else: without the firewall, the API may not answer. On failure the cluster still exists.
   await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));

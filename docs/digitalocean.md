@@ -107,6 +107,8 @@ Después revise en el panel de DigitalOcean que no queden máquinas (*droplets*)
 
 Las máquinas ya creadas se siguen cobrando. `destroy` borra lo que el estado conozca; lo que quede, bórrelo en el panel.
 
+Con un grupo con `autoscale`, el autoscaler del clúster escribe el estado cada vez que agrega o quita un nodo, y OpenTofu rechaza un plan hecho antes ("Saved plan is stale"). `apply` entonces pausa el autoscaler y planifica de nuevo: si salen los mismos cambios que se revisaron, los aplica; si no, pide un plan nuevo.
+
 ## Lo que ya está comprobado en una cuenta real
 
 Con Talos 1.14.7, Kubernetes 1.37.0 y la región `nyc3`:
