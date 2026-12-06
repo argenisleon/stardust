@@ -1,6 +1,6 @@
 # Cómo usa stardust una persona: diseñar y desplegar desde el agente
 
-Estado: **en curso**. Hecho: el paso 1 (`requirements`). El resto es propuesta.
+Estado: **en curso**. Hechos: los pasos 1 (`requirements`) y 2 (archivo cifrado). El resto es propuesta.
 
 ## Qué se quiere
 
@@ -101,7 +101,7 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 ## Pasos para implementarlo
 
 1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.
-2. Archivo cifrado de credenciales y su lectura en `plan`, `apply`, `rollout` y `destroy`.
+2. **Hecho.** Archivo cifrado de credenciales (`src/credentials.ts`) y su lectura en todo comando que llega al proveedor o al clúster (CLI) y en `plan`, `apply` y `rollout` (MCP). Solo guarda y carga los nombres que el spec usa, así que el archivo no puede fijar `PATH` ni otras variables, y nunca guarda la contraseña. Mientras no exista la página del paso 3: `bun run cli -- credentials-set stardust.yaml --env-file tokens.env` y `credentials-unset`.
 3. `credentials`: página local con enlace de un solo uso y elicitation en modo URL.
 4. `check`: validación de cada token contra la API de su proveedor.
 5. `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue.

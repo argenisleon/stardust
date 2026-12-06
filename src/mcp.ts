@@ -6,6 +6,7 @@ import { CATALOG } from "./catalog.js";
 import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
+import { loadCredentials, plannedSpec, savedNames } from "./credentials.js";
 import { lint } from "./lint.js";
 import { formatRequirements, requirements } from "./requirements.js";
 import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
@@ -132,7 +133,8 @@ server.registerTool(
   },
   async ({ spec }) => {
     try {
-      return text(formatRequirements(requirements(parseSpec(spec))));
+      const parsed = parseSpec(spec);
+      return text(formatRequirements(requirements(parsed), process.env, await savedNames(parsed)));
     } catch (err) {
       return fail(err);
     }
@@ -143,7 +145,7 @@ server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs provider tokens in the server environment.",
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster.",
     inputSchema: { spec: specArg },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
@@ -152,6 +154,7 @@ server.registerTool(
       const parsed = parseSpec(spec);
       const f = findings(parsed);
       if (f.hasErrors) return fail(new Error(f.report));
+      await loadCredentials(parsed);
       const summary = await engine.plan(parsed, engine.workdir(parsed));
       return text(JSON.stringify(summary, null, 2));
     } catch (err) {
@@ -174,7 +177,10 @@ server.registerTool(
   async ({ cluster, planId }) => {
     try {
       const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
-      return text((await applyWithApps(engine.workdir({ name: cluster } as Spec), planId, { auth: registryAuthFromEnv() })).text);
+      const dir = engine.workdir({ name: cluster } as Spec);
+      const planned = await plannedSpec(dir);
+      if (planned) await loadCredentials(planned);
+      return text((await applyWithApps(dir, planId, { auth: registryAuthFromEnv() })).text);
     } catch (err) {
       return fail(err);
     }
@@ -190,6 +196,7 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   const target = parseSpec(specText);
   const f = findings(target);
   if (f.hasErrors) throw new Error(f.report);
+  await loadCredentials(target);
   const dir = engine.workdir(target);
   return { target, dir, rollout: (await previewRollout(target, dir, opts)).plan };
 }

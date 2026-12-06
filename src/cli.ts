@@ -10,6 +10,9 @@ import { executeRollout, formatRollout, previewRollout, RolloutError } from "./r
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
+/** Commands that only read the spec or local files: they never need the credentials. */
+const READ_ONLY = new Set(["validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials-set", "credentials-unset"]);
+
 const USAGE = `stardust <command> <spec.yaml> [options]
 
 Commands that only read the spec:
@@ -17,10 +20,17 @@ Commands that only read the spec:
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost
   requirements  List the tokens and keys the spec needs, what each must be allowed to do, and which are set
+                or saved
+
+Credentials kept encrypted on this machine, outside the repository (~/.stardust/credentials/<cluster>.enc,
+password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over them:
+  credentials-set    Keep tokens: --env-file <plain .env> and/or NAME=value ... (NAME=value stays in the
+                     shell history: prefer --env-file, then delete that file)
+  credentials-unset  Forget them: NAME ...
   compile    Print the OpenTofu configuration (JSON)
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
-Commands that run OpenTofu (provider tokens must be in the environment):
+Commands that run OpenTofu (provider tokens in the environment or kept with credentials-set):
   plan       Save a plan and print its id and changes (first deployment)
   apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
              --plan-id <id>, optionally --email <address>
@@ -118,6 +128,8 @@ async function main(): Promise<void> {
     return;
   }
   const spec = parseSpec(await readFile(file, "utf8"));
+  // Every command that reaches a provider or the cluster may need them.
+  if (!READ_ONLY.has(command)) await (await import("./credentials.js")).loadCredentials(spec);
 
   switch (command) {
     case "validate":
@@ -132,7 +144,27 @@ async function main(): Promise<void> {
       break;
     case "requirements": {
       const { formatRequirements, requirements } = await import("./requirements.js");
-      console.log(formatRequirements(requirements(spec)));
+      console.log(formatRequirements(requirements(spec), process.env, await (await import("./credentials.js")).savedNames(spec)));
+      break;
+    }
+    case "credentials-set":
+    case "credentials-unset": {
+      const { changeCredentials } = await import("./credentials.js");
+      const pairs = positionals.slice(2);
+      if (command === "credentials-unset") {
+        if (!pairs.length) throw new SpecError("credentials-unset needs the NAMEs to forget after the spec.");
+        console.log(await changeCredentials(spec, { unset: pairs }));
+        break;
+      }
+      const set: Record<string, string> = {};
+      if (values["env-file"]) Object.assign(set, (await import("./apps.js")).parseEnvFile(await readFile(values["env-file"], "utf8")));
+      for (const pair of pairs) {
+        const at = pair.indexOf("=");
+        if (at < 1) throw new SpecError(`'${pair}' is not NAME=value.`);
+        set[pair.slice(0, at)] = pair.slice(at + 1);
+      }
+      if (!Object.keys(set).length) throw new SpecError("credentials-set needs --env-file <file> or NAME=value after the spec.");
+      console.log(await changeCredentials(spec, { set }));
       break;
     }
     case "compile":

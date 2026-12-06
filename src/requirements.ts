@@ -232,13 +232,16 @@ export function requirements(spec: Spec): Requirement[] {
   ];
 }
 
-/** Which are given, as `set` or `missing`; never the values. */
-export function formatRequirements(list: Requirement[], env: Record<string, string | undefined> = process.env): string {
+/**
+ * Which are given: `set` in the environment, `saved` in the encrypted file of
+ * the cluster (credentials.ts), or `missing`. Never the values.
+ */
+export function formatRequirements(list: Requirement[], env: Record<string, string | undefined> = process.env, saved: string[] = []): string {
+  const state = (r: Requirement) => (env[r.name]?.trim() ? "set" : saved.includes(r.name) ? "saved" : undefined);
   const lines: string[] = [];
-  const missing = list.filter((r) => !r.optional && !env[r.name]?.trim()).map((r) => r.name);
+  const missing = list.filter((r) => !r.optional && !state(r)).map((r) => r.name);
   for (const r of list) {
-    const state = env[r.name]?.trim() ? "set" : r.optional ? `optional: ${r.optional}` : "missing";
-    lines.push(`${r.name} [${state}]${r.kept === "cluster" ? " (kept in the cluster)" : ""}`);
+    lines.push(`${r.name} [${state(r) ?? (r.optional ? `optional: ${r.optional}` : "missing")}]${r.kept === "cluster" ? " (kept in the cluster)" : ""}`);
     lines.push(`  ${r.purpose}`);
     if (r.permissions.length) lines.push(`  Allow only: ${r.permissions.join("; ")}`);
     if (r.create) lines.push(`  Create it at: ${r.create}`);
