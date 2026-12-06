@@ -164,8 +164,8 @@ function deployCredentials(spec: Spec): Requirement[] {
 /**
  * What the agent's OpenTofu does when a pool grows or shrinks: it reads every
  * resource of the cluster, creates and deletes machines, and updates the load
- * balancer of the pool (DigitalOcean lists its machines by id; the firewalls
- * follow a tag). It never creates or deletes firewalls, load balancers or images.
+ * balancer of the pool and the firewall between the nodes (both list machines
+ * by id or address). It never creates or deletes firewalls, load balancers or images.
  */
 const has = (d: Deploy, resource: string) => d.resources.includes(resource);
 
@@ -174,14 +174,16 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
     permissions: [
       `droplet: ${CRUD}`,
       ...(has(d, "digitalocean_loadbalancer") ? ["load_balancer: read, update"] : []),
-      ...(has(d, "digitalocean_firewall") ? ["firewall: read"] : []),
-      "tag: read",
+      // Measured in the DigitalOcean test of 2026-12-06: the peers firewall lists the nodes by
+      // address, so a new machine updates it; and a droplet with tags needs tag: create.
+      ...(has(d, "digitalocean_firewall") ? ["firewall: read, update"] : []),
+      "tag: create, read",
       ...(has(d, "digitalocean_custom_image") ? ["image: read"] : []),
       ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
       "actions: read", "regions: read", "sizes: read", "vpc: read",
     ],
     create: "https://cloud.digitalocean.com/account/api/tokens",
-    note: "A token apart from DIGITALOCEAN_TOKEN, with Custom Scopes: it cannot delete firewalls, load balancers or images.",
+    note: "A token apart from DIGITALOCEAN_TOKEN, with Custom Scopes: it cannot create or delete firewalls, load balancers or images.",
   }),
   hetzner: () => ({
     permissions: ["Read & Write"],

@@ -272,3 +272,10 @@ test("a dead node whose disks are never released is deleted after a while", asyn
   assert.deepEqual(f.applies.at(-1)!.removes, ["web_3"]);
   assert.ok(logs.some((l) => /not released.*pvc-1/.test(l)));
 });
+
+test("a failed apply is logged by the line that says why, not by its empty first line", async () => {
+  const { failureLine } = await import("../src/agent.js");
+  const tofu = "tofu apply failed:\n\nError: Error creating droplet: POST https://api.digitalocean.com/v2/droplets: 403 You are missing the required permission tag:create.\n\n  with digitalocean_droplet.web_2,";
+  assert.match(failureLine(tofu), /^Error: Error creating droplet: .*tag:create/);
+  assert.equal(failureLine("connection refused"), "connection refused");
+});

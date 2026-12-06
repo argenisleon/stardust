@@ -17,7 +17,7 @@ Instale:
 En DigitalOcean:
 
 1. Cree un **proyecto o equipo solo para pruebas**, para que sea fácil ver y borrar lo que stardust cree.
-2. Cree un token de API (API → Tokens → Generate New Token) con *Full Access*, o con permisos a medida que incluyan todo sobre `droplet`, `image`, `firewall`, `tag` y `load_balancer`, y lectura de `ssh_key`, `regions` y `sizes`. Con menos permisos, `apply` falla con un error 403.
+2. Cree un token de API (API → Tokens → Generate New Token) con *Custom Scopes* y los permisos de [`tokens.md`](tokens.md#digitalocean); `bun run cli -- requirements` da la lista exacta para su spec. Con menos permisos, `apply` falla con un error 403.
 3. Tenga una llave SSH cargada en la cuenta (Settings → Security → SSH Keys). Talos no usa SSH, pero DigitalOcean la exige para crear máquinas desde una imagen propia. Copie su huella (*fingerprint*).
 
 ```bash
