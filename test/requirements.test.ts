@@ -89,7 +89,7 @@ test("each provider asks for its own credentials, with how to limit them", () =>
   assert.equal(byName(spec("", "gcp"), "GOOGLE_PROJECT").secret, false);
 });
 
-test("docs/tokens.md lists every DigitalOcean permission asked for", () => {
+test("docs/tokens.md lists every DigitalOcean, Vultr, Cloudflare and witness permission asked for", async () => {
   // The page people read to create their tokens must not fall behind the code.
   const doc = readFileSync("docs/tokens.md", "utf8");
   const big = spec("providers: { digitalocean: { sshKeys: ['1'] } }\nplatform: { storage: true }", "digitalocean", "[{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]");
@@ -100,7 +100,9 @@ region: nyc3
 adminCidrs: ["203.0.113.7/32"]
 controlPlane: { count: 3 }
 pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
-  for (const r of [...requirements(big), ...requirements(withLb)]) {
+  const { witnessRequirements } = await import("../src/requirements.js");
+  const witness = (["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!);
+  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...witness]) {
     for (const p of r.permissions) assert.ok(doc.includes(`\`${p}\``), `${r.name}: ${p} is not in docs/tokens.md`);
   }
 });

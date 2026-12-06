@@ -2,7 +2,7 @@
 
 Qué credenciales pide stardust, qué permisos marcar en cada una y cuáles se comprobaron en una prueba real.
 
-La lista exacta para **su** spec la da `requirements` (MCP, o `bun run cli -- requirements stardust.yaml`): solo pide lo que ese spec crea. Esta página es la referencia completa; si difiere de `requirements`, manda `requirements` (sale de `src/requirements.ts`) y esta página está desactualizada. Un test (`test/requirements.test.ts`) comprueba que cada permiso de DigitalOcean que el código pide aparece aquí.
+La lista exacta para **su** spec la da `requirements` (MCP, o `bun run cli -- requirements stardust.yaml`): solo pide lo que ese spec crea. Esta página es la referencia completa; si difiere de `requirements`, manda `requirements` (sale de `src/requirements.ts`) y esta página está desactualizada. Un test (`test/requirements.test.ts`) comprueba que cada permiso de DigitalOcean, Vultr, Cloudflare y del testigo que el código pide aparece aquí.
 
 Después de crearlos, `check` prueba cada token contra su proveedor, solo leyendo: si es válido, si le falta algún permiso de lectura y si tiene permisos de más.
 
@@ -16,6 +16,8 @@ Después de crearlos, `check` prueba cada token contra su proveedor, solo leyend
 | `STARDUST_BACKUP_*` | En el clúster | Copias de seguridad de las bases de datos |
 | `STARDUST_REGISTRY_TOKEN` | En el clúster | Bajar las imágenes privadas de las apps |
 | `STARDUST_SECRETS_PASSWORD` | Solo en su máquina | Abrir los archivos cifrados (variables de las apps y credenciales guardadas) |
+| `STARDUST_CLOUDFLARE_TOKEN` | Solo en su máquina | El monitor en Cloudflare y el balanceador delante de un clúster en espera |
+| Token del testigo (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN` o `VULTR_API_KEY` del spec del testigo) | Solo en su máquina | Crear la máquina del testigo, su dirección fija y su firewall |
 
 Los tokens del clúster deben ser **distintos** del de despliegue: si alguien compromete el clúster solo obtiene esos, que no pueden borrar la cuenta. `check` y `apply` rechazan un token del clúster igual al de despliegue.
 
@@ -102,7 +104,27 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 | `STARDUST_BACKUP_ACCESS_KEY` + `STARDUST_BACKUP_SECRET_KEY` | Lectura y escritura **solo en el bucket** de las copias (DigitalOcean Spaces, Cloudflare R2 y Amazon S3 permiten limitar una llave a un bucket). También piden `STARDUST_BACKUP_ENDPOINT`, `STARDUST_BACKUP_BUCKET`, `STARDUST_BACKUP_PASSWORD` (16 caracteres o más; guárdela también fuera del clúster) y, solo para Amazon S3 fuera de `us-east-1`, `STARDUST_BACKUP_REGION`. |
 | `STARDUST_REGISTRY_TOKEN` (+ `STARDUST_REGISTRY_USER`) | Token clásico de GitHub con solo `read:packages`. Opcional si todas las imágenes son públicas; sin apps no se lee. |
 | `STARDUST_SECRETS_PASSWORD` | No es un token: la contraseña de los archivos cifrados, 16 caracteres o más. |
-| `STARDUST_CLOUDFLARE_TOKEN` (monitor) | Token de la cuenta con **Workers Scripts: Edit**, **D1: Edit** y **Email Routing Addresses: Read** (ver `monitor.md`). |
+
+## Cloudflare
+
+`STARDUST_CLOUDFLARE_TOKEN` se crea en <https://dash.cloudflare.com/profile/api-tokens>. Un solo token con los permisos de lo que el spec pone en Cloudflare; además, `STARDUST_CLOUDFLARE_ACCOUNT` (el id de la cuenta, no es secreto).
+
+| Permiso | Cuándo |
+|---|---|
+| `Account: Workers Scripts: Edit`, `Account: D1: Edit`, `Account: Email Routing Addresses: Read` | `monitor: cloudflare` (ver `monitor.md`); pide también `STARDUST_MONITOR_FROM` y `STARDUST_MONITOR_TO` |
+| `Account: Load Balancing: Monitors and Pools: Edit`, `Zone: Load Balancers: Edit`, `Zone: Zone: Read` | `standby.traffic: cloudflare`. Load Balancing es un complemento de pago de la zona y hay que activarlo antes. |
+
+## Testigo
+
+El testigo tiene su propio spec y su propio token, aparte del de los clústeres.
+
+| Proveedor | Permisos |
+|---|---|
+| DigitalOcean | `droplet: create, read, update, delete`, `reserved_ip: create, read, update, delete`, `firewall: create, read, update, delete`, `actions: read`, `regions: read`, `sizes: read`, `image: read`, `vpc: read`. El token de los clústeres no tiene `reserved_ip`. |
+| Hetzner | `Read & Write`, en un proyecto solo para el testigo |
+| Vultr | `instances`, `reserved IPs`, `firewall groups` |
+
+Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella reportan al testigo) y los canales de las alertas: `STARDUST_SMTP_URL` (credenciales SMTP que solo puedan enviar desde `STARDUST_MONITOR_FROM`), `STARDUST_MONITOR_FROM` y `STARDUST_MONITOR_TO`, y/o `STARDUST_NTFY_URL`.
 
 ## Qué se probó de verdad
 
@@ -111,6 +133,8 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 | DigitalOcean, despliegue | **Probado** el 2026-12-06 (clúster `tokens-do`: 1 nodo de control, grupo `web` de 1 a 2, `sshKeys`, volúmenes): `apply` y `destroy` funcionaron con exactamente la lista de arriba sin `load_balancer`. Los scopes de `load_balancer` no se probaron con un token limitado. |
 | DigitalOcean, autoscaler | **Probado** el 2026-12-06: con la lista de arriba sin `load_balancer`, creó `tokens-do-web-2` cuando hubo un pod pendiente y la borró (también en DigitalOcean) al quitar la carga. La primera versión, sin `tag: create` ni `firewall: update`, no pudo crecer: `You are missing the required permission tag:create`, y el plan del agente cambiaba el firewall `peers`. `load_balancer: read, update` no se probó. |
 | DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
+| Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. |
+| Cloudflare, balanceador | Sin probar. |
 | Hetzner, Vultr, Google Cloud | Sin probar con tokens limitados. Las pruebas de esos proveedores usaron tokens con todos los permisos. |
-| Registro, monitor | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
+| Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
 | Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`); no se comprobó aquí que la llave estuviera limitada a un bucket. |
