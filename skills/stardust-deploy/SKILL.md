@@ -19,6 +19,8 @@ a. Call `requirements`. It lists each token and key this spec needs: what it is 
    - Create each token with exactly those permissions, never "Full Access": the ones kept in the cluster could be read by anyone who takes the cluster.
    - The tokens marked as kept in the cluster (autoscaler, volumes, backups, registry) are separate from the deploy token, never the same one.
    - Hetzner tokens cannot be limited: suggest a Hetzner project only for this cluster. Vultr keys have the permissions of their user: suggest a Vultr user only for stardust, with Access Control limited to their address.
+   - DigitalOcean: choose "Custom Scopes". The panel adds some scopes on its own (marking `create` or `update` marks `read`; `droplet: create` adds `vpc: read` and `snapshot: read`): that is expected, leave them. A token's scopes cannot be edited once generated, so a missing one means creating a new token.
+   - The full reference of what each token needs, and which were tested, is in https://github.com/argenisleon/stardust/blob/HEAD/docs/tokens.md.
 
 b. When they have created them, call `credentials`. It opens a page on their computer where they paste each one; tell them so, and wait until they say they saved. If the tool returns a link instead, show that link: it only works on their computer, once, for 10 minutes.
 
@@ -45,6 +47,12 @@ Call `validate`, then `plan`. Summarize what will be created, and call out anyth
 Ask the user to approve that plan and that cost. Only after a clear yes, call `apply` with the cluster name and the plan id from that same plan. If the spec changed since, plan again and ask again.
 
 After `apply`, report what it says, including every warning (for example, autoscaling not set up because `STARDUST_AUTOSCALER_TOKEN` is missing: run `requirements` and `credentials` for it, then roll out).
+
+When `apply` fails:
+
+- **A permission is missing** (for example `You are missing the required permission tag:create`): say which token lacks it. The user creates a new token with the permissions `requirements` lists, saves it with `credentials`, and you run `check`, `plan` and ask for approval again. What was already created stays and keeps costing; the next `apply` continues from there.
+- **The API does not answer** (`connection ... timed out` on port 6443 or 50000): the user's public address is probably not in `adminCidrs`. Some connections change address (mobile data, some providers alternate two): ask them to check theirs, add every address they use to `adminCidrs`, and plan again.
+- **"planning again gives other changes":** node autoscaling changed the cluster after the plan. `apply` already plans again on its own and goes on when the changes are the same; when they differ it stops. Plan again, show it and ask again.
 
 ## Changing a running cluster
 
