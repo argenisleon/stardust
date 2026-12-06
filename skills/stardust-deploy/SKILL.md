@@ -1,0 +1,67 @@
+---
+name: stardust-deploy
+description: Deploy a stardust cluster spec to the cloud, or roll out a change to a running one, using the stardust MCP tools. Covers getting the provider tokens with only the permissions the spec needs (never pasted in the chat), checking them, planning, showing the cost and applying only on explicit approval. Use when the user has a stardust spec (for example stardust.yaml) and wants to deploy it, create the cluster, set up its tokens or credentials, or apply a change such as scaling to a cluster that is already running.
+---
+
+# Deploying with stardust
+
+The spec in the user's repository (for example `stardust.yaml`) is what gets deployed. If there is none yet, design it first with the stardust-design skill. Every tool takes the spec as text: read the file and pass its content.
+
+Reply in the user's language. Deploying creates real machines and costs money: never call `apply` or `rollout_run` without the user's explicit yes to what you showed them.
+
+## First deployment
+
+### 1. Credentials
+
+Never ask the user to paste a token, key or password in the chat, and never put one in a file of the repository. They go through the page of step b, which saves them encrypted on the user's computer.
+
+a. Call `requirements`. It lists each token and key this spec needs: what it is for, the **only** permissions to give it, where to create it, whether it is kept inside the cluster, and whether it is already set or saved. Show it to the user as a short list, one token per item, with its permissions and its link. Say plainly:
+   - Create each token with exactly those permissions, never "Full Access": the ones kept in the cluster could be read by anyone who takes the cluster.
+   - The tokens marked as kept in the cluster (autoscaler, volumes, backups, registry) are separate from the deploy token, never the same one.
+   - Hetzner tokens cannot be limited: suggest a Hetzner project only for this cluster. Vultr keys have the permissions of their user: suggest a Vultr user only for stardust, with Access Control limited to their address.
+
+b. When they have created them, call `credentials`. It opens a page on their computer where they paste each one; tell them so, and wait until they say they saved. If the tool returns a link instead, show that link: it only works on their computer, once, for 10 minutes.
+
+c. Call `check`. It tries each token against its provider, only reading: nothing is created and nothing costs money. Then:
+   - `failed` or `missing`: tell the user which token, what is wrong and how to fix it (usually: create it again with the permissions requirements lists, and save it with `credentials`). Do not go on until `check` shows none.
+   - `warning`: the token works but has more permissions than needed. Explain the risk in one sentence and recommend replacing it; go on only if the user prefers to.
+   - Create and delete permissions cannot be checked without creating something; `apply` will tell if one is missing.
+
+### 2. What stardust does not do yet
+
+Before planning, make sure of these and tell the user what is missing:
+
+- **Hetzner:** a Talos snapshot labelled `os=talos` in the project (Hetzner cannot import an image from a URL).
+- **DigitalOcean:** an SSH key in the account, listed in `providers.digitalocean.sshKeys`.
+- **Google Cloud:** the Talos image uploaded once to the project (named `talos-v1-14-7` for Talos v1.14.7, or set `providers.gcp.image`).
+- OpenTofu installed where the MCP server runs, and kubectl for rollouts.
+
+### 3. Plan and cost
+
+Call `validate`, then `plan`. Summarize what will be created, and call out anything replaced or deleted. Call `estimate` and show the monthly cost; with autoscaled pools, show it at the minimum and at the maximum.
+
+### 4. Apply only on explicit approval
+
+Ask the user to approve that plan and that cost. Only after a clear yes, call `apply` with the cluster name and the plan id from that same plan. If the spec changed since, plan again and ask again.
+
+After `apply`, report what it says, including every warning (for example, autoscaling not set up because `STARDUST_AUTOSCALER_TOKEN` is missing: run `requirements` and `credentials` for it, then roll out).
+
+## Changing a running cluster
+
+Never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
+
+1. Get the new spec (with the stardust-design skill, or `scale` for more nodes or bigger nodes), and show the cost before and after with `estimate`.
+2. Call `check` if the change needs new credentials (for example the first autoscaled pool, or volumes): `requirements` tells.
+3. Call `rollout_plan`. It returns the ordered steps (nodes added first, resized one at a time behind a temporary node, drained before removal) and a rollout id, or the reasons the change cannot be made online.
+4. Show the steps. Call `rollout_run` with that id only after the user approves them. It takes several minutes per node.
+5. Save the new spec to the user's file once the rollout completes.
+
+When a rollout is refused, explain the reason and the way out; never bypass it on your own:
+
+- **A workload has a single replica:** ask the user to run it with at least 2 replicas. Set `allowDisruption` only if they accept that workload being briefly offline.
+- **Single control plane node being resized:** the Kubernetes API is offline while it reboots; workloads keep running. Set `allowControlPlaneOutage` only if the user accepts that.
+- **Moving the cluster to another provider or region:** create a new cluster there with its own spec, move the workloads, then remove the old cluster.
+- **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
+- **Resizing down on Vultr:** Vultr only resizes up. Suggest a new pool of the smaller size, moving the workloads, then removing the old pool.
+
+Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.

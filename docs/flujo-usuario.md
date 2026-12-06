@@ -1,6 +1,6 @@
 # Cómo usa stardust una persona: diseñar y desplegar desde el agente
 
-Estado: **en curso**. Hechos: los pasos 1 a 5. Faltan el skill `stardust-deploy` y la prueba real.
+Estado: **en curso**. Hechos: los pasos 1 a 6. Falta la prueba real.
 
 ## Qué se quiere
 
@@ -114,5 +114,5 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
    - Backups: que la llave lea el bucket. Registro: que el token baje la imagen de la primera app.
    - Con el token real de las pruebas de DigitalOcean resultó que el de despliegue no necesita `account: read`: se quitó de `requirements`.
 5. **Hecho.** `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue: lo piden `requirements` y la página, lo prueba `check` (como token guardado en el clúster) y `apply` lo guarda en lugar del de despliegue. Sin él, `apply` termina pero avisa que el autoscaling no se instaló.
-6. Skill `stardust-deploy`.
+6. **Hecho.** Skill `stardust-deploy` (`skills/stardust-deploy/SKILL.md`): credenciales (`requirements` → `credentials` → `check`), lo que hay que preparar en cada proveedor, `plan`, costo y `apply` con aprobación explícita, y las rollouts de un clúster en marcha. `stardust-design` se queda con el diseño y remite a él.
 7. Prueba real en DigitalOcean: medir los permisos mínimos del token de despliegue y del autoscaler, y probar el flujo completo desde Claude Code.
