@@ -1,6 +1,6 @@
 # Testigo
 
-> **Sin probar en una nube.** Lo que sí está probado: el servidor funciona en local, con TLS, avisos por SMTP y ntfy y la clave de los clústeres, en pruebas automáticas. La configuración de OpenTofu pasa `tofu validate` en Hetzner, Vultr y DigitalOcean, y `stardust witness` genera un plan contra DigitalOcean sin crear nada.
+> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr, el correo por SMTP (probado solo con pruebas automáticas) y los avisos de réplica sin sincronía con el testigo.
 
 El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máquina pequeña en un proveedor distinto al de los clústeres, que también es software abierto de punta a punta. Los clústeres le informan cada minuto y él envía los avisos. Las reglas son las mismas que en Cloudflare (un aviso por incidente, otro cuando termina, «no responde» a los 3 minutos sin señal).
 
@@ -8,7 +8,7 @@ El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máq
 
 ## Cómo funciona
 
-- **Una máquina**: la más pequeña del proveedor, con Debian 12, que solo acepta conexiones en el puerto 443. No tiene SSH abierto.
+- **Una máquina**: la más pequeña del proveedor, con Debian 13, que solo acepta conexiones en el puerto 443. No tiene SSH abierto.
 - **Una dirección fija**: la IP reservada del proveedor. Si la máquina se reemplaza (al cambiar el servidor o sus ajustes), la dirección se mantiene y los clústeres no necesitan cambios.
 - **Un certificado propio**: lo genera OpenTofu para esa dirección, con 10 años de validez. Cada clúster recibe ese certificado y solo confía en él. No hace falta dominio ni autoridad externa.
 - **El servidor**: un archivo para [Bun](https://bun.sh) (versión fija, comprobada contra su suma publicada) que guarda los informes en SQLite. Corre como un usuario creado por systemd para él, que solo puede escribir en su carpeta.
@@ -72,3 +72,22 @@ Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Par
 - **Al reemplazar la máquina se pierde la lista de clústeres.** Se rellena con el siguiente informe de cada uno, pero un clúster que ya estuviera caído en ese momento no aparece hasta que vuelva.
 - **Solo vigila lo que los clústeres informan.** Todavía no revisa desde fuera que las apps respondan.
 - **No decide nada.** Avisa, pero no hace el failover. Eso sigue siendo `stardust failover`.
+
+## Prueba
+
+En DigitalOcean, el 5 y 6 de diciembre de 2026: testigo `prueba` en sfo3 y clúster `wt-a` en nyc3 (1 control plane y 1 nodo pequeños, PostgreSQL de 1 instancia), avisos por ntfy.
+
+| Paso | Resultado |
+|---|---|
+| Crear el testigo | Respondió 2 min 7 s después de `--plan-id` (OpenTofu, cloud-init, Bun y el servicio). |
+| `--test` | El aviso llegó a ntfy. |
+| `stardust monitor wt-a.yaml --yes` | La tarea del clúster informó al testigo con `--cacert` (el certificado propio, para la IP reservada). |
+| Suspender la tarea del clúster | «no responde» llegó 3 min 51 s después del último informe. |
+| Reanudarla | «resuelto» al minuto. |
+| Cambiar un ajuste (otro tema de ntfy) | La máquina se reemplazó en 2 min 44 s. La IP y el certificado se mantuvieron y el clúster siguió informando sin cambios. |
+| Borrar | Testigo y clúster destruidos. |
+
+Lo que encontró la prueba, ya corregido:
+
+- DigitalOcean ya no ofrece Debian 12: el testigo usa Debian 13 en los tres proveedores.
+- El token de DigitalOcean necesita el permiso `reserved_ip` (create, read, update, delete), que los clústeres no usan.

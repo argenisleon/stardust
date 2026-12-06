@@ -118,7 +118,7 @@ export function compileWitness(w: Witness): Obj {
     res("hcloud_primary_ip", "this", { name, type: "ipv4", location: w.region, auto_delete: false });
     res("hcloud_firewall", "this", { name, rule: [{ direction: "in", protocol: "tcp", port: "443", source_ips: EVERYWHERE, description: "Reports of the clusters" }] });
     res("hcloud_server", "this", {
-      name, server_type: machine.type, image: "debian-12", location: w.region, user_data: userData,
+      name, server_type: machine.type, image: "debian-13", location: w.region, user_data: userData,
       firewall_ids: ["${hcloud_firewall.this.id}"],
       public_net: [{ ipv4_enabled: true, ipv4: "${hcloud_primary_ip.this.id}", ipv6_enabled: false }],
       labels: { "stardust-witness": w.name },
@@ -131,15 +131,15 @@ export function compileWitness(w: Witness): Obj {
     });
     res("vultr_instance", "this", {
       label: name, hostname: name, plan: machine.type, region: w.region,
-      // Debian 12 x64.
-      os_id: 2136,
+      // Debian 13 x64 (trixie).
+      os_id: 2625,
       reserved_ip_id: "${vultr_reserved_ip.this.id}", firewall_group_id: "${vultr_firewall_group.this.id}",
       user_data: userData, enable_ipv6: false, backups: "disabled", activation_email: false,
     });
   } else {
     res("digitalocean_reserved_ip", "this", { region: w.region });
     res("digitalocean_droplet", "this", {
-      name, image: "debian-12-x64", size: machine.type, region: w.region, user_data: userData, ipv6: false, tags: ["stardust-witness"],
+      name, image: "debian-13-x64", size: machine.type, region: w.region, user_data: userData, ipv6: false, tags: ["stardust-witness"],
     });
     res("digitalocean_reserved_ip_assignment", "this", { ip_address: "${digitalocean_reserved_ip.this.ip_address}", droplet_id: "${digitalocean_droplet.this.id}" });
     res("digitalocean_firewall", "this", {

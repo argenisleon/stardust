@@ -164,6 +164,6 @@ export async function installCheck(spec: Spec, backup: BackupConfig, endpoint: E
   await run(["create", "job", `stardust-monitor-${Date.now().toString(36)}`, "--from=cronjob/stardust-monitor", "-n", MONITOR.namespace]);
   return [
     `Cluster '${spec.name}' reports to the monitor every minute.`,
-    `If it stops for ${MONITOR.staleMs / 60000} minutes, or a replica falls out of sync, an email goes out.`,
+    `If it stops for ${MONITOR.staleMs / 60000} minutes, or a replica falls out of sync, an alert goes out.`,
   ].join("\n");
 }
