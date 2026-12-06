@@ -251,6 +251,52 @@ server.registerTool(
   },
 );
 
+server.registerTool(
+  "destroy_plan",
+  {
+    title: "Destroy plan",
+    description: "Says what destroying a cluster deployed from here would delete (machines, load balancers, firewalls, and its disks with their data) and returns a destroy id. Deletes nothing. Show the whole text to the user before asking whether to destroy.",
+    inputSchema: { cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ cluster }) => {
+    try {
+      const { previewDestroy } = await import("./destroy-plan.js");
+      const dir = engine.workdir({ name: cluster } as Spec);
+      const applied = await engine.loadApplied(dir);
+      if (applied) await loadCredentials(applied);
+      return text((await previewDestroy(dir)).text);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "destroy",
+  {
+    title: "Destroy",
+    description: "Deletes a whole cluster: every machine, load balancer and firewall, and every app in it stops. Cannot be undone. Only call this with the id of a destroy_plan the user has seen, after they explicitly said to destroy that cluster, and with the choice they made for its disks.",
+    inputSchema: {
+      cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
+      destroyId: z.string().describe("The id returned by destroy_plan"),
+      volumes: z.enum(["keep", "delete"]).optional().describe("Only when destroy_plan listed disks, or could not list them: what the user chose. keep leaves them, still charged; delete removes them and their data."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ cluster, destroyId, volumes }) => {
+    try {
+      const { destroyReviewed } = await import("./destroy-plan.js");
+      const dir = engine.workdir({ name: cluster } as Spec);
+      const applied = await engine.loadApplied(dir);
+      if (applied) await loadCredentials(applied);
+      return text(await destroyReviewed(dir, destroyId, volumes));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
 const rolloutOptions = {
   surge: z.boolean().default(true).describe("Add a temporary node while resizing a pool so capacity never drops"),
   allowControlPlaneOutage: z.boolean().default(false).describe("Allow resizing a single control plane node; the Kubernetes API is offline while it reboots. Only set this when the user accepted it."),

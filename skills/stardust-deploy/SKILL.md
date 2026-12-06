@@ -1,13 +1,13 @@
 ---
 name: stardust-deploy
-description: Deploy a stardust cluster spec to the cloud, or roll out a change to a running one, using the stardust MCP tools. Covers getting the provider tokens with only the permissions the spec needs (never pasted in the chat), checking them, planning, showing the cost and applying only on explicit approval. Use when the user has a stardust spec (for example stardust.yaml) and wants to deploy it, create the cluster, set up its tokens or credentials, or apply a change such as scaling to a cluster that is already running.
+description: Deploy a stardust cluster spec to the cloud, or roll out a change to a running one, using the stardust MCP tools. Covers getting the provider tokens with only the permissions the spec needs (never pasted in the chat), checking them, planning, showing the cost and applying only on explicit approval. Use when the user has a stardust spec (for example stardust.yaml) and wants to deploy it, create the cluster, set up its tokens or credentials, apply a change such as scaling to a cluster that is already running, or remove a cluster.
 ---
 
 # Deploying with stardust
 
 The spec in the user's repository (for example `stardust.yaml`) is what gets deployed. If there is none yet, design it first with the stardust-design skill. Every tool takes the spec as text: read the file and pass its content.
 
-Reply in the user's language. Deploying creates real machines and costs money: never call `apply` or `rollout_run` without the user's explicit yes to what you showed them.
+Reply in the user's language. Deploying creates real machines and costs money: never call `apply`, `rollout_run` or `destroy` without the user's explicit yes to what you showed them.
 
 ## First deployment
 
@@ -73,3 +73,12 @@ When a rollout is refused, explain the reason and the way out; never bypass it o
 - **Resizing down on Vultr:** Vultr only resizes up. Suggest a new pool of the smaller size, moving the workloads, then removing the old pool.
 
 Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.
+
+## Removing a cluster
+
+Only when the user asks to remove, delete or destroy a cluster:
+
+1. Call `destroy_plan` with the cluster name. Show its whole text: what will be deleted, that every app in it stops, and its disks.
+2. If it lists disks, ask what to do with them: **keep** (they stay, still charged, and can be used again) or **delete** (they and the data of the apps and databases are gone). If it could not list them, say so; the only way on is keep. Never choose for the user.
+3. Ask for an explicit yes to destroy that cluster by name. Only then call `destroy` with the id from that same `destroy_plan` and, if there were disks, their choice. The id is valid for 15 minutes and only once; if it expired, call `destroy_plan` again and show it again.
+4. Report what `destroy` says, including disks kept and still charged. The tokens of the cluster stay saved on the user's computer and in their provider account: suggest deleting them in the provider's panel if the cluster will not come back.
