@@ -11,7 +11,7 @@ import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
 /** Commands that only read the spec or local files: they never need the credentials. */
-const READ_ONLY = new Set(["validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials-set", "credentials-unset"]);
+const READ_ONLY = new Set(["validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
@@ -24,6 +24,7 @@ Commands that only read the spec:
 
 Credentials kept encrypted on this machine, outside the repository (~/.stardust/credentials/<cluster>.enc,
 password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over them:
+  credentials        Open a page on this computer to paste them, then wait until they are saved
   credentials-set    Keep tokens: --env-file <plain .env> and/or NAME=value ... (NAME=value stays in the
                      shell history: prefer --env-file, then delete that file)
   credentials-unset  Forget them: NAME ...
@@ -145,6 +146,19 @@ async function main(): Promise<void> {
     case "requirements": {
       const { formatRequirements, requirements } = await import("./requirements.js");
       console.log(formatRequirements(requirements(spec), process.env, await (await import("./credentials.js")).savedNames(spec)));
+      break;
+    }
+    case "credentials": {
+      const { startCredentialsPage } = await import("./credentials-page.js");
+      const page = await startCredentialsPage(spec);
+      console.log(`Open this page to enter the credentials of '${spec.name}' (only on this computer, for 10 minutes):
+${page.url}`);
+      const { spawn } = await import("node:child_process");
+      const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", page.url]] : [process.platform === "darwin" ? "open" : "xdg-open", [page.url]];
+      spawn(opener[0] as string, opener[1] as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+      const names = await page.done;
+      console.log(names.length ? `Saved: ${names.join(", ")}.` : "The page expired; nothing was saved.");
+      if (!names.length) process.exitCode = 1;
       break;
     }
     case "credentials-set":

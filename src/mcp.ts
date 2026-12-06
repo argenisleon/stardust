@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
+import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -135,6 +136,44 @@ server.registerTool(
     try {
       const parsed = parseSpec(spec);
       return text(formatRequirements(requirements(parsed), process.env, await savedNames(parsed)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "credentials",
+  {
+    title: "Enter credentials",
+    description: "Opens a page on the user's computer where they paste the tokens and keys the spec needs (the ones requirements lists); they are saved encrypted on that computer and never pass through the chat. Use it instead of ever asking for a token in the conversation. Returns before the user finishes: when they say they saved, call requirements to confirm.",
+    inputSchema: { spec: specArg },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ spec }) => {
+    try {
+      const parsed = parseSpec(spec);
+      const { startCredentialsPage } = await import("./credentials-page.js");
+      const page = await startCredentialsPage(parsed);
+      const after = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
+      if (server.server.getClientCapabilities()?.elicitation?.url) {
+        const elicitationId = randomUUID();
+        const notify = server.server.createElicitationCompletionNotifier(elicitationId);
+        void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
+        const answer = await server.server.elicitInput({
+          mode: "url",
+          message: `Open a page on this computer to enter the credentials of cluster '${parsed.name}'. They are saved encrypted here and never pass through the chat.`,
+          url: page.url,
+          elicitationId,
+        });
+        if (answer.action !== "accept") {
+          page.close();
+          return text("The user did not open the page; nothing was saved.");
+        }
+        return text(`The page is open in the user's browser. ${after}`);
+      }
+      return text(`Show the user this link to enter the credentials of '${parsed.name}' in their browser: ${page.url}
+${after}`);
     } catch (err) {
       return fail(err);
     }

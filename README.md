@@ -128,7 +128,8 @@ bun run cli -- validate examples/hetzner-small.yaml
 bun run cli -- diagram  examples/vultr-ha.yaml          # Mermaid
 bun run cli -- cost     examples/vultr-ha.yaml
 bun run cli -- requirements examples/vultr-ha.yaml     # tokens que necesita y con qué permisos
-bun run cli -- credentials-set stardust.yaml --env-file tokens.env   # los guarda cifrados en ~/.stardust (STARDUST_SECRETS_PASSWORD)
+bun run cli -- credentials stardust.yaml       # abre una página local para pegarlos; se guardan cifrados en ~/.stardust
+bun run cli -- credentials-set stardust.yaml --env-file tokens.env   # lo mismo desde un archivo
 # stardust no lee archivos .env por su cuenta: los tokens vienen del entorno o de credentials-set.
 bun run cli -- scale    examples/hetzner-small.yaml --pool web --count 4          # horizontal
 bun run cli -- scale    examples/hetzner-small.yaml --pool web --size medium      # vertical

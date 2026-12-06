@@ -60,6 +60,14 @@ const VULTR_ITEMS: Record<string, string> = {
   vultr_load_balancer: "load balancers",
 };
 
+/** DigitalOcean resources, for the purpose. */
+const DO_ITEMS: Record<string, string> = {
+  digitalocean_droplet: "machines",
+  digitalocean_loadbalancer: "load balancers",
+  digitalocean_firewall: "firewalls",
+  digitalocean_custom_image: "Talos image",
+};
+
 /** Hetzner resources, for the purpose: its tokens cannot be limited to them. */
 const HETZNER_ITEMS: Record<string, string> = {
   hcloud_server: "servers",
@@ -97,7 +105,7 @@ function deployCredentials(spec: Spec): Requirement[] {
     case "digitalocean":
       return [{
         name: "DIGITALOCEAN_TOKEN",
-        purpose: `Creates the machines, load balancers and firewalls of '${spec.name}' in ${label}.`,
+        purpose: `Creates the ${used(DO_ITEMS, resources).join(", ")} of '${spec.name}' in ${label}.`,
         kept,
         secret: true,
         permissions: [
