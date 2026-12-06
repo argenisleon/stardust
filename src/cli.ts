@@ -168,7 +168,14 @@ async function main(): Promise<void> {
     await witnessCommand(file, values);
     return;
   }
-  const spec = parseSpec(await readFile(file, "utf8"));
+  const text = await readFile(file, "utf8");
+  if (command === "requirements" && /^witness:/m.test(text)) {
+    const { formatRequirements, witnessRequirements } = await import("./requirements.js");
+    const { parseWitness } = await import("./witness/spec.js");
+    console.log(formatRequirements(witnessRequirements(parseWitness(text))));
+    return;
+  }
+  const spec = parseSpec(text);
   // Every command that reaches a provider or the cluster may need them.
   if (!READ_ONLY.has(command)) await (await import("./credentials.js")).loadCredentials(spec);
 

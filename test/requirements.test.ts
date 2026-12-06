@@ -97,3 +97,20 @@ test("the listing says which are set, never their values", () => {
   const app = spec("apps: [{ name: web, image: ghcr.io/acme/web, port: 80 }]");
   assert.match(formatRequirements(requirements(app), { DIGITALOCEAN_TOKEN: "x" }), /Every required credential is set\.$/, "optional ones do not count as missing");
 });
+
+test("Cloudflare is asked for only with traffic or monitor on cloudflare, with the permissions of each", async () => {
+  assert.ok(!names(spec()).includes("STARDUST_CLOUDFLARE_TOKEN"));
+  assert.ok(!names(spec("monitor: { witness: testigo.yaml }")).includes("STARDUST_CLOUDFLARE_TOKEN"));
+  const monitor = spec("monitor: cloudflare");
+  assert.deepEqual(names(monitor).filter((n) => /CLOUDFLARE|MONITOR/.test(n)), ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT", "STARDUST_MONITOR_FROM", "STARDUST_MONITOR_TO"]);
+  assert.match(byName(monitor, "STARDUST_CLOUDFLARE_TOKEN").permissions.join(";"), /Workers Scripts: Edit/);
+  assert.doesNotMatch(byName(monitor, "STARDUST_CLOUDFLARE_TOKEN").permissions.join(";"), /Load Balanc/);
+});
+
+test("a witness asks for its provider's token with the reserved address, and the channels of the alerts as optional", async () => {
+  const { witnessRequirements } = await import("../src/requirements.js");
+  const list = witnessRequirements({ name: "t", provider: "digitalocean", region: "sfo3" });
+  assert.match(list[0]!.permissions.join(";"), /reserved_ip: create, read, update, delete/);
+  assert.deepEqual(list.filter((r) => !r.optional).map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
+  assert.equal(witnessRequirements({ name: "t", provider: "vultr", region: "ewr" })[0]!.name, "VULTR_API_KEY");
+});

@@ -1,10 +1,12 @@
 import { APPS } from "./apps.js";
 import { AUTOSCALER_TOKEN } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
+import { CLOUDFLARE } from "./cloudflare.js";
 import { compile } from "./compile.js";
 import { PASSWORD_ENV } from "./secrets.js";
 import type { Spec } from "./spec.js";
 import { STORAGE } from "./storage.js";
+import { WITNESS_ENV, type Witness } from "./witness/spec.js";
 
 /**
  * The credentials a spec needs to be deployed, and what each one must be
@@ -280,6 +282,40 @@ function appCredentials(spec: Spec): Requirement[] {
   return out;
 }
 
+/**
+ * Cloudflare, for what the spec puts there: the load balancer in front of a
+ * standby cluster (traffic/cloudflare.ts) and the monitor's Worker
+ * (monitor/cloudflare.ts). One token with the permissions of both.
+ */
+function cloudflareCredentials(spec: Spec): Requirement[] {
+  const traffic = spec.standby?.traffic === "cloudflare";
+  const monitor = spec.monitor === "cloudflare";
+  if (!traffic && !monitor) return [];
+  const uses = [...(traffic ? ["the load balancer in front of both clusters"] : []), ...(monitor ? ["the monitor's Worker, its D1 database and its emails"] : [])];
+  const out: Requirement[] = [
+    {
+      name: CLOUDFLARE.tokenEnv,
+      purpose: `Creates ${uses.join(", and ")} in Cloudflare.`,
+      kept: "local",
+      secret: true,
+      permissions: [
+        ...(traffic ? ["Account: Load Balancing: Monitors and Pools: Edit", "Zone: Load Balancers: Edit", "Zone: Zone: Read"] : []),
+        ...(monitor ? ["Account: Workers Scripts: Edit", "Account: D1: Edit", "Account: Email Routing Addresses: Read"] : []),
+      ],
+      create: "https://dash.cloudflare.com/profile/api-tokens",
+      note: traffic ? "Load Balancing is a paid add-on of the zone; it must be enabled first." : undefined,
+    },
+    { name: CLOUDFLARE.accountEnv, purpose: "Id of the Cloudflare account (32 characters, in the dashboard's URL).", kept: "local", secret: false, permissions: [] },
+  ];
+  if (monitor) {
+    out.push(
+      { name: "STARDUST_MONITOR_FROM", purpose: "Sender of the alerts, on a domain with Email Routing.", kept: "local", secret: false, permissions: [] },
+      { name: "STARDUST_MONITOR_TO", purpose: "Who receives the alerts: a verified destination address of Email Routing.", kept: "local", secret: false, permissions: [] },
+    );
+  }
+  return out;
+}
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
   return [
@@ -287,6 +323,35 @@ export function requirements(spec: Spec): Requirement[] {
     ...(p?.storage ? [storageCredential()] : []),
     ...(p && (p.mysql.length || p.postgres.length) ? backupCredentials() : []),
     ...appCredentials(spec),
+    ...cloudflareCredentials(spec),
+  ];
+}
+
+/** What a witness spec needs (witness/): its provider's token, the clusters' key and the channels of the alerts. */
+export function witnessRequirements(w: Witness): Requirement[] {
+  const token: Record<Witness["provider"], Requirement> = {
+    digitalocean: {
+      name: "DIGITALOCEAN_TOKEN", purpose: `Creates the witness '${w.name}': a machine, its reserved address and firewall.`, kept: "local", secret: true,
+      permissions: [`droplet: ${CRUD}`, `reserved_ip: ${CRUD}`, `firewall: ${CRUD}`, "actions: read", "regions: read", "sizes: read", "image: read", "vpc: read", "account: read"],
+      create: "https://cloud.digitalocean.com/account/api/tokens", note: "Choose \"Custom Scopes\". The clusters' token does not have reserved_ip.",
+    },
+    hetzner: {
+      name: "HCLOUD_TOKEN", purpose: `Creates the witness '${w.name}': a server, its primary address and firewall.`, kept: "local", secret: true,
+      permissions: ["Read & Write"], create: "https://console.hetzner.com/projects", note: "Hetzner tokens reach a whole project: create a project only for the witness.",
+    },
+    vultr: {
+      name: "VULTR_API_KEY", purpose: `Creates the witness '${w.name}': an instance, its reserved address and firewall group.`, kept: "local", secret: true,
+      permissions: ["instances", "reserved IPs", "firewall groups"], create: "https://my.vultr.com/settings/#settingsapi",
+    },
+  };
+  const smtpOnly = "unless the alerts go only by ntfy";
+  return [
+    token[w.provider],
+    { name: WITNESS_ENV.password, purpose: "The clusters report to the witness with a key made from it: the same as theirs.", kept: "local", secret: true, permissions: [] },
+    { name: WITNESS_ENV.smtp, purpose: "Email of the alerts: smtps://user:password@host:465, such as the SMTP credentials of Amazon SES.", kept: "local", secret: true, optional: smtpOnly, permissions: ["sending from STARDUST_MONITOR_FROM only"] },
+    { name: WITNESS_ENV.from, purpose: "Sender of the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },
+    { name: WITNESS_ENV.to, purpose: "Who receives the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },
+    { name: WITNESS_ENV.ntfy, purpose: "ntfy topic of the alerts, such as https://ntfy.sh/a-hard-to-guess-name.", kept: "local", secret: false, optional: "unless the alerts go only by email", permissions: [] },
   ];
 }
 
