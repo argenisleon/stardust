@@ -289,33 +289,43 @@ function appCredentials(spec: Spec): Requirement[] {
  * standby cluster (traffic/cloudflare.ts) and the monitor's Worker
  * (monitor/cloudflare.ts). One token with the permissions of both.
  */
-function cloudflareCredentials(spec: Spec): Requirement[] {
-  const traffic = spec.standby?.traffic === "cloudflare";
-  const monitor = spec.monitor === "cloudflare";
-  if (!traffic && !monitor) return [];
-  const uses = [...(traffic ? ["the load balancer in front of both clusters"] : []), ...(monitor ? ["the monitor's Worker, its D1 database and its emails"] : [])];
-  const out: Requirement[] = [
-    {
-      name: CLOUDFLARE.tokenEnv,
-      purpose: `Creates ${uses.join(", and ")} in Cloudflare.`,
-      kept: "local",
-      secret: true,
-      permissions: [
-        ...(traffic ? ["Account: Load Balancing: Monitors and Pools: Edit", "Zone: Load Balancers: Edit", "Zone: Zone: Read"] : []),
-        ...(monitor ? ["Account: Workers Scripts: Edit", "Account: D1: Edit", "Account: Email Routing Addresses: Read"] : []),
-      ],
-      create: "https://dash.cloudflare.com/profile/api-tokens",
-      note: traffic ? "Load Balancing is a paid add-on of the zone; it must be enabled first." : undefined,
-    },
-    { name: CLOUDFLARE.accountEnv, purpose: "Id of the Cloudflare account (32 characters, in the dashboard's URL).", kept: "local", secret: false, permissions: [] },
-  ];
-  if (monitor) {
-    out.push(
+const CLOUDFLARE_USES = {
+  traffic: {
+    use: "the load balancer in front of both clusters",
+    permissions: ["Account: Load Balancing: Monitors and Pools: Edit", "Zone: Load Balancers: Edit", "Zone: Zone: Read"],
+    note: "Load Balancing is a paid add-on of the zone; it must be enabled first.",
+    more: [] as Requirement[],
+  },
+  monitor: {
+    use: "the monitor's Worker, its D1 database and its emails",
+    permissions: ["Account: Workers Scripts: Edit", "Account: D1: Edit", "Account: Email Routing Addresses: Read"],
+    note: undefined,
+    more: [
       { name: "STARDUST_MONITOR_FROM", purpose: "Sender of the alerts, on a domain with Email Routing.", kept: "local", secret: false, permissions: [] },
       { name: "STARDUST_MONITOR_TO", purpose: "Who receives the alerts: a verified destination address of Email Routing.", kept: "local", secret: false, permissions: [] },
-    );
-  }
-  return out;
+    ] as Requirement[],
+  },
+};
+
+function cloudflareCredentials(spec: Spec): Requirement[] {
+  const uses = [
+    ...(spec.standby?.traffic === "cloudflare" ? [CLOUDFLARE_USES.traffic] : []),
+    ...(spec.monitor === "cloudflare" ? [CLOUDFLARE_USES.monitor] : []),
+  ];
+  if (!uses.length) return [];
+  return [
+    {
+      name: CLOUDFLARE.tokenEnv,
+      purpose: `Creates ${uses.map((u) => u.use).join(", and ")} in Cloudflare.`,
+      kept: "local",
+      secret: true,
+      permissions: uses.flatMap((u) => u.permissions),
+      create: "https://dash.cloudflare.com/profile/api-tokens",
+      note: uses.find((u) => u.note)?.note,
+    },
+    { name: CLOUDFLARE.accountEnv, purpose: "Id of the Cloudflare account (32 characters, in the dashboard's URL).", kept: "local", secret: false, permissions: [] },
+    ...uses.flatMap((u) => u.more),
+  ];
 }
 
 export function requirements(spec: Spec): Requirement[] {

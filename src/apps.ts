@@ -227,56 +227,66 @@ export const appsToApply = (applied: Spec | undefined, previous: Spec | undefine
 export async function applyWithApps(dir: string, planId: string, opts: DeployOptions = {}): Promise<{ text: string; appsFailed: boolean }> {
   checkEmail(opts.email);
   const previous = await engine.loadApplied(dir);
-  const out = await engine.apply(dir, planId);
+  const parts = [await engine.apply(dir, planId)];
   const applied = await engine.loadApplied(dir);
   const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);
-  const parts = [out];
-  // The apps may need its disks and databases, so it goes first.
-  if (applied?.platform) {
-    opts.log?.("Installing the platform");
+  for (const step of afterMachines(dir, run, opts)) {
+    if (!applied || !step.when(applied, previous)) continue;
+    opts.log?.(step.log);
     try {
-      const { applyPlatform } = await import("./platform.js");
-      parts.push("Platform:", ...(await applyPlatform(applied, run, { dir, log: opts.log })).map((l) => `  ${l}`));
+      parts.push(...(await step.run(applied)));
     } catch (err) {
-      const reason = (err as Error).message.split("\n")[0];
-      parts.push(`Warning: the cluster was changed, but its platform was not installed, nor its apps: ${reason}\nFix that and run the platform command with --yes, then apps --yes.`);
+      const message = (err as Error).message;
+      parts.push(step.warning(step.whole ? message : message.split("\n")[0]!));
       return { text: parts.join("\n"), appsFailed: true };
-    }
-  }
-  // The copies of the main cluster's databases, before the apps that use them.
-  if (applied?.standby) {
-    opts.log?.(`Following the databases of the main cluster`);
-    try {
-      const { standbyStep } = await import("./standby.js");
-      parts.push("Standby:", ...(await standbyStep(applied, dir, run, opts)).map((l) => `  ${l}`));
-    } catch (err) {
-      // Whole: it may say what to put in the main cluster's spec.
-      const reason = (err as Error).message;
-      parts.push(`Warning: the cluster was changed, but it does not follow the main cluster's databases, and its apps were not deployed: ${reason}\nFix that and run apply again.`);
-      return { text: parts.join("\n"), appsFailed: true };
-    }
-  }
-  if (appsToApply(applied, previous)) {
-    opts.log?.("Deploying the apps");
-    try {
-      parts.push(await deployApps(applied, run, opts));
-    } catch (err) {
-      const reason = (err as Error).message.split("\n")[0];
-      return { text: [...parts, `Warning: the cluster was changed, but its apps were not deployed: ${reason}\nFix that and run the apps command with --yes.`].join("\n"), appsFailed: true };
-    }
-  }
-  // Once the apps answer here, Cloudflare may send visitors to them.
-  if (applied?.standby?.traffic) {
-    opts.log?.("Putting Cloudflare in front of both clusters");
-    try {
-      const { trafficStep } = await import("./standby.js");
-      parts.push("Visitors:", ...(await trafficStep(applied, dir, { baseDir: opts.baseDir })).map((l) => `  ${l}`));
-    } catch (err) {
-      const reason = (err as Error).message.split("\n")[0];
-      return { text: [...parts, `Warning: the cluster and its apps are ready, but Cloudflare does not send it visitors: ${reason}\nFix that and run apply again.`].join("\n"), appsFailed: true };
     }
   }
   return { text: parts.join("\n"), appsFailed: false };
+}
+
+/** What apply does once the machines are there, in order; it stops at the first that fails. */
+interface Step {
+  when: (applied: Spec, previous: Spec | undefined) => boolean;
+  log: string;
+  run: (applied: Spec) => Promise<string[]>;
+  warning: (reason: string) => string;
+  /** The whole error, not only its first line: it may say what to change. */
+  whole?: boolean;
+}
+
+const indented = (title: string, lines: string[]) => [title, ...lines.map((l) => `  ${l}`)];
+
+function afterMachines(dir: string, run: Kubectl, opts: DeployOptions): Step[] {
+  return [
+    {
+      // The apps may need its disks and databases, so it goes first.
+      when: (s) => !!s.platform,
+      log: "Installing the platform",
+      run: async (s) => indented("Platform:", await (await import("./platform.js")).applyPlatform(s, run, { dir, log: opts.log })),
+      warning: (r) => `Warning: the cluster was changed, but its platform was not installed, nor its apps: ${r}\nFix that and run the platform command with --yes, then apps --yes.`,
+    },
+    {
+      // The copies of the main cluster's databases, before the apps that use them.
+      when: (s) => !!s.standby,
+      log: "Following the databases of the main cluster",
+      run: async (s) => indented("Standby:", await (await import("./standby.js")).standbyStep(s, dir, run, opts)),
+      warning: (r) => `Warning: the cluster was changed, but it does not follow the main cluster's databases, and its apps were not deployed: ${r}\nFix that and run apply again.`,
+      whole: true,
+    },
+    {
+      when: (s, previous) => appsToApply(s, previous),
+      log: "Deploying the apps",
+      run: async (s) => [await deployApps(s, run, opts)],
+      warning: (r) => `Warning: the cluster was changed, but its apps were not deployed: ${r}\nFix that and run the apps command with --yes.`,
+    },
+    {
+      // Once the apps answer here, the traffic may be sent to them.
+      when: (s) => !!s.standby?.traffic,
+      log: "Putting the traffic in front of both clusters",
+      run: async (s) => indented("Visitors:", await (await import("./standby.js")).trafficStep(s, dir, { baseDir: opts.baseDir })),
+      warning: (r) => `Warning: the cluster and its apps are ready, but visitors are not sent to it: ${r}\nFix that and run apply again.`,
+    },
+  ];
 }
 
 /** Reasons the applications would not work as the spec says. */

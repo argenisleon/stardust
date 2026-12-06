@@ -258,6 +258,13 @@ export interface Options {
 
 const apply = (run: Kubectl, items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
 
+/** Installs PostgreSQL unless its backup plugin already runs: for the platform and for a standby. */
+export async function ensurePostgres(spec: Spec, config: BackupConfig, run: Kubectl, log: (message: string) => void): Promise<void> {
+  if ((await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) return;
+  log("Installing PostgreSQL");
+  await installPostgres(spec, config, run, { log });
+}
+
 export async function installPostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options = {}): Promise<string> {
   const { log = () => {}, sleep = realSleep, request = fetch } = opts;
   if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");

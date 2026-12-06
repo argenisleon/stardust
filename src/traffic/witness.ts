@@ -18,7 +18,7 @@ import type { Routes, Site } from "./routes.js";
  * certificate of each domain (standby.ts copies them from the main one).
  */
 
-export const DNS_TTL = 30;
+const DNS_TTL = 30;
 
 export interface WitnessTarget {
   w: Witness;
@@ -28,7 +28,7 @@ export interface WitnessTarget {
 }
 
 /** The zone every witness answers, and its nameservers: one per witness. */
-export function zoneOf(targets: WitnessTarget[]): { zone: string; nameservers: string[] } {
+function zoneOf(targets: WitnessTarget[]): { zone: string; nameservers: string[] } {
   const without = targets.filter((t) => !t.w.dns);
   if (without.length) throw new SpecError(`Witness ${without.map((t) => `'${t.w.name}'`).join(", ")} answers no zone: add dns: { zone, nameserver } to ${without.map((t) => t.file).join(", ")}.`);
   const zones = [...new Set(targets.map((t) => t.w.dns!.zone))];

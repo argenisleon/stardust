@@ -12,7 +12,7 @@ import type { Monitor } from "./index.js";
  * address verified in Email Routing.
  */
 
-export const WORKER = {
+const WORKER = {
   name: "stardust-monitor",
   database: "stardust-monitor",
   compatibilityDate: "2026-11-01",

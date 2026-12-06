@@ -62,7 +62,7 @@ const annotationsOf = async (run: Kubectl, kind: string, name: string): Promise<
 };
 
 /** The main cluster, from the state of its last apply here. */
-export async function loadMain(spec: Spec, baseDir: string): Promise<Main & { dir: string }> {
+async function loadMain(spec: Spec, baseDir: string): Promise<Main & { dir: string }> {
   const engine = await import("./engine.js");
   const mainSpec = await readMain(spec, baseDir);
   const dir = engine.workdir(mainSpec);
@@ -90,11 +90,11 @@ export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: {
  * until their renewal time; apply copies them again each time.
  */
 export async function copyCertificates(spec: Spec, from: Kubectl, to: Kubectl): Promise<string[]> {
-  const { APPS } = await import("./apps.js");
+  const { FOLLOW } = await import("./deployer.js");
   const lines: string[] = [];
   for (const app of (spec.apps ?? []).filter((a) => a.domain)) {
     const name = `${app.name}-tls`;
-    const raw = await from(["get", "secret", name, "-n", APPS.namespace, "--ignore-not-found", "-o", "json"]);
+    const raw = await from(["get", "secret", name, "-n", FOLLOW.namespace, "--ignore-not-found", "-o", "json"]);
     if (!raw.trim()) {
       lines.push(`${app.domain}: the main cluster has no certificate yet; apply again once it has one.`);
       continue;
@@ -103,7 +103,7 @@ export async function copyCertificates(spec: Spec, from: Kubectl, to: Kubectl): 
     const annotations = Object.fromEntries(Object.entries(secret.metadata.annotations ?? {}).filter(([k]) => k.startsWith("cert-manager.io/")));
     await to(["apply", "-f", "-"], JSON.stringify({
       apiVersion: "v1", kind: "Secret", type: secret.type, data: secret.data,
-      metadata: { name, namespace: APPS.namespace, labels: secret.metadata.labels ?? {}, annotations },
+      metadata: { name, namespace: FOLLOW.namespace, labels: secret.metadata.labels ?? {}, annotations },
     }));
     lines.push(`${app.domain}: certificate copied from the main cluster.`);
   }
@@ -124,52 +124,70 @@ export async function trafficStep(spec: Spec, dir: string, opts: { baseDir?: str
 
 /** What `apply` does for the standby section. One line per database. */
 export async function applyStandby(spec: Spec, config: BackupConfig, run: Kubectl, main: Main, ownAddresses: string[], opts: StandbyOptions = {}): Promise<string[]> {
-  const log = opts.log ?? (() => {});
-  const now = (opts.now ?? (() => new Date()))();
   const dbs = databasesOf(spec, main.spec);
-  const peer = { spec: main.spec, applied: main.applied, run: main.run, addresses: main.addresses };
+  const c: Copy = {
+    spec, config, run, main, ownAddresses,
+    log: opts.log ?? (() => {}),
+    now: (opts.now ?? (() => new Date()))(),
+    peer: { spec: main.spec, applied: main.applied, run: main.run, addresses: main.addresses },
+  };
+  const pg = dbs.filter((d) => d.engine === "postgres");
+  const my = dbs.filter((d) => d.engine === "mysql");
+  return [...(pg.length ? await postgresCopies(c, pg) : []), ...(my.length ? await mysqlCopies(c, my) : [])];
+}
+
+/** What every database copy of a standby needs. */
+interface Copy {
+  spec: Spec;
+  config: BackupConfig;
+  run: Kubectl;
+  main: Main;
+  ownAddresses: string[];
+  log: (message: string) => void;
+  now: Date;
+  peer: { spec: Spec; applied: Main["applied"]; run: Kubectl; addresses: Main["addresses"] };
+}
+
+type Database = ReturnType<typeof databasesOf>[number];
+
+async function postgresCopies(c: Copy, dbs: Database[]): Promise<string[]> {
+  const pg = await import("./postgres.js");
+  await pg.ensurePostgres(c.spec, c.config, c.run, c.log);
   const lines: string[] = [];
+  for (const db of dbs) lines.push(await postgresCopy(c, db, pg));
+  return lines;
+}
 
-  if (dbs.some((d) => d.engine === "postgres")) {
-    const pg = await import("./postgres.js");
-    if (!(await run(["get", "deployment", "barman-cloud", "-n", pg.POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) {
-      log("Installing PostgreSQL");
-      await pg.installPostgres(spec, config, run, { log });
-    }
-    for (const db of dbs.filter((d) => d.engine === "postgres")) {
-      const raw = await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "jsonpath={.spec.replica.enabled}"]);
-      const exists = (await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
-      if (exists && raw.trim() !== "true") throw promoted(spec, db.name);
-      if (exists) {
-        const expires = Number((await annotationsOf(run, "secret", `${db.name}-source-replication`))?.[pg.CERT_EXPIRES] ?? 0);
-        if (expires * 1000 > now.getTime() + RENEW_DAYS * 86_400_000) {
-          lines.push(`PostgreSQL '${db.name}': follows '${main.spec.name}' in sync.`);
-          continue;
-        }
-        log(`Renewing the certificate of '${db.name}' copied from '${main.spec.name}'`);
-      } else {
-        log(`Creating '${db.name}', a copy in sync of the one of '${main.spec.name}'`);
-      }
-      await pg.syncReplica(spec, config, { name: db.name, from: db.name, size: db.size, instances: db.instances }, run, peer, ownAddresses, { log });
-      lines.push(`PostgreSQL '${db.name}': ${exists ? "certificate renewed" : "created"}, follows '${main.spec.name}' in sync.`);
-    }
+/** One PostgreSQL copy: created, its certificate renewed when close to expiring, or left alone. */
+async function postgresCopy(c: Copy, db: Database, pg: typeof import("./postgres.js")): Promise<string> {
+  const from = c.main.spec.name;
+  const exists = (await c.run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
+  if (exists) {
+    const replica = await c.run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", "jsonpath={.spec.replica.enabled}"]);
+    if (replica.trim() !== "true") throw promoted(c.spec, db.name);
+    const expires = Number((await annotationsOf(c.run, "secret", `${db.name}-source-replication`))?.[pg.CERT_EXPIRES] ?? 0);
+    if (expires * 1000 > c.now.getTime() + RENEW_DAYS * 86_400_000) return `PostgreSQL '${db.name}': follows '${from}' in sync.`;
   }
+  c.log(exists ? `Renewing the certificate of '${db.name}' copied from '${from}'` : `Creating '${db.name}', a copy in sync of the one of '${from}'`);
+  await pg.syncReplica(c.spec, c.config, { name: db.name, from: db.name, size: db.size, instances: db.instances }, c.run, c.peer, c.ownAddresses, { log: c.log });
+  return `PostgreSQL '${db.name}': ${exists ? "certificate renewed" : "created"}, follows '${from}' in sync.`;
+}
 
-  if (dbs.some((d) => d.engine === "mysql")) {
-    const my = await import("./mysql.js");
-    const sync = await import("./mysql-sync.js");
-    await my.installMysql(spec, config, run);
-    for (const db of dbs.filter((d) => d.engine === "mysql")) {
-      const notes = await annotationsOf(run, "statefulset", db.name);
-      if (notes?.[sync.PROMOTED] === "true") throw promoted(spec, db.name);
-      if (notes?.[sync.CLONED] === "true") {
-        lines.push(`MySQL '${db.name}': follows '${main.spec.name}' semi-synchronously.`);
-        continue;
-      }
-      log(`Creating MySQL '${db.name}', a copy in sync of the one of '${main.spec.name}'`);
-      await sync.mysqlSyncReplica(spec, { name: db.name, from: db.name, size: db.size }, run, peer, ownAddresses, { log });
-      lines.push(`MySQL '${db.name}': created, follows '${main.spec.name}' semi-synchronously.`);
+async function mysqlCopies(c: Copy, dbs: Database[]): Promise<string[]> {
+  const my = await import("./mysql.js");
+  const sync = await import("./mysql-sync.js");
+  await my.installMysql(c.spec, c.config, c.run);
+  const lines: string[] = [];
+  for (const db of dbs) {
+    const notes = await annotationsOf(c.run, "statefulset", db.name);
+    if (notes?.[sync.PROMOTED] === "true") throw promoted(c.spec, db.name);
+    if (notes?.[sync.CLONED] === "true") {
+      lines.push(`MySQL '${db.name}': follows '${c.main.spec.name}' semi-synchronously.`);
+      continue;
     }
+    c.log(`Creating MySQL '${db.name}', a copy in sync of the one of '${c.main.spec.name}'`);
+    await sync.mysqlSyncReplica(c.spec, { name: db.name, from: db.name, size: db.size }, c.run, c.peer, c.ownAddresses, { log: c.log });
+    lines.push(`MySQL '${db.name}': created, follows '${c.main.spec.name}' semi-synchronously.`);
   }
   return lines;
 }

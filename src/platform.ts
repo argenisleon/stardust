@@ -89,10 +89,7 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
   }
   if (p.postgres.length) {
     const pg = await import("./postgres.js");
-    if (!(await run(["get", "deployment", "barman-cloud", "-n", pg.POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) {
-      log("Installing PostgreSQL");
-      await pg.installPostgres(spec, config!, run, { log });
-    }
+    await pg.ensurePostgres(spec, config!, run, log);
     for (const db of p.postgres) {
       if (before.postgres.includes(db.name)) {
         lines.push(`PostgreSQL '${db.name}': already there.`);
