@@ -292,7 +292,7 @@ export async function checkWitnessCredentials(w: Witness, env: Env = process.env
     const value = env[token.name]!.trim();
     try {
       results.push(w.provider === "digitalocean" ? await checkDigitalOcean(token.name, value, token.permissions, request)
-        : w.provider === "hetzner" ? await checkHetzner(value, request) : await checkVultr(value, request));
+        : w.provider === "hetzner" ? await checkHetzner(token.name, value, request) : await checkVultr(token.name, value, request));
     } catch (err) {
       results.push(result(token.name, "failed", `Could not check it: ${(err as Error).message}`));
     }
