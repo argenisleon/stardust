@@ -1,4 +1,5 @@
 import { APPS } from "./apps.js";
+import { AUTOSCALER_TOKEN } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
 import { PASSWORD_ENV } from "./secrets.js";
@@ -97,7 +98,6 @@ interface Deploy {
   /** The token, as a Requirement without its provider details. */
   base: { kept: Requirement["kept"]; secret: true };
   label: string;
-  /** The note, with the autoscaler's appended when it applies. */
   note: (text: string) => string;
 }
 
@@ -154,15 +154,58 @@ function deployCredentials(spec: Spec): Requirement[] {
   const unknown = resources.filter((r) => !r.startsWith("talos_") && !(r in TABLES[spec.provider]));
   if (unknown.length) throw new Error(`No permission is known for ${unknown.join(", ")}; add it to src/requirements.ts.`);
   const autoscaled = spec.pools.some((p) => p.autoscale);
-  const autoscaleNote = " The autoscaler keeps a copy in the cluster (kube-system) to create and delete machines.";
-  return PROVIDER_TOKENS[spec.provider]({
-    spec,
-    resources,
-    autoscaled,
-    base: { kept: autoscaled ? "cluster" : "local", secret: true },
-    label: CATALOG.providers[spec.provider].label,
-    note: (text) => text + (autoscaled ? autoscaleNote : ""),
-  });
+  // The deploy token never leaves this machine: the autoscaler has a token of its own.
+  const d: Deploy = { spec, resources, autoscaled, base: { kept: "local", secret: true }, label: CATALOG.providers[spec.provider].label, note: (text) => text };
+  return [...PROVIDER_TOKENS[spec.provider](d), ...(autoscaled ? [autoscalerCredential(d)] : [])];
+}
+
+/**
+ * What the agent's OpenTofu does when a pool grows or shrinks: it reads every
+ * resource of the cluster, creates and deletes machines, and updates the load
+ * balancer of the pool (DigitalOcean lists its machines by id; the firewalls
+ * follow a tag). It never creates or deletes firewalls, load balancers or images.
+ */
+const has = (d: Deploy, resource: string) => d.resources.includes(resource);
+
+const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissions: string[]; create: string; note: string }> = {
+  digitalocean: (d) => ({
+    permissions: [
+      `droplet: ${CRUD}`,
+      ...(has(d, "digitalocean_loadbalancer") ? ["load_balancer: read, update"] : []),
+      ...(has(d, "digitalocean_firewall") ? ["firewall: read"] : []),
+      "tag: read",
+      ...(has(d, "digitalocean_custom_image") ? ["image: read"] : []),
+      ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
+      "actions: read", "regions: read", "sizes: read", "vpc: read",
+    ],
+    create: "https://cloud.digitalocean.com/account/api/tokens",
+    note: "A token apart from DIGITALOCEAN_TOKEN, with Custom Scopes: it cannot delete firewalls, load balancers or images.",
+  }),
+  hetzner: () => ({
+    permissions: ["Read & Write"],
+    create: "https://console.hetzner.com/projects",
+    note: "A token apart from HCLOUD_TOKEN, in the same project. Hetzner cannot limit it further; being apart, it can be revoked without touching the deploy token.",
+  }),
+  vultr: (d) => ({
+    permissions: ["instances", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
+    create: "https://my.vultr.com/settings/#settingsapi",
+    note: "The key of another Vultr user with only these permissions; in Access Control allow only the addresses of the nodes.",
+  }),
+  gcp: () => ({
+    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.viewer"],
+    create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+    note: "The JSON key of another service account, with only these roles: it creates machines and reads the rest.",
+  }),
+};
+
+function autoscalerCredential(d: Deploy): Requirement {
+  return {
+    name: AUTOSCALER_TOKEN,
+    purpose: `Lets the autoscaler of '${d.spec.name}' create and delete the machines of its autoscaled pools.`,
+    kept: "cluster",
+    secret: true,
+    ...AUTOSCALER_PERMISSIONS[d.spec.provider](d),
+  };
 }
 
 /** Volumes: a separate DigitalOcean token, kept in the cluster by the disk driver. */

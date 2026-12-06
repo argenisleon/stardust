@@ -36,11 +36,20 @@ inbound: [{ port: 5432, from: ["198.51.100.0/24"] }]`)), provider);
   }
 });
 
-test("the deploy token stays on this machine unless a pool is autoscaled", () => {
+test("the deploy token never leaves this machine: the autoscaler asks for a token of its own", () => {
   assert.equal(byName(spec(), "DIGITALOCEAN_TOKEN").kept, "local");
+  assert.ok(!names(spec()).includes("STARDUST_AUTOSCALER_TOKEN"));
   const auto = spec("", "digitalocean", "[{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]");
-  assert.equal(byName(auto, "DIGITALOCEAN_TOKEN").kept, "cluster");
-  assert.match(byName(auto, "DIGITALOCEAN_TOKEN").note!, /autoscaler keeps a copy/);
+  assert.equal(byName(auto, "DIGITALOCEAN_TOKEN").kept, "local");
+  const own = byName(auto, "STARDUST_AUTOSCALER_TOKEN");
+  assert.equal(own.kept, "cluster");
+  assert.ok(own.permissions.includes("droplet: create, read, update, delete"));
+  assert.ok(!own.permissions.some((p) => /^(firewall|load_balancer|image|tag): .*(create|delete)/.test(p)), "it cannot create or delete anything but machines");
+  for (const provider of ["hetzner", "vultr", "gcp"]) {
+    const r = byName(spec("", provider, "[{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]"), "STARDUST_AUTOSCALER_TOKEN");
+    assert.equal(r.kept, "cluster", provider);
+    assert.ok(r.permissions.length && r.note, provider);
+  }
 });
 
 test("only what the spec creates is asked for", () => {

@@ -1,4 +1,5 @@
 import { createSign } from "node:crypto";
+import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
 import { compile } from "./compile.js";
 import { resolveDigest } from "./registry.js";
 import { requirements } from "./requirements.js";
@@ -97,24 +98,43 @@ async function checkVolumesToken(env: Env, permissions: string[], request: Fetch
   return checkDigitalOcean("STARDUST_CSI_TOKEN", token, permissions, request, true);
 }
 
-async function checkHetzner(token: string, request: Fetch): Promise<CheckResult> {
+const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group"];
+
+/** The autoscaler token is kept in the cluster: its own, and nothing beyond what it needs. */
+async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[], request: Fetch): Promise<CheckResult> {
+  const token = env[AUTOSCALER_TOKEN]!.trim();
+  const deploy = DEPLOY_CREDENTIAL[spec.provider];
+  if (token === env[deploy]?.trim()) return result(AUTOSCALER_TOKEN, "failed", `It is the same as ${deploy}. It is kept in the cluster, so it must be a token of its own.`);
+  switch (spec.provider) {
+    case "digitalocean":
+      return checkDigitalOcean(AUTOSCALER_TOKEN, token, permissions, request, true);
+    case "hetzner":
+      return checkHetzner(AUTOSCALER_TOKEN, token, request);
+    case "vultr":
+      return checkVultr(AUTOSCALER_TOKEN, token, request);
+    case "gcp":
+      return checkGoogle(AUTOSCALER_TOKEN, token, spec, env, request, (r) => !AUTOSCALER_CHANGES.includes(r));
+  }
+}
+
+async function checkHetzner(name: string, token: string, request: Fetch): Promise<CheckResult> {
   const res = await request("https://api.hetzner.cloud/v1/servers?per_page=1", { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
-  if (res.status === 401) return result("HCLOUD_TOKEN", "failed", "Hetzner does not accept this token.");
-  if (!res.ok) return result("HCLOUD_TOKEN", "failed", `Hetzner answered HTTP ${res.status}.`);
-  return result("HCLOUD_TOKEN", "ok", "Valid. Hetzner does not tell whether it is Read & Write without writing; apply will tell.");
+  if (res.status === 401) return result(name, "failed", "Hetzner does not accept this token.");
+  if (!res.ok) return result(name, "failed", `Hetzner answered HTTP ${res.status}.`);
+  return result(name, "ok", "Valid. Hetzner does not tell whether it is Read & Write without writing; apply will tell.");
 }
 
 /** Vultr permissions that no cluster needs. */
 const VULTR_RISKY = ["manage_users", "billing", "dns", "support"];
 
-async function checkVultr(token: string, request: Fetch): Promise<CheckResult> {
+async function checkVultr(name: string, token: string, request: Fetch): Promise<CheckResult> {
   const res = await request("https://api.vultr.com/v2/account", { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
-  if (res.status === 401 || res.status === 403) return result("VULTR_API_KEY", "failed", "Vultr does not accept this key, or not from this address (Access Control).");
-  if (!res.ok) return result("VULTR_API_KEY", "failed", `Vultr answered HTTP ${res.status}.`);
+  if (res.status === 401 || res.status === 403) return result(name, "failed", "Vultr does not accept this key, or not from this address (Access Control).");
+  if (!res.ok) return result(name, "failed", `Vultr answered HTTP ${res.status}.`);
   const acls: string[] = ((await res.json()) as { account?: { acls?: string[] } }).account?.acls ?? [];
   const risky = acls.filter((a) => VULTR_RISKY.includes(a));
-  if (risky.length) return result("VULTR_API_KEY", "warning", `Valid, but its user can also manage ${risky.join(", ")}: give the user of stardust only the permissions requirements lists.`);
-  return result("VULTR_API_KEY", "ok", `Valid${acls.length ? `; its user has: ${acls.join(", ")}` : ""}.`);
+  if (risky.length) return result(name, "warning", `Valid, but its user can also manage ${risky.join(", ")}: give the user of stardust only the permissions requirements lists.`);
+  return result(name, "ok", `Valid${acls.length ? `; its user has: ${acls.join(", ")}` : ""}.`);
 }
 
 /** The Google Cloud permissions each OpenTofu resource uses. */
@@ -166,13 +186,14 @@ function parseServiceAccount(text: string): ServiceAccount | string {
   }
 }
 
-async function checkGoogle(spec: Spec, env: Env, request: Fetch): Promise<CheckResult> {
-  const key = parseServiceAccount(env.GOOGLE_CREDENTIALS!);
-  if (typeof key === "string") return result("GOOGLE_CREDENTIALS", "failed", key);
+/** `onlyRead`: resources whose permissions are only read (the autoscaler reads them, never changes them). */
+async function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, request: Fetch, onlyRead: (resource: string) => boolean = () => false): Promise<CheckResult> {
+  const key = parseServiceAccount(keyText);
+  if (typeof key === "string") return result(name, "failed", key);
   const project = env.GOOGLE_PROJECT?.trim() || key.project_id;
-  if (!project) return result("GOOGLE_CREDENTIALS", "failed", "GOOGLE_PROJECT is not set.");
+  if (!project) return result(name, "failed", "GOOGLE_PROJECT is not set.");
   const resources = Object.keys(compile(spec).resource ?? {});
-  const wanted = [...new Set(resources.flatMap((r) => GCP_PERMISSIONS[r] ?? []))];
+  const wanted = [...new Set(resources.flatMap((r) => (GCP_PERMISSIONS[r] ?? []).filter((p) => !onlyRead(r) || p.endsWith(".get"))))];
   const token = await googleToken(key, request);
   const res = await request(`https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(project)}:testIamPermissions`, {
     method: "POST",
@@ -180,11 +201,11 @@ async function checkGoogle(spec: Spec, env: Env, request: Fetch): Promise<CheckR
     body: JSON.stringify({ permissions: wanted }),
     signal: timeout(),
   });
-  if (!res.ok) return result("GOOGLE_CREDENTIALS", "failed", `Google answered HTTP ${res.status} for project '${project}': check GOOGLE_PROJECT and that the Cloud Resource Manager API is enabled.`);
+  if (!res.ok) return result(name, "failed", `Google answered HTTP ${res.status} for project '${project}': check GOOGLE_PROJECT and that the Cloud Resource Manager API is enabled.`);
   const granted = new Set(((await res.json()) as { permissions?: string[] }).permissions ?? []);
   const missing = wanted.filter((p) => !granted.has(p));
-  if (missing.length) return result("GOOGLE_CREDENTIALS", "failed", `${key.client_email} lacks ${missing.join(", ")} on project '${project}'. Grant it the roles requirements lists.`);
-  return result("GOOGLE_CREDENTIALS", "ok", `${key.client_email} has every permission this cluster uses on project '${project}', including creating and deleting.`);
+  if (missing.length) return result(name, "failed", `${key.client_email} lacks ${missing.join(", ")} on project '${project}'. Grant it the roles requirements lists.`);
+  return result(name, "ok", `${key.client_email} has every permission this cluster uses on project '${project}', including creating and deleting.`);
 }
 
 async function checkBackups(env: Env, request: Fetch): Promise<CheckResult> {
@@ -222,9 +243,10 @@ interface Ctx {
 const CHECKS: Array<{ name: string; needs: string[]; run: (c: Ctx) => Promise<CheckResult> }> = [
   { name: "DIGITALOCEAN_TOKEN", needs: ["DIGITALOCEAN_TOKEN"], run: (c) => checkDigitalOcean("DIGITALOCEAN_TOKEN", c.env.DIGITALOCEAN_TOKEN!, c.perms("DIGITALOCEAN_TOKEN"), c.request) },
   { name: "STARDUST_CSI_TOKEN", needs: ["STARDUST_CSI_TOKEN"], run: (c) => checkVolumesToken(c.env, c.perms("STARDUST_CSI_TOKEN"), c.request) },
-  { name: "HCLOUD_TOKEN", needs: ["HCLOUD_TOKEN"], run: (c) => checkHetzner(c.env.HCLOUD_TOKEN!, c.request) },
-  { name: "VULTR_API_KEY", needs: ["VULTR_API_KEY"], run: (c) => checkVultr(c.env.VULTR_API_KEY!, c.request) },
-  { name: "GOOGLE_CREDENTIALS", needs: ["GOOGLE_CREDENTIALS"], run: (c) => checkGoogle(c.spec, c.env, c.request) },
+  { name: "HCLOUD_TOKEN", needs: ["HCLOUD_TOKEN"], run: (c) => checkHetzner("HCLOUD_TOKEN", c.env.HCLOUD_TOKEN!, c.request) },
+  { name: "VULTR_API_KEY", needs: ["VULTR_API_KEY"], run: (c) => checkVultr("VULTR_API_KEY", c.env.VULTR_API_KEY!, c.request) },
+  { name: "GOOGLE_CREDENTIALS", needs: ["GOOGLE_CREDENTIALS"], run: (c) => checkGoogle("GOOGLE_CREDENTIALS", c.env.GOOGLE_CREDENTIALS!, c.spec, c.env, c.request) },
+  { name: AUTOSCALER_TOKEN, needs: [AUTOSCALER_TOKEN], run: (c) => checkAutoscalerToken(c.spec, c.env, c.perms(AUTOSCALER_TOKEN), c.request) },
   { name: "STARDUST_BACKUP_ACCESS_KEY", needs: BACKUP_VARS, run: (c) => checkBackups(c.env, c.request) },
   { name: "STARDUST_REGISTRY_TOKEN", needs: ["STARDUST_REGISTRY_TOKEN", "STARDUST_REGISTRY_USER"], run: (c) => checkRegistry(c.spec, c.env, c.request) },
 ];

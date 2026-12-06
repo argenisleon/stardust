@@ -121,3 +121,23 @@ test("backups, missing credentials and unreachable providers each get a line, ne
   assert.equal(offline!.name, "DIGITALOCEAN_TOKEN");
   assert.match(offline!.detail, /Could not check it: getaddrinfo/);
 });
+
+test("the autoscaler token must be its own, and read nothing it does not use", async () => {
+  const auto = parseSpec(`
+name: shop
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]`);
+  const own = (r: Awaited<ReturnType<typeof checkCredentials>>) => r.find((x) => x.name === "STARDUST_AUTOSCALER_TOKEN")!;
+  const same = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "t", STARDUST_AUTOSCALER_TOKEN: "t" }, digitalocean(DEPLOY).fetchFn);
+  assert.match(own(same).detail, /same as DIGITALOCEAN_TOKEN/);
+  // No load balancer in this spec: reading them is already more than it needs.
+  const reads = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions"];
+  const exact = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean(reads).fetchFn);
+  assert.equal(own(exact).status, "ok");
+  const more = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean([...reads, "volumes", "load_balancers"]).fetchFn);
+  assert.equal(own(more).status, "warning", "kept in the cluster: anything it does not use is too much");
+  assert.match(own(more).detail, /load_balancer, block_storage/);
+});

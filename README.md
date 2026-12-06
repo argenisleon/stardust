@@ -46,7 +46,7 @@ Funciona igual en todos los proveedores y **sin servicios gestionados de la nube
 - **Cluster Autoscaler** (el proyecto oficial de Kubernetes) decide cuándo hace falta un nodo más o sobra uno.
 - **El agente de stardust** crea o borra esa máquina con el mismo motor que usa `apply` (OpenTofu y Talos), mediante el proveedor gRPC externo de Cluster Autoscaler.
 
-Stardust los instala al terminar `apply` o `rollout` si algún grupo tiene `autoscale`. Para eso guarda el token del proveedor en el clúster, como un secreto en `kube-system`: quien pueda leer secretos ahí puede crear y borrar máquinas en esa cuenta.
+Stardust los instala al terminar `apply` o `rollout` si algún grupo tiene `autoscale`. Para eso guarda en el clúster, como un secreto en `kube-system`, un token propio: `STARDUST_AUTOSCALER_TOKEN`, nunca el de despliegue. Quien pueda leer secretos ahí puede crear y borrar máquinas, pero no borrar firewalls, balanceadores ni nada más de la cuenta. `requirements` dice qué permisos darle. Un clúster que ya tenía autoscaling se queda con el token de despliegue guardado hasta el siguiente `apply` o `rollout` con `STARDUST_AUTOSCALER_TOKEN` configurado.
 
 Detalles a tener en cuenta:
 

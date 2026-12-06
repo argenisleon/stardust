@@ -146,3 +146,18 @@ test("the in-cluster manifests carry the spec, the token and both programs", () 
   assert.ok(pod.containers[0].command.includes("--enforce-node-group-min-size"));
   assert.ok(!JSON.stringify(byKind("Deployment")).includes("s3cret"), "the token is only in the secret");
 });
+
+test("the agent gets the autoscaler token under the name of the deploy one, never the deploy token", async () => {
+  const { autoscalerCredentials } = await import("../src/autoscaler.js");
+  const s = auto(); // Hetzner
+  const deploy = { HCLOUD_TOKEN: "deploy" };
+  assert.throws(() => autoscalerCredentials(s, ["HCLOUD_TOKEN"], deploy), /STARDUST_AUTOSCALER_TOKEN is not set/);
+  assert.throws(() => autoscalerCredentials(s, ["HCLOUD_TOKEN"], { ...deploy, STARDUST_AUTOSCALER_TOKEN: "deploy" }), /same as HCLOUD_TOKEN/);
+  assert.deepEqual(autoscalerCredentials(s, ["HCLOUD_TOKEN"], { ...deploy, STARDUST_AUTOSCALER_TOKEN: "own" }), { HCLOUD_TOKEN: "own" });
+  const gcp = { ...s, provider: "gcp" as const };
+  assert.deepEqual(
+    autoscalerCredentials(gcp, ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"], { GOOGLE_CREDENTIALS: "{deploy}", GOOGLE_PROJECT: "p", STARDUST_AUTOSCALER_TOKEN: "{own}" }),
+    { GOOGLE_CREDENTIALS: "{own}", GOOGLE_PROJECT: "p" },
+    "the project is the same; only the key is its own",
+  );
+});

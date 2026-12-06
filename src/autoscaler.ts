@@ -1,4 +1,4 @@
-import { stringifySpec, type Spec } from "./spec.js";
+import { SpecError, stringifySpec, type Spec } from "./spec.js";
 
 /**
  * Kubernetes objects that run node autoscaling inside the cluster: the
@@ -17,6 +17,40 @@ export const AUTOSCALER = {
   clusterAutoscalerImage: process.env.STARDUST_CA_IMAGE ?? "registry.k8s.io/autoscaling/cluster-autoscaler:v1.37.0",
   agentImage: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.5",
 };
+
+/**
+ * The agent gets a token of its own, never the deploy token: it is kept in the
+ * cluster, so it must not be able to delete the firewalls, load balancers or
+ * anything else of the account (docs/flujo-usuario.md).
+ */
+export const AUTOSCALER_TOKEN = "STARDUST_AUTOSCALER_TOKEN";
+
+/** The deploy credential of each provider, which the autoscaler token replaces in the cluster. */
+export const DEPLOY_CREDENTIAL: Record<Spec["provider"], string> = {
+  digitalocean: "DIGITALOCEAN_TOKEN",
+  hetzner: "HCLOUD_TOKEN",
+  vultr: "VULTR_API_KEY",
+  gcp: "GOOGLE_CREDENTIALS",
+};
+
+/**
+ * What the agent finds in its environment, by the names OpenTofu reads:
+ * the autoscaler token under the name of the deploy one, and the rest (the
+ * Google Cloud project) as given.
+ */
+export function autoscalerCredentials(spec: Spec, credentialEnv: string[], env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const deploy = DEPLOY_CREDENTIAL[spec.provider];
+  const own = env[AUTOSCALER_TOKEN]?.trim();
+  if (!own) throw new SpecError(`${AUTOSCALER_TOKEN} is not set: the autoscaler keeps a token of its own in the cluster, limited to machines. See requirements.`);
+  if (own === env[deploy]?.trim()) throw new SpecError(`${AUTOSCALER_TOKEN} is the same as ${deploy}. It is kept in the cluster, so it must be a token of its own, limited to what requirements lists.`);
+  const credentials: Record<string, string> = {};
+  for (const name of credentialEnv) {
+    const value = name === deploy ? own : env[name]?.trim();
+    if (!value) throw new SpecError(`${name} is not set; the autoscaler needs it.`);
+    credentials[name] = value;
+  }
+  return credentials;
+}
 
 const PROBE = `require('net').connect(${AUTOSCALER.address.split(":")[1]}, '${AUTOSCALER.address.split(":")[0]}').on('connect', () => process.exit(0)).on('error', () => process.exit(1))`;
 
@@ -47,9 +81,10 @@ const agentNamespaceRules = [
 
 /**
  * `credentials` are the provider credentials the agent uses to create
- * machines, by environment variable name. They are stored in the cluster as a
+ * machines, by environment variable name (see autoscalerCredentials: the
+ * autoscaler token, never the deploy one). They are stored in the cluster as a
  * secret: anyone who can read secrets in kube-system can create and delete
- * machines in that provider account.
+ * machines in that provider account, but not delete the rest of it.
  */
 export function autoscalerManifests(spec: Spec, credentials: Record<string, string>): Obj[] {
   const { namespace, name } = AUTOSCALER;

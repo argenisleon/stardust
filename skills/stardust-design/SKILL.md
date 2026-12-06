@@ -48,7 +48,7 @@ When load varies, give the pool `autoscale: { min, max }` instead of resizing it
 - `max` is the spending cap; `estimate` shows the cluster cost at the minimum and at the maximum. Show both.
 - `min` is at least 1. New machines take a minute or two, so for sudden peaks keep headroom in `min`.
 - `scale` refuses a node count for an autoscaled pool; change `min` and `max` in the spec and roll it out. Changing `size` works as for any pool, and the rollout pauses automatic scaling while it runs.
-- It stores the provider token in the cluster (a secret in kube-system) and needs the agent image to be published; tell the user both before the first apply with an autoscaled pool.
+- It keeps a token of its own in the cluster (`STARDUST_AUTOSCALER_TOKEN`, a secret in kube-system), never the deploy token; `requirements` lists its permissions and `check` tries it. It also needs the agent image to be published.
 - Pair it with a `HorizontalPodAutoscaler`: that one adds pods, this one adds the nodes for them.
 
 Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust. Every stardust cluster ships with metrics-server, so a `HorizontalPodAutoscaler` works out of the box; suggest one when the user expects variable load. Pods only spread over nodes that exist: if the autoscaler may need more capacity than the pool has, scale the pool too.

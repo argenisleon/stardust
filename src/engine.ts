@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { AUTOSCALER, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
+import { AUTOSCALER, autoscalerCredentials, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
 import { checkFirewalls } from "./firewalls.js";
@@ -204,12 +204,7 @@ export async function deployAutoscaler(spec: Spec, dir: string): Promise<string>
     await kubectl(dir, ["delete", "deployment", name, "-n", namespace, "--ignore-not-found"]);
     return "";
   }
-  const credentials: Record<string, string> = {};
-  for (const name of CATALOG.providers[spec.provider].credentialEnv) {
-    const value = process.env[name];
-    if (!value) throw new EngineError(`${name} is not set; the autoscaler needs it to create machines.`);
-    credentials[name] = value;
-  }
+  const credentials = autoscalerCredentials(spec, CATALOG.providers[spec.provider].credentialEnv);
   await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, credentials) }));
   const pools = spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ");
   return autoscalerStatus(pools, (args) => kubectl(dir, args));

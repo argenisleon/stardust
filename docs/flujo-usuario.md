@@ -1,6 +1,6 @@
 # Cómo usa stardust una persona: diseñar y desplegar desde el agente
 
-Estado: **en curso**. Hechos: los pasos 1 (`requirements`), 2 (archivo cifrado), 3 (página local) y 4 (`check`). El resto es propuesta.
+Estado: **en curso**. Hechos: los pasos 1 a 5. Faltan el skill `stardust-deploy` y la prueba real.
 
 ## Qué se quiere
 
@@ -80,7 +80,7 @@ Hay dos tipos de token por proveedor:
 
 Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad), solo obtiene los tokens del clúster. No puede borrar la cuenta, ni otros proyectos, ni DNS, ni backups.
 
-**Cambio en el código actual:** hoy el autoscaler recibe el token completo del proveedor (`deployAutoscaler` en `src/engine.ts`). Pasaría a recibir un token propio, `STARDUST_AUTOSCALER_TOKEN`, igual que los volúmenes ya usan `STARDUST_CSI_TOKEN`. Y se rechazaría si es igual al de despliegue, como ya hace `STARDUST_CSI_TOKEN`.
+**Hecho:** el autoscaler recibe un token propio, `STARDUST_AUTOSCALER_TOKEN`, igual que los volúmenes usan `STARDUST_CSI_TOKEN`, y se rechaza si es igual al de despliegue. No puede ser solo de máquinas: el OpenTofu del agente lee todos los recursos del clúster y actualiza el balanceador del grupo (en DigitalOcean lista sus máquinas por id; los firewalls van por tag). Pero no puede crear ni borrar firewalls, balanceadores, tags ni imágenes. En Google Cloud es otra cuenta de servicio con `compute.instanceAdmin.v1` y `compute.viewer`; en Hetzner, otro token del mismo proyecto (no se puede limitar más, pero se revoca aparte).
 
 ### Lo que permite cada proveedor
 
@@ -113,6 +113,6 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
    - Hetzner y Vultr: si el token es válido; en Vultr, los permisos de su usuario que ningún clúster necesita.
    - Backups: que la llave lea el bucket. Registro: que el token baje la imagen de la primera app.
    - Con el token real de las pruebas de DigitalOcean resultó que el de despliegue no necesita `account: read`: se quitó de `requirements`.
-5. `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue.
+5. **Hecho.** `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue: lo piden `requirements` y la página, lo prueba `check` (como token guardado en el clúster) y `apply` lo guarda en lugar del de despliegue. Sin él, `apply` termina pero avisa que el autoscaling no se instaló.
 6. Skill `stardust-deploy`.
 7. Prueba real en DigitalOcean: medir los permisos mínimos del token de despliegue y del autoscaler, y probar el flujo completo desde Claude Code.
