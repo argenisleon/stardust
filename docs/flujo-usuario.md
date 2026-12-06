@@ -1,0 +1,109 @@
+# Cómo usa stardust una persona: diseñar y desplegar desde el agente
+
+Estado: **propuesta**. Nada de esto está implementado salvo lo marcado como "ya existe".
+
+## Qué se quiere
+
+Que alguien sin experiencia en Kubernetes ni en la nube pueda, hablando con su agente (Claude Code):
+
+1. **Diseñar** su clúster y terminar con un `stardust.yaml`.
+2. **Desplegarlo**, con el agente pidiéndole los tokens que hagan falta, sin que tenga que saber qué permisos marcar.
+
+Con dos condiciones:
+
+- Los tokens **nunca pasan por el chat**: ni el modelo ni el historial los ven.
+- Cada token tiene **solo los permisos que ese spec necesita**. Los que quedan dentro del clúster son aún más limitados, para que robar el clúster no signifique perder la cuenta.
+
+## Flujo
+
+```mermaid
+flowchart LR
+  A[La persona describe lo que quiere] --> B[Skill stardust-design<br/>MCP: catalog, validate, diagram, estimate]
+  B --> C[stardust.yaml en su repo]
+  C --> D[Skill stardust-deploy]
+  D --> E[MCP: requirements<br/>qué tokens y permisos pide este spec]
+  E --> F[MCP: credentials<br/>página local, fuera del chat]
+  F --> G[MCP: check<br/>prueba cada token y sus permisos]
+  G --> H[plan → costo → aprobación → apply]
+```
+
+### 1. Diseñar (ya existe)
+
+El plugin de Claude Code trae el skill `stardust-design` y el servidor MCP con `catalog`, `validate`, `diagram`, `estimate` y `scale`. No necesita credenciales. Termina con un `stardust.yaml` que la persona guarda en su repo.
+
+### 2. Desplegar (nuevo)
+
+Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es una herramienta MCP:
+
+| Paso | Herramienta | Qué hace | El modelo ve |
+|---|---|---|---|
+| 1 | `requirements` (nueva) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
+| 2 | `credentials` (nueva) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
+| 3 | `check` (nueva) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
+| 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. | El plan y el costo. |
+| 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. | El resultado. |
+
+`plan` y `apply` leen las credenciales guardadas. Las variables de entorno siguen funcionando y tienen prioridad, para CI y para quien ya las usa.
+
+## Cómo se piden los tokens sin que pasen por el chat
+
+La especificación de MCP prohíbe pedir datos sensibles con un formulario normal de *elicitation*, porque el cliente los ve. Para eso existe el **modo URL**:
+
+1. `credentials` levanta una página en `http://127.0.0.1:<puerto aleatorio>/<código de un solo uso>`.
+2. Si el cliente soporta el modo URL (Claude Code sí), el servidor le pide que la abra. Si no, la herramienta devuelve el enlace y el agente se lo muestra a la persona. Así sirve también para otros agentes.
+3. La persona pega los tokens en el navegador. El valor va directo al servidor MCP, que corre en su máquina.
+4. El enlace caduca a los 10 minutos o cuando se usa. Solo escucha en `127.0.0.1`.
+
+La página muestra lo mismo que `requirements`: para qué es cada token, qué marcar y el enlace del panel del proveedor.
+
+## Dónde se guardan
+
+En un archivo cifrado por clúster, **fuera del repo**: `~/.stardust/credentials/<nombre del clúster>.enc`. Así no se suben a git por error.
+
+- Se cifra igual que los secretos de las apps (ya existe en `src/secrets.ts`), con `STARDUST_SECRETS_PASSWORD`.
+- Si esa contraseña no está en el entorno, la página la pide la primera vez y el servidor MCP la guarda en memoria mientras corre. Nunca se escribe en disco.
+- `credentials` también sirve para cambiar o borrar un token.
+
+## Permisos: un token para desplegar, otros para el clúster
+
+Hay dos tipos de token por proveedor:
+
+| | Token de despliegue | Tokens del clúster |
+|---|---|---|
+| Para qué | `plan`, `apply`, `rollout`, `destroy` | Autoscaler (crear y borrar máquinas), volúmenes (CSI) |
+| Dónde vive | Solo en la máquina de la persona | En un secret de `kube-system` |
+| Permisos | Lo que el spec necesita para crear su infraestructura | Lo mínimo para su tarea |
+
+Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad), solo obtiene los tokens del clúster. No puede borrar la cuenta, ni otros proyectos, ni DNS, ni backups.
+
+**Cambio en el código actual:** hoy el autoscaler recibe el token completo del proveedor (`deployAutoscaler` en `src/engine.ts`). Pasaría a recibir un token propio, `STARDUST_AUTOSCALER_TOKEN`, igual que los volúmenes ya usan `STARDUST_CSI_TOKEN`. Y se rechazaría si es igual al de despliegue, como ya hace `STARDUST_CSI_TOKEN`.
+
+### Lo que permite cada proveedor
+
+`requirements` calcula la lista para cada spec, y `check` la confirma. Los permisos exactos se miden en una prueba real, como se hizo con `STARDUST_CSI_TOKEN` (ver `volumenes.md`). Esta tabla dice qué se puede limitar en cada proveedor, no la lista final:
+
+| Proveedor | Se puede limitar por | Consecuencia |
+|---|---|---|
+| DigitalOcean | Permiso por tipo de recurso (*custom scopes*) | Despliegue y clúster con permisos distintos. Ya medido para volúmenes. |
+| Hetzner | Proyecto, y lectura o lectura/escritura | No hay permisos finos. Recomendar **un proyecto de Hetzner por clúster**: así el token solo alcanza ese clúster. |
+| Vultr | Nada: la API key da acceso a toda la cuenta. Solo admite lista de IPs permitidas. | Avisar a la persona. Restringir la key a las IPs de su máquina y de los nodos. Recomendar una subcuenta aparte. |
+| Google Cloud | Cuenta de servicio con roles | Una cuenta de servicio para desplegar y otra para el clúster, con roles más limitados. |
+| Cloudflare (monitor, balanceador) | Permiso y zona | Token solo para la zona y los servicios que use el spec. |
+| GHCR (apps privadas) | `read:packages` | Ya es así. |
+| Backups (R2, S3) | Bucket | Llave limitada al bucket de backups. |
+
+## Lo que no cambia
+
+- Diseñar sigue sin pedir credenciales.
+- `plan` antes de `apply`, con el costo, y `apply` solo con el id aprobado.
+- Las variables de entorno siguen funcionando, con prioridad sobre lo guardado.
+
+## Pasos para implementarlo
+
+1. `requirements`: a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups, monitor).
+2. Archivo cifrado de credenciales y su lectura en `plan`, `apply`, `rollout` y `destroy`.
+3. `credentials`: página local con enlace de un solo uso y elicitation en modo URL.
+4. `check`: validación de cada token contra la API de su proveedor.
+5. `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue.
+6. Skill `stardust-deploy`.
+7. Prueba real en DigitalOcean: medir los permisos mínimos del token de despliegue y del autoscaler, y probar el flujo completo desde Claude Code.
