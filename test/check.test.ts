@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { test } from "node:test";
+import { checkCredentials, formatChecks, type Fetch } from "../src/check.js";
+import { parseSpec } from "../src/spec.js";
+
+const spec = (provider = "digitalocean", extra = "") => parseSpec(`
+name: shop
+provider: ${provider}
+region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1" }[provider]}
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+${extra}`);
+
+/** A provider that answers each URL with what `answer` says, and records what was asked. */
+function provider(answer: (url: string, init?: RequestInit) => { status: number; body?: unknown } | undefined) {
+  const asked: string[] = [];
+  const fetchFn: Fetch = async (url, init) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    const a = answer(url, init) ?? { status: 200, body: {} };
+    return new Response(typeof a.body === "string" ? a.body : JSON.stringify(a.body ?? {}), { status: a.status });
+  };
+  return { fetchFn, asked };
+}
+
+/** DigitalOcean with these scopes readable; everything else answers 403. */
+const digitalocean = (readable: string[], valid = true) => provider((url) => {
+  if (!valid) return { status: 401 };
+  const path = url.replace("https://api.digitalocean.com/v2/", "").split("?")[0]!;
+  return { status: readable.includes(path) ? 200 : 403 };
+});
+
+const DEPLOY = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "load_balancers"];
+
+test("a DigitalOcean token is checked only by reading, and says what it lacks or has too much of", async () => {
+  const ok = digitalocean(DEPLOY);
+  const [good] = await checkCredentials(spec(), { DIGITALOCEAN_TOKEN: "t" }, ok.fetchFn);
+  assert.equal(good!.status, "ok");
+  assert.ok(ok.asked.every((a) => a.startsWith("GET ")), "only reads");
+
+  const [invalid] = await checkCredentials(spec(), { DIGITALOCEAN_TOKEN: "t" }, digitalocean([], false).fetchFn);
+  assert.equal(invalid!.status, "failed");
+  assert.match(invalid!.detail, /does not accept this token/);
+
+  const [lacking] = await checkCredentials(spec(), { DIGITALOCEAN_TOKEN: "t" }, digitalocean(DEPLOY.filter((s) => s !== "firewalls")).fetchFn);
+  assert.equal(lacking!.status, "failed");
+  assert.match(lacking!.detail, /lacks firewall: read/);
+
+  const [full] = await checkCredentials(spec(), { DIGITALOCEAN_TOKEN: "t" }, digitalocean([...DEPLOY, "account", "domains", "databases"]).fetchFn);
+  assert.equal(full!.status, "warning");
+  assert.match(full!.detail, /can also read domain, database/);
+});
+
+test("the volumes token, kept in the cluster, must be its own and read nothing else", async () => {
+  const s = spec("digitalocean", "platform: { storage: true }");
+  const VOLUMES = ["volumes", "tags", "droplets", "actions", "account"];
+  const both = { DIGITALOCEAN_TOKEN: "deploy", STARDUST_CSI_TOKEN: "deploy" };
+  const same = (await checkCredentials(s, both, digitalocean([...DEPLOY, ...VOLUMES]).fetchFn)).find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(same.status, "failed");
+  assert.match(same.detail, /same as DIGITALOCEAN_TOKEN/);
+
+  const env = { DIGITALOCEAN_TOKEN: "deploy", STARDUST_CSI_TOKEN: "volumes" };
+  const tight = (await checkCredentials(s, env, digitalocean([...DEPLOY, ...VOLUMES]).fetchFn)).find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  // The fake gives both tokens the same scopes: the volumes token then reads firewalls it does not need.
+  assert.equal(tight.status, "warning");
+  assert.match(tight.detail, /can also read .*firewall/);
+  const exact = (await checkCredentials(s, env, digitalocean(VOLUMES).fetchFn)).find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(exact.status, "ok");
+});
+
+test("Hetzner and Vultr: valid or not, and the Vultr permissions no cluster needs", async () => {
+  assert.equal((await checkCredentials(spec("hetzner"), { HCLOUD_TOKEN: "t" }, provider(() => ({ status: 401 })).fetchFn))[0]!.status, "failed");
+  assert.equal((await checkCredentials(spec("hetzner"), { HCLOUD_TOKEN: "t" }, provider(() => ({ status: 200, body: { servers: [] } })).fetchFn))[0]!.status, "ok");
+  const risky = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 200, body: { account: { acls: ["subscriptions", "billing", "manage_users"] } } })).fetchFn);
+  assert.equal(risky[0]!.status, "warning");
+  assert.match(risky[0]!.detail, /billing, manage_users/);
+  assert.match((await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 403 })).fetchFn))[0]!.detail, /Access Control/);
+});
+
+test("Google Cloud asks Google which of the permissions the spec uses the key has", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = JSON.stringify({ type: "service_account", client_email: "stardust@p.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }), project_id: "p" });
+  let asked: string[] = [];
+  const google = (grant: (asked: string[]) => string[]) => provider((url, init) => {
+    if (url.includes("oauth2")) return { status: 200, body: { access_token: "at" } };
+    asked = JSON.parse(String(init!.body)).permissions;
+    return { status: 200, body: { permissions: grant(asked) } };
+  });
+  const all = await checkCredentials(spec("gcp"), { GOOGLE_CREDENTIALS: key, GOOGLE_PROJECT: "p" }, google((a) => a).fetchFn);
+  assert.equal(all[0]!.status, "ok");
+  assert.ok(asked.includes("compute.instances.create") && asked.includes("compute.firewalls.create"));
+  const some = await checkCredentials(spec("gcp"), { GOOGLE_CREDENTIALS: key, GOOGLE_PROJECT: "p" }, google((a) => a.filter((p) => !p.startsWith("compute.firewalls"))).fetchFn);
+  assert.equal(some[0]!.status, "failed");
+  assert.match(some[0]!.detail, /lacks compute\.firewalls\.create/);
+  const notJson = await checkCredentials(spec("gcp"), { GOOGLE_CREDENTIALS: "{oops", GOOGLE_PROJECT: "p" }, google((a) => a).fetchFn);
+  assert.match(notJson[0]!.detail, /not JSON/);
+});
+
+test("backups, missing credentials and unreachable providers each get a line, never a value", async () => {
+  const s = spec("digitalocean", "platform: { storage: true, postgres: [{ name: blog }] }");
+  const env = {
+    DIGITALOCEAN_TOKEN: "dop_v1_secret_deploy",
+    STARDUST_BACKUP_ENDPOINT: "nyc3.digitaloceanspaces.com", STARDUST_BACKUP_BUCKET: "backups",
+    STARDUST_BACKUP_ACCESS_KEY: "AK", STARDUST_BACKUP_SECRET_KEY: "secret_backup_key", STARDUST_BACKUP_PASSWORD: "a long backup password",
+  };
+  const answers = provider((url) => {
+    if (url.includes("digitaloceanspaces")) return { status: 403, body: "<Error><Code>AccessDenied</Code></Error>" };
+    return { status: 200 };
+  });
+  const results = await checkCredentials(s, env, answers.fetchFn);
+  const byName = (n: string) => results.find((r) => r.name === n)!;
+  assert.equal(byName("STARDUST_BACKUP_ACCESS_KEY").status, "failed");
+  assert.equal(byName("STARDUST_CSI_TOKEN").status, "missing");
+  const out = formatChecks(results);
+  assert.ok(!out.includes("dop_v1_secret_deploy") && !out.includes("secret_backup_key"));
+  assert.match(out, /would make the deployment fail/);
+
+  const down: Fetch = async () => { throw new Error("getaddrinfo ENOTFOUND api.digitalocean.com"); };
+  const [offline] = await checkCredentials(spec(), { DIGITALOCEAN_TOKEN: "t" }, down);
+  assert.equal(offline!.name, "DIGITALOCEAN_TOKEN");
+  assert.match(offline!.detail, /Could not check it: getaddrinfo/);
+});

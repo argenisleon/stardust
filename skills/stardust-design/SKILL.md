@@ -82,7 +82,7 @@ Optional top-level fields: `talosVersion` (for example `v1.14.7`) and `kubernete
 
 ## Before the first apply
 
-Call `requirements` with the spec and show the result: it lists every token and key the spec needs, the only permissions to give each, where to create it, and which are already set. Ask the user to create each token with only those permissions, never with full access: some are kept inside the cluster. Then call `credentials`: it opens a page on the user's computer where they paste the tokens, saved encrypted there. Never ask the user to paste a token in the chat. When they say they saved, call `requirements` again to confirm nothing required is missing.
+Call `requirements` with the spec and show the result: it lists every token and key the spec needs, the only permissions to give each, where to create it, and which are already set. Ask the user to create each token with only those permissions, never with full access: some are kept inside the cluster. Then call `credentials`: it opens a page on the user's computer where they paste the tokens, saved encrypted there. Never ask the user to paste a token in the chat. When they say they saved, call `check`: it tries each token against its provider, only reading, and says which are invalid, which lack a permission and which have more than needed. Show the user what failed and have them fix that token before `plan`.
 
 Also tell the user what they must prepare; stardust does not do these yet:
 

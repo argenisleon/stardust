@@ -25,6 +25,7 @@ Commands that only read the spec:
 Credentials kept encrypted on this machine, outside the repository (~/.stardust/credentials/<cluster>.enc,
 password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over them:
   credentials        Open a page on this computer to paste them, then wait until they are saved
+  check              Try each one against its provider, only reading: valid, missing or extra permissions
   credentials-set    Keep tokens: --env-file <plain .env> and/or NAME=value ... (NAME=value stays in the
                      shell history: prefer --env-file, then delete that file)
   credentials-unset  Forget them: NAME ...
@@ -148,6 +149,7 @@ async function main(): Promise<void> {
       console.log(formatRequirements(requirements(spec), process.env, await (await import("./credentials.js")).savedNames(spec)));
       break;
     }
+    case "check":
     case "credentials":
     case "credentials-set":
     case "credentials-unset":
@@ -524,10 +526,11 @@ main().catch((err: Error) => {
   process.exitCode = 1;
 });
 
-/** credentials, credentials-set and credentials-unset: they keep tokens on this machine. */
+/** check, credentials, credentials-set and credentials-unset: the tokens of the cluster. */
 async function credentialsCommand(command: string, spec: Spec, pairs: string[], envFile: string | undefined): Promise<void> {
   const creds = await import("./credentials.js");
   if (command === "credentials") return openCredentialsPage(spec);
+  if (command === "check") return checkCommand(spec);
   if (command === "credentials-unset") {
     if (!pairs.length) throw new SpecError("credentials-unset needs the NAMEs to forget after the spec.");
     console.log(await creds.changeCredentials(spec, { unset: pairs }));
@@ -555,4 +558,12 @@ ${page.url}`);
   const names = await page.done;
   console.log(names.length ? `Saved: ${names.join(", ")}.` : "The page expired; nothing was saved.");
   if (!names.length) process.exitCode = 1;
+}
+
+/** Tries each credential against its provider; fails the command if any would make the deployment fail. */
+async function checkCommand(spec: Spec): Promise<void> {
+  const { checkCredentials, formatChecks } = await import("./check.js");
+  const results = await checkCredentials(spec);
+  console.log(formatChecks(results));
+  if (results.some((r) => r.status === "failed" || r.status === "missing")) process.exitCode = 1;
 }

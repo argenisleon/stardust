@@ -111,7 +111,8 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
     permissions: [
       ...used(DO_SCOPES, d.resources),
       ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
-      "actions: read", "regions: read", "sizes: read", "vpc: read", "account: read",
+      // Without account: the token of the DigitalOcean tests deployed clusters without it.
+      "actions: read", "regions: read", "sizes: read", "vpc: read",
     ],
     create: "https://cloud.digitalocean.com/account/api/tokens",
     note: d.note("Choose \"Custom Scopes\", not \"Full Access\"."),

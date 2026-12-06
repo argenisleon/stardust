@@ -1,6 +1,6 @@
 # Cómo usa stardust una persona: diseñar y desplegar desde el agente
 
-Estado: **en curso**. Hechos: los pasos 1 (`requirements`), 2 (archivo cifrado) y 3 (página local). El resto es propuesta.
+Estado: **en curso**. Hechos: los pasos 1 (`requirements`), 2 (archivo cifrado), 3 (página local) y 4 (`check`). El resto es propuesta.
 
 ## Qué se quiere
 
@@ -39,7 +39,7 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 |---|---|---|---|
 | 1 | `requirements` (hecha) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
 | 2 | `credentials` (hecha) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
-| 3 | `check` (nueva) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
+| 3 | `check` (hecha) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
 | 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. | El plan y el costo. |
 | 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. | El resultado. |
 
@@ -107,7 +107,12 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.
 2. **Hecho.** Archivo cifrado de credenciales (`src/credentials.ts`) y su lectura en todo comando que llega al proveedor o al clúster (CLI) y en `plan`, `apply` y `rollout` (MCP). Solo guarda y carga los nombres que el spec usa, así que el archivo no puede fijar `PATH` ni otras variables, y nunca guarda la contraseña. Mientras no exista la página del paso 3: `bun run cli -- credentials-set stardust.yaml --env-file tokens.env` y `credentials-unset`.
 3. **Hecho.** `credentials` (MCP y `bun run cli -- credentials stardust.yaml`): página local con enlace de un solo uso, que solo responde a peticiones dirigidas a sí misma (`Host` y `Origin`), con elicitation en modo URL si el cliente la soporta y, si no, el enlace para mostrarlo. Probado con un cliente MCP real en los dos casos.
-4. `check`: validación de cada token contra la API de su proveedor.
+4. **Hecho.** `check` (MCP y `bun run cli -- check stardust.yaml`), solo con lecturas:
+   - DigitalOcean: valida el token, prueba la lectura de cada permiso que el spec usa y avisa si lee lo que ningún clúster necesita (dominios, bases de datos, Kubernetes, apps, facturación). El token de volúmenes, que se guarda en el clúster, no debe leer nada más que lo suyo ni ser el de despliegue. Crear y borrar no se puede comprobar sin crear algo.
+   - Google Cloud: `testIamPermissions` con los permisos exactos de los recursos del spec, incluidos los de crear.
+   - Hetzner y Vultr: si el token es válido; en Vultr, los permisos de su usuario que ningún clúster necesita.
+   - Backups: que la llave lea el bucket. Registro: que el token baje la imagen de la primera app.
+   - Con el token real de las pruebas de DigitalOcean resultó que el de despliegue no necesita `account: read`: se quitó de `requirements`.
 5. `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue.
 6. Skill `stardust-deploy`.
 7. Prueba real en DigitalOcean: medir los permisos mínimos del token de despliegue y del autoscaler, y probar el flujo completo desde Claude Code.

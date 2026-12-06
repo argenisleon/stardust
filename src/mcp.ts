@@ -186,6 +186,26 @@ server.registerTool(
 );
 
 server.registerTool(
+  "check",
+  {
+    title: "Check credentials",
+    description: "Tries each token and key the spec needs against its provider, only reading: whether it is valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs. Creates nothing and costs nothing. Call it after credentials and before plan; if something failed, show it to the user and have them fix that token.",
+    inputSchema: { spec: specArg },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ spec }) => {
+    try {
+      const parsed = parseSpec(spec);
+      await loadCredentials(parsed);
+      const { checkCredentials, formatChecks } = await import("./check.js");
+      return text(formatChecks(await checkCredentials(parsed)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
   "plan",
   {
     title: "Plan",
