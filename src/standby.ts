@@ -82,15 +82,14 @@ export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: {
   return applyStandby(spec, config, run, main, await engine.nodeAddresses(dir), { log: opts.log });
 }
 
-/** `apply` of a standby cluster with traffic: Cloudflare in front of both. */
+/** `apply` of a standby cluster with traffic: a balancer in front of both. */
 export async function trafficStep(spec: Spec, dir: string, opts: { baseDir?: string; request?: typeof fetch }): Promise<string[]> {
   if (!spec.standby?.traffic) return [];
   const engine = await import("./engine.js");
-  const { cloudflareAccount } = await import("./cloudflare.js");
-  const { ensureTraffic, routesOf } = await import("./traffic.js");
+  const { routesOf, trafficFor } = await import("./traffic/index.js");
   const main = await loadMain(spec, opts.baseDir ?? ".");
   const routes = routesOf(main.applied, await engine.poolAddresses(main.dir), spec, await engine.poolAddresses(dir));
-  return ensureTraffic(cloudflareAccount(), routes, opts.request);
+  return (await trafficFor(spec.standby.traffic, process.env, opts.request)).ensure(routes);
 }
 
 /** What `apply` does for the standby section. One line per database. */

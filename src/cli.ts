@@ -260,18 +260,17 @@ async function main(): Promise<void> {
         startApps: () => deployApps(promotedSpec, run, { auth: registryAuthFromEnv(), log, baseDir }),
         ...(applied.standby?.traffic ? {
           switchTraffic: async () => {
-            const { cloudflareAccount } = await import("./cloudflare.js");
-            const { switchTraffic } = await import("./traffic.js");
-            return switchTraffic(cloudflareAccount(), domains, spec.name, main.name);
+            const { trafficFor } = await import("./traffic/index.js");
+            return (await trafficFor(applied.standby!.traffic!)).switch(domains, spec.name, main.name);
           },
         } : {}),
       }));
       break;
     }
     case "monitor": {
-      const mon = await import("./monitor.js");
+      const mon = await import("./monitor/index.js");
       const { backupConfig } = await import("./backup.js");
-      const config = mon.monitorConfig();
+      const monitor = await mon.monitorFor("cloudflare");
       const backup = backupConfig();
       if (!backup) throw new SpecError("The monitor needs the STARDUST_BACKUP_ variables: its key comes from STARDUST_BACKUP_PASSWORD, which every cluster has.");
       const dir = engine.workdir(spec);
@@ -282,19 +281,19 @@ async function main(): Promise<void> {
           console.log(`Would stop watching cluster '${spec.name}'${reachable ? " and delete its check job" : ""}. Run it again with --yes to do it.`);
           break;
         }
-        console.log(await mon.removeCheck(spec, config, backup.password, run));
+        console.log(await mon.removeCheck(spec, await monitor.url(), backup.password, run));
         break;
       }
       if (!values.yes) {
-        console.log(`Would create or update the Cloudflare Worker '${mon.MONITOR.worker}' and its D1 database in account ${config.account} (free plan),`);
-        console.log(`and install in cluster '${spec.name}' a job that reports to it every minute whether its database replicas are in sync.`);
-        console.log(`Emails go from ${config.from} to ${config.to}. Run it again with --yes to do it.`);
+        for (const line of monitor.plan()) console.log(line);
+        console.log(`It would install in cluster '${spec.name}' a job that reports to the monitor every minute whether its database replicas are in sync.`);
+        console.log("Run it again with --yes to do it.");
         break;
       }
       if (!run) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
-      const deployed = await mon.deployMonitor(config, backup.password);
-      console.error(`Monitor at ${deployed.url}`);
-      console.log(await mon.installCheck(spec, backup, deployed.url, run));
+      const url = await monitor.deploy(backup.password);
+      console.error(`Monitor at ${url}`);
+      console.log(await mon.installCheck(spec, backup, url, run));
       break;
     }
     case "storage": {

@@ -150,8 +150,8 @@ export const SpecSchema = z
       of: z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml"),
       /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
       databases: z.array(DbName).min(1),
-      /** Sends the visitors of the domains of the apps to the cluster that works, with Cloudflare Load Balancing. */
-      traffic: z.literal("cloudflare").optional(),
+      /** Sends the visitors of the domains of the apps to the cluster that works: `cloudflare` is Cloudflare Load Balancing (traffic/). */
+      traffic: z.enum(["cloudflare"]).optional(),
     }).strict().optional(),
   })
   .strict()

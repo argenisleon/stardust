@@ -4,7 +4,9 @@ import { backupConfig } from "../src/backup.js";
 import { CERT_EXPIRES } from "../src/postgres.js";
 import { applyStandby, databasesOf, failover, RENEW_DAYS } from "../src/standby.js";
 import { parseSpec, type Spec } from "../src/spec.js";
-import { ensureTraffic, routesOf, switchTraffic } from "../src/traffic.js";
+import { ensureTraffic, switchTraffic } from "../src/traffic/cloudflare.js";
+import { trafficFor } from "../src/traffic/index.js";
+import { routesOf } from "../src/traffic/routes.js";
 
 const base = (name: string, region: string, extra = "") => `name: ${name}
 provider: digitalocean
@@ -195,6 +197,14 @@ test("switchTraffic: every domain only to the new main cluster, and the old one 
   assert.deepEqual([fake.store.lbs![0]!.default_pools, fake.store.lbs![0]!.fallback_pool], [[poolB!.id], poolB!.id]);
   assert.equal(poolA!.enabled, false);
   assert.match(lines.join("\n"), /receives no visitors even if it comes back/);
+});
+
+test("trafficFor: the Cloudflare balancer, with its account from the environment", async () => {
+  const fake = cloudflareFake();
+  const traffic = await trafficFor("cloudflare", { STARDUST_CLOUDFLARE_TOKEN: "t", STARDUST_CLOUDFLARE_ACCOUNT: cf.account }, fake.request);
+  await traffic.ensure(routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")));
+  assert.match((await traffic.switch(["shop.example.com"], "b", "a")).join(" "), /only to 'b'/);
+  await assert.rejects(trafficFor("cloudflare", {}), /STARDUST_CLOUDFLARE_TOKEN and STARDUST_CLOUDFLARE_ACCOUNT/);
 });
 
 // Keeps the type import used when the file is checked alone.

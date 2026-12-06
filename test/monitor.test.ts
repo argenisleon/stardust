@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHECK_SCRIPT, type Check, checkManifests, decide, deployMonitor, installCheck, MONITOR, monitorConfig, pingKey, removeCheck, workerSource } from "../src/monitor.js";
+import { CHECK_SCRIPT, checkManifests, installCheck, MONITOR, pingKey, removeCheck } from "../src/monitor/check.js";
+import { cloudflareMonitor, deployMonitor, monitorConfig, workerSource } from "../src/monitor/cloudflare.js";
+import { type Check, decide } from "../src/monitor/decide.js";
+import { monitorFor } from "../src/monitor/index.js";
 import { parseSpec } from "../src/spec.js";
 
 const spec = parseSpec(`name: here\nprovider: digitalocean\nregion: tor1\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 2 }]\nproviders: { digitalocean: { sshKeys: ["1"] } }`);
@@ -195,7 +198,16 @@ test("installCheck: needs the databases, applies the job and runs it once now", 
 test("removeCheck: deletes the job when reachable and forgets the cluster", async () => {
   const cf = cloudflare();
   const calls: string[][] = [];
-  assert.match(await removeCheck(spec, config, "pw", async (a) => (calls.push(a), ""), cf.request), /no longer watches/);
+  const url = await cloudflareMonitor(config, cf.request).url();
+  assert.match(await removeCheck(spec, url, "pw", async (a) => (calls.push(a), ""), cf.request), /no longer watches/);
   assert.equal(calls[0]![0], "delete");
   assert.ok(cf.calls.some((c) => c.method === "DELETE" && c.path === "https://stardust-monitor.acme.workers.dev/checks/here"));
+});
+
+test("monitorFor: the Cloudflare monitor, with its settings from the environment", async () => {
+  const cf = cloudflare();
+  const monitor = await monitorFor("cloudflare", env, cf.request);
+  assert.match(monitor.plan().join(" "), /Worker 'stardust-monitor'.*0123456789abcdef0123456789abcdef/);
+  assert.equal(await monitor.deploy("pw"), "https://stardust-monitor.acme.workers.dev");
+  await assert.rejects(monitorFor("cloudflare", {}), /STARDUST_CLOUDFLARE_TOKEN/);
 });

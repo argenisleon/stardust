@@ -1,6 +1,7 @@
-import { cloudflare, type CloudflareAccount, type Call, type Request } from "./cloudflare.js";
-import { INGRESS } from "./ingress.js";
-import { SpecError, type Spec } from "./spec.js";
+import { cloudflare, type CloudflareAccount, type Call, type Request } from "../cloudflare.js";
+import { SpecError } from "../spec.js";
+import type { Traffic } from "./index.js";
+import type { Routes, Site } from "./routes.js";
 
 /**
  * Cloudflare Load Balancing in front of a main cluster and the one that stands
@@ -18,45 +19,6 @@ export const TRAFFIC = {
   /** A cluster is down after failing this many checks in a row. */
   retries: 2,
 };
-
-/** Where a cluster receives visitors. */
-export interface Site {
-  cluster: string;
-  address: string;
-}
-
-export interface Routes {
-  domains: string[];
-  /** What Cloudflare asks each cluster to see that it works. */
-  check: { host: string; path: string };
-  main: Site;
-  standby: Site;
-}
-
-/** The load balancer of the pool that sends HTTPS to the cluster's ingress. */
-export function siteOf(spec: Spec, addresses: Record<string, string>): Site {
-  const pool = spec.pools.find((p) => p.loadBalancer?.ports.some((x) => x.listen === 443 && x.target === INGRESS.httpsPort) && p.count > 0);
-  if (!pool) throw new SpecError(`Cluster '${spec.name}' has no pool load balancer that sends 443 to ${INGRESS.httpsPort}: Cloudflare would have nowhere to send its visitors.`);
-  const address = addresses[pool.name];
-  if (!address) throw new SpecError(`The address of the load balancer of pool '${pool.name}' of cluster '${spec.name}' is not known yet. Run plan and apply of that cluster.`);
-  return { cluster: spec.name, address };
-}
-
-/** The domains the standby cluster serves, which the main one must serve too. */
-export function routesOf(main: Spec, mainAddresses: Record<string, string>, standby: Spec, standbyAddresses: Record<string, string>): Routes {
-  const apps = (standby.apps ?? []).filter((a) => a.domain);
-  const domains = apps.map((a) => a.domain!);
-  const served = new Set((main.apps ?? []).map((a) => a.domain).filter(Boolean));
-  const missing = domains.filter((d) => !served.has(d));
-  if (missing.length) throw new SpecError(`Cluster '${main.name}' has no app for ${missing.join(", ")}: both clusters must serve the same domains.`);
-  const first = apps[0]!;
-  return {
-    domains,
-    check: { host: first.domain!, path: first.healthcheck ?? "/" },
-    main: siteOf(main, mainAddresses),
-    standby: siteOf(standby, standbyAddresses),
-  };
-}
 
 const nameOf = (cluster: string) => `stardust-${cluster}`;
 
@@ -142,4 +104,11 @@ export async function switchTraffic(cf: CloudflareAccount, domains: string[], to
   if (old?.enabled) await call("PATCH", `${base}/pools/${old.id}`, { enabled: false });
   if (old) lines.push(`'${from}' is out of the load balancer: it receives no visitors even if it comes back.`);
   return lines;
+}
+
+export function cloudflareTraffic(cf: CloudflareAccount, request: Request = fetch): Traffic {
+  return {
+    ensure: (routes) => ensureTraffic(cf, routes, request),
+    switch: (domains, to, from) => switchTraffic(cf, domains, to, from, request),
+  };
 }
