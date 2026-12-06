@@ -25,3 +25,13 @@ Before finishing, ask: could a user doing this from Claude Code, with only the s
 - **Runtime:** Bun (`bun run lint`, `bun run typecheck`, `bun run test`). Scripts run with `--no-env-file`: a `.env` in the user's folder must never mix into stardust.
 - **Pre-push audit:** `fallow-audit` blocks new complexity, unused exports, import cycles and duplicates. Fix them (split functions, unexport); do not skip the hook.
 - **Branches:** work on a branch and merge to the default branch after the checks pass; do not push someone else's unpushed work without saying so.
+
+## Known gaps (2026-12-06)
+
+CLI commands with no MCP tool yet, so a user in Claude Code cannot do them without a terminal. Close them under the rule above, starting with what a first deployment with apps needs:
+
+1. `apps-workflow` (the GitHub Actions workflow that builds and pushes an app's image) and `secrets-set` / `secrets-unset` / `secrets-list` (the encrypted variables of the apps: the values must go through a local page, like `credentials`, never the chat).
+2. `apps` and `apps-env` (deploy only the apps, see their variables), `platform` and `storage` (install the platform on a running cluster).
+3. Databases: `postgres-*` and `mysql-*` backups, restores, replicas and promotion.
+4. `monitor`, `witness` and `failover` (watching a cluster, and a standby taking over).
+5. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).
