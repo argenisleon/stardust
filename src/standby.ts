@@ -82,6 +82,34 @@ export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: {
   return applyStandby(spec, config, run, main, await engine.nodeAddresses(dir), { log: opts.log });
 }
 
+/**
+ * The certificates of the apps' domains, from the main cluster to this one:
+ * with DNS in front, visitors reach this cluster straight, so it must already
+ * hold a valid certificate when it takes over, and its health check must pass
+ * over HTTPS. cert-manager here sees them current and does not ask again
+ * until their renewal time; apply copies them again each time.
+ */
+export async function copyCertificates(spec: Spec, from: Kubectl, to: Kubectl): Promise<string[]> {
+  const { APPS } = await import("./apps.js");
+  const lines: string[] = [];
+  for (const app of (spec.apps ?? []).filter((a) => a.domain)) {
+    const name = `${app.name}-tls`;
+    const raw = await from(["get", "secret", name, "-n", APPS.namespace, "--ignore-not-found", "-o", "json"]);
+    if (!raw.trim()) {
+      lines.push(`${app.domain}: the main cluster has no certificate yet; apply again once it has one.`);
+      continue;
+    }
+    const secret = JSON.parse(raw) as { type: string; data: Record<string, string>; metadata: { labels?: Record<string, string>; annotations?: Record<string, string> } };
+    const annotations = Object.fromEntries(Object.entries(secret.metadata.annotations ?? {}).filter(([k]) => k.startsWith("cert-manager.io/")));
+    await to(["apply", "-f", "-"], JSON.stringify({
+      apiVersion: "v1", kind: "Secret", type: secret.type, data: secret.data,
+      metadata: { name, namespace: APPS.namespace, labels: secret.metadata.labels ?? {}, annotations },
+    }));
+    lines.push(`${app.domain}: certificate copied from the main cluster.`);
+  }
+  return lines;
+}
+
 /** `apply` of a standby cluster with traffic: a balancer in front of both. */
 export async function trafficStep(spec: Spec, dir: string, opts: { baseDir?: string; request?: typeof fetch }): Promise<string[]> {
   if (!spec.standby?.traffic) return [];
@@ -89,7 +117,9 @@ export async function trafficStep(spec: Spec, dir: string, opts: { baseDir?: str
   const { routesOf, trafficFor } = await import("./traffic/index.js");
   const main = await loadMain(spec, opts.baseDir ?? ".");
   const routes = routesOf(main.applied, await engine.poolAddresses(main.dir), spec, await engine.poolAddresses(dir));
-  return (await trafficFor(spec.standby.traffic, process.env, opts.request)).ensure(routes);
+  const certificates = spec.standby.traffic === "cloudflare" ? [] : await copyCertificates(spec, main.run, (args, stdin) => engine.kubectl(dir, args, stdin));
+  const traffic = await trafficFor(spec.standby.traffic, { ...(opts.baseDir ? { baseDir: opts.baseDir } : {}), ...(opts.request ? { request: opts.request } : {}) });
+  return [...certificates, ...(await traffic.ensure(routes))];
 }
 
 /** What `apply` does for the standby section. One line per database. */

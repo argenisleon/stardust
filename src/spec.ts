@@ -153,8 +153,12 @@ export const SpecSchema = z
       of: SpecPath,
       /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
       databases: z.array(DbName).min(1),
-      /** Sends the visitors of the domains of the apps to the cluster that works: `cloudflare` is Cloudflare Load Balancing (traffic/). */
-      traffic: z.enum(["cloudflare"]).optional(),
+      /**
+       * Sends the visitors of the domains of the apps to the cluster that works
+       * (traffic/): `cloudflare` is Cloudflare Load Balancing; `{ witness: [specs] }`
+       * is DNS answered by those witnesses, each in a provider of its own.
+       */
+      traffic: z.union([z.literal("cloudflare"), z.object({ witness: z.array(SpecPath).min(1) }).strict()]).optional(),
     }).strict().optional(),
     /**
      * Where the `monitor` command makes this cluster report the state of its

@@ -138,7 +138,7 @@ const lbs = (ip: string) => ({ web: ip });
 
 test("routesOf: both clusters must serve the same domains, from a pool that receives HTTPS", () => {
   const routes = routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2"));
-  assert.deepEqual(routes, { domains: ["shop.example.com"], check: { host: "shop.example.com", path: "/up" }, main: { cluster: "a", address: "192.0.2.1" }, standby: { cluster: "b", address: "192.0.2.2" } });
+  assert.deepEqual(routes, { domains: ["shop.example.com"], check: { host: "shop.example.com", path: "/up" }, paths: { "shop.example.com": "/up" }, main: { cluster: "a", address: "192.0.2.1" }, standby: { cluster: "b", address: "192.0.2.2" } });
   const bare = parseSpec(base("a", "nyc3", "platform: { storage: true, postgres: [{ name: tienda }] }"));
   assert.throws(() => routesOf(bare, lbs("192.0.2.1"), standby, lbs("192.0.2.2")), /no app for shop.example.com/);
   assert.throws(() => routesOf(main, {}, standby, lbs("192.0.2.2")), /not known yet/);
@@ -201,10 +201,10 @@ test("switchTraffic: every domain only to the new main cluster, and the old one 
 
 test("trafficFor: the Cloudflare balancer, with its account from the environment", async () => {
   const fake = cloudflareFake();
-  const traffic = await trafficFor("cloudflare", { STARDUST_CLOUDFLARE_TOKEN: "t", STARDUST_CLOUDFLARE_ACCOUNT: cf.account }, fake.request);
+  const traffic = await trafficFor("cloudflare", { env: { STARDUST_CLOUDFLARE_TOKEN: "t", STARDUST_CLOUDFLARE_ACCOUNT: cf.account }, request: fake.request });
   await traffic.ensure(routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")));
-  assert.match((await traffic.switch(["shop.example.com"], "b", "a")).join(" "), /only to 'b'/);
-  await assert.rejects(trafficFor("cloudflare", {}), /STARDUST_CLOUDFLARE_TOKEN and STARDUST_CLOUDFLARE_ACCOUNT/);
+  assert.match((await traffic.switch(["shop.example.com"], { cluster: "b", address: "192.0.2.2" }, "a")).join(" "), /only to 'b'/);
+  await assert.rejects(trafficFor("cloudflare", { env: {} }), /STARDUST_CLOUDFLARE_TOKEN and STARDUST_CLOUDFLARE_ACCOUNT/);
 });
 
 // Keeps the type import used when the file is checked alone.

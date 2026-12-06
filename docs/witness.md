@@ -68,6 +68,51 @@ Para cambiar los ajustes (otro correo, añadir ntfy), se repiten el plan y el `-
 
 Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Para borrar el testigo: `stardust witness testigo.yaml --remove --yes`.
 
+## DNS en los testigos
+
+> **Sin probar en una nube.** Probado con pruebas automáticas: la zona y su validación, el servidor del testigo contra un PowerDNS falso, la copia de certificados y el envío a varios testigos. La configuración pasa `tofu validate` en los tres proveedores.
+
+La alternativa abierta al balanceador de Cloudflare de un [clúster suplente](standby.md): los testigos responden el DNS de los dominios de las apps.
+
+- **Cómo:** [PowerDNS](https://www.powerdns.com) en cada testigo, con un registro Lua por dominio. Da la IP del balanceador de A mientras A responde con 200 al `healthcheck` de la app por HTTPS, y la de B cuando no. Cada testigo revisa por su cuenta cada 5 segundos, y un clúster se da por caído tras 2 fallos seguidos.
+- **TTL de 30 segundos:** el cambio tarda eso más lo que guarden algunos resolvers. Los visitantes llegan directo a los clústeres, así que sus IP son públicas y no hay protección DDoS.
+- **Certificados:** B tiene que tener ya un certificado válido cuando recibe visitantes, y también para pasar la revisión por HTTPS. Por eso `apply` de B copia los certificados de los dominios desde A. cert-manager en B los da por buenos hasta su fecha de renovación, y cada `apply` los vuelve a copiar: conviene aplicar B una vez al mes (lo mismo que pide el certificado de PostgreSQL).
+- **Seguridad:** la zona solo cambia con una clave de administración que sale de `STARDUST_BACKUP_PASSWORD`, distinta de la de los clústeres. El servidor del testigo recibe los registros descritos (nombre, IP, ruta) y escribe él el Lua, después de validar cada valor. Nadie puede meter código en PowerDNS. Su API solo escucha dentro de la máquina.
+
+### Uso
+
+En el spec de cada testigo, la zona delegada y el nombre del testigo como servidor de nombres (fuera de la zona):
+
+```yaml
+witness:
+  name: testigo
+  provider: hetzner
+  region: fsn1
+  dns:
+    zone: apps.ejemplo.com          # los dominios de las apps van dentro: tienda.apps.ejemplo.com
+    nameserver: ns-testigo.ejemplo.com
+```
+
+En el spec de B:
+
+```yaml
+standby:
+  of: a.yaml
+  databases: [tienda]
+  traffic: { witness: [testigo.yaml, testigo2.yaml] }   # dos testigos en proveedores distintos
+```
+
+`apply` de B dice qué poner, una vez, en el DNS de la zona de arriba (donde se maneja hoy `ejemplo.com`):
+
+```
+apps.ejemplo.com NS ns-testigo.ejemplo.com
+apps.ejemplo.com NS ns-testigo2.ejemplo.com
+ns-testigo.ejemplo.com A <IP del testigo>
+ns-testigo2.ejemplo.com A <IP del segundo testigo>
+```
+
+Con un solo testigo funciona, pero si se cae ese testigo, los dominios dejan de resolver: el sitio se cae aunque A y B estén bien. Por eso se recomiendan dos, en proveedores distintos entre sí y de los clústeres. En los clústeres no corre ningún servidor de nombres: Talos ocupa el puerto 53 de los nodos con su propio DNS, y los balanceadores de DigitalOcean y Hetzner no reciben UDP.
+
 ## Límites
 
 - **El testigo es una sola máquina.** Si se cae, el tráfico y las bases de datos siguen igual, pero nadie avisa. Por ahora no hay nada que vigile al testigo.

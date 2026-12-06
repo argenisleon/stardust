@@ -1,5 +1,6 @@
 import { MONITOR } from "../monitor/check.js";
 import { decide } from "../monitor/decide.js";
+import { zoneChanges } from "./dns.js";
 
 /**
  * The monitor as it runs on the witness: one file for Bun, with no packages.
@@ -19,6 +20,7 @@ import net from "node:net";
 import tls from "node:tls";
 const STALE_MS = ${MONITOR.staleMs};
 ${decide.toString()}
+${zoneChanges.toString()}
 const env = process.env;
 const creds = env.CREDENTIALS_DIRECTORY;
 const cert = readFileSync(env.TLS_CERT ?? creds + "/tls.crt", "utf8");
@@ -104,6 +106,24 @@ async function alert(subject, text) {
   return results.some((r) => r.status === "fulfilled");
 }
 
+/** The witness's own PowerDNS, through its HTTP API on this machine (compile.ts dnsSetup). */
+async function pdns(method, path, body) {
+  const res = await fetch((env.PDNS_URL ?? "http://127.0.0.1:8081") + "/api/v1/servers/localhost" + path, {
+    method, headers: { "x-api-key": env.PDNS_API_KEY, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000),
+  });
+  if (method === "GET" && res.status === 404) return null;
+  const text = await res.text();
+  if (!res.ok) throw new Error("PowerDNS answered " + res.status + ": " + text.slice(0, 300));
+  return text ? JSON.parse(text) : {};
+}
+
+async function syncZone(z) {
+  const current = await pdns("GET", "/zones/" + z.zone + ".");
+  const change = zoneChanges(z, current ? current.rrsets.map((r) => ({ name: r.name, type: r.type })) : null);
+  await pdns(change.method, change.path, change.body);
+}
+
 let ticking = false;
 async function tick() {
   if (ticking) return;
@@ -126,6 +146,18 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname === "/health") return new Response("ok");
+    if (req.method === "PUT" && url.pathname === "/dns") {
+      if (!env.ADMIN_KEY || !env.PDNS_API_KEY) return new Response("this witness answers no zone", { status: 409 });
+      if (req.headers.get("authorization") !== "Bearer " + env.ADMIN_KEY) return new Response("forbidden", { status: 403 });
+      const z = await req.json().catch(() => null);
+      if (!z || typeof z.zone !== "string" || !Array.isArray(z.nameservers) || !Array.isArray(z.records)) return new Response("bad request", { status: 400 });
+      try {
+        await syncZone(z);
+        return new Response("ok");
+      } catch (err) {
+        return new Response(err.message, { status: /^PowerDNS/.test(err.message) ? 502 : 400 });
+      }
+    }
     if (!authorized(req)) return new Response("forbidden", { status: 403 });
     if (req.method === "GET" && url.pathname === "/status") {
       return Response.json({ now: Date.now(), checks: db.query("SELECT * FROM checks ORDER BY name").all() });

@@ -46,12 +46,51 @@ WantedBy=multi-user.target
 `;
 
 /**
- * What the machine does on its first boot (cloud-init): security updates on
- * their own, Bun, the server, its settings and certificate, and the service.
- * The settings and the key come from OpenTofu (the variable and the tls
- * provider), so they are not in the generated file.
+ * PowerDNS for the zone of the witness (traffic/witness.ts): its records live
+ * in LMDB and change only through its HTTP API, which listens on the machine
+ * alone and which the witness's server calls. Port 53 is its own: a stub
+ * resolver there is turned off, and the machine resolves through it instead.
  */
-export function cloudInit(): string {
+export function dnsSetup(dns: NonNullable<Witness["dns"]>): string {
+  return `#!/bin/sh
+set -eu
+. /etc/stardust-witness/env
+if systemctl is-active --quiet systemd-resolved; then
+  mkdir -p /etc/systemd/resolved.conf.d
+  printf '[Resolve]\\nDNSStubListener=no\\n' >/etc/systemd/resolved.conf.d/stardust.conf
+  systemctl restart systemd-resolved
+  ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+fi
+rm -f /etc/powerdns/pdns.d/*.conf
+cat > /etc/powerdns/pdns.conf <<EOF
+launch=lmdb
+lmdb-filename=/var/lib/powerdns/pdns.lmdb
+enable-lua-records=yes
+local-address=0.0.0.0
+local-port=53
+api=yes
+api-key=$PDNS_API_KEY
+webserver=yes
+webserver-address=127.0.0.1
+webserver-port=8081
+webserver-allow-from=127.0.0.1
+default-soa-content=${dns.nameserver}. hostmaster.${dns.zone}. 0 10800 3600 604800 30
+EOF
+chown root:pdns /etc/powerdns/pdns.conf
+chmod 0640 /etc/powerdns/pdns.conf
+systemctl enable pdns
+systemctl restart pdns
+`;
+}
+
+/**
+ * What the machine does on its first boot (cloud-init): security updates on
+ * their own, Bun, the server, its settings and certificate, and the service;
+ * and PowerDNS when the witness answers a zone. The settings and the key come
+ * from OpenTofu (the variable and the tls provider), so they are not in the
+ * generated file.
+ */
+export function cloudInit(dns?: Witness["dns"]): string {
   const file = (path: string, content: string, mode = "0644") =>
     `- path: ${path}\n  permissions: "${mode}"\n  encoding: b64\n  content: ${content}`;
   const install = [
@@ -64,15 +103,17 @@ export function cloudInit(): string {
     "#cloud-config",
     "package_update: true",
     "package_upgrade: true",
-    "packages: [curl, unzip, unattended-upgrades]",
+    `packages: [curl, unzip, unattended-upgrades${dns ? ", pdns-server, pdns-backend-lmdb" : ""}]`,
     "write_files:",
     file("/opt/stardust-witness/server.js", b64(serverSource())),
     file("/etc/stardust-witness/env", "${base64encode(var.settings)}", "0600"),
     file("/etc/stardust-witness/tls.crt", "${base64encode(tls_self_signed_cert.this.cert_pem)}", "0600"),
     file("/etc/stardust-witness/tls.key", "${base64encode(tls_private_key.this.private_key_pem)}", "0600"),
     file("/etc/systemd/system/stardust-witness.service", b64(UNIT)),
+    ...(dns ? [file("/opt/stardust-witness/dns-setup.sh", b64(dnsSetup(dns)), "0700")] : []),
     "runcmd:",
     `- [sh, -c, "${install}"]`,
+    ...(dns ? ["- [sh, /opt/stardust-witness/dns-setup.sh]"] : []),
     "- [systemctl, daemon-reload]",
     "- [systemctl, enable, --now, stardust-witness]",
     "",
@@ -101,7 +142,12 @@ export function compileWitness(w: Witness): Obj {
   const machine = WITNESS_MACHINES[w.provider];
   const name = `stardust-witness-${w.name}`;
   const address = ADDRESS[w.provider];
-  const userData = cloudInit();
+  const userData = cloudInit(w.dns);
+  /** Port 443 for the clusters; 53 too, over UDP and TCP, when it answers a zone. */
+  const ports: { proto: "tcp" | "udp"; port: string; note: string }[] = [
+    { proto: "tcp", port: "443", note: "Reports of the clusters" },
+    ...(w.dns ? (["udp", "tcp"] as const).map((proto) => ({ proto, port: "53", note: `DNS of ${w.dns!.zone}` })) : []),
+  ];
 
   res("tls_private_key", "this", { algorithm: "ECDSA", ecdsa_curve: "P256" });
   res("tls_self_signed_cert", "this", {
@@ -116,7 +162,7 @@ export function compileWitness(w: Witness): Obj {
 
   if (w.provider === "hetzner") {
     res("hcloud_primary_ip", "this", { name, type: "ipv4", location: w.region, auto_delete: false });
-    res("hcloud_firewall", "this", { name, rule: [{ direction: "in", protocol: "tcp", port: "443", source_ips: EVERYWHERE, description: "Reports of the clusters" }] });
+    res("hcloud_firewall", "this", { name, rule: ports.map((p) => ({ direction: "in", protocol: p.proto, port: p.port, source_ips: EVERYWHERE, description: p.note })) });
     res("hcloud_server", "this", {
       name, server_type: machine.type, image: "debian-13", location: w.region, user_data: userData,
       firewall_ids: ["${hcloud_firewall.this.id}"],
@@ -126,9 +172,11 @@ export function compileWitness(w: Witness): Obj {
   } else if (w.provider === "vultr") {
     res("vultr_reserved_ip", "this", { label: name, region: w.region, ip_type: "v4" });
     res("vultr_firewall_group", "this", { description: name });
-    res("vultr_firewall_rule", "https", {
-      firewall_group_id: "${vultr_firewall_group.this.id}", protocol: "tcp", ip_type: "v4", subnet: "0.0.0.0", subnet_size: 0, port: "443", notes: "Reports of the clusters",
-    });
+    for (const p of ports) {
+      res("vultr_firewall_rule", p.port === "443" ? "https" : `dns_${p.proto}`, {
+        firewall_group_id: "${vultr_firewall_group.this.id}", protocol: p.proto, ip_type: "v4", subnet: "0.0.0.0", subnet_size: 0, port: p.port, notes: p.note,
+      });
+    }
     res("vultr_instance", "this", {
       label: name, hostname: name, plan: machine.type, region: w.region,
       // Debian 13 x64 (trixie).
@@ -144,7 +192,7 @@ export function compileWitness(w: Witness): Obj {
     res("digitalocean_reserved_ip_assignment", "this", { ip_address: "${digitalocean_reserved_ip.this.ip_address}", droplet_id: "${digitalocean_droplet.this.id}" });
     res("digitalocean_firewall", "this", {
       name, droplet_ids: ["${digitalocean_droplet.this.id}"],
-      inbound_rule: [{ protocol: "tcp", port_range: "443", source_addresses: EVERYWHERE }],
+      inbound_rule: ports.map((p) => ({ protocol: p.proto, port_range: p.port, source_addresses: EVERYWHERE })),
       // DigitalOcean blocks what a firewall does not allow, outbound too: updates, Bun, SMTP and ntfy go out.
       outbound_rule: [
         { protocol: "tcp", port_range: "1-65535", destination_addresses: EVERYWHERE },

@@ -29,7 +29,7 @@ export interface WitnessPlan {
 
 /** Saves a plan of the witness. Its settings come from the environment now, not when it is applied. */
 export async function planWitness(w: Witness, env: Record<string, string | undefined> = process.env, dir = witnessDir(w)): Promise<WitnessPlan> {
-  const settings = witnessSettings(env);
+  const settings = witnessSettings(env, w);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "main.tf.json"), JSON.stringify(compileWitness(w), null, 2));
   await tofu(dir, ["init", "-input=false", "-no-color"]);

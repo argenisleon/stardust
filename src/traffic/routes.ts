@@ -16,6 +16,8 @@ export interface Routes {
   domains: string[];
   /** What the balancer asks each cluster to see that it works. */
   check: { host: string; path: string };
+  /** The health check path of each domain's app. */
+  paths: Record<string, string>;
   main: Site;
   standby: Site;
 }
@@ -40,6 +42,7 @@ export function routesOf(main: Spec, mainAddresses: Record<string, string>, stan
   return {
     domains,
     check: { host: first.domain!, path: first.healthcheck ?? "/" },
+    paths: Object.fromEntries(apps.map((a) => [a.domain!, a.healthcheck ?? "/"])),
     main: siteOf(main, mainAddresses),
     standby: siteOf(standby, standbyAddresses),
   };

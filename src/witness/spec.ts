@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import YAML from "yaml";
 import { z } from "zod";
 import { CATALOG } from "../catalog.js";
@@ -18,11 +19,19 @@ import { Name, SpecError } from "../spec.js";
 export const WITNESS_PROVIDERS = ["hetzner", "vultr", "digitalocean"] as const;
 export type WitnessProvider = (typeof WITNESS_PROVIDERS)[number];
 
+const HostName = z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as apps.example.com");
+
 export const WitnessSchema = z.object({
   witness: z.object({
     name: Name,
     provider: z.enum(WITNESS_PROVIDERS),
     region: z.string().min(1),
+    /**
+     * Answers the DNS of a zone delegated to it, for the traffic of standby
+     * clusters (traffic/witness.ts): `zone` holds the domains of the apps;
+     * `nameserver` is the host name, outside the zone, that points to the witness.
+     */
+    dns: z.object({ zone: HostName, nameserver: HostName }).strict().optional(),
   }).strict(),
 }).strict();
 
@@ -58,6 +67,12 @@ export const WITNESS_ENV = {
   ntfy: "STARDUST_NTFY_URL",
 } as const;
 
+/** The key of the witness's own PowerDNS API: from the backup password, so a plan again does not change it. */
+export const pdnsKey = (password: string): string => createHash("sha256").update(`stardust-pdns:${password}`).digest("hex");
+
+/** The key that changes the witness's zone: stardust has it, the clusters (which have only pingKey's) do not. */
+export const adminKey = (password: string): string => createHash("sha256").update(`stardust-admin:${password}`).digest("hex");
+
 const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 
 /**
@@ -66,11 +81,11 @@ const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
  * stardust: the clusters' key from the backup password, and the channels of
  * the alerts, email over SMTP and/or ntfy.
  */
-export function witnessSettings(env: Record<string, string | undefined> = process.env): { file: string; channels: string[] } {
+export function witnessSettings(env: Record<string, string | undefined> = process.env, w?: Witness): { file: string; channels: string[] } {
   const get = (k: keyof typeof WITNESS_ENV) => env[WITNESS_ENV[k]]?.trim() ?? "";
   const password = get("password");
   if (!password) throw new SpecError(`The witness needs ${WITNESS_ENV.password}: the clusters report with a key made from it.`);
-  const values: Record<string, string> = { PING_KEY: pingKey(password), PORT: "443" };
+  const values: Record<string, string> = { PING_KEY: pingKey(password), PORT: "443", ...(w?.dns ? { PDNS_API_KEY: pdnsKey(password), ADMIN_KEY: adminKey(password) } : {}) };
   const channels: string[] = [];
   const smtp = get("smtp");
   if (smtp) {

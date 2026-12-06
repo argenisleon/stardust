@@ -109,6 +109,6 @@ export async function switchTraffic(cf: CloudflareAccount, domains: string[], to
 export function cloudflareTraffic(cf: CloudflareAccount, request: Request = fetch): Traffic {
   return {
     ensure: (routes) => ensureTraffic(cf, routes, request),
-    switch: (domains, to, from) => switchTraffic(cf, domains, to, from, request),
+    switch: (domains, to, from) => switchTraffic(cf, domains, to.cluster, from, request),
   };
 }

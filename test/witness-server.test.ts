@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { pingKey } from "../src/monitor/check.js";
 import { serverSource } from "../src/witness/server.js";
+import { adminKey } from "../src/witness/spec.js";
 import { tempDir } from "./tmp.js";
 
 const KEY = pingKey("pw");
@@ -54,6 +55,29 @@ const until = async (what: () => boolean, ms = 3000) => {
 const smtp = await fakeSmtp();
 const notes: { topic: string; title: string; message: string }[] = [];
 const ntfy = Bun.serve({ port: 0, fetch: async (req) => (notes.push((await req.json()) as never), new Response("ok")) });
+/** PowerDNS's HTTP API, keeping the zones it is given. */
+const zones = new Map<string, { name: string; rrsets: { name: string; type: string; records: { content: string }[] }[] }>();
+const pdnsKeys: string[] = [];
+const pdns = Bun.serve({
+  port: 0,
+  fetch: async (req) => {
+    pdnsKeys.push(req.headers.get("x-api-key") ?? "");
+    const url = new URL(req.url);
+    const name = decodeURIComponent(url.pathname.split("/zones/")[1] ?? "");
+    if (req.method === "GET") return zones.has(name) ? Response.json(zones.get(name)) : new Response("not found", { status: 404 });
+    const body = (await req.json()) as { name: string; nameservers: string[]; rrsets: { name: string; type: string; changetype?: string; records?: { content: string }[] }[] };
+    if (req.method === "POST") {
+      zones.set(body.name, { name: body.name, rrsets: [{ name: body.name, type: "SOA", records: [] }, { name: body.name, type: "NS", records: body.nameservers.map((content) => ({ content })) }, ...body.rrsets.map((r) => ({ name: r.name, type: r.type, records: r.records ?? [] }))] });
+      return Response.json(zones.get(body.name), { status: 201 });
+    }
+    const zone = zones.get(name)!;
+    for (const change of body.rrsets) {
+      zone.rrsets = zone.rrsets.filter((r) => !(r.name === change.name && r.type === change.type));
+      if (change.changetype === "REPLACE") zone.rrsets.push({ name: change.name, type: change.type, records: change.records ?? [] });
+    }
+    return new Response(null, { status: 204 });
+  },
+});
 const dir = tempDir("witness-server-");
 writeFileSync(path.join(dir, "server.js"), serverSource());
 const port = 20_000 + Math.floor(Math.random() * 20_000);
@@ -66,12 +90,13 @@ const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
     PING_KEY: KEY, FROM: "stardust@alertas.example.com", TO: "ops@example.com",
     SMTP_URL: `smtps://user%40x:p%3Ass@127.0.0.1:${smtp.port}`,
     NTFY_URL: `http://127.0.0.1:${ntfy.port}/stardust-alerts`,
+    PDNS_URL: `http://127.0.0.1:${pdns.port}`, PDNS_API_KEY: "pdns-key", ADMIN_KEY: adminKey("pw"),
   },
   stdout: "pipe", stderr: "pipe",
 });
 let log = "";
 for (const stream of [child.stdout, child.stderr]) void (async () => { for await (const chunk of stream) log += new TextDecoder().decode(chunk); })();
-after(() => { child.kill(); smtp.close(); ntfy.stop(true); });
+after(() => { child.kill(); smtp.close(); ntfy.stop(true); pdns.stop(true); });
 
 const base = `https://127.0.0.1:${port}`;
 const call = (method: string, p: string, body?: unknown, auth = KEY) =>
@@ -125,4 +150,21 @@ test("witness monitor: finds the server, trusts only its certificate, and refuse
   await assert.rejects(monitor.deploy("another"), /another STARDUST_BACKUP_PASSWORD/);
   const stranger = witnessMonitor(w, "t.yaml", fetch, async () => ({ url: base }));
   await assert.rejects(stranger.deploy("pw"), /does not answer/);
+});
+
+test("witness server: keeps its PowerDNS zone as stardust sends it, and only with the admin key", async () => {
+  const zone = { zone: "apps.example.com", nameservers: ["ns-t1.example.com"], records: [{ name: "shop.apps.example.com", ttl: 30, failover: { path: "/up", groups: [["192.0.2.1"], ["192.0.2.2"]] } }] };
+  assert.equal((await call("PUT", "/dns", zone)).status, 403, "the clusters' key cannot change it");
+  assert.equal((await call("PUT", "/dns", zone, adminKey("pw"))).status, 200);
+  const created = zones.get("apps.example.com.")!;
+  assert.deepEqual(created.rrsets.map((r) => r.type), ["SOA", "NS", "LUA"]);
+  assert.ok(created.rrsets[2]!.records[0]!.content.includes("ifurlup('https://shop.apps.example.com/up'"));
+  assert.ok(pdnsKeys.every((k) => k === "pdns-key"));
+
+  const switched = { ...zone, records: [{ name: "shop.apps.example.com", ttl: 30, a: ["192.0.2.2"] }] };
+  assert.equal((await call("PUT", "/dns", switched, adminKey("pw"))).status, 200);
+  assert.deepEqual(zones.get("apps.example.com.")!.rrsets.filter((r) => r.name === "shop.apps.example.com.").map((r) => [r.type, r.records[0]!.content]), [["A", "192.0.2.2"]]);
+
+  const bad = { ...zone, records: [{ name: "shop.apps.example.com", ttl: 30, failover: { path: "/up')--", groups: [["192.0.2.1"]] } }] };
+  assert.equal((await call("PUT", "/dns", bad, adminKey("pw"))).status, 400);
 });
