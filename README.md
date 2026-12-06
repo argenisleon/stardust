@@ -167,7 +167,7 @@ bun run mcp
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
 
-El repositorio es también un plugin de Claude Code: incluye el servidor MCP y dos skills. [`stardust-design`](skills/stardust-design/SKILL.md) guía el diseño (requisitos, especificación, diagrama y costo), sin credenciales. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guía el despliegue: pide los tokens con solo los permisos que el spec necesita, en una página local y nunca en el chat, los comprueba, planifica, muestra el costo y aplica solo con la aprobación del usuario (ver [docs/flujo-usuario.md](docs/flujo-usuario.md)).
+El repositorio es también un plugin de Claude Code: incluye el servidor MCP y dos skills. [`stardust-design`](skills/stardust-design/SKILL.md) guía el diseño (requisitos, especificación, diagrama y costo), sin credenciales. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guía el despliegue: pide los tokens con solo los permisos que el spec necesita, en una página local y nunca en el chat, los comprueba, planifica, muestra el costo y aplica solo con la aprobación del usuario (ver [docs/flujo-usuario.md](docs/flujo-usuario.md); los permisos de cada token, en [docs/tokens.md](docs/tokens.md)).
 
 ## Antes del primer despliegue
 

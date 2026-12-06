@@ -44,7 +44,9 @@ test("the deploy token never leaves this machine: the autoscaler asks for a toke
   const own = byName(auto, "STARDUST_AUTOSCALER_TOKEN");
   assert.equal(own.kept, "cluster");
   assert.ok(own.permissions.includes("droplet: create, read, update, delete"));
-  assert.ok(!own.permissions.some((p) => /^(firewall|load_balancer|image|tag): .*(create|delete)/.test(p)), "it cannot create or delete anything but machines");
+  assert.ok(!own.permissions.some((p) => /^(firewall|load_balancer|image): .*(create|delete)/.test(p)), "it cannot create or delete firewalls, load balancers or images");
+  // Measured on DigitalOcean: creating a droplet with tags needs tag: create; a new node updates the peers firewall.
+  assert.ok(own.permissions.includes("tag: create, read") && own.permissions.includes("firewall: read, update"));
   for (const provider of ["hetzner", "vultr", "gcp"]) {
     const r = byName(spec("", provider, "[{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]"), "STARDUST_AUTOSCALER_TOKEN");
     assert.equal(r.kept, "cluster", provider);
@@ -85,6 +87,22 @@ test("each provider asks for its own credentials, with how to limit them", () =>
   assert.match(byName(spec("", "vultr"), "VULTR_API_KEY").note!, /Access Control/);
   assert.deepEqual(names(spec("", "gcp")), ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"]);
   assert.equal(byName(spec("", "gcp"), "GOOGLE_PROJECT").secret, false);
+});
+
+test("docs/tokens.md lists every DigitalOcean permission asked for", () => {
+  // The page people read to create their tokens must not fall behind the code.
+  const doc = readFileSync("docs/tokens.md", "utf8");
+  const big = spec("providers: { digitalocean: { sshKeys: ['1'] } }\nplatform: { storage: true }", "digitalocean", "[{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]");
+  const withLb = parseSpec(`
+name: big
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { count: 3 }
+pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
+  for (const r of [...requirements(big), ...requirements(withLb)]) {
+    for (const p of r.permissions) assert.ok(doc.includes(`\`${p}\``), `${r.name}: ${p} is not in docs/tokens.md`);
+  }
 });
 
 test("the listing says which are set, never their values", () => {

@@ -22,7 +22,7 @@ Por nodo se suman unos 3,65 USD de IP pública y 5 USD de disco (50 GB). Cada ba
 
 ## 1. Credenciales
 
-Cree una cuenta de servicio con el rol *Compute Admin* en el proyecto y descargue su clave en JSON.
+Cree una cuenta de servicio con los roles de [`tokens.md`](tokens.md#google-cloud) en el proyecto (o *Compute Admin*, más amplio, para una prueba) y descargue su clave en JSON.
 
 ```bash
 export GOOGLE_PROJECT=mi-proyecto

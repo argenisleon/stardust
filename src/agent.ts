@@ -42,6 +42,15 @@ export class AgentError extends Error {
 
 export type InstanceState = "instanceRunning" | "instanceCreating" | "instanceDeleting";
 
+/**
+ * The line that says why: OpenTofu puts it after "tofu apply failed:", as
+ * "Error: ...", so the first line alone was empty in the agent's log.
+ */
+export function failureLine(message: string): string {
+  const lines = message.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => l.startsWith("Error:")) ?? lines.find((l) => !l.endsWith(":")) ?? lines[0] ?? message;
+}
+
 export class Autoscaler {
   private spec!: Spec;
   /** Nodes each pool should have. */
@@ -197,7 +206,7 @@ export class Autoscaler {
         if (removed.length) await this.waitDetached(removed.map((r) => this.nodeName(r.pool, r.index)));
         await this.deps.apply(this.spec, expandNodes(this.spec, members), removed.map(keyOf));
       } catch (err) {
-        this.deps.log(`apply failed, will retry: ${(err as Error).message.split("\n")[0]}`);
+        this.deps.log(`apply failed, will retry: ${failureLine((err as Error).message)}`);
         await new Promise((resolve) => setTimeout(resolve, this.deps.retryDelayMs ?? 30_000));
         this.dirty = true;
         continue;
