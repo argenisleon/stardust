@@ -44,9 +44,13 @@ export async function previewDestroy(dir: string, deps: DestroyDeps = defaults):
   const at = deps.now();
   const id = createHash("sha256").update(JSON.stringify([spec.name, resources, volumes?.map((v) => v.id), at])).digest("hex").slice(0, 16);
   await writeFile(path.join(dir, FILE), JSON.stringify({ id, at }));
+  // Talos resources are settings kept in the state, not things in the provider's account.
+  const cloud = resources.filter((r) => !r.startsWith("talos_"));
+  const settings = resources.length - cloud.length;
   const text = [
-    `Destroying cluster '${spec.name}' deletes ${resources.length} resource(s), and every app running in it stops:`,
-    ...resources.map((r) => `  - ${r}`),
+    `Destroying cluster '${spec.name}' deletes ${cloud.length} resource(s) in the provider's account, and every app running in it stops:`,
+    ...cloud.map((r) => `  - ${r}`),
+    ...(settings ? [`  and ${settings} Talos setting(s) of the cluster.`] : []),
     volumesText(volumes),
     `This cannot be undone. The id ${id} is valid for 15 minutes.`,
   ].join("\n");

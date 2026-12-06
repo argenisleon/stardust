@@ -103,6 +103,8 @@ bun run cli -- destroy stardust.yaml --yes
 
 Después revise en el panel de DigitalOcean que no queden máquinas (*droplets*), imágenes propias (Images → Custom Images), firewalls ni etiquetas `stardust-demo-do`.
 
+Desde Claude Code, el skill `stardust-deploy` lo hace con las herramientas MCP `destroy_plan` (muestra qué se borra, discos incluidos, y da un identificador) y `destroy` (borra solo con ese identificador y con su respuesta sobre los discos). Probado el 2026-12-06 con un clúster con balanceador: `destroy_plan` listó lo que se iba a borrar y `destroy` borró los 13 recursos sin dejar nada en la cuenta.
+
 ## Si algo falla a medias
 
 Las máquinas ya creadas se siguen cobrando. `destroy` borra lo que el estado conozca; lo que quede, bórrelo en el panel.

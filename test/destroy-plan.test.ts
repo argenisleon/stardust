@@ -21,7 +21,7 @@ function setup(storage = false, volumes: DestroyDeps["volumes"] = async () => []
   let clock = 1_000_000;
   const destroyed: unknown[] = [];
   const deps: DestroyDeps = {
-    resources: async () => ["digitalocean_droplet.cp_1", "digitalocean_droplet.web_1", "digitalocean_firewall.base"],
+    resources: async () => ["digitalocean_droplet.cp_1", "digitalocean_droplet.web_1", "digitalocean_firewall.base", "talos_machine_secrets.this"],
     volumes,
     destroy: async (_dir, choice) => { destroyed.push(choice); return "Destroy complete!"; },
     now: () => clock,
@@ -32,7 +32,9 @@ function setup(storage = false, volumes: DestroyDeps["volumes"] = async () => []
 test("destroy_plan lists what would be deleted and deletes nothing", async () => {
   const s = setup();
   const { id, text } = await previewDestroy(s.dir, s.deps);
-  assert.match(text, /deletes 3 resource\(s\)/);
+  assert.match(text, /deletes 3 resource\(s\) in the provider/);
+  assert.match(text, /and 1 Talos setting/);
+  assert.ok(!text.includes("talos_machine_secrets"), "settings are counted, not listed");
   assert.match(text, /digitalocean_firewall\.base/);
   assert.match(text, /no disks/);
   assert.ok(text.includes(id));
