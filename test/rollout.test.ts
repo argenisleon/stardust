@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { tempDir } from "./tmp.js";
-import path from "node:path";
 import { test } from "node:test";
 import { ADDON_DEPLOYMENTS } from "../src/catalog.js";
 import { compile } from "../src/compile.js";

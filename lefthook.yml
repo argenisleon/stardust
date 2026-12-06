@@ -1,0 +1,38 @@
+# Git hooks, installed by `bun install` (the `prepare` script runs
+# scripts/install-hooks.sh). Run a hook by hand with `bunx lefthook run pre-commit`;
+# skip every hook once with `LEFTHOOK=0 git commit …`, or one job with
+# `LEFTHOOK_EXCLUDE=fallow-audit git push`.
+#
+# Lefthook hides the unstaged hunks of partially staged files while pre-commit
+# runs, so only the staged content is checked.
+
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: true
+  jobs:
+    # oxlint + anti-slop (oxlint.config.ts) on the staged files. Warnings do
+    # not block; errors do.
+    - name: lint
+      glob: '**/*.{ts,mts,js,mjs}'
+      exclude:
+        - 'tools/oxlint/anti-slop/**'
+        - 'dist/**'
+      run: bun scripts/lint.ts {staged_files}
+
+    # tsc checks the whole project (one tsconfig), a few seconds.
+    - name: typecheck
+      glob: '**/*.{ts,mts}'
+      run: bun run typecheck
+
+    - name: conflict-markers
+      run: "! grep -nE '^(<<<<<<<|>>>>>>>)( |$)' {staged_files}"
+
+pre-push:
+  jobs:
+    # fallow audit of the pushed commits (.lefthook/pre-push/fallow-audit.sh):
+    # fails only on findings those commits introduce.
+    - name: fallow-audit
+      script: fallow-audit.sh
+      runner: sh
+      use_stdin: true

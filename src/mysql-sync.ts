@@ -145,8 +145,8 @@ export interface Options {
   password?: () => string;
 }
 
-/** The other database's secret, for this one: the same users and passwords, this database's address. */
-export function mysqlCredentials(source: { data?: Record<string, string> }, from: string, name: string): { password: string; root: string } {
+/** The other database's secret, for this one: the same users and passwords. */
+export function mysqlCredentials(source: { data?: Record<string, string> }, from: string): { password: string; root: string } {
   const data = source.data ?? {};
   const text = (k: string) => (data[k] ? Buffer.from(data[k]!, "base64").toString() : "");
   if (!text("password") || !text("root-password")) throw new SpecError(`Secret ${from}-app of the other cluster has no password or root-password.`);
@@ -195,7 +195,7 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
   await apply(peer.run, [sourceService(req.from)]);
   const ca = (await peer.run(["exec", `${req.from}-0`, ...inDb, "-c", "mysql", "--", "cat", "/var/lib/mysql/ca.pem"])).trim();
   if (!ca.includes("BEGIN CERTIFICATE")) throw new SpecError(`MySQL '${req.from}' of cluster '${peer.spec.name}' has no certificate authority in its data folder.`);
-  const creds = mysqlCredentials(JSON.parse(await peer.run(["get", "secret", `${req.from}-app`, ...inDb, "-o", "json"])), req.from, req.name);
+  const creds = mysqlCredentials(JSON.parse(await peer.run(["get", "secret", `${req.from}-app`, ...inDb, "-o", "json"])), req.from);
   await apply(run, [{ apiVersion: "v1", kind: "Secret", metadata: meta(`${req.name}-source`), type: "Opaque", stringData: { "ca.pem": `${ca}\n` } }]);
 
   if (!renewing) {

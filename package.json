@@ -21,9 +21,11 @@
   "scripts": {
     "build": "bun node_modules/typescript/bin/tsc -p .",
     "typecheck": "bun node_modules/typescript/bin/tsc -p . --noEmit",
+    "lint": "bun scripts/lint.ts .",
     "test": "bun test/run.mjs",
     "cli": "bun src/cli.ts",
-    "mcp": "bun src/mcp.ts"
+    "mcp": "bun src/mcp.ts",
+    "prepare": "test -f scripts/install-hooks.sh && sh scripts/install-hooks.sh || true"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.7",
@@ -33,8 +35,11 @@
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@oxlint/plugins": "1.93.0",
     "@types/bun": "^1.4.5",
     "@types/node": "^22.0.0",
+    "fallow": "3.44.0",
+    "lefthook": "^2.3.1",
     "typescript": "^5.6.0"
   }
 }

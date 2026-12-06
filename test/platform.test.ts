@@ -1,6 +1,5 @@
 ﻿import assert from "node:assert/strict";
 import { tempDir } from "./tmp.js";
-import path from "node:path";
 import { test } from "node:test";
 import { estimate } from "../src/cost.js";
 import { encryptionKey } from "../src/postgres.js";
