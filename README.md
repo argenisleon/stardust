@@ -180,6 +180,12 @@ bun run mcp
 | `platform_apply` | Instala lo que falta con ese identificador; nunca borra una base de datos | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
+| `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador | No |
+| `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace | **Sí** |
+| `monitor_plan` / `monitor_apply` | Vigilar desde fuera que las réplicas sigan al día (o dejar de vigilar), en dos pasos | **Sí** |
+| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
+| `witness_test` | El testigo manda una alerta de prueba | No |
+| `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
 

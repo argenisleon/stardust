@@ -5,12 +5,14 @@ import { parseArgs } from "node:util";
 import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
+import type { Holder } from "./credentials.js";
 import { lint } from "./lint.js";
 import { executeRollout, formatRollout, previewRollout, RolloutError } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
 /** Commands that only read the spec or local files: they never need the credentials. */
+const CREDENTIALS = new Set(["check", "credentials", "credentials-set", "credentials-unset"]);
 const READ_ONLY = new Set(["validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
@@ -123,6 +125,8 @@ const planWitness: WitnessAction = async (w, file, _values, witness) => {
 async function witnessCommand(file: string, values: WitnessValues): Promise<void> {
   const { parseWitness } = await import("./witness/spec.js");
   const w = parseWitness(await readFile(file, "utf8"));
+  // Its token may be kept with credentials-set, like a cluster's.
+  await (await import("./credentials.js")).loadCredentials(w);
   const action = values.remove ? removeWitness : values.test ? testWitness : values["plan-id"] ? applyWitness : planWitness;
   await action(w, file, values, await import("./witness/index.js"));
 }
@@ -176,17 +180,16 @@ async function main(): Promise<void> {
     return;
   }
   const text = await readFile(file, "utf8");
-  if ((command === "requirements" || command === "check") && /^witness:/m.test(text)) {
+  if (/^witness:/m.test(text) && (command === "requirements" || CREDENTIALS.has(command))) {
     const { parseWitness } = await import("./witness/spec.js");
     const w = parseWitness(text);
-    if (command === "check") {
-      const { checkWitnessCredentials, formatChecks } = await import("./check.js");
-      console.log(formatChecks(await checkWitnessCredentials(w)));
-    } else {
+    if (command === "requirements") {
       const { formatRequirements, witnessRequirements } = await import("./requirements.js");
-      console.log(formatRequirements(witnessRequirements(w)));
+      const { savedNames } = await import("./credentials.js");
+      console.log(formatRequirements(witnessRequirements(w), process.env, await savedNames(w)));
+      return;
     }
-    return;
+    return credentialsCommand(command, w, positionals.slice(2), values["env-file"]);
   }
   const spec = parseSpec(text);
   // Every command that reaches a provider or the cluster may need them.
@@ -281,77 +284,26 @@ async function main(): Promise<void> {
       break;
     }
     case "failover": {
-      const sb = await import("./standby.js");
+      const ops = await import("./operations.js");
       const baseDir = path.dirname(path.resolve(file));
-      const main = await sb.readMain(spec, baseDir);
-      const names = spec.standby!.databases.join(", ");
       if (!values.yes) {
-        console.log(`Would make cluster '${spec.name}' the main one instead of '${main.name}':`);
-        console.log(`  - if '${main.name}' still answers, stop its apps first, so that nothing writes in two places;`);
-        console.log(`  - promote ${names}: they accept writes and stop following '${main.name}', which must not be used again;`);
-        console.log(`  - start the apps of '${spec.name}' that were stopped while it stood by${spec.standby!.traffic ? ";\n  - send every visitor of its domains here, and none to '" + main.name + "' even if it comes back" : ""}.`);
-        console.log("There is no undo. Run it again with --yes to do it.");
-        break;
-      }
-      const dir = engine.workdir(spec);
-      const applied = await engine.loadApplied(dir);
-      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
-      const mainDir = engine.workdir(main);
-      const mainRun = (args: string[], stdin?: string) => engine.kubectl(mainDir, args, stdin);
-      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
-      const log = (m: string) => console.error(m);
-      const { deployApps, registryAuthFromEnv } = await import("./apps.js");
-      const promotedSpec = { ...applied, standby: undefined };
-      const domains = (applied.apps ?? []).flatMap((a) => (a.domain ? [a.domain] : []));
-      console.log(await sb.failover(applied, run, { spec: main, run: mainRun }, {
-        log,
-        reachable: async () => {
-          try {
-            await engine.kubectl(mainDir, ["get", "--raw", "/readyz", "--request-timeout=10s"]);
-            return true;
-          } catch {
-            return false;
-          }
-        },
-        startApps: () => deployApps(promotedSpec, run, { auth: registryAuthFromEnv(), log, baseDir }),
-        ...(applied.standby?.traffic ? {
-          switchTraffic: async () => {
-            const { trafficFor } = await import("./traffic/index.js");
-            const { siteOf } = await import("./traffic/routes.js");
-            const to = siteOf(applied, await engine.poolAddresses(engine.workdir(spec)));
-            return (await trafficFor(applied.standby!.traffic!, { baseDir })).switch(domains, to, main.name);
-          },
-        } : {}),
-      }));
-      break;
-    }
-    case "monitor": {
-      const mon = await import("./monitor/index.js");
-      const { backupConfig } = await import("./backup.js");
-      const monitor = await mon.monitorFor(spec.monitor, { baseDir: path.dirname(path.resolve(file)) });
-      const backup = backupConfig();
-      if (!backup) throw new SpecError("The monitor needs the STARDUST_BACKUP_ variables: its key comes from STARDUST_BACKUP_PASSWORD, which every cluster has.");
-      const dir = engine.workdir(spec);
-      const reachable = Boolean(await engine.loadApplied(dir));
-      const run = reachable ? (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin) : undefined;
-      if (values.remove) {
-        if (!values.yes) {
-          console.log(`Would stop watching cluster '${spec.name}'${reachable ? " and delete its check job" : ""}. Run it again with --yes to do it.`);
-          break;
-        }
-        console.log(await mon.removeCheck(spec, await monitor.endpoint(), backup.password, run));
-        break;
-      }
-      if (!values.yes) {
-        for (const line of monitor.plan()) console.log(line);
-        console.log(`It would install in cluster '${spec.name}' a job that reports to the monitor every minute whether its database replicas are in sync.`);
+        for (const line of await ops.describeFailover(spec, baseDir)) console.log(line);
         console.log("Run it again with --yes to do it.");
         break;
       }
-      if (!run) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
-      const endpoint = await monitor.deploy(backup.password);
-      console.error(`Monitor at ${endpoint.url}`);
-      console.log(await mon.installCheck(spec, backup, endpoint, run));
+      console.log(await ops.runFailover(spec, baseDir, (m) => console.error(m)));
+      break;
+    }
+    case "monitor": {
+      const ops = await import("./operations.js");
+      const baseDir = path.dirname(path.resolve(file));
+      const remove = Boolean(values.remove);
+      if (!values.yes) {
+        for (const line of await ops.describeMonitor(spec, baseDir, remove)) console.log(line);
+        console.log("Run it again with --yes to do it.");
+        break;
+      }
+      console.log(await ops.runMonitor(spec, baseDir, remove, (m) => console.error(m)));
       break;
     }
     case "storage": {
@@ -632,7 +584,7 @@ main().catch((err: Error) => {
 });
 
 /** check, credentials, credentials-set and credentials-unset: the tokens of the cluster. */
-async function credentialsCommand(command: string, spec: Spec, pairs: string[], envFile: string | undefined): Promise<void> {
+async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined): Promise<void> {
   const creds = await import("./credentials.js");
   if (command === "credentials") return openCredentialsPage(spec);
   if (command === "check") return checkCommand(spec);
@@ -652,7 +604,7 @@ async function credentialsCommand(command: string, spec: Spec, pairs: string[], 
 }
 
 /** Opens the page in the browser and waits until the tokens are saved or it expires. */
-async function openCredentialsPage(spec: Spec): Promise<void> {
+async function openCredentialsPage(spec: Holder): Promise<void> {
   const { startCredentialsPage } = await import("./credentials-page.js");
   const page = await startCredentialsPage(spec);
   console.log(`Open this page to enter the credentials of '${spec.name}' (only on this computer, for 10 minutes):
@@ -666,9 +618,10 @@ ${page.url}`);
 }
 
 /** Tries each credential against its provider; fails the command if any would make the deployment fail. */
-async function checkCommand(spec: Spec): Promise<void> {
-  const { checkCredentials, formatChecks } = await import("./check.js");
-  const results = await checkCredentials(spec);
+async function checkCommand(spec: Holder): Promise<void> {
+  const { checkCredentials, checkWitnessCredentials, formatChecks } = await import("./check.js");
+  await (await import("./credentials.js")).loadCredentials(spec);
+  const results = "pools" in spec ? await checkCredentials(spec) : await checkWitnessCredentials(spec);
   console.log(formatChecks(results));
   if (results.some((r) => r.status === "failed" || r.status === "missing")) process.exitCode = 1;
 }

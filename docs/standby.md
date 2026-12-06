@@ -84,3 +84,7 @@ Para volver a estar protegido, se crea otro clúster con `standby: { of: b.yaml,
 - Los dos clústeres se despliegan desde la misma carpeta, porque `apply` de B usa el estado de A para llegar a él.
 - Solo los dominios de las apps de B pasan por el balanceador, y A debe servir los mismos.
 - El balanceador de A que queda desactivado tras un `failover` se borra a mano en Cloudflare.
+
+## Desde Claude Code
+
+El skill `stardust-deploy` lo hace con las herramientas MCP `failover_plan` (qué pasaría, con un identificador) y `failover` (lo hace con ese identificador, tras un sí explícito). No se deshace. Por el MCP solo se probó que las herramientas se negaran sin un plan; el failover en sí se probó desde la línea de comandos (arriba), y ambas usan el mismo código (`src/operations.ts`).

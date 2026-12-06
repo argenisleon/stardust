@@ -138,3 +138,7 @@ Lo que encontró la prueba, ya corregido:
 
 - DigitalOcean ya no ofrece Debian 12: el testigo usa Debian 13 en los tres proveedores.
 - El token de DigitalOcean necesita el permiso `reserved_ip` (create, read, update, delete), que los clústeres no usan.
+
+## Desde Claude Code
+
+El token del testigo se guarda como el de un clúster: `requirements`, `credentials` y `check` aceptan su spec (empieza con `witness:`), y lo guardan cifrado en `~/.stardust/credentials/witness-<nombre>.enc`; también `credentials-set` en la línea de comandos. Las herramientas MCP son `witness_plan` y `witness_apply` (con plan y costo), `witness_test` y `witness_remove_plan`/`witness_remove`. Probado el 2026-12-06 por el servidor MCP, como lo usa el agente: con el token guardado con `credentials-set` (no en el entorno), `requirements` y `check` aceptaron el spec del testigo; `witness_plan` dio el costo (6 USD al mes en DigitalOcean); `witness_apply` lo creó; `witness_test` mandó la alerta y llegó al canal de ntfy; `witness_remove` se negó con un identificador equivocado y, con el de `witness_remove_plan`, borró los 6 recursos sin dejar máquina ni dirección reservada.

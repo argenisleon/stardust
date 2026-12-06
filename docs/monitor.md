@@ -76,3 +76,7 @@ curl -H "authorization: Bearer <clave>" https://stardust-monitor.<subdominio>.wo
 | Revisión del certificado | **Falló**: la imagen no trae `openssl`, así que nunca se revisaba. Ahora se lee la fecha anotada en el secreto. Con 1 día lo avisó; con 60 días, no |
 | Destruir A (33 s) | B avisó "no recibe" en 40 s; "mon-a: no responde" llegó **3 min 40 s** después del último informe de A |
 | `monitor --remove --yes` en los dos | El monitor quedó sin clústeres; A ya no existía y solo se quitó del Worker |
+
+## Desde Claude Code
+
+Con las herramientas MCP `monitor_plan` y `monitor_apply` (con `remove: true` para dejar de vigilar), en dos pasos. Por el MCP no se ha probado contra un clúster real; usa el mismo código que la línea de comandos (`src/operations.ts`).

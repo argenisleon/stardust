@@ -10,9 +10,9 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { startCredentialsPage, type CredentialsPage } from "./credentials-page.js";
-import { loadCredentials, plannedSpec, savedNames } from "./credentials.js";
+import { loadCredentials, plannedSpec, requirementsOf, savedNames, type Holder } from "./credentials.js";
 import { lint } from "./lint.js";
-import { formatRequirements, requirements } from "./requirements.js";
+import { formatRequirements } from "./requirements.js";
 import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
@@ -22,6 +22,14 @@ const server = new McpServer({ name: "stardust", version: "0.1.0" });
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const fail = (err: unknown) => ({ ...text((err as Error).message), isError: true });
 const specArg = z.string().describe("The cluster spec as YAML text");
+const holderArg = z.string().describe("The spec as YAML text: a cluster's, or a witness's (it starts with witness:)");
+
+/** A cluster spec, or a witness spec (witness/), which keeps credentials of its own. */
+async function holderOf(text: string): Promise<Holder> {
+  if (!/^witness:/m.test(text)) return parseSpec(text);
+  const { parseWitness } = await import("./witness/spec.js");
+  return parseWitness(text);
+}
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
 function findings(spec: Spec): { report: string; hasErrors: boolean } {
@@ -132,13 +140,13 @@ server.registerTool(
   {
     title: "Credentials needed",
     description: "Lists the tokens and keys a spec needs to be deployed: what each is for, the only permissions to give it, where to create it, whether it is kept inside the cluster, and whether it is already set (never its value). Call it before plan, and show it to the user so they create each token with only those permissions. Never ask the user to paste a token in the chat.",
-    inputSchema: { spec: specArg },
+    inputSchema: { spec: holderArg },
     annotations: readOnly,
   },
   async ({ spec }) => {
     try {
-      const parsed = parseSpec(spec);
-      return text(formatRequirements(requirements(parsed), process.env, await savedNames(parsed)));
+      const parsed = await holderOf(spec);
+      return text(formatRequirements(requirementsOf(parsed), process.env, await savedNames(parsed)));
     } catch (err) {
       return fail(err);
     }
@@ -167,19 +175,19 @@ async function offerPage(page: CredentialsPage, what: string, after: string): Pr
   return "The user did not open the page; nothing was saved.";
 }
 
-const offerCredentialsPage = async (spec: Spec) => offerPage(await startCredentialsPage(spec), `enter the credentials of cluster '${spec.name}'`, AFTER_PAGE);
+const offerCredentialsPage = async (spec: Holder) => offerPage(await startCredentialsPage(spec), `enter the credentials of '${spec.name}'`, AFTER_PAGE);
 
 server.registerTool(
   "credentials",
   {
     title: "Enter credentials",
     description: "Opens a page on the user's computer where they paste the tokens and keys the spec needs (the ones requirements lists); they are saved encrypted on that computer and never pass through the chat. Use it instead of ever asking for a token in the conversation. Returns before the user finishes: when they say they saved, call requirements to confirm.",
-    inputSchema: { spec: specArg },
+    inputSchema: { spec: holderArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ spec }) => {
     try {
-      return text(await offerCredentialsPage(parseSpec(spec)));
+      return text(await offerCredentialsPage(await holderOf(spec)));
     } catch (err) {
       return fail(err);
     }
@@ -191,15 +199,15 @@ server.registerTool(
   {
     title: "Check credentials",
     description: "Tries each token and key the spec needs against its provider, only reading: whether it is valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs. Creates nothing and costs nothing. Call it after credentials and before plan; if something failed, show it to the user and have them fix that token.",
-    inputSchema: { spec: specArg },
+    inputSchema: { spec: holderArg },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
   async ({ spec }) => {
     try {
-      const parsed = parseSpec(spec);
+      const parsed = await holderOf(spec);
       await loadCredentials(parsed);
-      const { checkCredentials, formatChecks } = await import("./check.js");
-      return text(formatChecks(await checkCredentials(parsed)));
+      const { checkCredentials, checkWitnessCredentials, formatChecks } = await import("./check.js");
+      return text(formatChecks("pools" in parsed ? await checkCredentials(parsed) : await checkWitnessCredentials(parsed)));
     } catch (err) {
       return fail(err);
     }
@@ -499,6 +507,204 @@ server.registerTool(
     try {
       const { restore } = await import("./database-tools.js");
       return text(await restore((await targetAt(specFile)).spec, args, planId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+/** A description shown before a change, with the id that lets the change go ahead (reviewed.ts). */
+async function reviewed(t: { spec: Spec; specText: string }, kind: string, lines: string[], extra: unknown = null): Promise<string> {
+  const { saveReview } = await import("./reviewed.js");
+  const id = await saveReview(engine.workdir(t.spec), kind, [t.specText, extra]);
+  return [...lines, `To do it, call ${kind === "failover" ? "failover" : `${kind}_apply`} with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n");
+}
+
+async function approved(t: { spec: Spec; specText: string }, kind: string, id: string, extra: unknown = null): Promise<void> {
+  const { takeReview } = await import("./reviewed.js");
+  await takeReview(engine.workdir(t.spec), kind, id, [t.specText, extra]);
+}
+
+server.registerTool(
+  "failover_plan",
+  {
+    title: "Failover plan",
+    description: "For a cluster with a standby section: says what making it the main cluster would do (stop the apps of the main one if it answers, promote the database copies, start its apps, send the visitors to it) and returns an id. Changes nothing. Use it when the main cluster is lost, or to move on purpose; show it whole to the user before failover.",
+    inputSchema: { specFile: z.string().describe("Path of the spec of the standby cluster (the one with the standby section)") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { describeFailover } = await import("./operations.js");
+      const t = await targetAt(specFile);
+      return text(await reviewed(t, "failover", await describeFailover(t.spec, t.baseDir)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "failover",
+  {
+    title: "Failover",
+    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, the standby section must come out of this cluster's spec and its databases go in its platform section.",
+    inputSchema: { specFile: z.string().describe("Path of the spec of the standby cluster"), planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { runFailover } = await import("./operations.js");
+      const t = await targetAt(specFile);
+      await approved(t, "failover", planId);
+      return text(await runFailover(t.spec, t.baseDir, () => {}));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "monitor_plan",
+  {
+    title: "Monitor plan",
+    description: "Says what watching a cluster from outside would set up (the monitor of the spec's monitor section, Cloudflare or a witness, and a job in the cluster that reports every minute whether its database replicas are in sync), or with remove, what stopping it would do; returns an id. Changes nothing. Show it to the user before monitor_apply.",
+    inputSchema: { specFile: specFileArg, remove: z.boolean().default(false).describe("Stop watching the cluster instead") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, remove }) => {
+    try {
+      const { describeMonitor } = await import("./operations.js");
+      const t = await targetAt(specFile);
+      return text(await reviewed(t, "monitor", await describeMonitor(t.spec, t.baseDir, remove), { remove }));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "monitor_apply",
+  {
+    title: "Monitor apply",
+    description: "Sets up, or with remove stops, the watching monitor_plan described. Only call it with the id of a monitor_plan the user approved, and the same remove.",
+    inputSchema: { specFile: specFileArg, remove: z.boolean().default(false), planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, remove, planId }) => {
+    try {
+      const { runMonitor } = await import("./operations.js");
+      const t = await targetAt(specFile);
+      await approved(t, "monitor", planId, { remove });
+      return text(await runMonitor(t.spec, t.baseDir, remove, () => {}));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+const witnessFileArg = z.string().describe("Path of the witness spec file (it starts with witness:)");
+
+/** The witness of that file, with the credentials kept for it loaded. */
+async function witnessAt(file: string) {
+  const { parseWitness } = await import("./witness/spec.js");
+  const w = parseWitness(await readFile(path.resolve(file), "utf8"));
+  await loadCredentials(w);
+  return { w, witness: await import("./witness/index.js") };
+}
+
+server.registerTool(
+  "witness_plan",
+  {
+    title: "Witness plan",
+    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. Show the plan to the user before witness_apply.",
+    inputSchema: { specFile: witnessFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { w, witness } = await witnessAt(specFile);
+      const plan = await witness.planWitness(w);
+      const changes = (["create", "update", "replace", "delete"] as const).filter((k) => plan[k].length).map((k) => `${k}: ${plan[k].join(", ")}`);
+      return text([`Witness '${w.name}' on ${w.provider}, ${w.region}:`, ...(changes.length ? changes : ["no changes"]), ...plan.notes, `To do it, call witness_apply with the plan id ${plan.planId} after the user approves.`].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "witness_apply",
+  {
+    title: "Witness apply",
+    description: "Creates or changes the witness as witness_plan described; it costs money while it runs. Only call it with the plan id of a witness_plan the user approved. Afterwards, each cluster it watches gets monitor: { witness: <this file> } in its spec and monitor_plan / monitor_apply.",
+    inputSchema: { specFile: witnessFileArg, planId: z.string().describe("The plan id returned by witness_plan") },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { w, witness } = await witnessAt(specFile);
+      return text(`${await witness.applyWitness(w, planId)}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "witness_test",
+  {
+    title: "Witness test alert",
+    description: "Makes the witness send a test alert through its channels (email, ntfy), so the user can see it arrives. Changes nothing.",
+    inputSchema: { specFile: witnessFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { w, witness } = await witnessAt(specFile);
+      const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
+      if (!password) throw new Error("The test needs STARDUST_BACKUP_PASSWORD, the witness's key: save it with credentials for the witness spec.");
+      return text(await witness.testWitness(w, password));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "witness_remove_plan",
+  {
+    title: "Witness remove plan",
+    description: "Says what deleting the witness would do (its machine, address and certificate go; the clusters that report to it stop being watched) and returns an id. Changes nothing. Show it to the user before witness_remove.",
+    inputSchema: { specFile: witnessFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ specFile }) => {
+    try {
+      const { w, witness } = await witnessAt(specFile);
+      const { saveReview } = await import("./reviewed.js");
+      const id = await saveReview(witness.witnessDir(w), "witness_remove", w.name);
+      return text(`Would delete witness '${w.name}': its machine, address and certificate. The clusters that report to it stop being watched; remove monitor from their specs too.\nTo do it, call witness_remove with the id ${id}, valid for 15 minutes, after the user approves.`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "witness_remove",
+  {
+    title: "Remove the witness",
+    description: "Deletes the witness as witness_remove_plan described. Only call it with the id of a witness_remove_plan the user approved.",
+    inputSchema: { specFile: witnessFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { w, witness } = await witnessAt(specFile);
+      const { takeReview } = await import("./reviewed.js");
+      await takeReview(witness.witnessDir(w), "witness_remove", planId, w.name);
+      return text(await witness.destroyWitness(w));
     } catch (err) {
       return fail(err);
     }

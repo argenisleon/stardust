@@ -1,9 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { requirements } from "./requirements.js";
+import { requirements, witnessRequirements, type Requirement } from "./requirements.js";
 import { changeSecrets, decryptSecrets, PASSWORD_ENV, readSecretsFile, secretNames } from "./secrets.js";
 import { parseSpec, SpecError, type Spec } from "./spec.js";
+import type { Witness } from "./witness/spec.js";
 
 /**
  * The tokens and keys of a cluster, kept encrypted on this machine, outside
@@ -14,6 +15,13 @@ import { parseSpec, SpecError, type Spec } from "./spec.js";
 
 type Env = Record<string, string | undefined>;
 
+/** What keeps credentials: a cluster, or a witness (witness/), which has a spec of its own. */
+export type Holder = Spec | Witness;
+const isWitness = (h: Holder): h is Witness => !("pools" in h);
+/** A witness's file is witness-<name>.enc, so it never mixes with a cluster of the same name. */
+export const keyOf = (h: Holder): string => (isWitness(h) ? `witness-${h.name}` : h.name);
+export const requirementsOf = (h: Holder): Requirement[] => (isWitness(h) ? witnessRequirements(h) : requirements(h));
+
 export const credentialsFile = (cluster: string, env: Env = process.env): string =>
   path.join(env.STARDUST_HOME || path.join(homedir(), ".stardust"), "credentials", `${cluster}.enc`);
 
@@ -21,32 +29,32 @@ export const credentialsFile = (cluster: string, env: Env = process.env): string
  * Only the names this spec asks for can be kept or loaded: the file cannot set
  * PATH or any other variable. The password of the file is never kept in it.
  */
-function allowedNames(spec: Spec): Set<string> {
-  return new Set(requirements(spec).map((r) => r.name).filter((n) => n !== PASSWORD_ENV));
+function allowedNames(spec: Holder): Set<string> {
+  return new Set(requirementsOf(spec).map((r) => r.name).filter((n) => n !== PASSWORD_ENV));
 }
 
-function password(spec: Spec, env: Env, why: string): string {
+function password(spec: Holder, env: Env, why: string): string {
   const value = env[PASSWORD_ENV] ?? "";
   if (value.length < 16) throw new SpecError(`${why} ${PASSWORD_ENV} must hold the password of the credentials of '${spec.name}', of at least 16 characters.`);
   return value;
 }
 
 /** The names kept for this cluster; readable without the password. */
-export async function savedNames(spec: Spec, env: Env = process.env): Promise<string[]> {
-  const file = credentialsFile(spec.name, env);
+export async function savedNames(spec: Holder, env: Env = process.env): Promise<string[]> {
+  const file = credentialsFile(keyOf(spec), env);
   const text = await readSecretsFile(file);
   return text === undefined ? [] : secretNames(text, file);
 }
 
 /** Adds, replaces or removes credentials. Says which, never the values. */
-export async function changeCredentials(spec: Spec, change: { set?: Record<string, string>; unset?: string[] }, env: Env = process.env): Promise<string> {
+export async function changeCredentials(spec: Holder, change: { set?: Record<string, string>; unset?: string[] }, env: Env = process.env): Promise<string> {
   const allowed = allowedNames(spec);
   const unknown = Object.keys(change.set ?? {}).filter((n) => !allowed.has(n));
-  if (unknown.length) throw new SpecError(`Cluster '${spec.name}' does not use ${unknown.join(", ")}. It uses: ${[...allowed].join(", ")}.`);
+  if (unknown.length) throw new SpecError(`'${spec.name}' does not use ${unknown.join(", ")}. It uses: ${[...allowed].join(", ")}.`);
   const set = Object.fromEntries(Object.entries(change.set ?? {}).map(([k, v]) => [k, v.trim()]));
   const empty = Object.keys(set).filter((k) => !set[k]);
   if (empty.length) throw new SpecError(`Empty value for ${empty.join(", ")}.`);
-  const file = credentialsFile(spec.name, env);
+  const file = credentialsFile(keyOf(spec), env);
   const before = await readSecretsFile(file);
   const result = changeSecrets(before, password(spec, env, "To keep credentials,"), { set, unset: change.unset }, file);
   // Only its owner may read it, though it is encrypted.
@@ -68,8 +76,8 @@ const fromFile = new Set<string>();
  * environment does not already give. Returns the names it took. Asks for the
  * password only when the file has something the environment lacks.
  */
-export async function loadCredentials(spec: Spec, env: Env = process.env): Promise<string[]> {
-  const file = credentialsFile(spec.name, env);
+export async function loadCredentials(spec: Holder, env: Env = process.env): Promise<string[]> {
+  const file = credentialsFile(keyOf(spec), env);
   const text = await readSecretsFile(file);
   if (text === undefined) return [];
   const allowed = allowedNames(spec);

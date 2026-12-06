@@ -77,6 +77,12 @@ When `apply` fails:
 - To recover data (a bad migration, rows deleted, a cluster lost): `database_backups` to find the copy and moment, then `database_restore_plan` into a **new** database, never the same name; show it and, after approval, `database_restore`. Then point the app at the new database (its `database` in the spec, or its secrets) with `apps_plan`/`apps_apply`, and add the new database to the `platform` section so the spec says what runs. A restore never writes over a database.
 - Creating a database is not a restore: add it to `platform` and use `platform_plan`/`platform_apply`. Copies in another cluster that take over when this one is lost are the `standby` section of that cluster.
 
+**Watching a cluster and taking over** (clusters with database copies in another cluster, the `standby` section):
+
+- **A witness** (a small machine on a third provider that the clusters report to): its spec starts with `witness:`. `requirements`, `credentials` and `check` take it like a cluster spec (its token is saved apart). Then `witness_plan`, show it and its cost, `witness_apply` after approval, and `witness_test` so the user sees an alert arrive. To delete it, `witness_remove_plan` and `witness_remove`.
+- **The monitor** of a cluster (`monitor: cloudflare` or `monitor: { witness: <file> }` in its spec): `monitor_plan` and, after approval, `monitor_apply`; with `remove: true` to stop watching.
+- **Failover** makes the standby cluster the main one when the main is lost, or on purpose. It has no undo: call `failover_plan` with the standby's spec, show all of it, and ask for an explicit yes naming the cluster. Then `failover` with that id. Afterwards take `standby` out of that cluster's spec and put its databases in its `platform`, so the next plan matches what runs; the old main cluster must not be used again.
+
 For any other change, never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
 
 1. Get the new spec (with the stardust-design skill, or `scale` for more nodes or bigger nodes), and show the cost before and after with `estimate`.

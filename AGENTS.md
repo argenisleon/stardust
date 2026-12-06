@@ -34,5 +34,6 @@ CLI commands with no MCP tool yet, so a user in Claude Code cannot do them witho
 
 Databases are covered by `database_backups`, `database_backup` and `database_restore_plan`/`database_restore`; creating them is the platform, and replicas in another cluster and their promotion are the standby section and `failover` (below).
 
-1. `monitor`, `witness` and `failover` (watching a cluster, and a standby taking over).
-2. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).
+`monitor`, `witness` and `failover` are covered by `monitor_plan`/`monitor_apply`, the `witness_*` tools and `failover_plan`/`failover`; `requirements`, `credentials` and `check` take a witness spec too.
+
+1. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).

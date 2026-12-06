@@ -1,8 +1,7 @@
-import { changeCredentials, credentialsFile, savedNames } from "./credentials.js";
+import { changeCredentials, credentialsFile, keyOf, requirementsOf, savedNames, type Holder } from "./credentials.js";
 import { esc, page, passwordField, startLocalPage, type LocalPage } from "./local-page.js";
-import { requirements, type Requirement } from "./requirements.js";
+import type { Requirement } from "./requirements.js";
 import { PASSWORD_ENV, readSecretsFile } from "./secrets.js";
-import type { Spec } from "./spec.js";
 
 /**
  * The page where the person pastes the tokens of a cluster, so they never pass
@@ -26,15 +25,15 @@ function field(r: Requirement, state: string): string {
   return parts.join("");
 }
 
-async function form(spec: Spec, env: Env, error?: string): Promise<string> {
+async function form(spec: Holder, env: Env, error?: string): Promise<string> {
   const saved = await savedNames(spec, env);
-  const list = requirements(spec).filter((r) => r.name !== PASSWORD_ENV);
+  const list = requirementsOf(spec).filter((r) => r.name !== PASSWORD_ENV);
   const state = (r: Requirement) => (env[r.name]?.trim() ? "set in the environment" : saved.includes(r.name) ? "saved" : r.optional ? `optional: ${r.optional}` : "missing");
-  const exists = (await readSecretsFile(credentialsFile(spec.name, env))) !== undefined;
+  const exists = (await readSecretsFile(credentialsFile(keyOf(spec), env))) !== undefined;
   const pw = hasPassword(env) ? "" : passwordField(PASSWORD_ENV, exists ? "The password the credentials of this cluster were saved with." : "A password of at least 16 characters to encrypt them. Keep it: without it they cannot be read.");
   return page(`Credentials of ${spec.name}`, [
     `<h1>Credentials of <code>${esc(spec.name)}</code></h1>`,
-    `<p>They are saved encrypted on this computer, in <code>${esc(credentialsFile(spec.name, env))}</code>. Create each token with only the permissions listed: those kept in the cluster could be read by anyone who takes it.</p>`,
+    `<p>They are saved encrypted on this computer, in <code>${esc(credentialsFile(keyOf(spec), env))}</code>. Create each token with only the permissions listed: those kept in the cluster could be read by anyone who takes it.</p>`,
     error ? `<p class="err">${esc(error)}</p>` : "",
     `<form method="post">`,
     ...list.map((r) => field(r, state(r))),
@@ -46,16 +45,16 @@ async function form(spec: Spec, env: Env, error?: string): Promise<string> {
 export const hasPassword = (env: Env) => (env[PASSWORD_ENV] ?? "").length >= 16;
 
 /** The non-empty fields the spec uses; never the password, which opens the file. */
-function pasted(spec: Spec, fields: URLSearchParams): Record<string, string> {
+function pasted(spec: Holder, fields: URLSearchParams): Record<string, string> {
   const set: Record<string, string> = {};
-  for (const { name } of requirements(spec)) {
+  for (const { name } of requirementsOf(spec)) {
     const value = fields.get(name)?.trim();
     if (value && name !== PASSWORD_ENV) set[name] = value;
   }
   return set;
 }
 
-export async function startCredentialsPage(spec: Spec, opts: { env?: Env; timeoutMs?: number } = {}): Promise<CredentialsPage> {
+export async function startCredentialsPage(spec: Holder, opts: { env?: Env; timeoutMs?: number } = {}): Promise<CredentialsPage> {
   const env = opts.env ?? process.env;
   return startLocalPage({
     render: (error) => form(spec, env, error),
