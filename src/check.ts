@@ -50,6 +50,9 @@ const DO_EXTRA: Record<string, string> = {
   billing: "customers/my/balance",
 };
 
+/** Seen in the DigitalOcean test of 2026-12-06: a volumes token with droplet: read could read these too. */
+const IMPLIED_BY_DROPLET = ["image", "regions", "sizes"];
+
 const scopesOf = (permissions: string[]) => permissions.map((p) => p.split(":")[0]!.trim());
 
 async function doStatus(token: string, path: string, request: Fetch): Promise<number> {
@@ -73,7 +76,9 @@ async function missingReads(token: string, permissions: string[], accountStatus:
  */
 async function extraReads(token: string, permissions: string[], inCluster: boolean, request: Fetch): Promise<string[]> {
   const needed = new Set(scopesOf(permissions));
-  const unneeded = inCluster ? Object.entries(DO_READS).filter(([scope]) => !needed.has(scope)) : [];
+  // DigitalOcean grants these reads along with droplet: read, though the token does not list them.
+  const implied = needed.has("droplet") ? IMPLIED_BY_DROPLET : [];
+  const unneeded = inCluster ? Object.entries(DO_READS).filter(([scope]) => !needed.has(scope) && !implied.includes(scope)) : [];
   const extra: string[] = [];
   for (const [scope, path] of [...Object.entries(DO_EXTRA), ...unneeded]) if ((await doStatus(token, path, request)) === 200) extra.push(scope);
   return extra;
