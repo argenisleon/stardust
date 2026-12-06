@@ -154,7 +154,7 @@ test("deployMonitor: creates the database once, uploads the Worker with its bind
 });
 
 test("checkManifests: a job every minute, with only the permissions it needs, from a pinned image", () => {
-  const items = checkManifests("here", "https://m.example.workers.dev", "k");
+  const items = checkManifests("here", { url: "https://m.example.workers.dev" }, "k");
   const role = items.find((i) => i.kind === "Role") as { rules: { resources: string[]; verbs: string[] }[] };
   assert.ok(role.rules.every((r) => !r.verbs.includes("*") && !r.resources.includes("*")));
   assert.ok(role.rules.every((r) => r.verbs.every((v) => ["get", "list", "create"].includes(v))));
@@ -182,7 +182,7 @@ test("CHECK_SCRIPT: looks at both engines and reports to the monitor", () => {
 test("installCheck: needs the databases, applies the job and runs it once now", async () => {
   const calls: string[][] = [];
   const empty = async (args: string[]) => (calls.push(args), "");
-  await assert.rejects(installCheck(spec, { password: "pw" } as never, "https://m.example.workers.dev", empty), /no databases yet/);
+  await assert.rejects(installCheck(spec, { password: "pw" } as never, { url: "https://m.example.workers.dev" }, empty), /no databases yet/);
   calls.length = 0;
   let applied = "";
   const run = async (args: string[], stdin?: string) => {
@@ -190,7 +190,7 @@ test("installCheck: needs the databases, applies the job and runs it once now", 
     if (args[0] === "apply") applied = stdin!;
     return args[0] === "get" ? "namespace/databases\n" : "";
   };
-  assert.match(await installCheck(spec, { password: "pw" } as never, "https://m.example.workers.dev", run), /every minute/);
+  assert.match(await installCheck(spec, { password: "pw" } as never, { url: "https://m.example.workers.dev" }, run), /every minute/);
   assert.ok(applied.includes(pingKey("pw")));
   assert.deepEqual(calls.at(-1)!.slice(0, 2), ["create", "job"]);
 });
@@ -198,16 +198,16 @@ test("installCheck: needs the databases, applies the job and runs it once now", 
 test("removeCheck: deletes the job when reachable and forgets the cluster", async () => {
   const cf = cloudflare();
   const calls: string[][] = [];
-  const url = await cloudflareMonitor(config, cf.request).url();
-  assert.match(await removeCheck(spec, url, "pw", async (a) => (calls.push(a), ""), cf.request), /no longer watches/);
+  const endpoint = await cloudflareMonitor(config, cf.request).endpoint();
+  assert.match(await removeCheck(spec, endpoint, "pw", async (a) => (calls.push(a), ""), cf.request), /no longer watches/);
   assert.equal(calls[0]![0], "delete");
   assert.ok(cf.calls.some((c) => c.method === "DELETE" && c.path === "https://stardust-monitor.acme.workers.dev/checks/here"));
 });
 
 test("monitorFor: the Cloudflare monitor, with its settings from the environment", async () => {
   const cf = cloudflare();
-  const monitor = await monitorFor("cloudflare", env, cf.request);
+  const monitor = await monitorFor("cloudflare", { env, request: cf.request });
   assert.match(monitor.plan().join(" "), /Worker 'stardust-monitor'.*0123456789abcdef0123456789abcdef/);
-  assert.equal(await monitor.deploy("pw"), "https://stardust-monitor.acme.workers.dev");
-  await assert.rejects(monitorFor("cloudflare", {}), /STARDUST_CLOUDFLARE_TOKEN/);
+  assert.deepEqual(await monitor.deploy("pw"), { url: "https://stardust-monitor.acme.workers.dev" });
+  await assert.rejects(monitorFor("cloudflare", { env: {} }), /STARDUST_CLOUDFLARE_TOKEN/);
 });

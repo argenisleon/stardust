@@ -1,0 +1,154 @@
+import { MONITOR } from "../monitor/check.js";
+import { decide } from "../monitor/decide.js";
+
+/**
+ * The monitor as it runs on the witness: one file for Bun, with no packages.
+ * It answers the clusters as the Cloudflare Worker does (monitor/check.ts),
+ * keeps their reports in SQLite, and every minute applies the same rules
+ * (decide, copied here) to send the alerts by email over SMTP, by ntfy, or both.
+ *
+ * Settings come from the environment, which the witness's systemd unit fills:
+ * PING_KEY, FROM and TO with SMTP_URL (smtps://user:password@host:465), NTFY_URL
+ * (https://ntfy.sh/<topic>), PORT (443). The certificate and its key are read
+ * from TLS_CERT and TLS_KEY, or from systemd's credentials directory.
+ */
+export function serverSource(): string {
+  return `import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+import net from "node:net";
+import tls from "node:tls";
+const STALE_MS = ${MONITOR.staleMs};
+${decide.toString()}
+const env = process.env;
+const creds = env.CREDENTIALS_DIRECTORY;
+const cert = readFileSync(env.TLS_CERT ?? creds + "/tls.crt", "utf8");
+const key = readFileSync(env.TLS_KEY ?? creds + "/tls.key", "utf8");
+const db = new Database((env.STATE_DIRECTORY ?? ".") + "/checks.db");
+db.run("CREATE TABLE IF NOT EXISTS checks (name TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, ok INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '', alerted INTEGER NOT NULL DEFAULT 0)");
+
+const encodeHeader = (s) => "=?utf-8?B?" + Buffer.from(s).toString("base64") + "?=";
+function message(subject, text) {
+  const domain = env.FROM.split("@")[1];
+  const body = Buffer.from(text).toString("base64").replace(/.{1,76}/g, "$&\\r\\n");
+  return [
+    "From: stardust <" + env.FROM + ">", "To: " + env.TO, "Subject: " + encodeHeader(subject),
+    "Message-ID: <" + crypto.randomUUID() + "@" + domain + ">", "Date: " + new Date().toUTCString(),
+    "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", body,
+  ].join("\\r\\n");
+}
+
+/** One reply at a time from an SMTP server: the lines up to the one with a space after its code. */
+function replies(sock) {
+  let buf = "", error = null;
+  const ready = [], waiting = [];
+  const flush = () => {
+    for (let m; (m = /(?:^|\\n)(\\d{3}) [^\\n]*\\n/.exec(buf)); ) {
+      const end = m.index + m[0].length;
+      ready.push({ code: m[1], text: buf.slice(0, end).trim() });
+      buf = buf.slice(end);
+    }
+    while (waiting.length && (ready.length || error)) {
+      const w = waiting.shift();
+      if (ready.length) w.resolve(ready.shift());
+      else w.reject(error);
+    }
+  };
+  sock.on("data", (d) => { buf += d; flush(); });
+  sock.on("error", (e) => { error = e; flush(); });
+  sock.on("close", () => { error ??= new Error("the SMTP server closed the connection"); flush(); });
+  return async (line, want) => {
+    if (line !== null) sock.write(line + "\\r\\n");
+    const r = await new Promise((resolve, reject) => { waiting.push({ resolve, reject }); flush(); });
+    if (r.code[0] !== want) throw new Error("SMTP " + (line === null ? "greeting" : line.split(" ")[0]) + ": " + r.text);
+    return r;
+  };
+}
+
+async function smtp(subject, text) {
+  const u = new URL(env.SMTP_URL);
+  // A name is sent for the server to pick its certificate; an IP address is not allowed there.
+  const sock = tls.connect({ host: u.hostname, port: Number(u.port || 465), ...(net.isIP(u.hostname) ? {} : { servername: u.hostname }) });
+  sock.setEncoding("utf8");
+  sock.setTimeout(30000, () => sock.destroy(new Error("the SMTP server did not answer in 30 s")));
+  const say = replies(sock);
+  try {
+    await say(null, "2");
+    await say("EHLO stardust-witness", "2");
+    await say("AUTH PLAIN " + Buffer.from("\\0" + decodeURIComponent(u.username) + "\\0" + decodeURIComponent(u.password)).toString("base64"), "2");
+    await say("MAIL FROM:<" + env.FROM + ">", "2");
+    await say("RCPT TO:<" + env.TO + ">", "2");
+    await say("DATA", "3");
+    await say(message(subject, text).replace(/^\\./gm, "..") + "\\r\\n.", "2");
+    await say("QUIT", "2").catch(() => {});
+  } finally {
+    sock.end();
+  }
+}
+
+async function ntfy(subject, text) {
+  const u = new URL(env.NTFY_URL);
+  const res = await fetch(u.origin + "/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ topic: u.pathname.slice(1), title: subject, message: text, priority: 4 }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) throw new Error("ntfy answered HTTP " + res.status);
+}
+
+/** Every channel set up; the alert counts as sent when at least one took it. */
+async function alert(subject, text) {
+  const channels = [...(env.SMTP_URL ? [smtp] : []), ...(env.NTFY_URL ? [ntfy] : [])];
+  const results = await Promise.allSettled(channels.map((send) => send(subject, text)));
+  for (const r of results) if (r.status === "rejected") console.error("alert not sent: " + r.reason?.message);
+  return results.some((r) => r.status === "fulfilled");
+}
+
+let ticking = false;
+async function tick() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    for (const a of decide(db.query("SELECT * FROM checks").all(), Date.now(), STALE_MS)) {
+      // Not marked when nothing went out: it is tried again at the next tick.
+      if (await alert(a.subject, a.text)) db.query("UPDATE checks SET alerted = ?1 WHERE name = ?2").run(a.kind === "down" ? 1 : 0, a.name);
+    }
+  } finally {
+    ticking = false;
+  }
+}
+setInterval(tick, Number(env.TICK_MS ?? 60000));
+
+const authorized = (req) => req.headers.get("authorization") === "Bearer " + env.PING_KEY;
+const server = Bun.serve({
+  port: Number(env.PORT ?? 443),
+  tls: { cert, key },
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname === "/health") return new Response("ok");
+    if (!authorized(req)) return new Response("forbidden", { status: 403 });
+    if (req.method === "GET" && url.pathname === "/status") {
+      return Response.json({ now: Date.now(), checks: db.query("SELECT * FROM checks ORDER BY name").all() });
+    }
+    const ping = url.pathname.match(/^\\/ping\\/([a-z0-9-]{1,63})$/);
+    if (req.method === "POST" && ping) {
+      const body = await req.json().catch(() => ({}));
+      db.query("INSERT INTO checks (name, last_seen, ok, detail, alerted) VALUES (?1, ?2, ?3, ?4, 0) ON CONFLICT(name) DO UPDATE SET last_seen = ?2, ok = ?3, detail = ?4")
+        .run(ping[1], Date.now(), body.ok === true ? 1 : 0, String(body.detail ?? "").slice(0, 1000));
+      return new Response("ok");
+    }
+    const forget = url.pathname.match(/^\\/checks\\/([a-z0-9-]{1,63})$/);
+    if (req.method === "DELETE" && forget) {
+      db.query("DELETE FROM checks WHERE name = ?1").run(forget[1]);
+      return new Response("ok");
+    }
+    if (req.method === "POST" && url.pathname === "/test-alert") {
+      const sent = await alert("[stardust] prueba del testigo", "El testigo puede enviar avisos.");
+      return new Response(sent ? "sent" : "not sent", { status: sent ? 200 : 502 });
+    }
+    return new Response("not found", { status: 404 });
+  },
+});
+console.log("stardust witness on port " + server.port);
+`;
+}

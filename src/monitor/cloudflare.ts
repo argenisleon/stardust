@@ -155,7 +155,7 @@ export function cloudflareMonitor(config: MonitorConfig, request: Request = fetc
       `Would create or update the Cloudflare Worker '${WORKER.name}' and its D1 database in account ${config.account} (free plan).`,
       `Emails go from ${config.from} to ${config.to}.`,
     ],
-    url: () => monitorUrl(config, request),
-    deploy: async (password) => (await deployMonitor(config, password, request)).url,
+    endpoint: async () => ({ url: await monitorUrl(config, request) }),
+    deploy: async (password) => ({ url: (await deployMonitor(config, password, request)).url }),
   };
 }

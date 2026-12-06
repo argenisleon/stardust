@@ -74,9 +74,13 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   failover   Make a cluster with a standby section the main one, when the main cluster is lost or
              on purpose: promotes its databases, starts its apps and sends the visitors to it
              (docs/standby.md). --yes; there is no undo
-  monitor    Watch from Cloudflare that the database replicas of this cluster stay in sync, and
-             email when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
+  monitor    Watch from outside that the database replicas of this cluster stay in sync, and
+             alert when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
+             From Cloudflare, or from a witness with monitor: { witness: <file> } in the spec.
              With --remove --yes, stop watching it
+  witness    For a witness spec (docs/witness.md): a small machine on a third provider that the
+             clusters report to. Without options, save a plan and print its cost; --plan-id <id>
+             creates or changes it; --test sends a test alert; --remove --yes deletes it
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -87,6 +91,33 @@ function check(spec: Spec): void {
   const findings = lint(spec);
   for (const f of findings) console.error(`${f.level}: ${f.message}`);
   if (findings.some((f) => f.level === "error")) throw new SpecError("The spec has errors; fix them first.");
+}
+
+/** The witness has a spec of its own, not a cluster's (witness/). */
+async function witnessCommand(file: string, values: { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean }): Promise<void> {
+  const { parseWitness } = await import("./witness/spec.js");
+  const witness = await import("./witness/index.js");
+  const w = parseWitness(await readFile(file, "utf8"));
+  if (values.remove) {
+    if (!values.yes) throw new SpecError(`This deletes witness '${w.name}': its machine, address and certificate. The clusters that report to it stop being watched. Run it again with --yes to confirm.`);
+    console.log(await witness.destroyWitness(w));
+    return;
+  }
+  if (values.test) {
+    const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
+    if (!password) throw new SpecError("The test needs STARDUST_BACKUP_PASSWORD: the witness's key comes from it.");
+    console.log(await witness.testWitness(w, password));
+    return;
+  }
+  if (values["plan-id"]) {
+    console.log(await witness.applyWitness(w, values["plan-id"]));
+    console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
+    return;
+  }
+  const plan = await witness.planWitness(w);
+  console.log(JSON.stringify({ planId: plan.planId, create: plan.create, update: plan.update, replace: plan.replace, delete: plan.delete }, null, 2));
+  for (const note of plan.notes) console.error(note);
+  console.error(`Review it, then: stardust witness ${file} --plan-id ${plan.planId}`);
 }
 
 async function main(): Promise<void> {
@@ -116,6 +147,7 @@ async function main(): Promise<void> {
       "from-spec": { type: "string" },
       sync: { type: "boolean", default: false },
       remove: { type: "boolean", default: false },
+      test: { type: "boolean", default: false },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
@@ -130,6 +162,10 @@ async function main(): Promise<void> {
   if (values.help || !command || !file) {
     console.log(USAGE);
     process.exitCode = command && file ? 0 : values.help ? 0 : 1;
+    return;
+  }
+  if (command === "witness") {
+    await witnessCommand(file, values);
     return;
   }
   const spec = parseSpec(await readFile(file, "utf8"));
@@ -270,7 +306,7 @@ async function main(): Promise<void> {
     case "monitor": {
       const mon = await import("./monitor/index.js");
       const { backupConfig } = await import("./backup.js");
-      const monitor = await mon.monitorFor("cloudflare");
+      const monitor = await mon.monitorFor(spec.monitor, { baseDir: path.dirname(path.resolve(file)) });
       const backup = backupConfig();
       if (!backup) throw new SpecError("The monitor needs the STARDUST_BACKUP_ variables: its key comes from STARDUST_BACKUP_PASSWORD, which every cluster has.");
       const dir = engine.workdir(spec);
@@ -281,7 +317,7 @@ async function main(): Promise<void> {
           console.log(`Would stop watching cluster '${spec.name}'${reachable ? " and delete its check job" : ""}. Run it again with --yes to do it.`);
           break;
         }
-        console.log(await mon.removeCheck(spec, await monitor.url(), backup.password, run));
+        console.log(await mon.removeCheck(spec, await monitor.endpoint(), backup.password, run));
         break;
       }
       if (!values.yes) {
@@ -291,9 +327,9 @@ async function main(): Promise<void> {
         break;
       }
       if (!run) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
-      const url = await monitor.deploy(backup.password);
-      console.error(`Monitor at ${url}`);
-      console.log(await mon.installCheck(spec, backup, url, run));
+      const endpoint = await monitor.deploy(backup.password);
+      console.error(`Monitor at ${endpoint.url}`);
+      console.log(await mon.installCheck(spec, backup, endpoint, run));
       break;
     }
     case "storage": {

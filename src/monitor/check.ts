@@ -17,6 +17,12 @@ import { SpecError, type Spec } from "../spec.js";
 
 type Obj = Record<string, unknown>;
 
+/** Where the clusters reach the monitor, and the certificate to trust it by when it is its own (the witness). */
+export interface Endpoint {
+  url: string;
+  ca?: string;
+}
+
 export const MONITOR = {
   /** A cluster that has not reported in this long is taken as lost. */
   staleMs: 3 * 60_000,
@@ -29,11 +35,12 @@ export const MONITOR = {
 /** The key the clusters report with: made from the backup password, which every cluster already has. */
 export const pingKey = (password: string): string => createHash("sha256").update(`stardust-monitor:${password}`).digest("hex");
 
-/** Stops watching a cluster: removes its job if it is reachable, and forgets it in the monitor at url. */
-export async function removeCheck(spec: Spec, url: string, password: string, run: Kubectl | undefined, request: typeof fetch = fetch): Promise<string> {
+/** Stops watching a cluster: removes its job if it is reachable, and forgets it in the monitor. */
+export async function removeCheck(spec: Spec, endpoint: Endpoint, password: string, run: Kubectl | undefined, request: typeof fetch = fetch): Promise<string> {
   if (run) await run(["delete", "cronjob,secret,serviceaccount,role,rolebinding", "stardust-monitor", "-n", MONITOR.namespace, "--ignore-not-found"]);
-  const res = await request(`${url}/checks/${spec.name}`, {
+  const res = await request(`${endpoint.url}/checks/${spec.name}`, {
     method: "DELETE", headers: { authorization: `Bearer ${pingKey(password)}` }, signal: AbortSignal.timeout(30_000),
+    ...(endpoint.ca ? { tls: { ca: endpoint.ca } } : {}),
   });
   if (!res.ok) throw new SpecError(`The monitor answered HTTP ${res.status} when forgetting '${spec.name}'.`);
   return `The monitor no longer watches cluster '${spec.name}'.`;
@@ -84,17 +91,20 @@ EOF
 done
 ok=true; [ -n "$fail" ] && ok=false
 detail=$(printf '%s' "$fail" | tr '"\\\\' "''" | cut -c1-900)
-curl -fsS -m 20 -X POST -H "authorization: Bearer $KEY" -H 'content-type: application/json' --data "{\\"ok\\":$ok,\\"detail\\":\\"$detail\\"}" "$URL/ping/$CLUSTER" >/dev/null
+# A monitor with a certificate of its own (the witness): trust that one, and only it.
+trust=""
+if [ -n "\${CA:-}" ]; then printf '%s\\n' "$CA" > /tmp/monitor-ca.pem; trust="--cacert /tmp/monitor-ca.pem"; fi
+curl $trust -fsS -m 20 -X POST -H "authorization: Bearer $KEY" -H 'content-type: application/json' --data "{\\"ok\\":$ok,\\"detail\\":\\"$detail\\"}" "$URL/ping/$CLUSTER" >/dev/null
 echo "reported ok=$ok $detail"
 `;
 
 const meta = (name: string) => ({ name, namespace: MONITOR.namespace, labels: { "app.kubernetes.io/managed-by": "stardust" } });
 
 /** What a cluster needs to report: the address and key, permissions in its databases namespace, and the job. */
-export function checkManifests(cluster: string, url: string, key: string): Obj[] {
+export function checkManifests(cluster: string, endpoint: Endpoint, key: string): Obj[] {
   const name = "stardust-monitor";
   return [
-    { apiVersion: "v1", kind: "Secret", metadata: meta(name), type: "Opaque", stringData: { url, key, cluster } },
+    { apiVersion: "v1", kind: "Secret", metadata: meta(name), type: "Opaque", stringData: { url: endpoint.url, key, cluster, ...(endpoint.ca ? { ca: endpoint.ca } : {}) } },
     { apiVersion: "v1", kind: "ServiceAccount", metadata: meta(name) },
     {
       apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", metadata: meta(name),
@@ -128,6 +138,7 @@ export function checkManifests(cluster: string, url: string, key: string): Obj[]
                   name: "check", image: MONITOR.image, command: ["sh", "-c", CHECK_SCRIPT],
                   env: [
                     ...["url", "key", "cluster"].map((k) => ({ name: k.toUpperCase(), valueFrom: { secretKeyRef: { name, key: k } } })),
+                    { name: "CA", valueFrom: { secretKeyRef: { name, key: "ca", optional: true } } },
                     // kubectl keeps a cache in the home directory, which this user does not have.
                     { name: "HOME", value: "/tmp" },
                   ],
@@ -144,11 +155,11 @@ export function checkManifests(cluster: string, url: string, key: string): Obj[]
 }
 
 /** Installs the check in a cluster, once the monitor is deployed. */
-export async function installCheck(spec: Spec, backup: BackupConfig, url: string, run: Kubectl): Promise<string> {
+export async function installCheck(spec: Spec, backup: BackupConfig, endpoint: Endpoint, run: Kubectl): Promise<string> {
   if (!(await run(["get", "namespace", MONITOR.namespace, "--ignore-not-found", "-o", "name"])).trim()) {
     throw new SpecError(`Cluster '${spec.name}' has no databases yet: install PostgreSQL or MySQL first.`);
   }
-  await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: checkManifests(spec.name, url, pingKey(backup.password)) }));
+  await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: checkManifests(spec.name, endpoint, pingKey(backup.password)) }));
   // A first report now, rather than in up to a minute.
   await run(["create", "job", `stardust-monitor-${Date.now().toString(36)}`, "--from=cronjob/stardust-monitor", "-n", MONITOR.namespace]);
   return [

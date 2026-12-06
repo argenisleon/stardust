@@ -7,7 +7,7 @@ export type Provider = (typeof PROVIDERS)[number];
 export const SIZES = ["small", "medium", "large"] as const;
 export type Size = (typeof SIZES)[number];
 
-const Name = z
+export const Name = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "lowercase letters, digits and hyphens; must start with a letter");
 
@@ -105,6 +105,9 @@ const Platform = z.object({
   postgres: z.array(z.object({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) }).strict()).default([]),
 }).strict();
 
+/** Another spec, from the folder of this one: both are deployed from the same place. */
+const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
+
 export const SpecSchema = z
   .object({
     name: Name,
@@ -147,12 +150,18 @@ export const SpecSchema = z
      */
     standby: z.object({
       /** The spec of the main cluster, from the folder of this one. Deployed from the same place. */
-      of: z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml"),
+      of: SpecPath,
       /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
       databases: z.array(DbName).min(1),
       /** Sends the visitors of the domains of the apps to the cluster that works: `cloudflare` is Cloudflare Load Balancing (traffic/). */
       traffic: z.enum(["cloudflare"]).optional(),
     }).strict().optional(),
+    /**
+     * Where the `monitor` command makes this cluster report the state of its
+     * database replicas (monitor/): `cloudflare`, the default, or a witness
+     * machine on a third provider, by the path to its spec (witness/).
+     */
+    monitor: z.union([z.literal("cloudflare"), z.object({ witness: SpecPath }).strict()]).optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {

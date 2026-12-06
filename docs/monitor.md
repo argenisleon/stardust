@@ -14,6 +14,8 @@ Un correo por incidente, no uno por minuto.
 
 ## Cómo funciona
 
+> El monitor también puede vivir en un **[testigo](witness.md)**: una máquina pequeña en un tercer proveedor, con software abierto, en lugar de Cloudflare. Se elige en el spec del clúster con `monitor: { witness: testigo.yaml }`; sin esa línea es Cloudflare. Lo que corre en los clústeres es lo mismo en los dos casos.
+
 - **Fuera de los clústeres**: un Worker de Cloudflare (`stardust-monitor`) con una base D1. Cada minuto revisa el último informe de cada clúster y envía los correos con Email Routing. Si vigilara desde uno de los clústeres, no avisaría cuando se cae ese.
 - **En cada clúster**: una tarea cada minuto en el espacio `databases` que busca sola qué mirar y lo informa al Worker:
   - PostgreSQL principal con una réplica de otro clúster: `sync_state = 'sync'`.

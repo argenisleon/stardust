@@ -1,0 +1,74 @@
+# Testigo
+
+> **Sin probar en una nube.** Lo que sí está probado: el servidor funciona en local, con TLS, avisos por SMTP y ntfy y la clave de los clústeres, en pruebas automáticas. La configuración de OpenTofu pasa `tofu validate` en Hetzner, Vultr y DigitalOcean, y `stardust witness` genera un plan contra DigitalOcean sin crear nada.
+
+El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máquina pequeña en un proveedor distinto al de los clústeres, que también es software abierto de punta a punta. Los clústeres le informan cada minuto y él envía los avisos. Las reglas son las mismas que en Cloudflare (un aviso por incidente, otro cuando termina, «no responde» a los 3 minutos sin señal).
+
+¿Por qué en un tercer proveedor? Si cada clúster vigilara al otro, no habría forma de distinguir un clúster caído de un corte de red entre ambos, y si cayeran los dos nadie avisaría. El testigo los ve desde fuera.
+
+## Cómo funciona
+
+- **Una máquina**: la más pequeña del proveedor, con Debian 12, que solo acepta conexiones en el puerto 443. No tiene SSH abierto.
+- **Una dirección fija**: la IP reservada del proveedor. Si la máquina se reemplaza (al cambiar el servidor o sus ajustes), la dirección se mantiene y los clústeres no necesitan cambios.
+- **Un certificado propio**: lo genera OpenTofu para esa dirección, con 10 años de validez. Cada clúster recibe ese certificado y solo confía en él. No hace falta dominio ni autoridad externa.
+- **El servidor**: un archivo para [Bun](https://bun.sh) (versión fija, comprobada contra su suma publicada) que guarda los informes en SQLite. Corre como un usuario creado por systemd para él, que solo puede escribir en su carpeta.
+- **Actualizaciones de seguridad** de Debian automáticas (unattended-upgrades).
+
+| Proveedor | Máquina | Dirección fija | Total aprox. por mes |
+|---|---|---|---|
+| Hetzner | cx23 | IPv4 primaria, 0,50 € | 6,49 € |
+| Vultr | vc2-1c-1gb, 5 USD | IP reservada, 3 USD | 8 USD |
+| DigitalOcean | s-1vcpu-1gb, 6 USD | IP reservada, gratis mientras está asignada | 6 USD |
+
+## Avisos
+
+Por correo, por [ntfy](https://ntfy.sh) (notificaciones al celular) o por los dos. Si uno falla, basta con que el otro llegue. Si no llega ninguno, el testigo lo vuelve a intentar cada minuto.
+
+| Variable | Para qué |
+|---|---|
+| `STARDUST_BACKUP_PASSWORD` | La clave con que informan los clústeres, la misma que ya tienen. Obligatoria. |
+| `STARDUST_SMTP_URL` | Correo: `smtps://usuario:contraseña@host:465` (SMTP con TLS; usuario y contraseña codificados para URL). Por ejemplo, las credenciales SMTP de Amazon SES. |
+| `STARDUST_MONITOR_FROM`, `STARDUST_MONITOR_TO` | Remitente y destinatario del correo. |
+| `STARDUST_NTFY_URL` | ntfy: la dirección de un tema, como `https://ntfy.sh/un-nombre-dificil-de-adivinar`. En ntfy.sh cualquiera que conozca el nombre puede leer el tema. |
+
+Estos valores se leen al hacer el plan y viajan a la máquina sin escribirse en `main.tf.json`. Sí quedan en el plan y en el estado de OpenTofu (`.stardust/witness-<nombre>/`), igual que los secretos de los clústeres.
+
+## Uso
+
+Un archivo para el testigo, junto a los specs de los clústeres:
+
+```yaml
+# testigo.yaml
+witness:
+  name: testigo
+  provider: hetzner     # hetzner, vultr o digitalocean; distinto al de los clústeres
+  region: fsn1
+```
+
+```sh
+stardust witness testigo.yaml                      # plan: qué crea y cuánto cuesta
+stardust witness testigo.yaml --plan-id <id>       # lo crea y espera a que responda (unos 3-5 minutos)
+stardust witness testigo.yaml --test               # envía un aviso de prueba por cada canal
+```
+
+Y en el spec de cada clúster:
+
+```yaml
+monitor: { witness: testigo.yaml }
+```
+
+```sh
+stardust monitor a.yaml --yes
+stardust monitor b.yaml --yes
+```
+
+Para cambiar los ajustes (otro correo, añadir ntfy), se repiten el plan y el `--plan-id`: la máquina se reemplaza y durante unos 3 minutos nadie vigila. Los clústeres siguen informando a la misma dirección.
+
+Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Para borrar el testigo: `stardust witness testigo.yaml --remove --yes`.
+
+## Límites
+
+- **El testigo es una sola máquina.** Si se cae, el tráfico y las bases de datos siguen igual, pero nadie avisa. Por ahora no hay nada que vigile al testigo.
+- **Al reemplazar la máquina se pierde la lista de clústeres.** Se rellena con el siguiente informe de cada uno, pero un clúster que ya estuviera caído en ese momento no aparece hasta que vuelva.
+- **Solo vigila lo que los clústeres informan.** Todavía no revisa desde fuera que las apps respondan.
+- **No decide nada.** Avisa, pero no hace el failover. Eso sigue siendo `stardust failover`.

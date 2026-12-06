@@ -1,0 +1,104 @@
+import YAML from "yaml";
+import { z } from "zod";
+import { CATALOG } from "../catalog.js";
+import { pingKey } from "../monitor/check.js";
+import { Name, SpecError } from "../spec.js";
+
+/**
+ * The witness: a small machine in a provider where neither cluster is, which
+ * the clusters report to and which sends the alerts (docs/witness.md). Its spec
+ * is a file of its own, because every cluster that reports to it points to it:
+ *
+ *   witness:
+ *     name: testigo
+ *     provider: hetzner
+ *     region: fsn1
+ */
+
+export const WITNESS_PROVIDERS = ["hetzner", "vultr", "digitalocean"] as const;
+export type WitnessProvider = (typeof WITNESS_PROVIDERS)[number];
+
+export const WitnessSchema = z.object({
+  witness: z.object({
+    name: Name,
+    provider: z.enum(WITNESS_PROVIDERS),
+    region: z.string().min(1),
+  }).strict(),
+}).strict();
+
+export type Witness = z.infer<typeof WitnessSchema>["witness"];
+
+/** The smallest machine of each provider, and what keeps its address when it is replaced. */
+export const WITNESS_MACHINES: Record<WitnessProvider, { type: string; monthly: number; ipMonthly: number; ipNote: string }> = {
+  hetzner: { type: "cx23", monthly: CATALOG.providers.hetzner.sizes.small.monthly, ipMonthly: 0.5, ipNote: "primary IPv4" },
+  vultr: { type: "vc2-1c-1gb", monthly: 5, ipMonthly: 3, ipNote: "reserved IPv4" },
+  digitalocean: { type: "s-1vcpu-1gb", monthly: 6, ipMonthly: 0, ipNote: "reserved IPv4, free while assigned" },
+};
+
+export function parseWitness(text: string): Witness {
+  let raw: unknown;
+  try {
+    raw = YAML.parse(text);
+  } catch (err) {
+    throw new SpecError(`The witness spec is not valid YAML: ${(err as Error).message}`);
+  }
+  const result = WitnessSchema.safeParse(raw);
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `- ${i.path.join(".") || "(root)"}: ${i.message}`);
+    throw new SpecError(`Invalid witness spec:\n${lines.join("\n")}`);
+  }
+  return result.data.witness;
+}
+
+export const WITNESS_ENV = {
+  password: "STARDUST_BACKUP_PASSWORD",
+  from: "STARDUST_MONITOR_FROM",
+  to: "STARDUST_MONITOR_TO",
+  smtp: "STARDUST_SMTP_URL",
+  ntfy: "STARDUST_NTFY_URL",
+} as const;
+
+const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+/**
+ * What the witness's server reads from its environment, as the lines of a
+ * systemd EnvironmentFile. Comes from the environment of whoever runs
+ * stardust: the clusters' key from the backup password, and the channels of
+ * the alerts, email over SMTP and/or ntfy.
+ */
+export function witnessSettings(env: Record<string, string | undefined> = process.env): { file: string; channels: string[] } {
+  const get = (k: keyof typeof WITNESS_ENV) => env[WITNESS_ENV[k]]?.trim() ?? "";
+  const password = get("password");
+  if (!password) throw new SpecError(`The witness needs ${WITNESS_ENV.password}: the clusters report with a key made from it.`);
+  const values: Record<string, string> = { PING_KEY: pingKey(password), PORT: "443" };
+  const channels: string[] = [];
+  const smtp = get("smtp");
+  if (smtp) {
+    let url: URL;
+    try {
+      url = new URL(smtp);
+    } catch {
+      throw new SpecError(`${WITNESS_ENV.smtp} is a URL: smtps://user:password@host:465 (with the user and password URL-encoded).`);
+    }
+    if (url.protocol !== "smtps:" || !url.username || !url.password) {
+      throw new SpecError(`${WITNESS_ENV.smtp} must be smtps://user:password@host:465: SMTP over TLS, with a user and password.`);
+    }
+    for (const k of ["from", "to"] as const) {
+      if (!EMAIL.test(get(k))) throw new SpecError(`Email alerts need ${WITNESS_ENV[k]}, an email address.`);
+    }
+    Object.assign(values, { SMTP_URL: smtp, FROM: get("from"), TO: get("to") });
+    channels.push(`email from ${get("from")} to ${get("to")} through ${url.hostname}`);
+  }
+  const ntfy = get("ntfy");
+  if (ntfy) {
+    if (!/^https:\/\/[^/\s]+\/[A-Za-z0-9_-]{1,64}$/.test(ntfy)) throw new SpecError(`${WITNESS_ENV.ntfy} is the address of a topic, such as https://ntfy.sh/my-alerts.`);
+    values.NTFY_URL = ntfy;
+    channels.push(`ntfy ${ntfy}`);
+  }
+  if (!channels.length) throw new SpecError(`The witness needs somewhere to send the alerts: ${WITNESS_ENV.smtp} (with ${WITNESS_ENV.from} and ${WITNESS_ENV.to}), ${WITNESS_ENV.ntfy}, or both.`);
+  for (const [k, v] of Object.entries(values)) {
+    // Single quotes keep the value as it is in systemd's EnvironmentFile; they cannot hold one.
+    if (/['\n\r]/.test(v)) throw new SpecError(`The value for ${k} cannot have a quote (') or a line break; URL-encode it (%27).`);
+  }
+  return { file: Object.entries(values).map(([k, v]) => `${k}='${v}'`).join("\n") + "\n", channels };
+}
