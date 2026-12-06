@@ -303,6 +303,34 @@ server.registerTool(
 );
 
 server.registerTool(
+  "apps_workflow",
+  {
+    title: "Workflow that builds an app",
+    description: "Returns the GitHub Actions workflow that builds the image of an app of the spec and pushes it to ghcr.io, where the cluster takes each new version from, and where to save it in the app's repository. Writes nothing: save the file yourself in the repository of the app (which may not be the one of the spec) and tell the user to commit and push it. It needs no secret: it uses the GITHUB_TOKEN of the workflow.",
+    inputSchema: {
+      spec: specArg,
+      app: z.string().describe("Name of an app of the spec"),
+      branch: z.string().optional().describe("Branch whose pushes build the image. Default: main"),
+      context: z.string().optional().describe("Folder of the app inside its repository, when the repository holds more than this app. Default: the root"),
+      dockerfile: z.string().optional().describe("Dockerfile to build with, from the root of the repository, when it is not <context>/Dockerfile"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ spec, app, branch, context, dockerfile }) => {
+    try {
+      const { workflowFor } = await import("./apps.js");
+      const s = parseSpec(spec);
+      const found = (s.apps ?? []).find((a) => a.name === app);
+      if (!found) throw new Error(`The spec has no app '${app}'. Its apps: ${(s.apps ?? []).map((a) => a.name).join(", ") || "none"}.`);
+      const yaml = workflowFor(found, branch, context, dockerfile);
+      return text(`Save this as .github/workflows/build-${app}.yml in the repository of '${app}', then commit and push it to ${branch ?? "main"}. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
   "destroy_plan",
   {
     title: "Destroy plan",

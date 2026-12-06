@@ -28,10 +28,9 @@ Before finishing, ask: could a user doing this from Claude Code, with only the s
 
 ## Known gaps (2026-12-06)
 
-CLI commands with no MCP tool yet, so a user in Claude Code cannot do them without a terminal. Close them under the rule above, starting with what a first deployment with apps needs:
+CLI commands with no MCP tool yet, so a user in Claude Code cannot do them without a terminal. Close them under the rule above, starting with the first:
 
-1. `apps-workflow` (the GitHub Actions workflow that builds and pushes an app's image). The secrets of the apps are covered by `app_secrets` and `app_secrets_edit`.
-2. `apps` and `apps-env` (deploy only the apps, see their variables), `platform` and `storage` (install the platform on a running cluster).
-3. Databases: `postgres-*` and `mysql-*` backups, restores, replicas and promotion.
-4. `monitor`, `witness` and `failover` (watching a cluster, and a standby taking over).
-5. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).
+1. `apps` and `apps-env` (deploy only the apps, see their variables), `platform` and `storage` (install the platform on a running cluster).
+2. Databases: `postgres-*` and `mysql-*` backups, restores, replicas and promotion.
+3. `monitor`, `witness` and `failover` (watching a cluster, and a standby taking over).
+4. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).

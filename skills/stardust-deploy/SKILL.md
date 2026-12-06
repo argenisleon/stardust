@@ -34,6 +34,11 @@ d. **Secret variables of the apps** (passwords, API keys of the app itself), whe
    - To add or change them, call `app_secrets_edit`: a page on the user's computer, like `credentials`. Tell the user they can type them, or import a `.env` they already have (for example from their current hosting) by its path; the values never pass through the chat. After importing, suggest deleting that plain `.env`.
    - When they say they saved, call `app_secrets` again to confirm, and remind them to commit the `secrets/` files (encrypted) and never a plain `.env`. Everyone who deploys needs the same `STARDUST_SECRETS_PASSWORD`; it is never in the repository.
 
+e. **Images of the apps**, when the spec has apps. The cluster runs the image each app names (always in ghcr.io) and deploys every new version pushed to that tag, so the image must exist before `apply`.
+   - If the app's repository has no workflow that publishes it, call `apps_workflow` with the app's name (and `context` when the app is a folder of a larger repository). Save what it returns in `.github/workflows/` of the app's repository, which may not be the one of the spec, and ask the user to commit and push it.
+   - Wait until the first run of that workflow ends well in GitHub (Actions tab) before planning: if the image is not there, the app cannot start.
+   - A private package needs `STARDUST_REGISTRY_USER` and `STARDUST_REGISTRY_TOKEN` (a classic token with only `read:packages`): `requirements` lists them and `credentials` saves them.
+
 ### 2. What stardust does not do yet
 
 Before planning, make sure of these and tell the user what is missing:
