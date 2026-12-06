@@ -332,7 +332,7 @@ export function witnessRequirements(w: Witness): Requirement[] {
   const token: Record<Witness["provider"], Requirement> = {
     digitalocean: {
       name: "DIGITALOCEAN_TOKEN", purpose: `Creates the witness '${w.name}': a machine, its reserved address and firewall.`, kept: "local", secret: true,
-      permissions: [`droplet: ${CRUD}`, `reserved_ip: ${CRUD}`, `firewall: ${CRUD}`, "actions: read", "regions: read", "sizes: read", "image: read", "vpc: read", "account: read"],
+      permissions: [`droplet: ${CRUD}`, `reserved_ip: ${CRUD}`, `firewall: ${CRUD}`, "actions: read", "regions: read", "sizes: read", "image: read", "vpc: read"],
       create: "https://cloud.digitalocean.com/account/api/tokens", note: "Choose \"Custom Scopes\". The clusters' token does not have reserved_ip.",
     },
     hetzner: {

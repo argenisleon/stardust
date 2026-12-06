@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { checkCredentials, formatChecks, type Fetch } from "../src/check.js";
+import { checkCredentials, checkWitnessCredentials, formatChecks, type Fetch } from "../src/check.js";
 import { parseSpec } from "../src/spec.js";
 
 const spec = (provider = "digitalocean", extra = "") => parseSpec(`
@@ -140,4 +140,31 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]`);
   const more = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean([...reads, "volumes", "load_balancers"]).fetchFn);
   assert.equal(own(more).status, "warning", "kept in the cluster: anything it does not use is too much");
   assert.match(own(more).detail, /load_balancer, block_storage/);
+});
+
+test("a Cloudflare token is checked active and in its account, only by reading", async () => {
+  const env = { STARDUST_CLOUDFLARE_TOKEN: "t", STARDUST_CLOUDFLARE_ACCOUNT: "0123456789abcdef0123456789abcdef", DIGITALOCEAN_TOKEN: "d" };
+  const cf = (active: boolean, account: boolean) => provider((url) => {
+    if (url.endsWith("/user/tokens/verify")) return { status: active ? 200 : 401, body: { result: { status: active ? "active" : "disabled" } } };
+    if (url.includes("/accounts/")) return { status: account ? 200 : 403 };
+    return { status: 200 };
+  });
+  const find = async (f: ReturnType<typeof cf>) => (await checkCredentials(spec("digitalocean", "monitor: cloudflare"), env, f.fetchFn)).find((r) => r.name === "STARDUST_CLOUDFLARE_TOKEN")!;
+  const good = cf(true, true);
+  assert.equal((await find(good)).status, "ok");
+  assert.ok(good.asked.every((a) => a.startsWith("GET ")));
+  assert.match((await find(cf(false, true))).detail, /does not accept this token/);
+  assert.match((await find(cf(true, false))).detail, /does not reach account/);
+});
+
+test("a witness's DigitalOcean token must read reserved addresses", async () => {
+  const w = { name: "t", provider: "digitalocean", region: "sfo3" } as const;
+  const env = { DIGITALOCEAN_TOKEN: "t", STARDUST_BACKUP_PASSWORD: "p" };
+  const reads = ["droplets", "firewalls", "images", "regions", "sizes", "vpcs", "actions"];
+  const [lacking] = await checkWitnessCredentials(w, env, digitalocean(reads).fetchFn);
+  assert.match(lacking!.detail, /reserved_ip: read/);
+  const [good] = await checkWitnessCredentials(w, env, digitalocean([...reads, "reserved_ips"]).fetchFn);
+  assert.equal(good!.status, "ok");
+  const missing = await checkWitnessCredentials(w, {}, digitalocean(reads).fetchFn);
+  assert.deepEqual(missing.map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
 });

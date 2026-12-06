@@ -169,10 +169,16 @@ async function main(): Promise<void> {
     return;
   }
   const text = await readFile(file, "utf8");
-  if (command === "requirements" && /^witness:/m.test(text)) {
-    const { formatRequirements, witnessRequirements } = await import("./requirements.js");
+  if ((command === "requirements" || command === "check") && /^witness:/m.test(text)) {
     const { parseWitness } = await import("./witness/spec.js");
-    console.log(formatRequirements(witnessRequirements(parseWitness(text))));
+    const w = parseWitness(text);
+    if (command === "check") {
+      const { checkWitnessCredentials, formatChecks } = await import("./check.js");
+      console.log(formatChecks(await checkWitnessCredentials(w)));
+    } else {
+      const { formatRequirements, witnessRequirements } = await import("./requirements.js");
+      console.log(formatRequirements(witnessRequirements(w)));
+    }
     return;
   }
   const spec = parseSpec(text);

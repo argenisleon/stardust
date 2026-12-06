@@ -2,9 +2,10 @@ import { createSign } from "node:crypto";
 import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
 import { compile } from "./compile.js";
 import { resolveDigest } from "./registry.js";
-import { requirements } from "./requirements.js";
+import { requirements, witnessRequirements } from "./requirements.js";
 import { listFolders } from "./s3.js";
 import type { Spec } from "./spec.js";
+import type { Witness } from "./witness/spec.js";
 
 /**
  * Tries each credential a spec needs against its provider, only reading, so
@@ -39,6 +40,7 @@ const DO_READS: Record<string, string> = {
   vpc: "vpcs?per_page=1",
   block_storage: "volumes?per_page=1",
   actions: "actions?per_page=1",
+  reserved_ip: "reserved_ips?per_page=1",
 };
 
 /** Scopes no spec needs: a token that reads them has more than a cluster requires. */
@@ -229,6 +231,19 @@ async function checkRegistry(spec: Spec, env: Env, request: Fetch): Promise<Chec
   }
 }
 
+/** Cloudflare: the token is active and reaches the account. Its permissions cannot be listed with it. */
+async function checkCloudflare(env: Env, request: Fetch): Promise<CheckResult> {
+  const name = "STARDUST_CLOUDFLARE_TOKEN";
+  const headers = { authorization: `Bearer ${env[name]!.trim()}` };
+  const verify = await request("https://api.cloudflare.com/client/v4/user/tokens/verify", { headers, signal: timeout() });
+  const body = (await verify.json().catch(() => ({}))) as { result?: { status?: string } };
+  if (!verify.ok || body.result?.status !== "active") return result(name, "failed", "Cloudflare does not accept this token: it was deleted, expired, disabled or mistyped.");
+  const account = env.STARDUST_CLOUDFLARE_ACCOUNT?.trim() ?? "";
+  const res = await request(`https://api.cloudflare.com/client/v4/accounts/${account}`, { headers, signal: timeout() });
+  if (!res.ok) return result(name, "failed", `It is active but does not reach account ${account}: wrong account id, or the token is of another account.`);
+  return result(name, "ok", "Active, and it reaches the account. Cloudflare does not show a token's permissions to the token itself; apply will tell.");
+}
+
 const set = (env: Env, name: string) => !!env[name]?.trim();
 const BACKUP_VARS = ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY"];
 
@@ -248,6 +263,7 @@ const CHECKS: Array<{ name: string; needs: string[]; run: (c: Ctx) => Promise<Ch
   { name: "GOOGLE_CREDENTIALS", needs: ["GOOGLE_CREDENTIALS"], run: (c) => checkGoogle("GOOGLE_CREDENTIALS", c.env.GOOGLE_CREDENTIALS!, c.spec, c.env, c.request) },
   { name: AUTOSCALER_TOKEN, needs: [AUTOSCALER_TOKEN], run: (c) => checkAutoscalerToken(c.spec, c.env, c.perms(AUTOSCALER_TOKEN), c.request) },
   { name: "STARDUST_BACKUP_ACCESS_KEY", needs: BACKUP_VARS, run: (c) => checkBackups(c.env, c.request) },
+  { name: "STARDUST_CLOUDFLARE_TOKEN", needs: ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT"], run: (c) => checkCloudflare(c.env, c.request) },
   { name: "STARDUST_REGISTRY_TOKEN", needs: ["STARDUST_REGISTRY_TOKEN", "STARDUST_REGISTRY_USER"], run: (c) => checkRegistry(c.spec, c.env, c.request) },
 ];
 
@@ -264,6 +280,24 @@ export async function checkCredentials(spec: Spec, env: Env = process.env, reque
       results.push(result(check.name, "failed", `Could not check it: ${(err as Error).message}`));
     }
   }
+  return [...results, ...missing];
+}
+
+/** The witness's token (witness/), with the permissions witnessRequirements lists, and what is missing. */
+export async function checkWitnessCredentials(w: Witness, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
+  const list = witnessRequirements(w);
+  const token = list[0]!;
+  const results: CheckResult[] = [];
+  if (set(env, token.name)) {
+    const value = env[token.name]!.trim();
+    try {
+      results.push(w.provider === "digitalocean" ? await checkDigitalOcean(token.name, value, token.permissions, request)
+        : w.provider === "hetzner" ? await checkHetzner(value, request) : await checkVultr(value, request));
+    } catch (err) {
+      results.push(result(token.name, "failed", `Could not check it: ${(err as Error).message}`));
+    }
+  }
+  const missing = list.filter((r) => !r.optional && !set(env, r.name)).map((r) => result(r.name, "missing", "Not set."));
   return [...results, ...missing];
 }
 

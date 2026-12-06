@@ -31,7 +31,7 @@ Por correo, por [ntfy](https://ntfy.sh) (notificaciones al celular) o por los do
 | `STARDUST_MONITOR_FROM`, `STARDUST_MONITOR_TO` | Remitente y destinatario del correo. |
 | `STARDUST_NTFY_URL` | ntfy: la dirección de un tema, como `https://ntfy.sh/un-nombre-dificil-de-adivinar`. En ntfy.sh cualquiera que conozca el nombre puede leer el tema. |
 
-Estos valores se leen al hacer el plan y viajan a la máquina sin escribirse en `main.tf.json`. Sí quedan en el plan y en el estado de OpenTofu (`.stardust/witness-<nombre>/`), igual que los secretos de los clústeres.
+El token del proveedor del testigo necesita, en DigitalOcean, el permiso `reserved_ip`, que el de los clústeres no tiene. Estos valores se leen al hacer el plan y viajan a la máquina sin escribirse en `main.tf.json`. Sí quedan en el plan y en el estado de OpenTofu (`.stardust/witness-<nombre>/`), igual que los secretos de los clústeres.
 
 ## Uso
 
@@ -46,6 +46,8 @@ witness:
 ```
 
 ```sh
+stardust requirements testigo.yaml                 # qué credenciales necesita, con qué permisos
+stardust check testigo.yaml                        # las prueba solo leyendo, sin crear nada
 stardust witness testigo.yaml                      # plan: qué crea y cuánto cuesta
 stardust witness testigo.yaml --plan-id <id>       # lo crea y espera a que responda (unos 3-5 minutos)
 stardust witness testigo.yaml --test               # envía un aviso de prueba por cada canal
