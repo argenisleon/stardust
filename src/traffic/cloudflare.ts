@@ -13,7 +13,7 @@ import type { Routes, Site } from "./routes.js";
  * not what the domain points to, and the change takes no DNS cache time.
  */
 
-export const TRAFFIC = {
+const TRAFFIC = {
   /** Seconds between checks of each cluster, from each place. */
   interval: 60,
   /** A cluster is down after failing this many checks in a row. */

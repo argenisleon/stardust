@@ -16,12 +16,12 @@ import { Name, SpecError } from "../spec.js";
  *     region: fsn1
  */
 
-export const WITNESS_PROVIDERS = ["hetzner", "vultr", "digitalocean"] as const;
+const WITNESS_PROVIDERS = ["hetzner", "vultr", "digitalocean"] as const;
 export type WitnessProvider = (typeof WITNESS_PROVIDERS)[number];
 
 const HostName = z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as apps.example.com");
 
-export const WitnessSchema = z.object({
+const WitnessSchema = z.object({
   witness: z.object({
     name: Name,
     provider: z.enum(WITNESS_PROVIDERS),
@@ -68,7 +68,7 @@ export const WITNESS_ENV = {
 } as const;
 
 /** The key of the witness's own PowerDNS API: from the backup password, so a plan again does not change it. */
-export const pdnsKey = (password: string): string => createHash("sha256").update(`stardust-pdns:${password}`).digest("hex");
+const pdnsKey = (password: string): string => createHash("sha256").update(`stardust-pdns:${password}`).digest("hex");
 
 /** The key that changes the witness's zone: stardust has it, the clusters (which have only pingKey's) do not. */
 export const adminKey = (password: string): string => createHash("sha256").update(`stardust-admin:${password}`).digest("hex");
@@ -81,36 +81,43 @@ const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
  * stardust: the clusters' key from the backup password, and the channels of
  * the alerts, email over SMTP and/or ntfy.
  */
+type Get = (k: keyof typeof WITNESS_ENV) => string;
+
+/** Email over SMTP, when it is given: its settings and how the channel reads. */
+function smtpChannel(get: Get): { values: Record<string, string>; channel: string } | undefined {
+  const smtp = get("smtp");
+  if (!smtp) return undefined;
+  let url: URL;
+  try {
+    url = new URL(smtp);
+  } catch {
+    throw new SpecError(`${WITNESS_ENV.smtp} is a URL: smtps://user:password@host:465 (with the user and password URL-encoded).`);
+  }
+  if (url.protocol !== "smtps:" || !url.username || !url.password) {
+    throw new SpecError(`${WITNESS_ENV.smtp} must be smtps://user:password@host:465: SMTP over TLS, with a user and password.`);
+  }
+  for (const k of ["from", "to"] as const) {
+    if (!EMAIL.test(get(k))) throw new SpecError(`Email alerts need ${WITNESS_ENV[k]}, an email address.`);
+  }
+  return { values: { SMTP_URL: smtp, FROM: get("from"), TO: get("to") }, channel: `email from ${get("from")} to ${get("to")} through ${url.hostname}` };
+}
+
+function ntfyChannel(get: Get): { values: Record<string, string>; channel: string } | undefined {
+  const ntfy = get("ntfy");
+  if (!ntfy) return undefined;
+  if (!/^https:\/\/[^/\s]+\/[A-Za-z0-9_-]{1,64}$/.test(ntfy)) throw new SpecError(`${WITNESS_ENV.ntfy} is the address of a topic, such as https://ntfy.sh/my-alerts.`);
+  return { values: { NTFY_URL: ntfy }, channel: `ntfy ${ntfy}` };
+}
+
 export function witnessSettings(env: Record<string, string | undefined> = process.env, w?: Witness): { file: string; channels: string[] } {
-  const get = (k: keyof typeof WITNESS_ENV) => env[WITNESS_ENV[k]]?.trim() ?? "";
+  const get: Get = (k) => env[WITNESS_ENV[k]]?.trim() ?? "";
   const password = get("password");
   if (!password) throw new SpecError(`The witness needs ${WITNESS_ENV.password}: the clusters report with a key made from it.`);
+  const given = [smtpChannel(get), ntfyChannel(get)].filter((c) => c !== undefined);
+  if (!given.length) throw new SpecError(`The witness needs somewhere to send the alerts: ${WITNESS_ENV.smtp} (with ${WITNESS_ENV.from} and ${WITNESS_ENV.to}), ${WITNESS_ENV.ntfy}, or both.`);
   const values: Record<string, string> = { PING_KEY: pingKey(password), PORT: "443", ...(w?.dns ? { PDNS_API_KEY: pdnsKey(password), ADMIN_KEY: adminKey(password) } : {}) };
-  const channels: string[] = [];
-  const smtp = get("smtp");
-  if (smtp) {
-    let url: URL;
-    try {
-      url = new URL(smtp);
-    } catch {
-      throw new SpecError(`${WITNESS_ENV.smtp} is a URL: smtps://user:password@host:465 (with the user and password URL-encoded).`);
-    }
-    if (url.protocol !== "smtps:" || !url.username || !url.password) {
-      throw new SpecError(`${WITNESS_ENV.smtp} must be smtps://user:password@host:465: SMTP over TLS, with a user and password.`);
-    }
-    for (const k of ["from", "to"] as const) {
-      if (!EMAIL.test(get(k))) throw new SpecError(`Email alerts need ${WITNESS_ENV[k]}, an email address.`);
-    }
-    Object.assign(values, { SMTP_URL: smtp, FROM: get("from"), TO: get("to") });
-    channels.push(`email from ${get("from")} to ${get("to")} through ${url.hostname}`);
-  }
-  const ntfy = get("ntfy");
-  if (ntfy) {
-    if (!/^https:\/\/[^/\s]+\/[A-Za-z0-9_-]{1,64}$/.test(ntfy)) throw new SpecError(`${WITNESS_ENV.ntfy} is the address of a topic, such as https://ntfy.sh/my-alerts.`);
-    values.NTFY_URL = ntfy;
-    channels.push(`ntfy ${ntfy}`);
-  }
-  if (!channels.length) throw new SpecError(`The witness needs somewhere to send the alerts: ${WITNESS_ENV.smtp} (with ${WITNESS_ENV.from} and ${WITNESS_ENV.to}), ${WITNESS_ENV.ntfy}, or both.`);
+  for (const c of given) Object.assign(values, c.values);
+  const channels = given.map((c) => c.channel);
   for (const [k, v] of Object.entries(values)) {
     // Single quotes keep the value as it is in systemd's EnvironmentFile; they cannot hold one.
     if (/['\n\r]/.test(v)) throw new SpecError(`The value for ${k} cannot have a quote (') or a line break; URL-encode it (%27).`);

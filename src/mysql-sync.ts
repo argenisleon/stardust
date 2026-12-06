@@ -33,7 +33,7 @@ export const MYSQL_SYNC = {
 };
 
 /** On the replica's StatefulSet: which database it follows, and whether it was cloned already. */
-export const REPLICA_OF = "stardust.dev/replica-of";
+const REPLICA_OF = "stardust.dev/replica-of";
 export const CLONED = "stardust.dev/cloned";
 export const PROMOTED = "stardust.dev/promoted";
 

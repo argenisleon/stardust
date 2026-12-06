@@ -108,7 +108,7 @@ const Platform = z.object({
 /** Another spec, from the folder of this one: both are deployed from the same place. */
 const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
 
-export const SpecSchema = z
+const SpecObject = z
   .object({
     name: Name,
     /** A cluster lives in a single provider and region; run one cluster per provider. */
@@ -167,71 +167,83 @@ export const SpecSchema = z
      */
     monitor: z.union([z.literal("cloudflare"), z.object({ witness: SpecPath }).strict()]).optional(),
   })
-  .strict()
-  .superRefine((spec, ctx) => {
-    const ports = new Set<number>();
-    (spec.inbound ?? []).forEach((rule, i) => {
-      if (RESERVED_PORTS.includes(rule.port)) ctx.addIssue({ code: "custom", path: ["inbound", i, "port"], message: `port ${rule.port} is used by the cluster itself` });
-      if (ports.has(rule.port)) ctx.addIssue({ code: "custom", path: ["inbound", i, "port"], message: `port ${rule.port} is listed twice; put all its addresses in one entry` });
-      ports.add(rule.port);
-    });
-    const apps = new Set<string>();
-    const domains = new Set<string>();
-    (spec.apps ?? []).forEach((app, i) => {
-      if (apps.has(app.name)) ctx.addIssue({ code: "custom", path: ["apps", i, "name"], message: `duplicate app name '${app.name}'` });
-      apps.add(app.name);
-      if (app.domain && domains.has(app.domain)) ctx.addIssue({ code: "custom", path: ["apps", i, "domain"], message: `domain '${app.domain}' is used by another app` });
-      if (app.domain) domains.add(app.domain);
-      if (app.replicas !== undefined && app.autoscale) ctx.addIssue({ code: "custom", path: ["apps", i, "replicas"], message: "give replicas or autoscale, not both" });
-      if (app.port === undefined) {
-        if (app.domain) ctx.addIssue({ code: "custom", path: ["apps", i, "domain"], message: "an app without port cannot have a domain" });
-        if (app.healthcheck) ctx.addIssue({ code: "custom", path: ["apps", i, "healthcheck"], message: "an app without port cannot have a healthcheck" });
-      }
-      if (app.autoscale && app.autoscale.min > app.autoscale.max) ctx.addIssue({ code: "custom", path: ["apps", i, "autoscale"], message: "min must not be greater than max" });
-    });
-    const platform = spec.platform;
-    if (platform) {
-      const dbs = [...platform.mysql.map((d, i) => ({ ...d, path: ["platform", "mysql", i, "name"] })), ...platform.postgres.map((d, i) => ({ ...d, path: ["platform", "postgres", i, "name"] }))];
-      const names = new Set<string>();
-      for (const db of dbs) {
-        // Both keep how to reach them in the secret <name>-app.
-        if (names.has(db.name)) ctx.addIssue({ code: "custom", path: db.path, message: `database name '${db.name}' is used twice` });
-        names.add(db.name);
-      }
-      if (dbs.length && !platform.storage) ctx.addIssue({ code: "custom", path: ["platform", "storage"], message: "databases need storage: true for their disks" });
-      if (platform.storage && spec.provider !== "digitalocean") ctx.addIssue({ code: "custom", path: ["platform", "storage"], message: "storage is only available on DigitalOcean for now" });
-      const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
-      platform.postgres.forEach((db, i) => {
-        if (db.instances > nodes) ctx.addIssue({ code: "custom", path: ["platform", "postgres", i, "instances"], message: `${db.instances} instances need as many nodes outside the control plane, and the pools have ${nodes}` });
-      });
-    }
-    if (spec.standby) {
-      const own = new Set([...(platform?.mysql ?? []), ...(platform?.postgres ?? [])].map((d) => d.name));
-      spec.standby.databases.forEach((name, i) => {
-        if (own.has(name)) ctx.addIssue({ code: "custom", path: ["standby", "databases", i], message: `'${name}' is also in platform: a copy of the main cluster's cannot be created empty too` });
-        if (spec.standby!.databases.indexOf(name) !== i) ctx.addIssue({ code: "custom", path: ["standby", "databases", i], message: `'${name}' is listed twice` });
-      });
-      if (!platform?.storage) ctx.addIssue({ code: "custom", path: ["standby"], message: "the copies of the databases need platform.storage: true for their disks" });
-      if (spec.standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) ctx.addIssue({ code: "custom", path: ["standby", "traffic"], message: "no app has a domain to send visitors to" });
-    }
-    const seen = new Set<string>();
-    spec.pools.forEach((pool, i) => {
-      if (pool.name === "cp") {
-        ctx.addIssue({ code: "custom", path: ["pools", i, "name"], message: "'cp' is reserved for the control plane" });
-      }
-      if (seen.has(pool.name)) {
-        ctx.addIssue({ code: "custom", path: ["pools", i, "name"], message: `duplicate pool name '${pool.name}'` });
-      }
-      seen.add(pool.name);
-      if (pool.autoscale) {
-        const { min, max } = pool.autoscale;
-        if (min > max) ctx.addIssue({ code: "custom", path: ["pools", i, "autoscale"], message: "min must not be greater than max" });
-        else if (pool.count < min || pool.count > max) {
-          ctx.addIssue({ code: "custom", path: ["pools", i, "count"], message: `count must be between autoscale.min (${min}) and autoscale.max (${max})` });
-        }
-      }
-    });
+  .strict();
+
+type Raw = z.infer<typeof SpecObject>;
+type Ctx = z.RefinementCtx;
+const issue = (ctx: Ctx, path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+
+function checkInbound(spec: Raw, ctx: Ctx): void {
+  const ports = new Set<number>();
+  (spec.inbound ?? []).forEach((rule, i) => {
+    if (RESERVED_PORTS.includes(rule.port)) issue(ctx, ["inbound", i, "port"], `port ${rule.port} is used by the cluster itself`);
+    if (ports.has(rule.port)) issue(ctx, ["inbound", i, "port"], `port ${rule.port} is listed twice; put all its addresses in one entry`);
+    ports.add(rule.port);
   });
+}
+
+function checkApps(spec: Raw, ctx: Ctx): void {
+  const apps = new Set<string>();
+  const domains = new Set<string>();
+  (spec.apps ?? []).forEach((app, i) => {
+    if (apps.has(app.name)) issue(ctx, ["apps", i, "name"], `duplicate app name '${app.name}'`);
+    apps.add(app.name);
+    if (app.domain && domains.has(app.domain)) issue(ctx, ["apps", i, "domain"], `domain '${app.domain}' is used by another app`);
+    if (app.domain) domains.add(app.domain);
+    if (app.replicas !== undefined && app.autoscale) issue(ctx, ["apps", i, "replicas"], "give replicas or autoscale, not both");
+    if (app.port === undefined && app.domain) issue(ctx, ["apps", i, "domain"], "an app without port cannot have a domain");
+    if (app.port === undefined && app.healthcheck) issue(ctx, ["apps", i, "healthcheck"], "an app without port cannot have a healthcheck");
+    if (app.autoscale && app.autoscale.min > app.autoscale.max) issue(ctx, ["apps", i, "autoscale"], "min must not be greater than max");
+  });
+}
+
+function checkPlatform(spec: Raw, ctx: Ctx): void {
+  const platform = spec.platform;
+  if (!platform) return;
+  const dbs = [...platform.mysql.map((d, i) => ({ ...d, path: ["platform", "mysql", i, "name"] })), ...platform.postgres.map((d, i) => ({ ...d, path: ["platform", "postgres", i, "name"] }))];
+  const names = new Set<string>();
+  for (const db of dbs) {
+    // Both keep how to reach them in the secret <name>-app.
+    if (names.has(db.name)) issue(ctx, db.path, `database name '${db.name}' is used twice`);
+    names.add(db.name);
+  }
+  if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases need storage: true for their disks");
+  if (platform.storage && spec.provider !== "digitalocean") issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean for now");
+  const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
+  platform.postgres.forEach((db, i) => {
+    if (db.instances > nodes) issue(ctx, ["platform", "postgres", i, "instances"], `${db.instances} instances need as many nodes outside the control plane, and the pools have ${nodes}`);
+  });
+}
+
+function checkStandby(spec: Raw, ctx: Ctx): void {
+  const standby = spec.standby;
+  if (!standby) return;
+  const platform = spec.platform;
+  const own = new Set([...(platform?.mysql ?? []), ...(platform?.postgres ?? [])].map((d) => d.name));
+  standby.databases.forEach((name, i) => {
+    if (own.has(name)) issue(ctx, ["standby", "databases", i], `'${name}' is also in platform: a copy of the main cluster's cannot be created empty too`);
+    if (standby.databases.indexOf(name) !== i) issue(ctx, ["standby", "databases", i], `'${name}' is listed twice`);
+  });
+  if (!platform?.storage) issue(ctx, ["standby"], "the copies of the databases need platform.storage: true for their disks");
+  if (standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
+}
+
+function checkPools(spec: Raw, ctx: Ctx): void {
+  const seen = new Set<string>();
+  spec.pools.forEach((pool, i) => {
+    if (pool.name === "cp") issue(ctx, ["pools", i, "name"], "'cp' is reserved for the control plane");
+    if (seen.has(pool.name)) issue(ctx, ["pools", i, "name"], `duplicate pool name '${pool.name}'`);
+    seen.add(pool.name);
+    if (!pool.autoscale) return;
+    const { min, max } = pool.autoscale;
+    if (min > max) issue(ctx, ["pools", i, "autoscale"], "min must not be greater than max");
+    else if (pool.count < min || pool.count > max) issue(ctx, ["pools", i, "count"], `count must be between autoscale.min (${min}) and autoscale.max (${max})`);
+  });
+}
+
+export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
+  for (const check of [checkInbound, checkApps, checkPlatform, checkStandby, checkPools]) check(spec, ctx);
+});
 
 export type Spec = z.infer<typeof SpecSchema>;
 export type Pool = Spec["pools"][number];

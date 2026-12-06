@@ -94,30 +94,37 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-async function witnessCommand(file: string, values: { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean }): Promise<void> {
-  const { parseWitness } = await import("./witness/spec.js");
-  const witness = await import("./witness/index.js");
-  const w = parseWitness(await readFile(file, "utf8"));
-  if (values.remove) {
-    if (!values.yes) throw new SpecError(`This deletes witness '${w.name}': its machine, address and certificate. The clusters that report to it stop being watched. Run it again with --yes to confirm.`);
-    console.log(await witness.destroyWitness(w));
-    return;
-  }
-  if (values.test) {
-    const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
-    if (!password) throw new SpecError("The test needs STARDUST_BACKUP_PASSWORD: the witness's key comes from it.");
-    console.log(await witness.testWitness(w, password));
-    return;
-  }
-  if (values["plan-id"]) {
-    console.log(await witness.applyWitness(w, values["plan-id"]));
-    console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
-    return;
-  }
+type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean };
+type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
+
+const removeWitness: WitnessAction = async (w, _file, values, witness) => {
+  if (!values.yes) throw new SpecError(`This deletes witness '${w.name}': its machine, address and certificate. The clusters that report to it stop being watched. Run it again with --yes to confirm.`);
+  console.log(await witness.destroyWitness(w));
+};
+
+const testWitness: WitnessAction = async (w, _file, _values, witness) => {
+  const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
+  if (!password) throw new SpecError("The test needs STARDUST_BACKUP_PASSWORD: the witness's key comes from it.");
+  console.log(await witness.testWitness(w, password));
+};
+
+const applyWitness: WitnessAction = async (w, file, values, witness) => {
+  console.log(await witness.applyWitness(w, values["plan-id"] ?? ""));
+  console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
+};
+
+const planWitness: WitnessAction = async (w, file, _values, witness) => {
   const plan = await witness.planWitness(w);
   console.log(JSON.stringify({ planId: plan.planId, create: plan.create, update: plan.update, replace: plan.replace, delete: plan.delete }, null, 2));
   for (const note of plan.notes) console.error(note);
   console.error(`Review it, then: stardust witness ${file} --plan-id ${plan.planId}`);
+};
+
+async function witnessCommand(file: string, values: WitnessValues): Promise<void> {
+  const { parseWitness } = await import("./witness/spec.js");
+  const w = parseWitness(await readFile(file, "utf8"));
+  const action = values.remove ? removeWitness : values.test ? testWitness : values["plan-id"] ? applyWitness : planWitness;
+  await action(w, file, values, await import("./witness/index.js"));
 }
 
 async function main(): Promise<void> {

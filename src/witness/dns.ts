@@ -45,21 +45,22 @@ export function zoneChanges(z: DnsZone, current: CurrentRrset[] | null): { metho
   if (!host.test(z.zone)) throw new Error(`not a zone: ${z.zone}`);
   if (!z.nameservers.length || !z.nameservers.every((n) => host.test(n))) throw new Error("the nameservers must be host names");
   const zone = `${z.zone}.`;
+  // Inner functions, so the source copied to the server stays whole.
+  const allIpv4 = (list: string[] | undefined) => !!list?.length && list.every((ip) => ipv4.test(ip));
+  const luaRecord = (name: string, failover: NonNullable<DnsRecord["failover"]>) => {
+    if (!plainPath.test(failover.path)) throw new Error(`not a plain path: ${failover.path}`);
+    if (!failover.groups.length || !failover.groups.every(allIpv4)) throw new Error(`the groups of ${name} must be IPv4 addresses`);
+    const sets = failover.groups.map((g) => `{${g.map((ip) => `'${ip}'`).join(", ")}}`).join(", ");
+    // Two failed checks in a row before an address counts as down; 5 seconds each.
+    return `A "ifurlup('https://${name}${failover.path}', {${sets}}, {timeout=5, minimumFailures=2})"`;
+  };
   const rrsets = z.records.map((r) => {
     if (r.name !== z.zone && !r.name.endsWith(`.${z.zone}`)) throw new Error(`${r.name} is not in ${z.zone}`);
     if (!host.test(r.name)) throw new Error(`not a host name: ${r.name}`);
     const ttl = Math.min(Math.max(Math.round(r.ttl), 5), 86400);
-    if (r.failover) {
-      const groups = r.failover.groups;
-      if (!plainPath.test(r.failover.path)) throw new Error(`not a plain path: ${r.failover.path}`);
-      if (!groups.length || !groups.every((g) => g.length && g.every((ip) => ipv4.test(ip)))) throw new Error(`the groups of ${r.name} must be IPv4 addresses`);
-      const sets = groups.map((g) => `{${g.map((ip) => `'${ip}'`).join(", ")}}`).join(", ");
-      // Two failed checks in a row before an address counts as down; 5 seconds each.
-      const lua = `A "ifurlup('https://${r.name}${r.failover.path}', {${sets}}, {timeout=5, minimumFailures=2})"`;
-      return { name: `${r.name}.`, type: "LUA", ttl, records: [lua] };
-    }
-    if (!r.a?.length || !r.a.every((ip) => ipv4.test(ip))) throw new Error(`the addresses of ${r.name} must be IPv4`);
-    return { name: `${r.name}.`, type: "A", ttl, records: r.a };
+    if (r.failover) return { name: `${r.name}.`, type: "LUA", ttl, records: [luaRecord(r.name, r.failover)] };
+    if (!allIpv4(r.a)) throw new Error(`the addresses of ${r.name} must be IPv4`);
+    return { name: `${r.name}.`, type: "A", ttl, records: r.a! };
   });
   const asRecords = (list: string[]) => list.map((content) => ({ content, disabled: false }));
   const nameservers = z.nameservers.map((n) => `${n}.`);
