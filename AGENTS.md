@@ -1,0 +1,27 @@
+# Working on stardust
+
+stardust is used by people through an agent: they design a cluster with the `stardust-design` skill and deploy it with `stardust-deploy`, both driving the MCP server. The CLI is the same engine for people who type. So a change is not done until the agent can use it and knows when to.
+
+## Every change keeps these in step
+
+When you add, change or fix behavior, update in the same change whatever of this it touches:
+
+| If the change… | Update |
+|---|---|
+| Adds or changes a CLI command or option a user would need | The MCP tool for it in `src/mcp.ts` (add one if missing), with a description that says when to call it and when not to. Destructive actions go in two steps with an id, like `plan`/`apply` and `destroy_plan`/`destroy`. |
+| Changes what an MCP tool does, takes or returns | The skill that calls it (`skills/stardust-deploy/SKILL.md`, `skills/stardust-design/SKILL.md`) and the MCP table in `README.md`. |
+| Teaches something a user can trip on (a failure, a limit, a provider quirk) | The skill: what the agent should tell the user and what to do. Real tests are where most of these come from. |
+| Creates a new provider resource, or a token needs another permission | `src/requirements.ts` and `docs/tokens.md` (a test fails if they disagree). Permissions are measured in a real test, not guessed. |
+| Changes the design → deploy flow | `docs/flujo-usuario.md`. |
+| Changes code that runs inside the cluster (`src/agent*.ts`, the deployer) | A new agent image: push a `vX.Y.Z` tag, wait for the `agent-image` workflow, check it pulls without credentials, then bump the image in `src/apps.ts` and `src/autoscaler.ts`. |
+
+Before finishing, ask: could a user doing this from Claude Code, with only the skills and the MCP tools, do it and recover when it fails? If not, the change is not finished.
+
+## Rules
+
+- **Secrets:** never in the chat, a file of the repository, a commit or a log. Users enter them on the local page of the `credentials` tool; they are saved encrypted. Tokens get only the permissions the spec needs (`requirements`).
+- **Real clouds cost money:** show the plan and the cost before any `apply`, and destroy test clusters when done, checking nothing is left billing. Write what was tested, and what was not, in the docs (the "Probado" sections).
+- **Language:** docs in Spanish; code, comments, commit messages and skills in English. Agents reply to the user in the user's language.
+- **Runtime:** Bun (`bun run lint`, `bun run typecheck`, `bun run test`). Scripts run with `--no-env-file`: a `.env` in the user's folder must never mix into stardust.
+- **Pre-push audit:** `fallow-audit` blocks new complexity, unused exports, import cycles and duplicates. Fix them (split functions, unexport); do not skip the hook.
+- **Branches:** work on a branch and merge to the default branch after the checks pass; do not push someone else's unpushed work without saying so.
