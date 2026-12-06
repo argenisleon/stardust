@@ -66,7 +66,9 @@ When `apply` fails:
 
 ## Changing a running cluster
 
-**New values for the secret variables of the apps** (after `app_secrets_edit`): call `plan` with the same spec. If it creates, changes and deletes nothing, ask the user and `apply` it: it only deploys the apps again with the new values, restarting them one replica at a time. If the plan changes anything else, stop: the spec changed too, so treat it as the change below.
+**The apps only** (new secret variables after `app_secrets_edit`, a new image tag, an app added or removed in the spec): call `apps_plan` with the path of the spec file and show what it lists, including any app it would delete. After the user approves, call `apps_apply` with that id: running apps restart one replica at a time, and no machine is touched. Pass `email` the first time an app publishes a domain (Let's Encrypt registers its certificate with it).
+
+**The platform only** (a `platform` section added to a cluster already deployed: volumes, databases): call `platform_plan`, show it, and after approval `platform_apply`. It installs only what is missing and never deletes a database. Credentials it needs (the volumes token, the backup storage) must be saved first: `requirements` and `credentials`.
 
 For any other change, never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
 

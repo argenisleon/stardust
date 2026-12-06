@@ -182,6 +182,9 @@ async function markedCluster(dir: string): Promise<string | undefined> {
   return raw ? (JSON.parse(raw) as { cluster: string }).cluster : undefined;
 }
 
+/** Whether volumes were installed from this folder, by apply, platform or storage. */
+export const storageInstalled = async (dir: string): Promise<boolean> => (await markedCluster(dir)) !== undefined;
+
 export async function installStorage(spec: Spec, dir: string, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
   const token = storageToken(spec, env);
   await markStorage(dir, spec.name);

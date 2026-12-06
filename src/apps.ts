@@ -179,7 +179,7 @@ export function registryAuthFromEnv(env: Record<string, string | undefined> = pr
   const username = env[APPS.userEnv];
   const password = env[APPS.tokenEnv];
   if (!username && !password) return undefined;
-  if (!username || !password) throw new SpecError(`Set both ${APPS.userEnv} and ${APPS.tokenEnv}, or neither when every image is public.`);
+  if (!username || !password) throw new SpecError(`Set both ${APPS.userEnv} and ${APPS.tokenEnv} (save the missing one with credentials), or neither when every image is public: remove ${username ? APPS.userEnv : APPS.tokenEnv} from the environment or with credentials-unset. Nothing was changed.`);
   return { username, password };
 }
 

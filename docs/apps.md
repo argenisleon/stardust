@@ -209,3 +209,18 @@ Clúster de 1 nodo de control y 2 a 4 nodos `medium` en `nyc3`, con la imagen de
 - **El HPA no mide nada en los primeros segundos de réplicas nuevas**, así que justo después de un cambio de versión tarda algo más en subir.
 
 Sin probar: otros proveedores, renovación del certificado, y una imagen privada: la de la prueba quedó pública porque el repositorio lo es.
+
+### Desde Claude Code, con las herramientas MCP (2026-12-06)
+
+Clúster `mcpapps-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con la app `hello` y su archivo `secrets/hello.env`, todo por el servidor MCP como lo usa el agente:
+
+| Paso | Resultado |
+|---|---|
+| `app_secrets` y `app_secrets_edit` (cambiar `GREETING`, agregar `COLOR`) | La página guardó los dos, cifrados; `app_secrets` los listó sin valores |
+| `apps_plan` | Listó las 2 variables y dio un identificador |
+| `apps_apply` con el spec cambiado después del plan | Se negó: "The spec or its secrets files changed since that apps_plan" |
+| `apps_apply` con un plan nuevo | Las réplicas se reiniciaron y tenían los valores nuevos |
+| `platform_plan` y `platform_apply` tras agregar `platform: { storage: true }` | Instaló los volúmenes: "Volumes: ready." |
+| `destroy_plan` y `destroy` | Borró los 12 recursos; no quedó ninguna máquina ni disco |
+
+Con `STARDUST_REGISTRY_TOKEN` en el entorno sin `STARDUST_REGISTRY_USER`, `apply` se negó antes de crear nada; el mensaje ahora dice cómo arreglarlo. La prueba también encontró que `destroy_plan` no buscaba discos cuando los volúmenes se instalaron con `platform_apply`; ya los busca.

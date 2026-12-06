@@ -65,6 +65,13 @@ test("the disks are named, with the choice destroy needs, and their choice is pa
   assert.match((await previewDestroy(unlisted.dir, unlisted.deps)).text, /could not be listed/);
 });
 
+test("disks are looked for when volumes were installed on a running cluster, though the applied spec lacks storage", async () => {
+  const s = setup(false, async () => [{ id: "v1", name: "pvc-1", size_gigabytes: 5 }]);
+  const { markStorage } = await import("../src/storage.js");
+  await markStorage(s.dir, "shop");
+  assert.match((await previewDestroy(s.dir, s.deps)).text, /1 disk\(s\)/);
+});
+
 test("a cluster that was never applied from here has nothing to destroy", async () => {
   const s = setup();
   await assert.rejects(previewDestroy(tempDir("stardust-destroy-"), s.deps), /nothing to destroy/);

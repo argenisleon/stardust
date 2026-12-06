@@ -1,0 +1,73 @@
+import path from "node:path";
+import * as engine from "./engine.js";
+import type { Kubectl } from "./ingress.js";
+import { saveReview, takeReview } from "./reviewed.js";
+import { readSecretsFile } from "./secrets.js";
+import { SpecError, type Spec } from "./spec.js";
+
+/**
+ * Changes to a running cluster that touch no machine, from the MCP server, in
+ * two steps (reviewed.ts): deploying the apps of the spec again (new images,
+ * new variables, apps added or removed) and installing what is missing of its
+ * platform (volumes, databases).
+ */
+
+export interface Target {
+  spec: Spec;
+  /** The spec as it is in its file: a change to it voids the preview. */
+  specText: string;
+  /** Folder of the spec, from which its secrets files are read. */
+  baseDir: string;
+}
+
+async function deployed(spec: Spec): Promise<{ dir: string; run: Kubectl }> {
+  const dir = engine.workdir(spec);
+  if (!(await engine.loadApplied(dir))) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Deploy it first with plan and apply.`);
+  return { dir, run: (args, stdin) => engine.kubectl(dir, args, stdin) };
+}
+
+/** What the preview was computed from: the spec and every secrets file it names. */
+async function inputs(t: Target): Promise<unknown> {
+  const files = [...new Set((t.spec.apps ?? []).flatMap((a) => (a.secrets ? [a.secrets] : [])))].sort();
+  return [t.specText, ...(await Promise.all(files.map(async (f) => [f, (await readSecretsFile(path.resolve(t.baseDir, f))) ?? null])))];
+}
+
+const idLine = (id: string, tool: string) => `To do it, call ${tool} with the id ${id}, valid for 15 minutes, after the user approves.`;
+
+export async function previewAppsChange(t: Target): Promise<string> {
+  const { dir, run } = await deployed(t.spec);
+  const { previewApps, registryAuthFor } = await import("./apps.js");
+  // Without the hint for the command line: here the change is apps_apply.
+  const lines = [(await previewApps(t.spec, run, { baseDir: t.baseDir })).split("\n").filter((l) => !l.includes("--yes")).join("\n")];
+  if (registryAuthFor(t.spec)) lines.push("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
+  lines.push(idLine(await saveReview(dir, "apps", await inputs(t)), "apps_apply"));
+  return lines.join("\n");
+}
+
+export async function applyAppsChange(t: Target, id: string, opts: { email?: string; log?: (m: string) => void } = {}): Promise<string> {
+  const { dir, run } = await deployed(t.spec);
+  await takeReview(dir, "apps", id, await inputs(t));
+  const { deployApps, registryAuthFor } = await import("./apps.js");
+  return deployApps(t.spec, run, { ...opts, auth: registryAuthFor(t.spec), baseDir: t.baseDir });
+}
+
+export async function previewPlatformChange(t: Target): Promise<string> {
+  const { dir } = await deployed(t.spec);
+  const { describePlatform, platformNeeds } = await import("./platform.js");
+  const pieces = describePlatform(t.spec);
+  if (!pieces.length) throw new SpecError("The spec has no platform section, so there is nothing to install.");
+  // Throws, before anything is shown as possible, when a credential it needs is missing.
+  platformNeeds(t.spec);
+  return [
+    `Would install in cluster '${t.spec.name}' what is missing of: ${pieces.join(", ")}.`,
+    "Databases that already exist are left as they are; none is ever deleted.",
+    idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply"),
+  ].join("\n");
+}
+
+export async function applyPlatformChange(t: Target, id: string): Promise<string> {
+  const { dir, run } = await deployed(t.spec);
+  await takeReview(dir, "platform", id, await inputs(t));
+  const { applyPlatform } = await import("./platform.js");
+  return (await applyPlatform(t.spec, run, { dir })).join("\n");
+}

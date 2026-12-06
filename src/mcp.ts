@@ -286,7 +286,7 @@ server.registerTool(
   "app_secrets_edit",
   {
     title: "Edit the secret variables of the apps",
-    description: "Opens a page on the user's computer where they add, change or delete the secret variables of each app, or import a .env file of their computer by its path. They are saved encrypted in the app's secrets file in the repository and never pass through the chat. Use it instead of ever asking for a value in the conversation. Returns before the user finishes: when they say they saved, call app_secrets to confirm. The apps get the new values on the next apply.",
+    description: "Opens a page on the user's computer where they add, change or delete the secret variables of each app, or import a .env file of their computer by its path. They are saved encrypted in the app's secrets file in the repository and never pass through the chat. Use it instead of ever asking for a value in the conversation. Returns before the user finishes: when they say they saved, call app_secrets to confirm. On a running cluster, the apps get the new values with apps_plan and apps_apply.",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
@@ -324,6 +324,97 @@ server.registerTool(
       if (!found) throw new Error(`The spec has no app '${app}'. Its apps: ${(s.apps ?? []).map((a) => a.name).join(", ") || "none"}.`);
       const yaml = workflowFor(found, branch, context, dockerfile);
       return text(`Save this as .github/workflows/build-${app}.yml in the repository of '${app}', then commit and push it to ${branch ?? "main"}. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+/** The spec of that file as a target of cluster-changes.ts, with its credentials loaded. */
+async function targetAt(specFile: string) {
+  const full = path.resolve(specFile);
+  const specText = await readFile(full, "utf8");
+  const spec = parseSpec(specText);
+  const f = findings(spec);
+  if (f.hasErrors) throw new Error(f.report);
+  await loadCredentials(spec);
+  return { spec, specText, baseDir: path.dirname(full) };
+}
+
+const reviewId = z.string().describe("The id returned by the matching _plan tool");
+
+server.registerTool(
+  "apps_plan",
+  {
+    title: "Apps plan",
+    description: "For a running cluster: says what deploying the apps of the spec again would change (images, secret variables, apps added or deleted) and returns an id. Changes nothing, and never touches machines. Use it after app_secrets_edit, a new image tag or an app added or removed in the spec; show it to the user before apps_apply.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { previewAppsChange } = await import("./cluster-changes.js");
+      return text(await previewAppsChange(await targetAt(specFile)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "apps_apply",
+  {
+    title: "Apps apply",
+    description: "Deploys the apps of the spec to the running cluster as apps_plan described: running apps restart one replica at a time, and apps no longer in the spec are deleted. Only call it with the id of an apps_plan the user has seen and approved; it refuses if the spec or its secrets files changed since.",
+    inputSchema: {
+      specFile: specFileArg,
+      planId: reviewId,
+      email: z.string().optional().describe("E-mail for the Let's Encrypt certificates of the apps' domains, the first time a domain is published"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, planId, email }) => {
+    try {
+      const { applyAppsChange } = await import("./cluster-changes.js");
+      const { checkEmail } = await import("./ingress.js");
+      checkEmail(email);
+      return text(await applyAppsChange(await targetAt(specFile), planId, { ...(email ? { email } : {}) }));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "platform_plan",
+  {
+    title: "Platform plan",
+    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases) would be installed because it is missing, and returns an id. Changes nothing; it never deletes a database. Use it when platform was added to the spec of a cluster already deployed; show it to the user before platform_apply.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { previewPlatformChange } = await import("./cluster-changes.js");
+      return text(await previewPlatformChange(await targetAt(specFile)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "platform_apply",
+  {
+    title: "Platform apply",
+    description: "Installs in the running cluster what platform_plan described. Only call it with the id of a platform_plan the user has seen and approved; it refuses if the spec changed since. It can take several minutes per database.",
+    inputSchema: { specFile: specFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { applyPlatformChange } = await import("./cluster-changes.js");
+      return text(await applyPlatformChange(await targetAt(specFile), planId));
     } catch (err) {
       return fail(err);
     }

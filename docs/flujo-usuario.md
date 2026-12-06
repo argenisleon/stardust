@@ -70,7 +70,7 @@ No son tokens del clúster sino de cada app (contraseñas, claves de API). Viven
 
 - `app_secrets` (MCP) lista los nombres que tiene cada app, nunca los valores, y los que faltan según un `.env.example`.
 - `app_secrets_edit` abre una página local, como la de `credentials`, para agregarlas, cambiarlas, borrarlas o importar un `.env` que ya exista indicando su ruta: el servidor lo lee en la computadora de la persona y los valores no pasan por el chat.
-- En un clúster en marcha, los valores nuevos llegan con `plan` y `apply` cuando el plan no cambia ninguna máquina: `apply` solo vuelve a desplegar las apps.
+- En un clúster en marcha, los valores nuevos llegan con `apps_plan` (qué cambia, con un identificador) y `apps_apply` (lo despliega con aprobación): solo se reinician las apps, una réplica a la vez.
 
 ### Sin archivos `.env`
 

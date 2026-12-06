@@ -170,6 +170,10 @@ bun run mcp
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador | No |
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
+| `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
+| `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
+| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos) falta instalar, con un identificador | No |
+| `platform_apply` | Instala lo que falta con ese identificador; nunca borra una base de datos | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
