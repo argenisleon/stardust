@@ -7,6 +7,7 @@ import { CATALOG } from "./catalog.js";
 import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
+import { startCredentialsPage, type CredentialsPage } from "./credentials-page.js";
 import { loadCredentials, plannedSpec, savedNames } from "./credentials.js";
 import { lint } from "./lint.js";
 import { formatRequirements, requirements } from "./requirements.js";
@@ -142,6 +143,31 @@ server.registerTool(
   },
 );
 
+const AFTER_PAGE = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
+
+/** Asks the client to open the page: the link goes to the user, not to the model. */
+async function viaElicitation(page: CredentialsPage, cluster: string): Promise<string> {
+  const elicitationId = randomUUID();
+  const notify = server.server.createElicitationCompletionNotifier(elicitationId);
+  void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
+  const answer = await server.server.elicitInput({
+    mode: "url",
+    message: `Open a page on this computer to enter the credentials of cluster '${cluster}'. They are saved encrypted here and never pass through the chat.`,
+    url: page.url,
+    elicitationId,
+  });
+  if (answer.action === "accept") return `The page is open in the user's browser. ${AFTER_PAGE}`;
+  page.close();
+  return "The user did not open the page; nothing was saved.";
+}
+
+async function offerCredentialsPage(spec: Spec): Promise<string> {
+  const page = await startCredentialsPage(spec);
+  if (server.server.getClientCapabilities()?.elicitation?.url) return viaElicitation(page, spec.name);
+  return `Show the user this link to enter the credentials of '${spec.name}' in their browser: ${page.url}
+${AFTER_PAGE}`;
+}
+
 server.registerTool(
   "credentials",
   {
@@ -152,28 +178,7 @@ server.registerTool(
   },
   async ({ spec }) => {
     try {
-      const parsed = parseSpec(spec);
-      const { startCredentialsPage } = await import("./credentials-page.js");
-      const page = await startCredentialsPage(parsed);
-      const after = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
-      if (server.server.getClientCapabilities()?.elicitation?.url) {
-        const elicitationId = randomUUID();
-        const notify = server.server.createElicitationCompletionNotifier(elicitationId);
-        void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
-        const answer = await server.server.elicitInput({
-          mode: "url",
-          message: `Open a page on this computer to enter the credentials of cluster '${parsed.name}'. They are saved encrypted here and never pass through the chat.`,
-          url: page.url,
-          elicitationId,
-        });
-        if (answer.action !== "accept") {
-          page.close();
-          return text("The user did not open the page; nothing was saved.");
-        }
-        return text(`The page is open in the user's browser. ${after}`);
-      }
-      return text(`Show the user this link to enter the credentials of '${parsed.name}' in their browser: ${page.url}
-${after}`);
+      return text(await offerCredentialsPage(parseSpec(spec)));
     } catch (err) {
       return fail(err);
     }

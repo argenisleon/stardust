@@ -51,7 +51,7 @@ async function form(spec: Spec, env: Env, error?: string): Promise<string> {
   const list = requirements(spec).filter((r) => r.name !== PASSWORD_ENV);
   const state = (r: Requirement) => (env[r.name]?.trim() ? "set in the environment" : saved.includes(r.name) ? "saved" : r.optional ? `optional: ${r.optional}` : "missing");
   const exists = (await readSecretsFile(credentialsFile(spec.name, env))) !== undefined;
-  const pw = env[PASSWORD_ENV] && env[PASSWORD_ENV]!.length >= 16
+  const pw = hasPassword(env)
     ? ""
     : `<fieldset><legend>${PASSWORD_ENV}</legend><small>${exists ? "The password the credentials of this cluster were saved with." : "A password of at least 16 characters to encrypt them. Keep it: without it they cannot be read."} It is not saved; stardust keeps it in memory while it runs.</small><input name="${PASSWORD_ENV}" type="password" autocomplete="off"></fieldset>`;
   return page(`Credentials of ${spec.name}`, [
@@ -74,6 +74,18 @@ async function body(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(text);
 }
 
+const hasPassword = (env: Env) => (env[PASSWORD_ENV] ?? "").length >= 16;
+
+/** The non-empty fields the spec uses; never the password, which opens the file. */
+function pasted(spec: Spec, fields: URLSearchParams): Record<string, string> {
+  const set: Record<string, string> = {};
+  for (const { name } of requirements(spec)) {
+    const value = fields.get(name)?.trim();
+    if (value && name !== PASSWORD_ENV) set[name] = value;
+  }
+  return set;
+}
+
 export async function startCredentialsPage(spec: Spec, opts: { env?: Env; timeoutMs?: number } = {}): Promise<CredentialsPage> {
   const env = opts.env ?? process.env;
   const secretPath = `/${randomBytes(24).toString("hex")}`;
@@ -91,38 +103,42 @@ export async function startCredentialsPage(spec: Spec, opts: { env?: Env; timeou
     res.end(html);
   };
 
+  /**
+   * Only requests for this exact address: a page elsewhere, or a name that
+   * resolves to 127.0.0.1 (DNS rebinding), cannot reach the form.
+   */
+  const addressedHere = (req: IncomingMessage) => {
+    const origin = req.headers.origin;
+    if (req.headers.host !== host || (origin && origin !== `http://${host}`)) return false;
+    return new URL(req.url ?? "/", `http://${host}`).pathname === secretPath;
+  };
+
+  const save = async (req: IncomingMessage, res: ServerResponse) => {
+    const fields = await body(req);
+    const set = pasted(spec, fields);
+    if (!Object.keys(set).length) return send(res, 400, await form(spec, env, "Nothing to save: every field was empty."));
+    const password = hasPassword(env) ? env[PASSWORD_ENV]! : (fields.get(PASSWORD_ENV) ?? "");
+    try {
+      await changeCredentials(spec, { set }, { ...env, [PASSWORD_ENV]: password });
+    } catch (err) {
+      return send(res, 400, await form(spec, env, (err as Error).message));
+    }
+    // Kept only in the memory of this process, so plan and apply can open the file.
+    if (!hasPassword(env)) env[PASSWORD_ENV] = password;
+    const names = Object.keys(set);
+    res.on("finish", () => {
+      close();
+      finish(names);
+    });
+    send(res, 200, page("Saved", `<p class="ok">Saved: <code>${esc(names.join(", "))}</code>. You can close this tab and go back to the agent.</p>`));
+  };
+
   const server = createServer(async (req, res) => {
     try {
-      // Only requests for this exact address: a page elsewhere, or a name that
-      // resolves to 127.0.0.1 (DNS rebinding), cannot reach the form.
-      const origin = req.headers.origin;
-      if (req.headers.host !== host || (origin && origin !== `http://${host}`) || new URL(req.url ?? "/", `http://${host}`).pathname !== secretPath) {
-        res.writeHead(404).end();
-        return;
-      }
+      if (!addressedHere(req)) return void res.writeHead(404).end();
       if (req.method === "GET") return send(res, 200, await form(spec, env));
-      if (req.method !== "POST") return void res.writeHead(405).end();
-      const fields = await body(req);
-      const password = env[PASSWORD_ENV] && env[PASSWORD_ENV]!.length >= 16 ? env[PASSWORD_ENV]! : (fields.get(PASSWORD_ENV) ?? "");
-      const set: Record<string, string> = {};
-      for (const r of requirements(spec)) {
-        const value = fields.get(r.name)?.trim();
-        if (value && r.name !== PASSWORD_ENV) set[r.name] = value;
-      }
-      if (!Object.keys(set).length) return send(res, 400, await form(spec, env, "Nothing to save: every field was empty."));
-      try {
-        await changeCredentials(spec, { set }, { ...env, [PASSWORD_ENV]: password });
-      } catch (err) {
-        return send(res, 400, await form(spec, env, (err as Error).message));
-      }
-      // Kept only in the memory of this process, so plan and apply can open the file.
-      if ((env[PASSWORD_ENV] ?? "").length < 16) env[PASSWORD_ENV] = password;
-      const names = Object.keys(set);
-      res.on("finish", () => {
-        close();
-        finish(names);
-      });
-      send(res, 200, page("Saved", `<p class="ok">Saved: <code>${esc(names.join(", "))}</code>. You can close this tab and go back to the agent.</p>`));
+      if (req.method === "POST") return await save(req, res);
+      res.writeHead(405).end();
     } catch {
       if (!res.headersSent) res.writeHead(400).end();
     }

@@ -148,39 +148,11 @@ async function main(): Promise<void> {
       console.log(formatRequirements(requirements(spec), process.env, await (await import("./credentials.js")).savedNames(spec)));
       break;
     }
-    case "credentials": {
-      const { startCredentialsPage } = await import("./credentials-page.js");
-      const page = await startCredentialsPage(spec);
-      console.log(`Open this page to enter the credentials of '${spec.name}' (only on this computer, for 10 minutes):
-${page.url}`);
-      const { spawn } = await import("node:child_process");
-      const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", page.url]] : [process.platform === "darwin" ? "open" : "xdg-open", [page.url]];
-      spawn(opener[0] as string, opener[1] as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
-      const names = await page.done;
-      console.log(names.length ? `Saved: ${names.join(", ")}.` : "The page expired; nothing was saved.");
-      if (!names.length) process.exitCode = 1;
-      break;
-    }
+    case "credentials":
     case "credentials-set":
-    case "credentials-unset": {
-      const { changeCredentials } = await import("./credentials.js");
-      const pairs = positionals.slice(2);
-      if (command === "credentials-unset") {
-        if (!pairs.length) throw new SpecError("credentials-unset needs the NAMEs to forget after the spec.");
-        console.log(await changeCredentials(spec, { unset: pairs }));
-        break;
-      }
-      const set: Record<string, string> = {};
-      if (values["env-file"]) Object.assign(set, (await import("./apps.js")).parseEnvFile(await readFile(values["env-file"], "utf8")));
-      for (const pair of pairs) {
-        const at = pair.indexOf("=");
-        if (at < 1) throw new SpecError(`'${pair}' is not NAME=value.`);
-        set[pair.slice(0, at)] = pair.slice(at + 1);
-      }
-      if (!Object.keys(set).length) throw new SpecError("credentials-set needs --env-file <file> or NAME=value after the spec.");
-      console.log(await changeCredentials(spec, { set }));
+    case "credentials-unset":
+      await credentialsCommand(command, spec, positionals.slice(2), values["env-file"]);
       break;
-    }
     case "compile":
       check(spec);
       console.log(JSON.stringify((await import("./compile.js")).compile(spec), null, 2));
@@ -551,3 +523,36 @@ main().catch((err: Error) => {
   console.error(err instanceof SpecError || err instanceof engine.EngineError || err instanceof RolloutError ? err.message : err);
   process.exitCode = 1;
 });
+
+/** credentials, credentials-set and credentials-unset: they keep tokens on this machine. */
+async function credentialsCommand(command: string, spec: Spec, pairs: string[], envFile: string | undefined): Promise<void> {
+  const creds = await import("./credentials.js");
+  if (command === "credentials") return openCredentialsPage(spec);
+  if (command === "credentials-unset") {
+    if (!pairs.length) throw new SpecError("credentials-unset needs the NAMEs to forget after the spec.");
+    console.log(await creds.changeCredentials(spec, { unset: pairs }));
+    return;
+  }
+  const set: Record<string, string> = envFile ? (await import("./apps.js")).parseEnvFile(await readFile(envFile, "utf8")) : {};
+  for (const pair of pairs) {
+    const at = pair.indexOf("=");
+    if (at < 1) throw new SpecError(`'${pair}' is not NAME=value.`);
+    set[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  if (!Object.keys(set).length) throw new SpecError("credentials-set needs --env-file <file> or NAME=value after the spec.");
+  console.log(await creds.changeCredentials(spec, { set }));
+}
+
+/** Opens the page in the browser and waits until the tokens are saved or it expires. */
+async function openCredentialsPage(spec: Spec): Promise<void> {
+  const { startCredentialsPage } = await import("./credentials-page.js");
+  const page = await startCredentialsPage(spec);
+  console.log(`Open this page to enter the credentials of '${spec.name}' (only on this computer, for 10 minutes):
+${page.url}`);
+  const { spawn } = await import("node:child_process");
+  const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", page.url]] : [process.platform === "darwin" ? "open" : "xdg-open", [page.url]];
+  spawn(cmd as string, args as string[], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+  const names = await page.done;
+  console.log(names.length ? `Saved: ${names.join(", ")}.` : "The page expired; nothing was saved.");
+  if (!names.length) process.exitCode = 1;
+}

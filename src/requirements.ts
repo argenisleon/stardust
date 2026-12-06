@@ -89,6 +89,62 @@ const unique = (items: (string | undefined)[]) => [...new Set(items.filter((i): 
 /** What a table gives for the resources present, in the order of the table. */
 const used = (table: Record<string, string>, resources: string[]) => unique(Object.keys(table).filter((r) => resources.includes(r)).map((r) => table[r]));
 
+/** What every provider's token shares: what the spec creates and whether the autoscaler keeps a copy. */
+interface Deploy {
+  spec: Spec;
+  resources: string[];
+  autoscaled: boolean;
+  /** The token, as a Requirement without its provider details. */
+  base: { kept: Requirement["kept"]; secret: true };
+  label: string;
+  /** The note, with the autoscaler's appended when it applies. */
+  note: (text: string) => string;
+}
+
+const creates = (d: Deploy, table: Record<string, string>) => `Creates the ${used(table, d.resources).join(", ")} of '${d.spec.name}' in ${d.label}.`;
+
+const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = {
+  digitalocean: (d) => [{
+    name: "DIGITALOCEAN_TOKEN",
+    purpose: creates(d, DO_ITEMS),
+    ...d.base,
+    permissions: [
+      ...used(DO_SCOPES, d.resources),
+      ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
+      "actions: read", "regions: read", "sizes: read", "vpc: read", "account: read",
+    ],
+    create: "https://cloud.digitalocean.com/account/api/tokens",
+    note: d.note("Choose \"Custom Scopes\", not \"Full Access\"."),
+  }],
+  hetzner: (d) => [{
+    name: "HCLOUD_TOKEN",
+    purpose: creates(d, HETZNER_ITEMS),
+    ...d.base,
+    permissions: ["Read & Write"],
+    create: "https://console.hetzner.com/projects",
+    note: d.note("Hetzner tokens reach a whole project and cannot be limited further: create a project only for this cluster, and the token in it (Security > API tokens)."),
+  }],
+  vultr: (d) => [{
+    name: "VULTR_API_KEY",
+    purpose: creates(d, VULTR_ITEMS),
+    ...d.base,
+    permissions: used(VULTR_ITEMS, d.resources),
+    create: "https://my.vultr.com/settings/#settingsapi",
+    note: d.note(`A Vultr API key has the permissions of its user. Create a user for stardust with only those permissions, enable its API key, and in Access Control allow only your address${d.autoscaled ? " and the addresses of the nodes" : ""}.`),
+  }],
+  gcp: (d) => [
+    {
+      name: "GOOGLE_CREDENTIALS",
+      purpose: `Key (JSON) of a service account that creates the machines, load balancer and firewalls of '${d.spec.name}' in ${d.label}.`,
+      ...d.base,
+      permissions: used(GCP_ROLES, d.resources),
+      create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+      note: d.note("Create a service account only for stardust, grant it these roles on the project, and add a JSON key."),
+    },
+    { name: "GOOGLE_PROJECT", purpose: "Id of the Google Cloud project the cluster goes in.", kept: "local", secret: false, permissions: [] },
+  ],
+};
+
 /** The token that creates the machines, limited to what this spec creates. */
 function deployCredentials(spec: Spec): Requirement[] {
   const resources = Object.keys(compile(spec).resource ?? {});
@@ -97,65 +153,15 @@ function deployCredentials(spec: Spec): Requirement[] {
   const unknown = resources.filter((r) => !r.startsWith("talos_") && !(r in TABLES[spec.provider]));
   if (unknown.length) throw new Error(`No permission is known for ${unknown.join(", ")}; add it to src/requirements.ts.`);
   const autoscaled = spec.pools.some((p) => p.autoscale);
-  const kept = autoscaled ? "cluster" : "local";
-  const autoscaleNote = autoscaled ? "The autoscaler keeps a copy in the cluster (kube-system) to create and delete machines." : undefined;
-  const label = CATALOG.providers[spec.provider].label;
-  const join = (...notes: (string | undefined)[]) => notes.filter(Boolean).join(" ") || undefined;
-  switch (spec.provider) {
-    case "digitalocean":
-      return [{
-        name: "DIGITALOCEAN_TOKEN",
-        purpose: `Creates the ${used(DO_ITEMS, resources).join(", ")} of '${spec.name}' in ${label}.`,
-        kept,
-        secret: true,
-        permissions: [
-          ...used(DO_SCOPES, resources),
-          ...(spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
-          "actions: read", "regions: read", "sizes: read", "vpc: read", "account: read",
-        ],
-        create: "https://cloud.digitalocean.com/account/api/tokens",
-        note: join("Choose \"Custom Scopes\", not \"Full Access\".", autoscaleNote),
-      }];
-    case "hetzner":
-      return [{
-        name: "HCLOUD_TOKEN",
-        purpose: `Creates the ${used(HETZNER_ITEMS, resources).join(", ")} of '${spec.name}' in ${label}.`,
-        kept,
-        secret: true,
-        permissions: ["Read & Write"],
-        create: "https://console.hetzner.com/projects",
-        note: join("Hetzner tokens reach a whole project and cannot be limited further: create a project only for this cluster, and the token in it (Security > API tokens).", autoscaleNote),
-      }];
-    case "vultr":
-      return [{
-        name: "VULTR_API_KEY",
-        purpose: `Creates the ${used(VULTR_ITEMS, resources).join(", ")} of '${spec.name}' in ${label}.`,
-        kept,
-        secret: true,
-        permissions: used(VULTR_ITEMS, resources),
-        create: "https://my.vultr.com/settings/#settingsapi",
-        note: join("A Vultr API key has the permissions of its user. Create a user for stardust with only those permissions, enable its API key, and in Access Control allow only your address" + (autoscaled ? " and the addresses of the nodes." : "."), autoscaleNote),
-      }];
-    case "gcp":
-      return [
-        {
-          name: "GOOGLE_CREDENTIALS",
-          purpose: `Key (JSON) of a service account that creates the machines, load balancer and firewalls of '${spec.name}' in ${label}.`,
-          kept,
-          secret: true,
-          permissions: used(GCP_ROLES, resources),
-          create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
-          note: join("Create a service account only for stardust, grant it these roles on the project, and add a JSON key.", autoscaleNote),
-        },
-        {
-          name: "GOOGLE_PROJECT",
-          purpose: "Id of the Google Cloud project the cluster goes in.",
-          kept: "local",
-          secret: false,
-          permissions: [],
-        },
-      ];
-  }
+  const autoscaleNote = " The autoscaler keeps a copy in the cluster (kube-system) to create and delete machines.";
+  return PROVIDER_TOKENS[spec.provider]({
+    spec,
+    resources,
+    autoscaled,
+    base: { kept: autoscaled ? "cluster" : "local", secret: true },
+    label: CATALOG.providers[spec.provider].label,
+    note: (text) => text + (autoscaled ? autoscaleNote : ""),
+  });
 }
 
 /** Volumes: a separate DigitalOcean token, kept in the cluster by the disk driver. */
