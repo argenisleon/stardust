@@ -16,6 +16,7 @@ Commands that only read the spec:
   validate   Check the spec and report risks
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost
+  requirements  List the tokens and keys the spec needs, what each must be allowed to do, and which are set
   compile    Print the OpenTofu configuration (JSON)
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
@@ -129,6 +130,11 @@ async function main(): Promise<void> {
     case "cost":
       console.log(formatEstimate(estimate(spec)));
       break;
+    case "requirements": {
+      const { formatRequirements, requirements } = await import("./requirements.js");
+      console.log(formatRequirements(requirements(spec)));
+      break;
+    }
     case "compile":
       check(spec);
       console.log(JSON.stringify((await import("./compile.js")).compile(spec), null, 2));

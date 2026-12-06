@@ -127,6 +127,7 @@ bun install
 bun run cli -- validate examples/hetzner-small.yaml
 bun run cli -- diagram  examples/vultr-ha.yaml          # Mermaid
 bun run cli -- cost     examples/vultr-ha.yaml
+bun run cli -- requirements examples/vultr-ha.yaml     # tokens que necesita y con qué permisos
 bun run cli -- scale    examples/hetzner-small.yaml --pool web --count 4          # horizontal
 bun run cli -- scale    examples/hetzner-small.yaml --pool web --size medium      # vertical
 bun run cli -- compile  examples/hetzner-small.yaml     # configuración de OpenTofu

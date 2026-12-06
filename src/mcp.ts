@@ -7,6 +7,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { lint } from "./lint.js";
+import { formatRequirements, requirements } from "./requirements.js";
 import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
@@ -115,6 +116,23 @@ server.registerTool(
           "## New spec", "```yaml\n" + stringifySpec(r.spec) + "```",
         ].join("\n\n"),
       );
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "requirements",
+  {
+    title: "Credentials needed",
+    description: "Lists the tokens and keys a spec needs to be deployed: what each is for, the only permissions to give it, where to create it, whether it is kept inside the cluster, and whether it is already set (never its value). Call it before plan, and show it to the user so they create each token with only those permissions. Never ask the user to paste a token in the chat.",
+    inputSchema: { spec: specArg },
+    annotations: readOnly,
+  },
+  async ({ spec }) => {
+    try {
+      return text(formatRequirements(requirements(parseSpec(spec))));
     } catch (err) {
       return fail(err);
     }

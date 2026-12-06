@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { compile } from "../src/compile.js";
+import { formatRequirements, requirements } from "../src/requirements.js";
+import { parseSpec } from "../src/spec.js";
+
+const spec = (extra = "", provider = "digitalocean", pools = "[{ name: web, count: 2 }]") => parseSpec(`
+name: shop
+provider: ${provider}
+region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1" }[provider]}
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: ${pools}
+${extra}`);
+
+const names = (s: ReturnType<typeof spec>) => requirements(s).map((r) => r.name);
+const byName = (s: ReturnType<typeof spec>, name: string) => requirements(s).find((r) => r.name === name)!;
+
+test("every resource a spec creates has a permission asked for it", () => {
+  // requirements throws for a resource it has no permission for: one added to compile
+  // without it would otherwise fail in the middle of an apply.
+  for (const f of readdirSync("examples").filter((f) => f.endsWith(".yaml"))) {
+    const s = parseSpec(readFileSync(`examples/${f}`, "utf8"));
+    assert.ok(requirements(s)[0]!.permissions.length, f);
+  }
+  for (const provider of ["digitalocean", "hetzner", "vultr", "gcp"]) {
+    assert.doesNotThrow(() => requirements(parseSpec(`
+name: big
+provider: ${provider}
+region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1" }[provider]}
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { count: 3 }
+pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }, { name: jobs, count: 1 }]
+inbound: [{ port: 5432, from: ["198.51.100.0/24"] }]`)), provider);
+  }
+});
+
+test("the deploy token stays on this machine unless a pool is autoscaled", () => {
+  assert.equal(byName(spec(), "DIGITALOCEAN_TOKEN").kept, "local");
+  const auto = spec("", "digitalocean", "[{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]");
+  assert.equal(byName(auto, "DIGITALOCEAN_TOKEN").kept, "cluster");
+  assert.match(byName(auto, "DIGITALOCEAN_TOKEN").note!, /autoscaler keeps a copy/);
+});
+
+test("only what the spec creates is asked for", () => {
+  const single = byName(spec("", "digitalocean", "[]"), "DIGITALOCEAN_TOKEN").permissions.join(" ");
+  const hasLb = Object.keys(compile(spec("", "digitalocean", "[]")).resource).includes("digitalocean_loadbalancer");
+  assert.equal(single.includes("load_balancer"), hasLb, "load balancer permissions only with a load balancer");
+  assert.ok(!single.includes("ssh_key"), "no SSH keys in the spec");
+  assert.ok(byName(spec("providers: { digitalocean: { sshKeys: ['123'] } }"), "DIGITALOCEAN_TOKEN").permissions.includes("ssh_key: read"));
+  assert.deepEqual(names(spec()), ["DIGITALOCEAN_TOKEN"], "no platform and no apps: one token");
+});
+
+test("volumes need their own token, and databases the backup storage", () => {
+  assert.deepEqual(names(spec("platform: { storage: true }")), ["DIGITALOCEAN_TOKEN", "STARDUST_CSI_TOKEN"]);
+  const dbs = spec("platform: { storage: true, postgres: [{ name: blog }] }");
+  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION"]);
+  assert.equal(byName(dbs, "STARDUST_CSI_TOKEN").kept, "cluster");
+  assert.ok(byName(dbs, "STARDUST_BACKUP_REGION").optional);
+});
+
+test("apps ask for the registry token only as optional, and the secrets password when they have secrets files", () => {
+  const app = (more = "") => `apps: [{ name: web, image: ghcr.io/acme/web, port: 80${more} }]`;
+  assert.deepEqual(names(spec(app())), ["DIGITALOCEAN_TOKEN", "STARDUST_REGISTRY_USER", "STARDUST_REGISTRY_TOKEN"]);
+  assert.ok(byName(spec(app()), "STARDUST_REGISTRY_TOKEN").optional);
+  const withSecrets = spec(app(", secrets: secrets/web.env"));
+  assert.equal(byName(withSecrets, "STARDUST_SECRETS_PASSWORD").kept, "local");
+  assert.match(byName(withSecrets, "STARDUST_SECRETS_PASSWORD").purpose, /secrets\/web\.env/);
+});
+
+test("each provider asks for its own credentials, with how to limit them", () => {
+  assert.deepEqual(names(spec("", "hetzner")), ["HCLOUD_TOKEN"]);
+  assert.match(byName(spec("", "hetzner"), "HCLOUD_TOKEN").note!, /project only for this cluster/);
+  assert.deepEqual(names(spec("", "vultr")), ["VULTR_API_KEY"]);
+  assert.match(byName(spec("", "vultr"), "VULTR_API_KEY").note!, /Access Control/);
+  assert.deepEqual(names(spec("", "gcp")), ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"]);
+  assert.equal(byName(spec("", "gcp"), "GOOGLE_PROJECT").secret, false);
+});
+
+test("the listing says which are set, never their values", () => {
+  const s = spec("platform: { storage: true }");
+  const out = formatRequirements(requirements(s), { DIGITALOCEAN_TOKEN: "dop_v1_secretvalue" });
+  assert.ok(!out.includes("dop_v1_secretvalue"));
+  assert.match(out, /DIGITALOCEAN_TOKEN \[set\]/);
+  assert.match(out, /STARDUST_CSI_TOKEN \[missing\] \(kept in the cluster\)/);
+  assert.match(out, /Missing: STARDUST_CSI_TOKEN\.$/);
+  const app = spec("apps: [{ name: web, image: ghcr.io/acme/web, port: 80 }]");
+  assert.match(formatRequirements(requirements(app), { DIGITALOCEAN_TOKEN: "x" }), /Every required credential is set\.$/, "optional ones do not count as missing");
+});

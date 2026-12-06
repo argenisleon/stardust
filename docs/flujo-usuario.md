@@ -1,6 +1,6 @@
 # Cómo usa stardust una persona: diseñar y desplegar desde el agente
 
-Estado: **propuesta**. Nada de esto está implementado salvo lo marcado como "ya existe".
+Estado: **en curso**. Hecho: el paso 1 (`requirements`). El resto es propuesta.
 
 ## Qué se quiere
 
@@ -37,7 +37,7 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 
 | Paso | Herramienta | Qué hace | El modelo ve |
 |---|---|---|---|
-| 1 | `requirements` (nueva) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
+| 1 | `requirements` (hecha) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
 | 2 | `credentials` (nueva) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
 | 3 | `check` (nueva) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
 | 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. | El plan y el costo. |
@@ -100,7 +100,7 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 
 ## Pasos para implementarlo
 
-1. `requirements`: a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups, monitor).
+1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.
 2. Archivo cifrado de credenciales y su lectura en `plan`, `apply`, `rollout` y `destroy`.
 3. `credentials`: página local con enlace de un solo uso y elicitation en modo URL.
 4. `check`: validación de cada token contra la API de su proveedor.

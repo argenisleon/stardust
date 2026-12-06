@@ -82,10 +82,11 @@ Optional top-level fields: `talosVersion` (for example `v1.14.7`) and `kubernete
 
 ## Before the first apply
 
-Tell the user what they must prepare; stardust does not do these yet:
+Call `requirements` with the spec and show the result: it lists every token and key the spec needs, the only permissions to give each, where to create it, and which are already set. Ask the user to create each token with only those permissions, never with full access: some are kept inside the cluster. They go in the environment of the MCP server; never ask the user to paste a token in the chat.
 
-- Provider tokens in the environment of the MCP server: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`.
+Also tell the user what they must prepare; stardust does not do these yet:
+
 - **Hetzner:** a Talos snapshot labelled `os=talos` must exist in the project (Hetzner cannot import an image from a URL).
 - **DigitalOcean:** an SSH key in the account, listed in `providers.digitalocean.sshKeys`.
-- **Google Cloud:** `GOOGLE_CREDENTIALS` and `GOOGLE_PROJECT` in the environment, and the Talos image uploaded once to the project (named `talos-v1-14-7` for Talos v1.14.7, or set `providers.gcp.image`). It costs several times more than the others: the machine, plus a public address and a disk billed per node. Always show `estimate` before proposing it.
+- **Google Cloud:** the Talos image uploaded once to the project (named `talos-v1-14-7` for Talos v1.14.7, or set `providers.gcp.image`). It costs several times more than the others: the machine, plus a public address and a disk billed per node. Always show `estimate` before proposing it.
 - OpenTofu installed where the MCP server runs, and kubectl for rollouts.

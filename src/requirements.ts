@@ -1,0 +1,249 @@
+import { APPS } from "./apps.js";
+import { CATALOG } from "./catalog.js";
+import { compile } from "./compile.js";
+import { PASSWORD_ENV } from "./secrets.js";
+import type { Spec } from "./spec.js";
+import { STORAGE } from "./storage.js";
+
+/**
+ * The credentials a spec needs to be deployed, and what each one must be
+ * allowed to do. Shown before any is asked for, so the person creates each
+ * token with only those permissions (docs/flujo-usuario.md).
+ */
+export interface Requirement {
+  /** The variable stardust reads it from. */
+  name: string;
+  purpose: string;
+  /** "local" never leaves this machine; "cluster" is also kept inside the cluster. */
+  kept: "local" | "cluster";
+  /** A token, key or password, as opposed to a name or an address. */
+  secret: boolean;
+  /** When it may be left out. */
+  optional?: string;
+  /** What to allow when creating it. */
+  permissions: string[];
+  /** Where it is created. */
+  create?: string;
+  note?: string;
+}
+
+const CRUD = "create, read, update, delete";
+
+/** DigitalOcean custom scopes each OpenTofu resource needs. */
+const DO_SCOPES: Record<string, string> = {
+  digitalocean_droplet: `droplet: ${CRUD}`,
+  digitalocean_loadbalancer: `load_balancer: ${CRUD}`,
+  digitalocean_firewall: `firewall: ${CRUD}`,
+  digitalocean_tag: "tag: create, read, delete",
+  digitalocean_custom_image: "image: create, read, delete",
+};
+
+/** Google Cloud roles that cover each OpenTofu resource. */
+const GCP_ROLES: Record<string, string> = {
+  google_compute_instance: "roles/compute.instanceAdmin.v1",
+  google_compute_instance_group: "roles/compute.instanceAdmin.v1",
+  google_compute_firewall: "roles/compute.securityAdmin",
+  google_compute_address: "roles/compute.loadBalancerAdmin",
+  google_compute_global_address: "roles/compute.loadBalancerAdmin",
+  google_compute_global_forwarding_rule: "roles/compute.loadBalancerAdmin",
+  google_compute_backend_service: "roles/compute.loadBalancerAdmin",
+  google_compute_health_check: "roles/compute.loadBalancerAdmin",
+  google_compute_target_tcp_proxy: "roles/compute.loadBalancerAdmin",
+};
+
+/** Vultr resources, in the words of its panel. */
+const VULTR_ITEMS: Record<string, string> = {
+  vultr_instance: "instances",
+  vultr_iso_private: "ISOs",
+  vultr_firewall_group: "firewall groups",
+  vultr_firewall_rule: "firewall groups",
+  vultr_load_balancer: "load balancers",
+};
+
+/** Hetzner resources, for the purpose: its tokens cannot be limited to them. */
+const HETZNER_ITEMS: Record<string, string> = {
+  hcloud_server: "servers",
+  hcloud_firewall: "firewalls",
+  hcloud_load_balancer: "load balancers",
+  hcloud_load_balancer_service: "load balancers",
+  hcloud_load_balancer_target: "load balancers",
+};
+
+const TABLES: Record<Spec["provider"], Record<string, string>> = {
+  digitalocean: DO_SCOPES,
+  hetzner: HETZNER_ITEMS,
+  vultr: VULTR_ITEMS,
+  gcp: GCP_ROLES,
+};
+
+const unique = (items: (string | undefined)[]) => [...new Set(items.filter((i): i is string => !!i))];
+
+/** What a table gives for the resources present, in the order of the table. */
+const used = (table: Record<string, string>, resources: string[]) => unique(Object.keys(table).filter((r) => resources.includes(r)).map((r) => table[r]));
+
+/** The token that creates the machines, limited to what this spec creates. */
+function deployCredentials(spec: Spec): Requirement[] {
+  const resources = Object.keys(compile(spec).resource ?? {});
+  // Talos resources run on this machine and need no token. Anything else without a
+  // permission here would fail in the middle of an apply, so it fails here first.
+  const unknown = resources.filter((r) => !r.startsWith("talos_") && !(r in TABLES[spec.provider]));
+  if (unknown.length) throw new Error(`No permission is known for ${unknown.join(", ")}; add it to src/requirements.ts.`);
+  const autoscaled = spec.pools.some((p) => p.autoscale);
+  const kept = autoscaled ? "cluster" : "local";
+  const autoscaleNote = autoscaled ? "The autoscaler keeps a copy in the cluster (kube-system) to create and delete machines." : undefined;
+  const label = CATALOG.providers[spec.provider].label;
+  const join = (...notes: (string | undefined)[]) => notes.filter(Boolean).join(" ") || undefined;
+  switch (spec.provider) {
+    case "digitalocean":
+      return [{
+        name: "DIGITALOCEAN_TOKEN",
+        purpose: `Creates the machines, load balancers and firewalls of '${spec.name}' in ${label}.`,
+        kept,
+        secret: true,
+        permissions: [
+          ...used(DO_SCOPES, resources),
+          ...(spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
+          "actions: read", "regions: read", "sizes: read", "vpc: read", "account: read",
+        ],
+        create: "https://cloud.digitalocean.com/account/api/tokens",
+        note: join("Choose \"Custom Scopes\", not \"Full Access\".", autoscaleNote),
+      }];
+    case "hetzner":
+      return [{
+        name: "HCLOUD_TOKEN",
+        purpose: `Creates the ${used(HETZNER_ITEMS, resources).join(", ")} of '${spec.name}' in ${label}.`,
+        kept,
+        secret: true,
+        permissions: ["Read & Write"],
+        create: "https://console.hetzner.com/projects",
+        note: join("Hetzner tokens reach a whole project and cannot be limited further: create a project only for this cluster, and the token in it (Security > API tokens).", autoscaleNote),
+      }];
+    case "vultr":
+      return [{
+        name: "VULTR_API_KEY",
+        purpose: `Creates the ${used(VULTR_ITEMS, resources).join(", ")} of '${spec.name}' in ${label}.`,
+        kept,
+        secret: true,
+        permissions: used(VULTR_ITEMS, resources),
+        create: "https://my.vultr.com/settings/#settingsapi",
+        note: join("A Vultr API key has the permissions of its user. Create a user for stardust with only those permissions, enable its API key, and in Access Control allow only your address" + (autoscaled ? " and the addresses of the nodes." : "."), autoscaleNote),
+      }];
+    case "gcp":
+      return [
+        {
+          name: "GOOGLE_CREDENTIALS",
+          purpose: `Key (JSON) of a service account that creates the machines, load balancer and firewalls of '${spec.name}' in ${label}.`,
+          kept,
+          secret: true,
+          permissions: used(GCP_ROLES, resources),
+          create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+          note: join("Create a service account only for stardust, grant it these roles on the project, and add a JSON key.", autoscaleNote),
+        },
+        {
+          name: "GOOGLE_PROJECT",
+          purpose: "Id of the Google Cloud project the cluster goes in.",
+          kept: "local",
+          secret: false,
+          permissions: [],
+        },
+      ];
+  }
+}
+
+/** Volumes: a separate DigitalOcean token, kept in the cluster by the disk driver. */
+const storageCredential = (): Requirement => ({
+  name: STORAGE.tokenEnv,
+  purpose: "Lets the cluster create, attach and delete its disks (volumes).",
+  kept: "cluster",
+  secret: true,
+  // Measured in the DigitalOcean test of docs/volumenes.md.
+  permissions: [
+    "block_storage: create, read, delete",
+    "block_storage_action: create, read",
+    "block_storage_snapshot: create, read, delete",
+    "tag: create, read",
+    "droplet: read", "actions: read", "account: read",
+  ],
+  create: "https://cloud.digitalocean.com/account/api/tokens",
+  note: "A token apart from DIGITALOCEAN_TOKEN, with Custom Scopes. It reaches every volume of the account; a DigitalOcean team only for this cluster isolates it.",
+});
+
+/** Where the databases are backed up: S3-compatible storage outside the cluster. */
+const backupCredentials = (): Requirement[] => [
+  { name: "STARDUST_BACKUP_ENDPOINT", purpose: "Host of the S3-compatible storage for the backups, such as nyc3.digitaloceanspaces.com.", kept: "cluster", secret: false, permissions: [] },
+  { name: "STARDUST_BACKUP_BUCKET", purpose: "Bucket of the backups.", kept: "cluster", secret: false, permissions: [] },
+  {
+    name: "STARDUST_BACKUP_ACCESS_KEY",
+    purpose: "Access key of the backup storage.",
+    kept: "cluster",
+    secret: true,
+    permissions: ["read and write on that bucket only"],
+    note: "DigitalOcean Spaces, Cloudflare R2 and Amazon S3 all can limit a key to one bucket.",
+  },
+  { name: "STARDUST_BACKUP_SECRET_KEY", purpose: "Secret of that access key.", kept: "cluster", secret: true, permissions: [] },
+  {
+    name: "STARDUST_BACKUP_PASSWORD",
+    purpose: "Encrypts the backups; at least 16 characters. Without it they cannot be restored.",
+    kept: "cluster",
+    secret: true,
+    permissions: [],
+    note: "Keep it somewhere outside the cluster too: it is the same for every cluster that restores these backups.",
+  },
+  { name: "STARDUST_BACKUP_REGION", purpose: "Region of the storage.", kept: "cluster", secret: false, optional: "only for storage that demands its own, such as Amazon S3 outside us-east-1", permissions: [] },
+];
+
+/** What the apps need: a registry token for private images, the password of their secrets files. */
+function appCredentials(spec: Spec): Requirement[] {
+  const apps = spec.apps ?? [];
+  if (!apps.length) return [];
+  const out: Requirement[] = [
+    { name: APPS.userEnv, purpose: "GitHub user or organization that owns the images.", kept: "cluster", secret: false, optional: "when every image is public", permissions: [] },
+    {
+      name: APPS.tokenEnv,
+      purpose: "Lets the cluster pull the private images of the apps from ghcr.io.",
+      kept: "cluster",
+      secret: true,
+      optional: "when every image is public",
+      permissions: ["read:packages"],
+      create: "https://github.com/settings/tokens/new?scopes=read:packages",
+      note: "A classic token with only read:packages.",
+    },
+  ];
+  if (apps.some((a) => a.secrets)) {
+    out.push({
+      name: PASSWORD_ENV,
+      purpose: `Opens the encrypted files of variables of the apps (${unique(apps.map((a) => a.secrets)).join(", ")}).`,
+      kept: "local",
+      secret: true,
+      permissions: [],
+      note: "The one the files were encrypted with (secrets-set).",
+    });
+  }
+  return out;
+}
+
+export function requirements(spec: Spec): Requirement[] {
+  const p = spec.platform;
+  return [
+    ...deployCredentials(spec),
+    ...(p?.storage ? [storageCredential()] : []),
+    ...(p && (p.mysql.length || p.postgres.length) ? backupCredentials() : []),
+    ...appCredentials(spec),
+  ];
+}
+
+/** Which are given, as `set` or `missing`; never the values. */
+export function formatRequirements(list: Requirement[], env: Record<string, string | undefined> = process.env): string {
+  const lines: string[] = [];
+  const missing = list.filter((r) => !r.optional && !env[r.name]?.trim()).map((r) => r.name);
+  for (const r of list) {
+    const state = env[r.name]?.trim() ? "set" : r.optional ? `optional: ${r.optional}` : "missing";
+    lines.push(`${r.name} [${state}]${r.kept === "cluster" ? " (kept in the cluster)" : ""}`);
+    lines.push(`  ${r.purpose}`);
+    if (r.permissions.length) lines.push(`  Allow only: ${r.permissions.join("; ")}`);
+    if (r.create) lines.push(`  Create it at: ${r.create}`);
+    if (r.note) lines.push(`  ${r.note}`);
+  }
+  lines.push("", missing.length ? `Missing: ${missing.join(", ")}.` : "Every required credential is set.");
+  return lines.join("\n");
+}
