@@ -240,12 +240,11 @@ server.registerTool(
   },
   async ({ cluster, planId }) => {
     try {
-      const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
+      const { applyWithApps, registryAuthFor } = await import("./apps.js");
       const dir = engine.workdir({ name: cluster } as Spec);
       const planned = await plannedSpec(dir);
       if (planned) await loadCredentials(planned);
-      // Only a spec with apps uses the registry: an unrelated half-set token must not stop it.
-      return text((await applyWithApps(dir, planId, { auth: planned?.apps?.length ? registryAuthFromEnv() : undefined })).text);
+      return text((await applyWithApps(dir, planId, { auth: registryAuthFor(planned) })).text);
     } catch (err) {
       return fail(err);
     }

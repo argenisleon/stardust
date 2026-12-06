@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import YAML from "yaml";
-import { APPS, appManifests, appsToApply, appWarnings, deployApps, deployerManifests, previewApps, registryAuthFromEnv, staleObjects, workflowFor } from "../src/apps.js";
+import { APPS, appManifests, appsToApply, appWarnings, deployApps, deployerManifests, previewApps, registryAuthFor, registryAuthFromEnv, staleObjects, workflowFor } from "../src/apps.js";
 import { autoscalerManifests } from "../src/autoscaler.js";
 import { followedApps, imagePatch, syncApps, type Followed } from "../src/deployer.js";
 import { lint } from "../src/lint.js";
@@ -260,6 +260,9 @@ test("the token kept in the cluster is used again, and without domains no ingres
   assert.deepEqual(applied.find((i) => i.metadata.name === "worker" && i.kind === "Deployment").spec.template.spec.imagePullSecrets, [{ name: APPS.registrySecret }]);
   assert.throws(() => registryAuthFromEnv({ STARDUST_REGISTRY_TOKEN: "pat" }), /both/);
   assert.equal(registryAuthFromEnv({}), undefined);
+  // A half-set token only matters to a spec with apps: apply of one without them goes on.
+  assert.equal(registryAuthFor({ apps: [] }, { STARDUST_REGISTRY_TOKEN: "pat" }), undefined);
+  assert.throws(() => registryAuthFor({ apps: [{}] }, { STARDUST_REGISTRY_TOKEN: "pat" }), /both/);
 });
 
 test("a deployer that does not start is reported, not hidden", async () => {
