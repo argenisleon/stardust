@@ -245,8 +245,8 @@ async function main(): Promise<void> {
     }
     case "apply": {
       if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
-      const { applyWithApps, registryAuthFromEnv } = await import("./apps.js");
-      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: spec.apps?.length ? registryAuthFromEnv() : undefined, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      const { applyWithApps, registryAuthFor } = await import("./apps.js");
+      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
       console.log(result.text);
       if (result.appsFailed) process.exitCode = 1;
       break;

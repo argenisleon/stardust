@@ -183,6 +183,11 @@ export function registryAuthFromEnv(env: Record<string, string | undefined> = pr
   return { username, password };
 }
 
+/** The registry credentials for apply: only a spec with apps uses them, so an unrelated half-set token cannot stop it. */
+export function registryAuthFor(spec: { apps?: unknown[] } | undefined, env: Record<string, string | undefined> = process.env): RegistryAuth | undefined {
+  return spec?.apps?.length ? registryAuthFromEnv(env) : undefined;
+}
+
 /** The one a previous run left in the cluster, so the token is only needed once. */
 async function storedAuth(run: Kubectl): Promise<RegistryAuth | undefined> {
   const raw = await run(["get", "secret", APPS.registrySecret, "-n", APPS.namespace, "--ignore-not-found", "-o", "json"]);
