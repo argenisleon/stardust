@@ -1,5 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -145,28 +147,27 @@ server.registerTool(
 
 const AFTER_PAGE = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
 
-/** Asks the client to open the page: the link goes to the user, not to the model. */
-async function viaElicitation(page: CredentialsPage, cluster: string): Promise<string> {
+/**
+ * Asks the client to open a local page: the link goes to the user, not to the
+ * model. Without that ability, the link is returned for the agent to show.
+ */
+async function offerPage(page: CredentialsPage, what: string, after: string): Promise<string> {
+  if (!server.server.getClientCapabilities()?.elicitation?.url) return `Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
   const elicitationId = randomUUID();
   const notify = server.server.createElicitationCompletionNotifier(elicitationId);
   void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
   const answer = await server.server.elicitInput({
     mode: "url",
-    message: `Open a page on this computer to enter the credentials of cluster '${cluster}'. They are saved encrypted here and never pass through the chat.`,
+    message: `Open a page on this computer to ${what}. They are saved encrypted and never pass through the chat.`,
     url: page.url,
     elicitationId,
   });
-  if (answer.action === "accept") return `The page is open in the user's browser. ${AFTER_PAGE}`;
+  if (answer.action === "accept") return `The page is open in the user's browser. ${after}`;
   page.close();
   return "The user did not open the page; nothing was saved.";
 }
 
-async function offerCredentialsPage(spec: Spec): Promise<string> {
-  const page = await startCredentialsPage(spec);
-  if (server.server.getClientCapabilities()?.elicitation?.url) return viaElicitation(page, spec.name);
-  return `Show the user this link to enter the credentials of '${spec.name}' in their browser: ${page.url}
-${AFTER_PAGE}`;
-}
+const offerCredentialsPage = async (spec: Spec) => offerPage(await startCredentialsPage(spec), `enter the credentials of cluster '${spec.name}'`, AFTER_PAGE);
 
 server.registerTool(
   "credentials",
@@ -245,6 +246,56 @@ server.registerTool(
       const planned = await plannedSpec(dir);
       if (planned) await loadCredentials(planned);
       return text((await applyWithApps(dir, planId, { auth: registryAuthFor(planned) })).text);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
+
+/** The spec in that file, and its folder, from which the paths of the spec are read. */
+async function specAt(file: string): Promise<{ spec: Spec; baseDir: string }> {
+  const full = path.resolve(file);
+  return { spec: parseSpec(await readFile(full, "utf8")), baseDir: path.dirname(full) };
+}
+
+server.registerTool(
+  "app_secrets",
+  {
+    title: "Secret variables of the apps",
+    description: "Lists the secret variables each app holds in its encrypted file (names only, never values), the ones a .env.example asks for that are missing, and the apps without a secrets file. Reads only. Call it before app_secrets_edit, and after it to confirm.",
+    inputSchema: {
+      specFile: specFileArg,
+      example: z.string().optional().describe("Path of an example env file listing the variables the apps need, from the folder of the spec. Default: .env.example"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ specFile, example }) => {
+    try {
+      const { appSecretsStatus, formatAppSecrets } = await import("./app-secrets.js");
+      const { spec, baseDir } = await specAt(specFile);
+      return text(formatAppSecrets(await appSecretsStatus(spec, baseDir, example)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "app_secrets_edit",
+  {
+    title: "Edit the secret variables of the apps",
+    description: "Opens a page on the user's computer where they add, change or delete the secret variables of each app, or import a .env file of their computer by its path. They are saved encrypted in the app's secrets file in the repository and never pass through the chat. Use it instead of ever asking for a value in the conversation. Returns before the user finishes: when they say they saved, call app_secrets to confirm. The apps get the new values on the next apply.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ specFile }) => {
+    try {
+      const { startAppSecretsPage } = await import("./app-secrets.js");
+      const { spec, baseDir } = await specAt(specFile);
+      const after = "It works only on this computer, once, for 10 minutes. Never ask for the values in the chat. When the user says they saved, call app_secrets to confirm, and remind them to commit the secrets files.";
+      return text(await offerPage(await startAppSecretsPage(spec, baseDir), `edit the secret variables of the apps of '${spec.name}'`, after));
     } catch (err) {
       return fail(err);
     }

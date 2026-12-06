@@ -29,6 +29,11 @@ c. Call `check`. It tries each token against its provider, only reading: nothing
    - `warning`: the token works but has more permissions than needed. Explain the risk in one sentence and recommend replacing it; go on only if the user prefers to.
    - Create and delete permissions cannot be checked without creating something; `apply` will tell if one is missing.
 
+d. **Secret variables of the apps** (passwords, API keys of the app itself), when the spec has apps. They are not tokens of the cluster: they live encrypted in the repository, in the file each app names with `secrets: secrets/<app>.env`, so whoever deploys the repository gets them.
+   - Call `app_secrets` with the path of the spec file. It lists the names each app holds, never the values, and which ones a `.env.example` asks for that are missing. If an app needs secrets and has no `secrets` file, add one to it in the spec first.
+   - To add or change them, call `app_secrets_edit`: a page on the user's computer, like `credentials`. Tell the user they can type them, or import a `.env` they already have (for example from their current hosting) by its path; the values never pass through the chat. After importing, suggest deleting that plain `.env`.
+   - When they say they saved, call `app_secrets` again to confirm, and remind them to commit the `secrets/` files (encrypted) and never a plain `.env`. Everyone who deploys needs the same `STARDUST_SECRETS_PASSWORD`; it is never in the repository.
+
 ### 2. What stardust does not do yet
 
 Before planning, make sure of these and tell the user what is missing:
@@ -56,7 +61,9 @@ When `apply` fails:
 
 ## Changing a running cluster
 
-Never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
+**New values for the secret variables of the apps** (after `app_secrets_edit`): call `plan` with the same spec. If it creates, changes and deletes nothing, ask the user and `apply` it: it only deploys the apps again with the new values, restarting them one replica at a time. If the plan changes anything else, stop: the spec changed too, so treat it as the change below.
+
+For any other change, never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
 
 1. Get the new spec (with the stardust-design skill, or `scale` for more nodes or bigger nodes), and show the cost before and after with `estimate`.
 2. Call `check` if the change needs new credentials (for example the first autoscaled pool, or volumes): `requirements` tells.

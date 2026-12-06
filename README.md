@@ -165,6 +165,8 @@ bun run mcp
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
 | `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
+| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores) y las que faltan según un `.env.example` | No |
+| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador | No |
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |

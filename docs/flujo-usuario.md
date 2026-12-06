@@ -64,6 +64,14 @@ En un archivo cifrado por clúster, **fuera del repo**: `~/.stardust/credentials
 - Si esa contraseña no está en el entorno, la página la pide la primera vez y el servidor MCP la guarda en memoria mientras corre. Nunca se escribe en disco.
 - `credentials` también sirve para cambiar o borrar un token.
 
+### Las variables secretas de las apps
+
+No son tokens del clúster sino de cada app (contraseñas, claves de API). Viven cifradas **dentro del repo**, en el archivo que cada app nombra con `secrets: secrets/<app>.env`, para que quien despliegue el repositorio las tenga. Usan la misma `STARDUST_SECRETS_PASSWORD`.
+
+- `app_secrets` (MCP) lista los nombres que tiene cada app, nunca los valores, y los que faltan según un `.env.example`.
+- `app_secrets_edit` abre una página local, como la de `credentials`, para agregarlas, cambiarlas, borrarlas o importar un `.env` que ya exista indicando su ruta: el servidor lo lee en la computadora de la persona y los valores no pasan por el chat.
+- En un clúster en marcha, los valores nuevos llegan con `plan` y `apply` cuando el plan no cambia ninguna máquina: `apply` solo vuelve a desplegar las apps.
+
 ### Sin archivos `.env`
 
 Bun carga por su cuenta el `.env` de la carpeta donde se ejecuta. stardust lo desactiva (`--no-env-file` en los scripts, el plugin y los shebangs; `env = false` en `bunfig.toml`): si no, el `.env` de la app de la persona, con tokens en texto plano, se mezclaría con el entorno de stardust y ganaría sobre lo guardado. Para pasar un `.env` existente al archivo cifrado: `bun run cli -- credentials-set stardust.yaml --env-file .env`, y después borrar del `.env` esos tokens.
