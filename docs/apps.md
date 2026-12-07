@@ -224,3 +224,5 @@ Clúster `mcpapps-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con la a
 | `destroy_plan` y `destroy` | Borró los 12 recursos; no quedó ninguna máquina ni disco |
 
 Con `STARDUST_REGISTRY_TOKEN` en el entorno sin `STARDUST_REGISTRY_USER`, `apply` se negó antes de crear nada; el mensaje ahora dice cómo arreglarlo. La prueba también encontró que `destroy_plan` no buscaba discos cuando los volúmenes se instalaron con `platform_apply`; ya los busca.
+
+**El primer `apply`, con secretos (2026-12-06).** Hasta ese día, el `plan` del MCP solo recibía el texto del spec, y el primer `apply` se negaba a desplegar una app con archivo de secretos porque no sabía de qué carpeta leerlo. Ahora `plan` recibe `specFile`. Probado por el MCP con el clúster `mcpsec-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) y una app en segundo plano con `secrets/worker.env` (2 variables cifradas) y una variable pública: `plan` con `specFile` y `apply` lo crearon en 4 min 48 s, y las tres variables llegaron al pod con sus valores. `destroy_plan` y `destroy` lo borraron sin dejar nada en DigitalOcean.
