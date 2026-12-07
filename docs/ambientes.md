@@ -138,4 +138,18 @@ Lo que encontró, ya arreglado:
 
 Los dos ambientes usaron el mismo token de DigitalOcean, guardado dos veces: no había otro. La separación probada es la de dónde lee stardust cada token, no la de permisos.
 
-**Sin probar todavía:** la página con `like` usada por una persona (la llenó el agente en un navegador, con valores de prueba); una rama por ambiente (`apps_workflow` con `branch`); `--environment` con revisores.
+### Una rama por ambiente, probado
+
+El mismo día, con el repositorio privado `stardust-branches-test` (la app de ejemplo, ramas `develop` y `main`) y dos clústeres en DigitalOcean (`nyc3`): `br-test` con `image: …:develop` y `br-prod` con `image: …:main`.
+
+| Paso | Resultado |
+|---|---|
+| `apps-workflow` de cada spec, con `--branch develop` y `--branch main` | Dos archivos, `build-web-develop.yml` y `build-web.yml`, los dos en las dos ramas |
+| Primer push de cada rama | Cada rama ejecutó solo su workflow y subió su etiqueta (`:develop`, `:main`) y la del commit |
+| `apply` de los dos clústeres | Los dos con la versión 1, cada uno de su etiqueta |
+| Push de la versión 2 a `develop` | Prueba pasó a la versión 2 a los 79 s; producción siguió en la 1 |
+| Pull request de `develop` a `main`, y merge | Producción pasó a la versión 2 a los 87 s del merge |
+
+Las apps no tenían dominio; la versión se leyó del registro del pod.
+
+**Sin probar todavía:** la página con `like` usada por una persona (la llenó el agente en un navegador, con valores de prueba); `--environment` con revisores; la rama `main` protegida con revisores obligatorios.
