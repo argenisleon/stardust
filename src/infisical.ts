@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "./spec.js";
@@ -18,6 +18,19 @@ export function linkedFolder(start: string): string | undefined {
     if (existsSync(path.join(dir, ".infisical.yaml")) || existsSync(path.join(dir, ".infisical.json"))) return dir;
     if (path.dirname(dir) === dir) return undefined;
   }
+}
+
+/** The file `infisical init` wrote in a linked folder. */
+const linkFile = (folder: string) => [".infisical.json", ".infisical.yaml"].map((f) => path.join(folder, f)).find((f) => existsSync(f))!;
+
+/**
+ * The project of a linked folder. A person's session reads it from the folder itself, but a machine
+ * identity (a workflow) is refused without --projectId, so it is always passed.
+ */
+function projectArgs(folder: string): string[] {
+  const text = readFileSync(linkFile(folder), "utf8");
+  const id = /"?workspaceId"?\s*:\s*"?([0-9a-f-]{36})/i.exec(text)?.[1];
+  return id ? ["--projectId", id] : [];
 }
 
 const runCli: InfisicalRunner = (args, cwd) =>
@@ -48,10 +61,10 @@ export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), ru
   if (!folder) return undefined;
   const environment = env[INFISICAL_ENV] || "prod";
   try {
-    const vars = await exportVars(["--env", environment], folder, run);
+    const vars = await exportVars([...projectArgs(folder), "--env", environment], folder, run);
     const taken = Object.keys(vars).filter((n) => !env[n]).sort();
     for (const n of taken) env[n] = vars[n];
-    return `Infisical (${path.join(folder, ".infisical.yaml")}, environment '${environment}'): ${taken.length ? `took ${taken.join(", ")}` : "nothing the environment lacked"}.`;
+    return `Infisical (${linkFile(folder)}, environment '${environment}'): ${taken.length ? `took ${taken.join(", ")}` : "nothing the environment lacked"}.`;
   } catch (err) {
     return `Could not read the credentials from Infisical: ${(err as Error).message}. Run 'infisical login', or enter them on the page as before.`;
   }
@@ -65,7 +78,7 @@ export async function setLinkedSecret(name: string, value: string, env: Env, cwd
   const folder = linkedFolder(cwd);
   if (!folder) throw new Error("this folder is not linked to an Infisical project: run 'infisical init' in it first");
   const environment = env[INFISICAL_ENV] || "prod";
-  await run(["secrets", "set", `${name}=${value}`, "--env", environment, "--type", "shared", "--silent"], folder);
+  await run(["secrets", "set", `${name}=${value}`, ...projectArgs(folder), "--env", environment, "--type", "shared", "--silent"], folder);
   return environment;
 }
 

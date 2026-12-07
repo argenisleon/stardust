@@ -78,3 +78,15 @@ apps:
   await assert.rejects(infisicalVars(source, async () => { throw new Error("Unauthorized"); }), /Could not read the variables from Infisical dfabd144.*\(dev\).*Unauthorized.*infisical login/);
   assert.throws(() => parseSpec(`name: x\nprovider: digitalocean\nregion: nyc3\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 1 }]\napps: [{ name: web, image: ghcr.io/a/b:c, infisical: { project: goliiive } }]`), /id of the Infisical project/);
 });
+
+test("the project of the linked folder is always passed, which a machine identity of a workflow requires", async () => {
+  const root = tempDir("stardust-infisical-");
+  writeFileSync(path.join(root, ".infisical.json"), JSON.stringify({ workspaceId: "88055f8c-31cd-4771-83b8-5e7f1be99b1d", defaultEnvironment: "prod" }));
+  const calls: string[][] = [];
+  const run: InfisicalRunner = async (args) => {
+    calls.push(args);
+    return exported({ DIGITALOCEAN_TOKEN: "t" });
+  };
+  assert.match((await credentialsFromInfisical({}, root, run))!, /\.infisical\.json, environment 'prod'\): took DIGITALOCEAN_TOKEN/);
+  assert.deepEqual(calls[0], ["export", "--projectId", "88055f8c-31cd-4771-83b8-5e7f1be99b1d", "--env", "prod", "--format", "json", "--silent"]);
+});
