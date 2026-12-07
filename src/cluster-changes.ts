@@ -52,7 +52,9 @@ export async function applyAppsChange(t: Target, id: string, opts: { email?: str
   const { dir, run } = await deployed(t.spec);
   await takeReview(dir, "apps", id, await inputs(t));
   const { deployApps, registryAuthFor } = await import("./apps.js");
-  return deployApps(t.spec, run, { ...opts, auth: registryAuthFor(t.spec), baseDir: t.baseDir });
+  const said = await deployApps(t.spec, run, { ...opts, auth: registryAuthFor(t.spec), baseDir: t.baseDir });
+  await engine.saveAppliedSection(t.spec, dir, "apps");
+  return said;
 }
 
 export async function previewPlatformChange(t: Target): Promise<string> {
@@ -64,7 +66,7 @@ export async function previewPlatformChange(t: Target): Promise<string> {
   platformNeeds(t.spec);
   return [
     `Would install in cluster '${t.spec.name}' what is missing of: ${pieces.join(", ")}.`,
-    "Databases that already exist are left as they are; none is ever deleted.",
+    "Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed.",
     ...(t.spec.platform?.redis.length ? ["A Redis that already exists only gets the memory of the spec, if it changed: it restarts for a few seconds and keeps its jobs."] : []),
     idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply"),
   ].join("\n");
@@ -74,5 +76,7 @@ export async function applyPlatformChange(t: Target, id: string): Promise<string
   const { dir, run } = await deployed(t.spec);
   await takeReview(dir, "platform", id, await inputs(t));
   const { applyPlatform } = await import("./platform.js");
-  return (await applyPlatform(t.spec, run, { dir, baseDir: t.baseDir })).join("\n");
+  const lines = await applyPlatform(t.spec, run, { dir, baseDir: t.baseDir });
+  await engine.saveAppliedSection(t.spec, dir, "platform");
+  return lines.join("\n");
 }

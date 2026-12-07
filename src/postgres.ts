@@ -181,6 +181,26 @@ export function checkDatabase(spec: Spec, db: Database): void {
   if (db.instances > nodes) throw new SpecError(`--instances ${db.instances} needs as many nodes outside the control plane, and there are ${nodes}: each instance runs on its own.`);
 }
 
+/**
+ * The instances of a database that exists follow the spec, so a database made with one can get the
+ * second a standby cluster asks for. Its disk does not follow it: a disk only grows, and by hand.
+ */
+export async function scaleDatabase(spec: Spec, db: Database, run: Kubectl, opts: { log?: (message: string) => void } = {}): Promise<string> {
+  const read = async (field: string) => (await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", `jsonpath={${field}}`])).trim();
+  const now = Number(await read(".spec.instances"));
+  if (!now || now === db.instances) return `PostgreSQL '${db.name}': already there.`;
+  checkDatabase(spec, db);
+  const follower = await read(".spec.postgresql.synchronous.standbyNamesPre[0]");
+  if (db.instances < 2 && follower) throw new SpecError(`PostgreSQL '${db.name}' is followed by a standby cluster (${follower}), which needs it with 2 instances. It stays at ${now}; give it 2 or more in the spec.`);
+  opts.log?.(`Giving PostgreSQL '${db.name}' ${db.instances} instance(s), from ${now}`);
+  // As databaseManifests: a budget and the autoscaler's leave only when another instance can take over.
+  const many = db.instances > 1;
+  const patch = { spec: { instances: db.instances, enablePDB: many, inheritedMetadata: many ? { annotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" } } : null } };
+  await run(["patch", CLUSTERS, db.name, ...inDb, "--type=merge", "-p", JSON.stringify(patch)]);
+  await run(["wait", `${CLUSTERS}/${db.name}`, ...inDb, "--for=condition=Ready", "--timeout=30m"]);
+  return `PostgreSQL '${db.name}': now ${db.instances} instance(s); it had ${now}.`;
+}
+
 const STAMP = /-\d{8}t\d{6}z$/;
 const stamp = (at: Date): string => at.toISOString().slice(0, 19).replace(/[-:]/g, "").toLowerCase();
 

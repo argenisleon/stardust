@@ -139,7 +139,8 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
     await pg.ensurePostgres(spec, config!, run, log);
     for (const db of p.postgres) {
       if (before.postgres.includes(db.name)) {
-        lines.push(`PostgreSQL '${db.name}': already there.`);
+        // Its instances follow the spec; its disk does not.
+        lines.push(await pg.scaleDatabase(spec, { name: db.name, size: db.size, instances: db.instances }, run, { log }));
         continue;
       }
       log(`Creating PostgreSQL '${db.name}'`);

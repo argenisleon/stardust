@@ -347,13 +347,14 @@ async function main(): Promise<void> {
       platformNeeds(spec);
       if (!values.yes) {
         console.log(`Would install in cluster '${spec.name}' what is missing of: ${pieces.join(", ")}.`);
-        console.log("Databases that already exist are left as they are; none is ever deleted. Run it again with --yes to do it.");
+        console.log("Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed. Run it again with --yes to do it.");
         break;
       }
       const dir = engine.workdir(spec);
       const applied = await engine.loadApplied(dir);
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
       const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      await engine.saveAppliedSection(spec, dir, "platform");
       console.log(lines.join("\n"));
       break;
     }
@@ -414,6 +415,7 @@ async function main(): Promise<void> {
         break;
       }
       console.log(await deployApps(spec, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
+      await engine.saveAppliedSection(spec, dir, "apps");
       break;
     }
     case "apps-workflow": {

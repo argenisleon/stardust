@@ -136,3 +136,46 @@ test("a name taken by the other engine stops before creating anything", async ()
   await assert.rejects(applyPlatform(spec("{ storage: true, redis: [{ name: cola }] }"), r.run, { dir, env }), /'cola' is a MySQL database in this cluster; give the Redis one another name/);
   assert.ok(!r.created.includes("StatefulSet/cola"));
 });
+
+test("the instances of a PostgreSQL database that exists follow the spec", async () => {
+  const { scaleDatabase } = await import("../src/postgres.js");
+  const s = spec("{ storage: true, postgres: [{ name: blog, instances: 2 }] }");
+  const fake = (instances: string, follower = "") => {
+    const calls: string[] = [];
+    const run = async (args: string[]) => {
+      calls.push(args.join(" "));
+      if (args[0] !== "get") return "";
+      return args.at(-1)!.includes("standbyNamesPre") ? follower : instances;
+    };
+    return { run, calls };
+  };
+  const up = fake("1");
+  assert.match(await scaleDatabase(s, { name: "blog", size: 10, instances: 2 }, up.run), /now 2 instance\(s\); it had 1/);
+  const patch = up.calls.find((c) => c.startsWith("patch"))!;
+  assert.ok(patch.includes('"instances":2') && patch.includes('"enablePDB":true'), patch);
+  assert.ok(up.calls.some((c) => c.startsWith("wait") && c.includes("condition=Ready")));
+  const same = fake("2");
+  assert.match(await scaleDatabase(s, { name: "blog", size: 10, instances: 2 }, same.run), /already there/);
+  assert.ok(same.calls.every((c) => c.startsWith("get")), "nothing changes when it has them");
+  // A standby cluster waits for each write: with one instance, losing it would stop the main.
+  await assert.rejects(scaleDatabase(s, { name: "blog", size: 10, instances: 1 }, fake("2", "shop-b-blog").run), /followed by a standby cluster \(shop-b-blog\)/);
+  await assert.rejects(scaleDatabase(s, { name: "blog", size: 10, instances: 4 }, fake("2").run), /needs as many nodes/);
+});
+
+test("apps and platform on their own leave their section, and only it, in the applied spec", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const nodePath = await import("node:path");
+  const { loadApplied, saveApplied, saveAppliedSection } = await import("../src/engine.js");
+  const dir = await mkdtemp(nodePath.join(os.tmpdir(), "stardust-applied-"));
+  const before = spec("{ storage: true, postgres: [{ name: blog, instances: 1 }] }");
+  await saveApplied(before, dir);
+  const after = spec("{ storage: true, postgres: [{ name: blog, instances: 2 }] }");
+  await saveAppliedSection({ ...after, region: "sfo3" }, dir, "platform");
+  const applied = (await loadApplied(dir))!;
+  assert.equal(applied.platform!.postgres[0]!.instances, 2);
+  assert.equal(applied.region, before.region, "the machines are still those of the last apply");
+  await saveAppliedSection({ ...after, platform: undefined }, dir, "platform");
+  assert.equal((await loadApplied(dir))!.platform, undefined, "a section taken out of the spec leaves the applied one too");
+  await saveAppliedSection(after, await mkdtemp(nodePath.join(os.tmpdir(), "stardust-applied-")), "apps");
+});

@@ -139,6 +139,18 @@ export async function saveApplied(spec: Spec, dir: string): Promise<void> {
   await writeFile(path.join(dir, "applied.yaml"), stringifySpec(spec));
 }
 
+/**
+ * After apps or platform changed the cluster on their own: the applied spec gets that section of the
+ * spec, and only it. The machines are still the ones of the last apply. Without it, what compares with
+ * the applied spec (a standby cluster, the next plan) would see the apps or databases from before.
+ */
+export async function saveAppliedSection(spec: Spec, dir: string, section: "apps" | "platform"): Promise<void> {
+  const applied = await loadApplied(dir);
+  if (!applied) return;
+  const { [section]: _old, ...rest } = applied;
+  await saveApplied({ ...rest, ...(spec[section] === undefined ? {} : { [section]: spec[section] }) } as Spec, dir);
+}
+
 /** Checks the generated configuration against the provider schemas. Needs no credentials. */
 export async function validate(spec: Spec, dir: string): Promise<void> {
   await write(spec, dir);
