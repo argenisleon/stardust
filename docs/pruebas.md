@@ -56,6 +56,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Credenciales y variables de la app desde Infisical: Goliiive con sus variables de `dev`, por el MCP | DigitalOcean, nyc3 | El MCP tomó los 9 tokens de Infisical; `web` arrancó con 157 variables y la base del clúster; `apply` 10 min | [apps.md](apps.md#variables-en-infisical), [tokens.md](tokens.md#credenciales-en-infisical) |
 | 2026-12-07 | Telemetría: métricas de nodos, pods y 3 bases en el testigo, Grafana, reemplazo del testigo | DigitalOcean, sfo3 (testigo) + nyc3 | 8 107 series; el reemplazo (3 min 56 s) no perdió ninguna muestra | [telemetria.md](telemetria.md#probado) |
 | 2026-12-07 | Vigía de nodos apagados (agente 0.1.8): MySQL perdiendo su nodo | DigitalOcean, nyc3 | Nodo marcado a los 42 s; MySQL de vuelta en unos 80 s (antes 6 min 48 s); 0 trabajos perdidos; marca quitada al volver el nodo | [volumenes.md](volumenes.md#quinta-prueba-vigía-de-nodos-apagados-2026-12-07) |
+| 2026-12-07 | Telemetría por el MCP, con un token del testigo limitado a `requirements`; `apply` cortado a medias | DigitalOcean, sfo3 (testigo) + nyc3 | El token bastó; tras el corte, `plan` terminó de mover el estado y `apply` siguió | [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -66,7 +67,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría: token limitado, varios clústeres, volumen lleno, por el MCP | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: varios clústeres en un testigo, volumen lleno | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

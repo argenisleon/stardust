@@ -343,7 +343,7 @@ export function requirements(spec: Spec): Requirement[] {
 export function witnessRequirements(w: Witness): Requirement[] {
   const token: Record<Witness["provider"], Requirement> = {
     digitalocean: {
-      name: "DIGITALOCEAN_TOKEN", purpose: `Creates the witness '${w.name}': a machine, its reserved address and firewall.`, kept: "local", secret: true,
+      name: "DIGITALOCEAN_TOKEN", purpose: `Creates the witness '${w.name}': a machine, its reserved address and firewall${w.telemetry ? ", and the volume of the metrics" : ""}.`, kept: "local", secret: true,
       permissions: [
         `droplet: ${CRUD}`, `reserved_ip: ${CRUD}`, `firewall: ${CRUD}`, "actions: read", "regions: read", "sizes: read", "image: read", "vpc: read",
         // The volume that keeps the metrics (witness/telemetry.ts).

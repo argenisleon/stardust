@@ -103,7 +103,7 @@ type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
-  if (!values.yes) throw new SpecError(`This deletes witness '${w.name}': its machine, address and certificate. The clusters that report to it stop being watched. Run it again with --yes to confirm.`);
+  if (!values.yes) throw new SpecError(`This deletes witness '${w.name}': ${witness.removalNote(w)}. Run it again with --yes to confirm.`);
   console.log(await witness.destroyWitness(w));
 };
 

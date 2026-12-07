@@ -1,6 +1,6 @@
 # Telemetría
 
-> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Sin probar: un token limitado a la lista de `requirements` y varios clústeres en el mismo testigo.
+> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. Sin probar: varios clústeres en el mismo testigo.
 
 Las métricas de los clústeres (CPU, memoria, disco y red de cada nodo; CPU, memoria y reinicios de cada pod; uso de los volúmenes; PostgreSQL, MySQL y Redis) se guardan en el [testigo](witness.md), fuera de los clústeres, y se ven en Grafana. Un clúster caído no se lleva consigo las métricas que explican por qué cayó.
 
@@ -126,9 +126,27 @@ Lo que encontró la prueba, ya corregido:
 - vmagent no acepta menos de unos 512 MiB de cola en disco y subía solo el valor por encima del límite del `emptyDir`: ahora son 520 MiB, con 640 Mi de límite.
 - Tras crear un testigo con telemetría, el siguiente paso que se mostraba solo hablaba del monitor: ahora dice también cómo enviarle las métricas.
 
+### Por el MCP, con un token limitado
+
+El mismo día, como lo hace el agente: un cliente MCP lanzó el servidor (`bun src/mcp.ts`) y llamó a una herramienta por vez. Los tokens estaban guardados cifrados (`credentials-set`), no en el entorno. El del testigo tenía **solo** los permisos que pide `requirements`, `block_storage` incluido.
+
+| Paso | Resultado |
+|---|---|
+| `requirements` y `check` del testigo | Pidió los permisos de `block_storage`; el token resultó válido. |
+| `witness_plan` / `witness_apply` | 13 USD al mes; creado en 2 min 47 s, volumen incluido: el token limitado bastó. |
+| `plan` / `apply` del clúster | El `apply` se cortó a los 3 min (se cerró la sesión) justo cuando movía el estado al clúster. El siguiente `plan` no pudo arrancar: OpenTofu pedía confirmar la migración del estado. Ya corregido: `plan` termina esa migración y sigue. Con eso, `plan` no tuvo cambios de máquinas y el nuevo `apply` instaló la plataforma y la telemetría en 7 min. |
+| `telemetry_query` | Los 6 trabajos arriba; `mysql_up`, `redis_up` y `cnpg_collector_up` en 1; CPU por nodo. Una consulta mal escrita devolvió el error de VictoriaMetrics. |
+| `telemetry_open` | Dio la dirección; el panel `stardust` respondió con sus 22 paneles; sin la cookie, 403. |
+| `destroy_plan` / `destroy` | Listó los 3 discos y su costo; con `volumes: delete` borró 12 recursos y los 3 discos. |
+| `witness_remove_plan` / `witness_remove` | Borró los 7 recursos con el token limitado; nada quedó en la cuenta. |
+
+Lo que encontró, ya corregido:
+
+- Un `apply` cortado mientras movía el estado al clúster dejaba el clúster sin poder planificarse. Ahora `plan` (y `rollout`) terminan ese movimiento.
+- El `plan` del MCP no decía qué instalaría la plataforma ni comprobaba sus credenciales antes de crear las máquinas, como sí hace la CLI. Ahora lo hace.
+- `witness_remove_plan` no decía que se borra el volumen con todas las métricas. Ahora lo dice.
+
 ## Sin probar todavía
 
-- Un token de DigitalOcean limitado a la lista de `requirements` (la prueba usó uno con más permisos; vea [tokens.md](tokens.md)).
 - Varios clústeres enviando al mismo testigo.
 - El volumen lleno: qué pasa cuando las métricas no caben en `disk`.
-- Desde Claude Code con las herramientas MCP (`telemetry_query`, `telemetry_open`); la prueba usó la CLI, que llama al mismo código.

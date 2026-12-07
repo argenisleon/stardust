@@ -232,6 +232,15 @@ async function planFolder(dir: string): Promise<string | undefined> {
   return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
 }
 
+/** What apply installs after the machines, and a failure now if its credentials are missing. */
+async function platformNote(spec: Spec): Promise<string[]> {
+  const { describePlatform, platformNeeds } = await import("./platform.js");
+  const pieces = describePlatform(spec);
+  if (!pieces.length) return [];
+  platformNeeds(spec);
+  return [`apply then installs: ${pieces.join(", ")}.`];
+}
+
 server.registerTool(
   "plan",
   {
@@ -247,9 +256,11 @@ server.registerTool(
       if (f.hasErrors) return fail(new Error(f.report));
       await loadCredentials(parsed);
       const dir = engine.workdir(parsed);
+      // What the platform needs is checked before any machine is created, as the CLI does.
+      const platform = await platformNote(parsed);
       const summary = await engine.plan(parsed, dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
-      return text(JSON.stringify(summary, null, 2));
+      return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
     } catch (err) {
       return fail(err);
     }
@@ -703,7 +714,7 @@ server.registerTool(
       const { w, witness } = await witnessAt(specFile);
       const { saveReview } = await import("./reviewed.js");
       const id = await saveReview(witness.witnessDir(w), "witness_remove", w.name);
-      return text(`Would delete witness '${w.name}': its machine, address and certificate. The clusters that report to it stop being watched; remove monitor from their specs too.\nTo do it, call witness_remove with the id ${id}, valid for 15 minutes, after the user approves.`);
+      return text(`Would delete witness '${w.name}': ${witness.removalNote(w)}; remove monitor and platform.telemetry from their specs too.\nTo do it, call witness_remove with the id ${id}, valid for 15 minutes, after the user approves.`);
     } catch (err) {
       return fail(err);
     }

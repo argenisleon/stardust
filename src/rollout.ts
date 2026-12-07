@@ -4,6 +4,7 @@ import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES, downsizeCheck } from "./catalog.js
 import * as engine from "./engine.js";
 import { checkFirewalls } from "./firewalls.js";
 import { attachedTo } from "./storage.js";
+import * as state from "./state.js";
 import { expandLbs, makeNode, SIZES, type Members, type Node, type Size, type Spec } from "./spec.js";
 
 /**
@@ -475,7 +476,7 @@ export async function previewRollout(target: Spec, dir: string, opts: RolloutOpt
   if (!current) throw new RolloutError(`Cluster '${target.name}' has not been deployed from this directory; use plan and apply for the first deployment.`);
   let members = {};
   if (hasAutoscaling(current)) {
-    await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
+    await state.init(dir, engine.tofu);
     members = await engine.loadMembers(current, dir);
   }
   return { current, plan: planRollout(current, target, opts, members) };
@@ -520,7 +521,7 @@ export async function executeRollout(target: Spec, dir: string, expectedId: stri
 
 /** Runner that uses the real OpenTofu and kubectl binaries against the cluster's working directory. */
 export async function realRunner(dir: string, log: (message: string) => void): Promise<Runner> {
-  await engine.tofu(dir, ["init", "-input=false", "-no-color"]);
+  await state.init(dir, engine.tofu);
   await engine.writeKubeconfig(dir);
   await engine.kubectl(dir, ["version", "--client"]);
   return {

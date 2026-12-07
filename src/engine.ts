@@ -160,7 +160,7 @@ const hash = async (file: string) => createHash("sha256").update(await readFile(
 
 export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   await write(spec, dir);
-  await tofu(dir, ["init", "-input=false", "-no-color"]);
+  await state.init(dir, tofu);
   // Autoscaled pools keep the nodes the autoscaler gave them, not the initial count.
   const members = await loadMembers(spec, dir);
   if (Object.keys(members).length) await write(spec, dir, expandNodes(spec, members));

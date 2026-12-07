@@ -59,6 +59,10 @@ export async function planWitness(w: Witness, env: Record<string, string | undef
   return plan;
 }
 
+/** What deleting the witness takes with it, in one sentence for the CLI and the MCP. */
+export const removalNote = (w: Witness): string =>
+  `its machine, address and certificate${w.telemetry ? ", and the volume with every metric the clusters sent to it (they cannot be recovered)" : ""}. The clusters that report to it stop being watched${w.telemetry ? " and stop sending metrics" : ""}`;
+
 /** What the plan does to telemetry: above all, whether the metrics are lost. */
 function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
   const notes: string[] = [];

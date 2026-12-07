@@ -63,6 +63,24 @@ export async function moveToCluster(dir: string, tofu: Tofu, rewrite: Rewrite): 
   await rm(path.join(dir, "terraform.tfstate.backup"), { force: true });
 }
 
+/**
+ * Runs `tofu init`, first finishing a move into the cluster that was cut off
+ * (the process stopped mid-apply): the marker says the cluster holds the state
+ * but the state is still on disk, which a finished move deletes. Without this,
+ * init refuses to run until someone migrates the state by hand.
+ */
+export async function init(dir: string, tofu: Tofu): Promise<void> {
+  const unfinished = (await exists(marker(dir))) && (await exists(path.join(dir, "terraform.tfstate")));
+  if (!unfinished) {
+    await tofu(dir, ["init", "-input=false", "-no-color"]);
+    return;
+  }
+  await tofu(dir, ["init", "-input=false", "-no-color", "-migrate-state", "-force-copy"]);
+  await backup(dir, tofu);
+  await rm(path.join(dir, "terraform.tfstate"), { force: true });
+  await rm(path.join(dir, "terraform.tfstate.backup"), { force: true });
+}
+
 /** Brings the state back to disk while the cluster is still reachable. */
 export async function moveToDisk(dir: string, tofu: Tofu, rewrite: Rewrite): Promise<void> {
   await rm(marker(dir), { force: true });

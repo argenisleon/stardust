@@ -91,3 +91,25 @@ test("a cluster that cannot be reached leaves the state on disk, untouched", { s
   assert.equal(await state.backendOf(dir), "local");
   assert.equal(await resources(), 1);
 });
+
+test("init finishes a move into the cluster that was cut off, and is plain otherwise", async () => {
+  const dir = tempDir("state-init-");
+  const calls: string[] = [];
+  const tofu = async (_dir: string, args: string[]) => (calls.push(args.join(" ")), args[0] === "state" ? '{"version":4,"resources":[]}' : "");
+  await state.init(dir, tofu);
+  assert.deepEqual(calls, ["init -input=false -no-color"]);
+
+  // The marker was written and the process stopped before the state on disk was moved.
+  writeFileSync(path.join(dir, "backend.json"), '{"backend":"kubernetes"}\n');
+  writeFileSync(path.join(dir, "terraform.tfstate"), '{"version":4,"resources":[{}]}');
+  calls.length = 0;
+  await state.init(dir, tofu);
+  assert.deepEqual(calls, ["init -input=false -no-color -migrate-state -force-copy", "state pull"]);
+  assert.ok(!existsSync(path.join(dir, "terraform.tfstate")));
+  assert.ok(existsSync(path.join(dir, "state-backup.json")));
+
+  // Once moved, a plain init again.
+  calls.length = 0;
+  await state.init(dir, tofu);
+  assert.deepEqual(calls, ["init -input=false -no-color"]);
+});
