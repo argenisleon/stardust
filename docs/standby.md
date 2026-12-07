@@ -145,7 +145,29 @@ Lo que hubo que hacer a mano, y lo que enseñó:
 - **Aplicar el suplente mientras el principal se está creando** falla con un aviso que decía "este clúster" cuando hablaba del principal. Ahora nombra al principal y dice que se espere a su `apply`.
 - **`destroy` del principal apagado** dice que se use `restore-state` y después `destroy`, y así funcionó. Un `destroy` cortado a medias dejó la carpeta sin su estado; `restore-state` lo recuperó de la copia en disco.
 
-Sin probar entre dos nubes: las apps y `traffic`, MySQL, la vuelta (el principal viejo como suplente del nuevo) y el [monitor](monitor.md).
+#### Con apps, visitantes y la vuelta
+
+El mismo día, el caso completo: `xd-a` en DigitalOcean (`nyc3`) y `xd-b` en Vultr (`ewr`), cada uno con un balanceador delante de 2 nodos de trabajo, la app `hello` en `tienda2.stardust-prueba.goliiive.com` sobre PostgreSQL `tienda`, y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`).
+
+| Paso | Resultado |
+|---|---|
+| `apply` del suplente en Vultr: copia, app, certificado copiado y zona al testigo | Todo en un `apply`; el DNS quedó apuntando al principal |
+| Apagar los 3 servidores del principal | El DNS del testigo pasó a Vultr a los 26 s |
+| Visitar la app en Vultr antes del `failover` | 200 por HTTPS, con el certificado del dominio; escribir en la base, rechazado |
+| `failover` en Vultr | 139 s; las 100 filas estaban y aceptó 50 más |
+| El dominio por un resolver público (1.1.1.1) | Apunta a Vultr y responde 200 con certificado válido |
+| Encender el principal viejo | Su API volvió a los 70 s; el DNS siguió en Vultr |
+| La vuelta: `apply` de Vultr como principal y del viejo como suplente suyo | 33 s y 2 min 39 s; borró su base vieja con sus discos y copió las 150 filas; el DNS sigue en Vultr, con DigitalOcean de respaldo |
+| `destroy` de los dos y del testigo | DigitalOcean: 15 recursos y 2 discos. Vultr: 33 recursos y 2 discos. Nada quedó en ninguna de las dos nubes ni en Cloudflare |
+
+Lo que enseñó:
+
+- **El balanceador de Vultr no respondía**: el firewall permitía su dirección pública, que no es desde donde llega a los nodos. Corregido ([vultr.md](vultr.md)).
+- **Let's Encrypt da 5 certificados por semana para un mismo dominio.** Las pruebas anteriores los habían gastado con `tienda.stardust-prueba…`, y el principal se quedó sin certificado; el suplente lo dijo ("the main cluster has no certificate yet"). Se siguió con otro nombre. En una prueba repetida, cambie de nombre de dominio.
+- **El comando `apps` no actualiza el spec aplicado** que el suplente compara: tras cambiar el dominio con `apps`, el suplente dijo que el principal no servía ese dominio hasta que se hizo un `apply` completo del principal.
+- **Aplicar el suplente mientras el principal se aplica** falla al leer su estado. Hay que esperar a que termine.
+
+Sin probar entre dos nubes: MySQL, el [monitor](monitor.md) y `traffic: cloudflare`.
 
 ## Límites
 

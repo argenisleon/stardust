@@ -69,6 +69,7 @@ Lo que encontró la prueba, ya arreglado:
 - **La ISO desaparecía a los 30 s** y `apply` se quedaba esperándola sin fin (más de 8 minutos): Vultr no sigue la redirección de la fábrica. Ahora `plan` la resuelve.
 - **Los nodos quedaban en Talos v1.14.0** con el catálogo en v1.14.7: al instalar desde la ISO se usaba el instalador por defecto. Ahora se instala el de la versión del spec.
 - **`check` daba por inválida una llave limitada**, porque no puede leer la cuenta.
+- **El balanceador no respondía.** El firewall permitía la dirección pública del balanceador, y Vultr llega a los nodos desde otra: la regla ahora nombra al balanceador como origen, que es como Vultr lo pide. De paso se ignoran dos respuestas de Vultr que hacían cambiar cada `plan`.
 - **Ningún disco se creaba** con una llave que sí podía crear discos: el controlador lista antes los sistemas de archivos (VFS) y Vultr respondía 403. Ahora `requirements` pide `VFS: list, read` y `check` lo comprueba.
 
 La llave del controlador de discos fue otra llave del mismo usuario del despliegue, no la de un usuario aparte como pide `requirements`; las direcciones de los 3 nodos se añadieron a mano en *Access Control* después del `apply`, que las lista.
@@ -77,4 +78,6 @@ La primera parte de la prueba se hizo desde una conexión que sale por dos direc
 
 También está probado como **suplente de un clúster de DigitalOcean**, con PostgreSQL en sincronía y `failover` ([standby.md](standby.md#prueba-entre-dos-nubes)).
 
-**Sin probar todavía:** MySQL, una base de datos creada en Vultr con sus copias diarias, las apps, el balanceador, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
+También probados, en esa prueba del suplente: un **balanceador** delante de un grupo (creado en 1 min 20 s), una **app** con su dominio y certificado, Vultr como **principal** tras un `failover` con una base propia de 2 instancias, y un `plan` sin cambios después de todo ello.
+
+**Sin probar todavía:** MySQL, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
