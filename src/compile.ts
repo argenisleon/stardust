@@ -1,5 +1,6 @@
 import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
+import { SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
 type Obj = Record<string, unknown>;
 
@@ -116,7 +117,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
 
   // ---- Talos image ---------------------------------------------------------
   if (used.includes("vultr") || used.includes("digitalocean")) {
-    res("talos_image_factory_schematic", "this", { schematic: JSON.stringify({ customization: {} }) });
+    res("talos_image_factory_schematic", "this", { schematic: SCHEMATIC });
   }
   const factoryUrls = (name: string, platform: string) =>
     dat("talos_image_factory_urls", name, {
@@ -192,7 +193,14 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
   if (used.includes("vultr")) {
     const mine = nodes.filter((n) => n.provider === "vultr");
     factoryUrls("vultr", "vultr");
-    res("vultr_iso_private", "talos", { url: "${data.talos_image_factory_urls.vultr.urls.iso}" });
+    // The factory answers the download with a redirect to a signed address that lasts an hour, and Vultr
+    // does not follow redirects: plan resolves it (talos-image.ts) and gives it here. The address changes
+    // on every plan, so it is ignored once the image exists; a new Talos version or schematic replaces it.
+    res("terraform_data", "talos_iso", { input: "${data.talos_image_factory_urls.vultr.urls.iso}" });
+    res("vultr_iso_private", "talos", {
+      url: `\${var.${VULTR_ISO_VAR} != "" ? var.${VULTR_ISO_VAR} : data.talos_image_factory_urls.vultr.urls.iso}`,
+      lifecycle: { ignore_changes: ["url"], replace_triggered_by: ["terraform_data.talos_iso"] },
+    });
     // An empty Vultr firewall group denies all inbound traffic, so nodes are closed until rules land.
     res("vultr_firewall_group", "cluster", { description: clusterTag });
     for (const r of rulesFor("vultr")) {
@@ -472,6 +480,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     },
     // Credentials and project come from the environment; the location comes from the spec.
     ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
+    ...(used.includes("vultr") ? { variable: { [VULTR_ISO_VAR]: { type: "string", default: "" } } } : {}),
     ...(Object.keys(data).length ? { data } : {}),
     resource,
     output: {

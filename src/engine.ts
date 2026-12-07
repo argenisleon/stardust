@@ -9,6 +9,7 @@ import { compile } from "./compile.js";
 import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
+import { vultrIsoArgs } from "./talos-image.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
 
 const run = promisify(execFile);
@@ -164,7 +165,9 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   // Autoscaled pools keep the nodes the autoscaler gave them, not the initial count.
   const members = await loadMembers(spec, dir);
   if (Object.keys(members).length) await write(spec, dir, expandNodes(spec, members));
-  await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin"]);
+  // Vultr downloads the Talos image from an address resolved now (talos-image.ts).
+  const image = spec.provider === "vultr" ? await vultrIsoArgs(spec.talosVersion ?? CATALOG.talosVersion) : [];
+  await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin", ...image]);
   const shown = JSON.parse(await tofu(dir, ["show", "-json", "plan.bin"])) as {
     resource_changes?: { address: string; change: { actions: string[] } }[];
   };
@@ -176,6 +179,9 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
     else if (a.includes("create")) summary.create.push(rc.address);
     else if (a.includes("update")) summary.update.push(rc.address);
     else if (a.includes("delete")) summary.delete.push(rc.address);
+  }
+  if (summary.create.includes("vultr_iso_private.talos") && image.length) {
+    summary.warnings.push("Apply this plan within an hour: Vultr downloads the Talos image from an address that expires then. After that, plan again.");
   }
   const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\./;
   if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {

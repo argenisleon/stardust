@@ -58,7 +58,7 @@ export async function previewDestroy(dir: string, deps: DestroyDeps = defaults):
   const volumes = await disksOf(spec, dir, deps);
   const id = await saveReview(dir, "destroy", spec.name, deps);
   // Talos resources are settings kept in the state, not things in the provider's account.
-  const cloud = resources.filter((r) => !r.startsWith("talos_"));
+  const cloud = resources.filter((r) => !r.startsWith("talos_") && !r.startsWith("terraform_data."));
   const settings = resources.length - cloud.length;
   const text = [
     `Destroying cluster '${spec.name}' deletes ${cloud.length} resource(s) in the provider's account, and every app running in it stops:`,

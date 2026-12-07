@@ -151,9 +151,10 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
 /** The token that creates the machines, limited to what this spec creates. */
 function deployCredentials(spec: Spec): Requirement[] {
   const resources = Object.keys(compile(spec).resource ?? {});
-  // Talos resources run on this machine and need no token. Anything else without a
-  // permission here would fail in the middle of an apply, so it fails here first.
-  const unknown = resources.filter((r) => !r.startsWith("talos_") && !(r in TABLES[spec.provider]));
+  // Talos resources run on this machine and need no token, and terraform_data only lives in the
+  // state. Anything else without a permission here would fail in the middle of an apply, so it fails here first.
+  const local = (r: string) => r.startsWith("talos_") || r === "terraform_data";
+  const unknown = resources.filter((r) => !local(r) && !(r in TABLES[spec.provider]));
   if (unknown.length) throw new Error(`No permission is known for ${unknown.join(", ")}; add it to src/requirements.ts.`);
   const autoscaled = spec.pools.some((p) => p.autoscale);
   // The deploy token never leaves this machine: the autoscaler has a token of its own.
