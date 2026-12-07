@@ -295,6 +295,11 @@ test("the preview names what would be deleted and changes nothing", async () => 
   assert.match(await previewApps(none, cluster(["Deployment/shop"]).run), /^Cluster 'a' would have no apps\.\nWould DELETE[^\n]*deployment\/shop\./);
   assert.deepEqual(await staleObjects(spec(shop), cluster(["Deployment/shop", "Ingress/shop"]).run), []);
   assert.match(await previewApps(none, cluster().run), /nothing to do/);
+  // Promoting a version: the reviewer sees the image that runs now.
+  const runs = (image: string) => async () => JSON.stringify({ items: [{ kind: "Deployment", metadata: { name: "shop", annotations: { "stardust.dev/image": image } } }] });
+  const changed = await previewApps(spec(shop), runs("ghcr.io/acme/shop:old"));
+  assert.ok(changed.includes("    image changes: it runs ghcr.io/acme/shop:old"), changed);
+  assert.doesNotMatch(await previewApps(spec(shop), runs(spec(shop).apps![0]!.image)), /image changes/);
 });
 
 test("the workflow pushes the tag the cluster follows and one that never moves", () => {

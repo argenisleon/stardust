@@ -377,6 +377,20 @@ const describe = (app: App) => {
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
+/** The image each running app was deployed from (the tag its spec named), by app. Empty when the cluster does not say. */
+async function deployedImages(run: Kubectl): Promise<Map<string, string>> {
+  const raw = await run(["get", "deployments", "-n", APPS.namespace, "--ignore-not-found", "-o", "json"]).catch(() => "");
+  if (!raw.trim()) return new Map();
+  const items = (JSON.parse(raw) as { items?: { metadata: { name: string; annotations?: Record<string, string> } }[] }).items ?? [];
+  return new Map(items.flatMap((i) => (i.metadata.annotations?.[FOLLOW.annotation] ? [[i.metadata.name, i.metadata.annotations[FOLLOW.annotation]!] as const] : [])));
+}
+
+/** For who reviews a plan: promoting a version is this line. */
+const imageChange = (app: App, running: Map<string, string>) => {
+  const now = running.get(app.name);
+  return now && now !== app.image ? `\n    image changes: it runs ${now}` : "";
+};
+
 /** What `deployApps` would do. Reads the cluster and changes nothing. */
 export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<string> {
   const apps = spec.apps ?? [];
@@ -391,8 +405,9 @@ export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOpt
       secrets = [`warning: the secret variables could not be read, so --yes would stop: ${(err as Error).message.split("\n")[0]}`];
     }
   }
+  const running = apps.length ? await deployedImages(run) : new Map<string, string>();
   return [
-    ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}`)] : [`Cluster '${spec.name}' would have no apps.`]),
+    ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}${imageChange(a, running)}`)] : [`Cluster '${spec.name}' would have no apps.`]),
     ...secrets,
     ...(apps.some((a) => a.domain) ? ["Would install or update Traefik and cert-manager."] : []),
     ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${withCertificates(stale).join(", ")}.`] : []),

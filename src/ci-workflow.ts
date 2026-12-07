@@ -65,10 +65,13 @@ export function deployWorkflow(spec: Spec, o: DeployWorkflowOptions): string {
   run: |
     stardust plan ${file} --save-review reviewed.json > plan.json 2> plan.log || { cat plan.log; exit 1; }
     stardust cost ${file} > cost.md
+    # What changes in the apps (a new image tag is one line here): a cluster not created yet has none to compare.
+    stardust apps ${file} > apps.txt 2> /dev/null || true
     {
       echo "### stardust plan of ${spec.name}"
       echo '\`\`\`json'; cat plan.json; echo '\`\`\`'
       grep -v -e '^warning' -e '^Infisical (' -e '^Took the access' plan.log || true
+      if [ -s apps.txt ] && ! grep -q 'nothing to do' apps.txt; then echo; echo '\`\`\`'; grep -v -e '^warning' -e '^Run it again' apps.txt; echo '\`\`\`'; fi
       echo; cat cost.md
     } > comment.md
     cat comment.md >> "$GITHUB_STEP_SUMMARY"
