@@ -70,7 +70,7 @@ Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Par
 
 ## DNS en los testigos
 
-> **[Probado en DigitalOcean](#prueba-del-dns) el 6 de diciembre de 2026** con un solo testigo. Sin probar: dos testigos a la vez, Hetzner y Vultr.
+> **[Probado en DigitalOcean](#prueba-del-dns) el 6 de diciembre de 2026** con un testigo, y [con dos](#prueba-con-dos-testigos) el 7 de diciembre. Sin probar: Hetzner y Vultr.
 
 La alternativa abierta al balanceador de Cloudflare de un [clúster suplente](standby.md): los testigos responden el DNS de los dominios de las apps.
 
@@ -111,7 +111,9 @@ ns-testigo.ejemplo.com A <IP del testigo>
 ns-testigo2.ejemplo.com A <IP del segundo testigo>
 ```
 
-Con un solo testigo funciona, pero si se cae ese testigo, los dominios dejan de resolver: el sitio se cae aunque A y B estén bien. Por eso se recomiendan dos, en proveedores distintos entre sí y de los clústeres. En los clústeres no corre ningún servidor de nombres: Talos ocupa el puerto 53 de los nodos con su propio DNS, y los balanceadores de DigitalOcean y Hetzner no reciben UDP.
+Con un solo testigo funciona, pero si se cae ese testigo, los dominios dejan de resolver: el sitio se cae aunque A y B estén bien. Por eso se recomiendan dos, en proveedores distintos entre sí y de los clústeres.
+
+**Si un testigo está caído cuando cambia la zona** (en un `failover`, por ejemplo), no la recibe, y al volver respondería la vieja: con A de vuelta, mandaría a A a parte de los visitantes. Para evitarlo, cada zona lleva un número de versión (`serial`), más alto que el de cualquier testigo que responda, y la lista de testigos. Cada testigo pregunta a los demás cada minuto, y al arrancar, y toma una zona con un número más alto. `failover` y `apply` avisan qué testigo no la recibió. Los testigos creados antes del 7 de diciembre de 2026 no lo hacen: hay que aplicar su spec de nuevo, lo que reemplaza la máquina y conserva la IP. En los clústeres no corre ningún servidor de nombres: Talos ocupa el puerto 53 de los nodos con su propio DNS, y los balanceadores de DigitalOcean y Hetzner no reciben UDP.
 
 ## Límites
 
@@ -155,6 +157,21 @@ Lo que encontró la prueba:
 
 - PostgreSQL con 2 instancias necesita 2 nodos: cada instancia va en uno distinto.
 - Dos `apply` a la vez en el mismo computador se quedaron sin memoria y dejaron el bloqueo del estado tomado. Se aplican de uno en uno.
+
+## Prueba con dos testigos
+
+En DigitalOcean, el 7 de diciembre de 2026: los testigos `dns-prueba` en sfo3 y `dns-prueba2` en ams3, con la zona `stardust-prueba.goliiive.com` delegada en los dos desde Cloudflare. Sin clústeres: las zonas se enviaron con el código de stardust (`trafficFor(...).switch`), con direcciones de documentación (192.0.2.1 para A y 192.0.2.2 para B).
+
+| Paso | Resultado |
+|---|---|
+| Crear los dos | 2 min 8 s y 2 min 49 s. |
+| Zona a A | Los dos testigos, 1.1.1.1, 8.8.8.8 y los DNS por HTTPS de Cloudflare y Google respondieron A. |
+| Apagar el testigo 2 | 36 de 36 consultas a 1.1.1.1, 8.8.8.8 y 9.9.9.9, durante 2 minutos, respondieron bien con el otro. |
+| Zona a B con el testigo 2 apagado | El testigo 1 la tomó, y stardust avisó que el 2 no. |
+| Encender el testigo 2 | Respondió a los 39 s, y ya con B: lo tomó del testigo 1. Revisando cada 2 s, nunca respondió la zona vieja. |
+| Borrar | Los dos testigos y los 4 registros de Cloudflare. La IP fija del segundo tardó menos de un minuto en desaparecer de la cuenta, después de que OpenTofu la diera por borrada. |
+
+Lo que se cambió por esta prueba, antes de hacerla: el número de versión de la zona y la consulta entre testigos (arriba).
 
 ## Desde Claude Code
 

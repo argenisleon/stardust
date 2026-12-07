@@ -24,6 +24,10 @@ export interface DnsZone {
   /** Host names of the nameservers of the zone, outside it. */
   nameservers: string[];
   records: DnsRecord[];
+  /** Higher for each zone sent: a witness takes from another only a zone with a higher one. */
+  serial?: number;
+  /** Every witness of the zone, this one too: each asks the others for a newer zone every minute. */
+  peers?: { url: string; ca: string }[];
 }
 
 /** The PowerDNS rrsets now in the zone, from its API (only what this needs). */

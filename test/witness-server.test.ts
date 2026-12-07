@@ -168,3 +168,32 @@ test("witness server: keeps its PowerDNS zone as stardust sends it, and only wit
   const bad = { ...zone, records: [{ name: "shop.apps.example.com", ttl: 30, failover: { path: "/up')--", groups: [["192.0.2.1"]] } }] };
   assert.equal((await call("PUT", "/dns", bad, adminKey("pw"))).status, 400);
 });
+
+test("witness server: a witness that missed a zone takes the newer one from another witness", async () => {
+  const newer = { zone: "apps.example.com", nameservers: ["ns-t1.example.com"], serial: 5_000, records: [{ name: "shop.apps.example.com", ttl: 30, a: ["192.0.2.9"] }] };
+  const asked: string[] = [];
+  const peer = Bun.serve({
+    port: 0, hostname: "127.0.0.1", tls: { cert, key },
+    fetch: (req) => (asked.push(req.headers.get("authorization") ?? ""), Response.json(newer)),
+  });
+  try {
+    const peers = [{ url: `https://127.0.0.1:${peer.port}`, ca: cert }];
+    const old = { zone: "apps.example.com", nameservers: ["ns-t1.example.com"], serial: 4_000, peers, records: [{ name: "shop.apps.example.com", ttl: 30, failover: { path: "/up", groups: [["192.0.2.1"], ["192.0.2.2"]] } }] };
+    assert.equal((await call("PUT", "/dns", old, adminKey("pw"))).status, 200);
+    const shop = () => zones.get("apps.example.com.")!.rrsets.filter((r) => r.name === "shop.apps.example.com.").map((r) => [r.type, r.records[0]!.content]);
+    await until(() => JSON.stringify(shop()) === JSON.stringify([["A", "192.0.2.9"]]));
+    assert.equal(asked[0], `Bearer ${adminKey("pw")}`);
+
+    // What it holds now, to the admin key only; an older zone from a peer is not taken.
+    assert.equal((await call("GET", "/dns")).status, 403);
+    const held = (await (await call("GET", "/dns", undefined, adminKey("pw"))).json()) as { serial: number };
+    assert.equal(held.serial, 5_000);
+    newer.serial = 4_500;
+    newer.records = [{ name: "shop.apps.example.com", ttl: 30, a: ["192.0.2.7"] }];
+    const before = asked.length;
+    await until(() => asked.length > before + 1);
+    assert.deepEqual(shop(), [["A", "192.0.2.9"]]);
+  } finally {
+    peer.stop(true);
+  }
+});

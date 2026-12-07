@@ -81,8 +81,25 @@ test("witnessTraffic: sends the zone to every witness with the admin key, and go
   assert.match(lines, /to 'a', and to 'b' when 'a' does not answer \/up/);
   assert.match(lines, /'t2' \(connect ETIMEDOUT\) did not take the zone/);
 
+  // Higher than any witness holds, and every witness listed, for them to catch up with each other.
+  const zone = sent[0]!.body as { serial: number; peers: { url: string }[] };
+  assert.ok(zone.serial >= Date.now() - 60_000);
+  assert.deepEqual(zone.peers.map((p) => p.url), ["https://203.0.113.9", "https://198.51.100.9"]);
+
   const down = witnessTraffic([target("t2", "198.51.100.9")], "pw", request);
   await assert.rejects(down.switch(routes.domains, routes.standby, "a"), /No witness took the zone/);
+});
+
+test("witnessTraffic: the serial sent is above what any witness holds, even with this clock behind", async () => {
+  const ahead = Date.now() + 3_600_000;
+  const puts: { serial: number }[] = [];
+  const request = (async (url: string, init: RequestInit = {}) => {
+    if (init.method !== "PUT") return url.startsWith("https://203.0.113.9") ? Response.json({ serial: ahead }) : new Response("no zone", { status: 404 });
+    puts.push(JSON.parse(init.body as string));
+    return new Response("ok");
+  }) as unknown as typeof fetch;
+  await witnessTraffic([target("t1", "203.0.113.9"), target("t2", "198.51.100.9")], "pw", request).switch(routes.domains, routes.standby, "a");
+  assert.deepEqual(puts.map((p) => p.serial), [ahead + 1, ahead + 1]);
 });
 
 test("copyCertificates: the apps' certificates, from the main cluster, keeping what cert-manager reads", async () => {

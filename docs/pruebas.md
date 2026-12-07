@@ -49,6 +49,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-06 | Tokens limitados: despliegue, autoscaler y volúmenes | DigitalOcean | Funcionó; el autoscaler necesitó `tag: create` y `firewall: update` | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | 2026-12-06 | Tokens con balanceador | DigitalOcean | El autoscaler creó `lbtok-do-web-2` en 93 s | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | 2026-12-06 | Redis (`platform.redis`): crear, app que encola, reinicio, memoria por el MCP, memoria llena | DigitalOcean, nyc3 | Creado en 28 s; 14 de 14 trabajos tras el reinicio; `OOM` sin perder trabajos | [redis.md](redis.md#probado) |
+| 2026-12-07 | DNS con dos testigos; uno apagado durante un cambio de zona | DigitalOcean sfo3 / ams3 + Cloudflare | 36 de 36 consultas bien con uno apagado; al volver, tomó la zona nueva del otro en 39 s | [witness.md](witness.md#prueba-con-dos-testigos) |
 | 2026-12-07 | Redis cambiando de nodo al apagarse el suyo (dos veces); app con imagen de Docker Hub seguida por el agente 0.1.7 | DigitalOcean, nyc3 | 53,5 s y 45,8 s sin cola, 0 trabajos perdidos; nginx fijado a su digest sin errores | [redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026), [apps.md](apps.md#prueba-en-digitalocean) |
 | 2026-12-07 | MySQL perdiendo su nodo, con un worker de Laravel real (`queue:work`, `predis`) | DigitalOcean, nyc3 | MySQL de vuelta en 6 min 48 s; 0 de 753 trabajos perdidos; el worker se retrasó 4 min y medio más por las esperas de reinicio | [mysql.md](mysql.md#perder-el-nodo-de-la-base-2026-12-07), [redis.md](redis.md#un-worker-de-laravel-real-7-de-diciembre-de-2026) |
 | 2026-12-07 | Credenciales y variables de la app desde Infisical: Goliiive con sus variables de `dev`, por el MCP | DigitalOcean, nyc3 | El MCP tomó los 9 tokens de Infisical; `web` arrancó con 157 variables y la base del clúster; `apply` 10 min | [apps.md](apps.md#variables-en-infisical), [tokens.md](tokens.md#credenciales-en-infisical) |
@@ -62,7 +63,6 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| DNS con dos testigos a la vez | [witness.md](witness.md#dns-en-los-testigos) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

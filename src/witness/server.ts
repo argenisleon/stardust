@@ -124,6 +124,47 @@ async function syncZone(z) {
   await pdns(change.method, change.path, change.body);
 }
 
+db.run("CREATE TABLE IF NOT EXISTS zone (id INTEGER PRIMARY KEY CHECK (id = 1), serial INTEGER NOT NULL, body TEXT NOT NULL)");
+const isZone = (z) => !!z && typeof z.zone === "string" && Array.isArray(z.nameservers) && Array.isArray(z.records);
+const storedZone = () => {
+  const row = db.query("SELECT body FROM zone WHERE id = 1").get();
+  return row ? JSON.parse(row.body) : null;
+};
+async function takeZone(z) {
+  await syncZone(z);
+  db.query("INSERT INTO zone (id, serial, body) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET serial = ?1, body = ?2").run(z.serial, JSON.stringify(z));
+}
+
+// A witness that was down when the zone changed (a failover) would answer the old
+// one when it is back. So each asks the others, and takes a zone with a higher serial.
+let catching = false;
+async function catchUp() {
+  const mine = storedZone();
+  if (catching || !mine || !env.ADMIN_KEY || !env.PDNS_API_KEY) return;
+  catching = true;
+  try {
+    for (const peer of Array.isArray(mine.peers) ? mine.peers : []) {
+      try {
+        const res = await fetch(peer.url + "/dns", { headers: { authorization: "Bearer " + env.ADMIN_KEY }, tls: { ca: peer.ca }, signal: AbortSignal.timeout(10000) });
+        if (!res.ok) continue;
+        const z = await res.json();
+        const now = storedZone();
+        if (isZone(z) && z.zone === now.zone && Number.isSafeInteger(z.serial) && z.serial > now.serial) {
+          // Without a list of its own it would stop asking the others.
+          await takeZone({ ...z, peers: Array.isArray(z.peers) ? z.peers : mine.peers });
+          console.log("took zone " + z.serial + " from " + peer.url);
+        }
+      } catch (err) {
+        console.error("could not ask " + peer.url + " for the zone: " + err.message);
+      }
+    }
+  } finally {
+    catching = false;
+  }
+}
+catchUp();
+setInterval(catchUp, Number(env.TICK_MS ?? 60000));
+
 let ticking = false;
 async function tick() {
   if (ticking) return;
@@ -150,13 +191,20 @@ const server = Bun.serve({
       if (!env.ADMIN_KEY || !env.PDNS_API_KEY) return new Response("this witness answers no zone", { status: 409 });
       if (req.headers.get("authorization") !== "Bearer " + env.ADMIN_KEY) return new Response("forbidden", { status: 403 });
       const z = await req.json().catch(() => null);
-      if (!z || typeof z.zone !== "string" || !Array.isArray(z.nameservers) || !Array.isArray(z.records)) return new Response("bad request", { status: 400 });
+      if (!isZone(z)) return new Response("bad request", { status: 400 });
+      // From a stardust that sends none: newer than any before.
+      if (!Number.isSafeInteger(z.serial)) z.serial = Date.now();
       try {
-        await syncZone(z);
+        await takeZone(z);
         return new Response("ok");
       } catch (err) {
         return new Response(err.message, { status: /^PowerDNS/.test(err.message) ? 502 : 400 });
       }
+    }
+    if (req.method === "GET" && url.pathname === "/dns") {
+      if (!env.ADMIN_KEY || req.headers.get("authorization") !== "Bearer " + env.ADMIN_KEY) return new Response("forbidden", { status: 403 });
+      const z = storedZone();
+      return z ? Response.json(z) : new Response("no zone", { status: 404 });
     }
     if (!authorized(req)) return new Response("forbidden", { status: 403 });
     if (req.method === "GET" && url.pathname === "/status") {

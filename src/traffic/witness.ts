@@ -73,12 +73,18 @@ export function delegation(targets: WitnessTarget[]): string[] {
  */
 async function sendZone(targets: WitnessTarget[], zone: DnsZone, password: string, request: typeof fetch): Promise<string[]> {
   const failed: string[] = [];
+  const sent: DnsZone = {
+    ...zone,
+    serial: await nextSerial(targets, password, request),
+    // A witness's endpoint always has its certificate; only Cloudflare's has none.
+    peers: targets.flatMap((t) => (t.endpoint.ca ? [{ url: t.endpoint.url, ca: t.endpoint.ca }] : [])),
+  };
   for (const t of targets) {
     try {
       const res = await request(`${t.endpoint.url}/dns`, {
         method: "PUT",
         headers: { authorization: `Bearer ${adminKey(password)}`, "content-type": "application/json" },
-        body: JSON.stringify(zone),
+        body: JSON.stringify(sent),
         tls: { ca: t.endpoint.ca },
         signal: AbortSignal.timeout(30_000),
       });
@@ -90,7 +96,33 @@ async function sendZone(targets: WitnessTarget[], zone: DnsZone, password: strin
     }
   }
   if (failed.length === targets.length) throw new SpecError(`No witness took the zone: ${failed.join("; ")}.`);
-  return failed.length ? [`Witness ${failed.join(", ")} did not take the zone and keeps the one it had.`] : [];
+  return failed.length
+    ? [`Witness ${failed.join(", ")} did not take the zone. Once it is back it takes it from the others within a minute; until then, if it answers, it answers the zone it had.`]
+    : [];
+}
+
+/**
+ * Higher than the serial of every witness that answers, and than the clock:
+ * a witness takes from another only a zone with a higher serial, so the one
+ * sent now must win even if this computer's clock is behind.
+ */
+async function nextSerial(targets: WitnessTarget[], password: string, request: typeof fetch): Promise<number> {
+  const serials = await Promise.all(targets.map(async (t) => {
+    try {
+      const res = await request(`${t.endpoint.url}/dns`, {
+        headers: { authorization: `Bearer ${adminKey(password)}` },
+        tls: { ca: t.endpoint.ca },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return 0;
+      // SAFETY: a witness answers GET /dns with the zone it stored, a DnsZone.
+      const serial = ((await res.json()) as DnsZone).serial;
+      return Number.isSafeInteger(serial) ? serial! : 0;
+    } catch {
+      return 0;
+    }
+  }));
+  return Math.max(Date.now(), ...serials.map((s) => s + 1));
 }
 
 export function witnessTraffic(targets: WitnessTarget[], password: string, request: typeof fetch = fetch): Traffic {
