@@ -150,6 +150,15 @@ test("every cluster gets metrics-server so pod autoscaling works from day one", 
   }
 });
 
+test("a container that keeps exiting waits at most 30 s between restarts, where Kubernetes allows it", () => {
+  const capOf = (spec: ReturnType<typeof example>) =>
+    Object.values<any>((compile(spec) as any).data.talos_machine_configuration).map((cfg) => JSON.parse(cfg.config_patches[0]).machine.kubelet.extraConfig?.crashLoopBackOff?.maxContainerRestartPeriod);
+  assert.deepEqual(capOf(example("hetzner-small")).filter((v) => v !== "30s"), []);
+  // A version pinned before 1.35 would refuse the setting.
+  assert.deepEqual(capOf({ ...example("hetzner-small"), kubernetesVersion: "1.34.2" }).filter(Boolean), []);
+  assert.ok(capOf({ ...example("hetzner-small"), kubernetesVersion: "1.36.0" }).every((v) => v === "30s"));
+});
+
 const tofu = process.env.STARDUST_TOFU ?? "tofu";
 let hasTofu = true;
 try {

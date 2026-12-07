@@ -41,6 +41,25 @@ const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
  */
 const TALOS_CONFIG_FORMAT = "v1.11.0";
 
+/** The longest a crashing container waits before its next restart (Kubernetes' own is 300 s). */
+const MAX_RESTART_WAIT = "30s";
+
+/** The kubelet takes that setting from Kubernetes 1.35, the default of the Talos stardust uses; an older pinned version does not. */
+const restartCapped = (spec: Spec): boolean => {
+  const [major = 0, minor = 0] = (spec.kubernetesVersion ?? "1.35.0").split(".").map(Number);
+  return major > 1 || (major === 1 && minor >= 35);
+};
+
+/** The kubelet settings every node shares. */
+function kubeletPatch(spec: Spec): Obj {
+  // Lets metrics-server reach kubelets over verified TLS.
+  const kubelet: Obj = { extraArgs: { "rotate-server-certificates": "true" } };
+  // A container that keeps exiting (a queue worker while its database is away) waits at most this
+  // long between restarts instead of 5 minutes, so it is back soon after what it needs.
+  if (restartCapped(spec)) kubelet.extraConfig = { crashLoopBackOff: { maxContainerRestartPeriod: MAX_RESTART_WAIT } };
+  return kubelet;
+}
+
 /**
  * Compiles a spec into an OpenTofu configuration in JSON syntax.
  *
@@ -379,8 +398,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         // public interface and pods on other nodes were unreachable; this fixed it on real nodes.
         network: { kubespan: { enabled: true, advertiseKubernetesNetworks: true } },
       } : {}),
-      // Lets metrics-server reach kubelets over verified TLS.
-      kubelet: { extraArgs: { "rotate-server-certificates": "true" } },
+      kubelet: kubeletPatch(spec),
     },
     cluster: {
       discovery: { enabled: true },
