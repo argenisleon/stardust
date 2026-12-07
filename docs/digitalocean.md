@@ -161,6 +161,8 @@ Con [`examples/digitalocean-ha.yaml`](../examples/digitalocean-ha.yaml) (3 nodos
 
 Durante un `rollout` del plano de control, su equipo debe llegar al puerto 6443 de cada nodo de control, no solo al balanceador. Si su red sale por varias IP, ejecute stardust desde una máquina con IP propia.
 
+**Una red con dos salidas a internet** (dos proveedores, o un router que reparte entre ellas) cambia de IP pública de una conexión a otra. Con una sola de ellas en `adminCidrs`, parte de las conexiones a la API se cortan por tiempo (`dial tcp …:6443: … did not properly respond`), y OpenTofu puede fallar a mitad de un `apply` al leer el estado. Ponga todas en `adminCidrs`; compruebe cuáles son pidiendo varias veces `curl https://api.ipify.org`. Encontrado el 2026-12-06: la red salía por dos IP, y con las dos en la lista las 8 de 8 conexiones respondieron.
+
 Si un `rollout` se corta, un nodo puede quedar vaciado y fuera del balanceador; revise los nodos con `kubectl get nodes` antes de repetirlo.
 
 ### Autoescalado

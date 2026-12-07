@@ -83,6 +83,10 @@ test("applyStandby: leaves alone copies that follow, with a certificate far from
   const lines = await applyStandby(standby, config, b.run, m, ["203.0.113.9"], { now: () => now });
   assert.deepEqual(lines, ["PostgreSQL 'tienda': follows 'a' in sync.", "MySQL 'ventas': follows 'a' semi-synchronously."]);
   assert.ok(!b.calls.some((c) => c.startsWith("patch") || c.startsWith("delete")), "nothing changed");
+  // Found on DigitalOcean: a new standby has no PostgreSQL yet, so its databases are only asked for after.
+  const installed = b.calls.findIndex((c) => c.startsWith("get deployment barman-cloud"));
+  const asked = b.calls.findIndex((c) => c.startsWith("get clusters.postgresql.cnpg.io tienda"));
+  assert.ok(installed >= 0 && installed < asked, "PostgreSQL is checked, and installed if missing, before its databases are read");
 });
 
 test("applyStandby: refuses a cluster whose copy was promoted, because it is the main one now", async () => {

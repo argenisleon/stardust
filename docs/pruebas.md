@@ -1,0 +1,81 @@
+# Pruebas en nubes reales
+
+Índice de todo lo probado de verdad, con clústeres reales, y de lo que falta. Cada prueba está escrita en el documento de su tema; aquí solo va el resumen y el enlace. Las pruebas automáticas (`bun run test`) no cuentan aquí.
+
+Al terminar una prueba real: escriba su sección en el documento del tema (pasos, tiempos, lo que encontró y lo que no se probó), agregue una fila aquí y quite de "Sin probar todavía" lo que haya cubierto.
+
+## Pruebas hechas
+
+| Fecha | Qué | Nube / región | Resultado | Dónde |
+|---|---|---|---|---|
+| 2026-12-02 | Primer despliegue completo: imagen de Talos, despliegue, red, escalado horizontal y vertical, `destroy` | DigitalOcean, nyc3 | 3 nodos en `Ready` en 1 min 50 s; `destroy` de 16 de 16 en 28 s | [digitalocean.md](digitalocean.md#lo-que-ya-está-comprobado-en-una-cuenta-real) |
+| sin fecha | Alta disponibilidad (3 nodos de control, 2 balanceadores) | DigitalOcean | 0 fallos en 81 065 peticiones (vertical) | [digitalocean.md](digitalocean.md#alta-disponibilidad) |
+| sin fecha | Autoescalado de 2 a 4 nodos | DigitalOcean | Subida en 62 s; 93 533 peticiones sin fallos | [digitalocean.md](digitalocean.md#autoescalado) |
+| 2026-12-03 | Volúmenes (fase 1): `storage`, mover el pod, ampliar, `destroy` con discos | DigitalOcean | Datos idénticos; cortes de 13 a 20 s | [volumenes.md](volumenes.md#lo-que-está-comprobado) |
+| 2026-12-03 | Volúmenes (fase 2): `rollout`, autoescalado y nodo caído | DigitalOcean | Con el arreglo, corte de 9 s; nodo apagado recuperado en 369 s | [volumenes.md](volumenes.md#segunda-prueba-rollout-autoescalado-y-nodo-caído) |
+| 2026-12-03 | Canine con volumen y PostgreSQL como add-on (Canine ya retirado) | DigitalOcean | Datos idénticos; app 309 s sin responder en el primer vaciado | [volumenes.md](volumenes.md#tercera-prueba-canine) |
+| 2026-12-03 | Vaciar nodos con Canine (agente 0.1.3) | DigitalOcean | La app volvió sola en 75 y 78 s | [volumenes.md](volumenes.md#cuarta-prueba-vaciar-nodos-con-canine) |
+| sin fecha | Traefik con dos vaciados, sin Canine | DigitalOcean | 5 250 de 5 250 conexiones; fallos sueltos de unos 5 y 6 s al vaciar | [volumenes.md](volumenes.md#problemas-encontrados) |
+| 2026-12-03 | Spaces acepta SSE-C | DigitalOcean Spaces, nyc3 | Sin la clave, rechazado (400/501) | [postgresql.md](postgresql.md#cifrado) |
+| 2026-12-03 y 04 | PostgreSQL: crear, vaciar el nodo, matar el principal, PITR, perder el clúster | DigitalOcean | 0 de 633 escrituras perdidas; al perder el clúster se perdieron 122 s | [postgresql.md](postgresql.md#prueba-en-digitalocean) |
+| sin fecha | Autoescalado con PostgreSQL y `safe-to-evict` (puesto a mano) | DigitalOcean | Quitó el nodo en 12 min sin cortar escrituras | [postgresql.md](postgresql.md#problemas-encontrados) |
+| 2026-12-04 | Cambio de tamaño de ida y vuelta (`resize_disk = false`) | DigitalOcean, nyc3 | `small` → `medium` → `small`, 4 min 14 s cada uno | [digitalocean.md](digitalocean.md#cambio-de-tamaño-de-ida-y-vuelta) |
+| 2026-12-04 | Apps: despliegue, `git push`, HPA, vaciado, volver a una versión | DigitalOcean, nyc3 | De push a versión nueva en 42 s; 11 de unas 82 000 peticiones fallaron al vaciar | [apps.md](apps.md#prueba-en-digitalocean) |
+| 2026-12-04 | Contraseñas de las apps: `secrets-set`, `apps --yes`, `database:` | DigitalOcean | Clúster y 2 apps en 207 s; cambio aplicado en 42 s | [apps.md](apps.md#contraseñas) |
+| 2026-12-04 | `platform` completa con un solo `apply` | DigitalOcean | Todo en 12 minutos; repetirlo, 12 s sin cambios | [plataforma.md](plataforma.md) |
+| 2026-12-04 | MySQL: crear, copia, listar y recuperar (app Laravel); `apps-env` | DigitalOcean | 400 filas con la misma suma de comprobación; 31 variables en 3 apps | [mysql.md](mysql.md) |
+| 2026-12-04 | Réplica de PostgreSQL entre clústeres (desde el bucket) | DigitalOcean, nyc3 → sfo3 | Promovida en 59 s; 3 711 filas sin huecos | [postgresql.md](postgresql.md#prueba-de-la-réplica-entre-clústeres) |
+| 2026-12-04 | PostgreSQL con copias en Cloudflare R2 | DigitalOcean nyc3 + R2 | Restauradas 1 999 filas en 2 min 8 s | [postgresql.md](postgresql.md#prueba-con-cloudflare-r2) |
+| 2026-12-04 | Réplica síncrona de PostgreSQL (`--sync`) | DigitalOcean, nyc3 → tor1 | 0 de 330 filas confirmadas perdidas; 23 ms por commit | [postgresql.md](postgresql.md#prueba-de-la-réplica-síncrona) |
+| 2026-12-05 | Réplica semisíncrona de MySQL en otro clúster | DigitalOcean, nyc3 → tor1 | 0 de 218 filas confirmadas perdidas; promovida en 11 s | [mysql.md](mysql.md#prueba-de-la-réplica-en-otro-clúster) |
+| 2026-12-05 | Segunda réplica `--sync` de PostgreSQL (contraseña copiada) | DigitalOcean, nyc3 → tor1 | 0 de 291 filas confirmadas perdidas | [mysql.md](mysql.md#prueba-de-la-réplica-en-otro-clúster) |
+| 2026-12-05 | Monitor de sincronía en Cloudflare (Worker + D1) | DigitalOcean nyc3 / tor1 + Cloudflare | «no responde» 3 min 40 s después del último informe | [monitor.md](monitor.md#prueba) |
+| 2026-12-05 y 06 | Testigo: crear, `--test`, «no responde», «resuelto», reemplazo | DigitalOcean, sfo3 (testigo) + nyc3 | Creado en 2 min 7 s; «no responde» en 3 min 51 s | [witness.md](witness.md#prueba) |
+| 2026-12-06 | DNS en el testigo (PowerDNS) y `failover` | DigitalOcean nyc3 / tor1 / sfo3 + Cloudflare | DNS en B en unos 6 s (30 s en resolvers); `failover` en 72 s | [witness.md](witness.md#prueba-del-dns) |
+| 2026-12-06 | Vuelta: el principal viejo como suplente del nuevo (A → B → A) | DigitalOcean nyc3 / tor1 / sfo3 + Cloudflare | A borró su base vieja y sus 2 discos y copió las 150 filas de B en 2 min 31 s; DNS a A en 3 s al parar B | [standby.md](standby.md#prueba-de-la-vuelta) |
+| 2026-12-06 | Vuelta (A → B → A) con MySQL, por el MCP | DigitalOcean | Vea la sección | [standby.md](standby.md#mysql-ida-y-vuelta-por-el-mcp) |
+| 2026-12-06 | `destroy --delete-volumes` borra también la etiqueta de los discos | DigitalOcean | Sin etiquetas `stardust-<nombre>-volumes` tras borrar 2 clústeres | [volumenes.md](volumenes.md#2-destroy) |
+| 2026-12-06 | Suplente y `failover` por el MCP | DigitalOcean, nyc3 → tor1 | `failover` en 73 s; 175 filas | [standby.md](standby.md#probado-por-el-mcp) |
+| 2026-12-06 | Monitor por el MCP (`monitor_plan` / `monitor_apply`) | DigitalOcean, nyc3 / tor1 | `ok` al minuto; una vez falló con `ECONNRESET` | [monitor.md](monitor.md#desde-claude-code) |
+| 2026-12-06 | Testigo por el MCP (`witness_plan`, `witness_apply`, `witness_test`, `witness_remove`) | DigitalOcean | 6 USD al mes; borró los 6 recursos | [witness.md](witness.md#desde-claude-code) |
+| 2026-12-06 | MySQL por el MCP: copia, restore, `destroy` con discos | DigitalOcean nyc3 + R2 | `tienda2` tenía la fila; borró 12 recursos y 2 discos | [mysql.md](mysql.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
+| 2026-12-06 | Apps por el MCP: `app_secrets`, `apps_plan` / `apps_apply`, `platform_apply` | DigitalOcean, nyc3 | Se negó con un plan viejo; borró 12 recursos | [apps.md](apps.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
+| 2026-12-06 | `destroy_plan` / `destroy` por el MCP, clúster con balanceador | DigitalOcean | Borró 13 recursos | [digitalocean.md](digitalocean.md#6-borrar-todo) |
+| 2026-12-06 | `restore-state` por el MCP tras borrar las máquinas fuera de stardust | DigitalOcean | Recuperó el estado; `destroy` borró lo que quedaba | [digitalocean.md](digitalocean.md#si-algo-falla-a-medias) |
+| 2026-12-06 | `apply` con un plan viejo por el autoscaler ("Saved plan is stale") | DigitalOcean | Planificó de nuevo y lo aplicó; `web-2` siguió | [digitalocean.md](digitalocean.md#si-algo-falla-a-medias) |
+| 2026-12-06 | Red con dos salidas a internet en `adminCidrs` | DigitalOcean | Con las dos IP, 8 de 8 conexiones | [digitalocean.md](digitalocean.md#alta-disponibilidad) |
+| 2026-12-06 | Tokens limitados: despliegue, autoscaler y volúmenes | DigitalOcean | Funcionó; el autoscaler necesitó `tag: create` y `firewall: update` | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| 2026-12-06 | Tokens con balanceador | DigitalOcean | El autoscaler creó `lbtok-do-web-2` en 93 s | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
+
+## Sin probar todavía
+
+| Qué | Dónde |
+|---|---|
+| La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) y con A sin responder durante el failover | [standby.md](standby.md#prueba-de-la-vuelta) |
+| `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
+| Suplente de MySQL | [standby.md](standby.md) |
+| Suplente en dos nubes distintas | [standby.md](standby.md) |
+| Testigo en Hetzner y Vultr | [witness.md](witness.md) |
+| DNS con dos testigos a la vez | [witness.md](witness.md#dns-en-los-testigos) |
+| Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
+| Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
+| `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |
+| Autoescalado: reducir nodos con pods de la app, y un `apply` del agente que falle a medias | [digitalocean.md](digitalocean.md#lo-que-falta-por-probar) |
+| Conexiones de más de 30 s al sacar un nodo del balanceador | [digitalocean.md](digitalocean.md#lo-que-falta-por-probar) |
+| Réplica entre clústeres: una réplica de días y dos nubes distintas | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| Contar las escrituras perdidas sin `--sync` | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| Réplica síncrona: clúster nuevo con `inbound` desde el principio, renovar tras caducar el certificado, otros proveedores | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| Réplica entre clústeres que lea de R2 | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| PostgreSQL: que el autoescalado quite el nodo del principal; perder un nodo de golpe con su disco conectado | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| PostgreSQL: borrar copias de más de 30 días, una base grande, actualizar CloudNativePG | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| Marca `safe-to-evict` desde el código, con un clúster nuevo | [postgresql.md](postgresql.md#problemas-encontrados) |
+| MySQL: perder el nodo de la base, y recuperar desde otro clúster | [mysql.md](mysql.md) |
+| PostgreSQL por el MCP (`engine: postgres`) | [mysql.md](mysql.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
+| Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
+| Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
+| Volúmenes en Hetzner, Vultr y Google Cloud | [volumenes.md](volumenes.md#fases) |
+| Testigo con un token limitado; token de Cloudflare para el balanceador; llave de backups limitada a un bucket | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| Tokens limitados en Hetzner, Vultr y Google Cloud | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| Google Cloud en real (solo pasa `tofu validate`) | [google-cloud.md](google-cloud.md) |
+| Hetzner en real: [primer-despliegue.md](primer-despliegue.md) no anota ningún resultado | [primer-despliegue.md](primer-despliegue.md) |

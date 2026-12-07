@@ -196,6 +196,8 @@ El repositorio es también un plugin de Claude Code: incluye el servidor MCP y d
 
 Hay guías paso a paso para un primer despliegue de prueba, con escalado sin salir de línea y borrado: [`docs/digitalocean.md`](docs/digitalocean.md) y [`docs/primer-despliegue.md`](docs/primer-despliegue.md) (Hetzner).
 
+Qué está probado en nubes reales, y qué no todavía: [`docs/pruebas.md`](docs/pruebas.md).
+
 
 - **OpenTofu** instalado (o la variable `STARDUST_TOFU` con la ruta al binario).
 - **kubectl** instalado para `rollout` (o la variable `STARDUST_KUBECTL`).

@@ -134,10 +134,7 @@ export async function applyStandby(spec: Spec, config: BackupConfig, run: Kubect
   };
   const pg = dbs.filter((d) => d.engine === "postgres");
   const my = dbs.filter((d) => d.engine === "mysql");
-  // The old main cluster coming back: what it had before the failover goes.
-  const { replaceRetired } = await import("./rejoin.js");
-  const replaced = await replaceRetired(spec.name, run, { name: main.spec.name, run: main.run }, dbs, c.log);
-  return [...replaced, ...(pg.length ? await postgresCopies(c, pg) : []), ...(my.length ? await mysqlCopies(c, my) : [])];
+  return [...(pg.length ? await postgresCopies(c, pg) : []), ...(my.length ? await mysqlCopies(c, my) : [])];
 }
 
 /** What every database copy of a standby needs. */
@@ -154,10 +151,19 @@ interface Copy {
 
 type Database = ReturnType<typeof databasesOf>[number];
 
+/**
+ * The old main cluster coming back: what it had before the failover goes.
+ * After the engine is installed, since a new standby does not have it yet.
+ */
+async function replaceRetired(c: Copy, dbs: Database[]): Promise<string[]> {
+  const rejoin = await import("./rejoin.js");
+  return rejoin.replaceRetired(c.spec.name, c.run, { name: c.main.spec.name, run: c.main.run }, dbs, c.log);
+}
+
 async function postgresCopies(c: Copy, dbs: Database[]): Promise<string[]> {
   const pg = await import("./postgres.js");
   await pg.ensurePostgres(c.spec, c.config, c.run, c.log);
-  const lines: string[] = [];
+  const lines = await replaceRetired(c, dbs);
   for (const db of dbs) lines.push(await postgresCopy(c, db, pg));
   return lines;
 }
@@ -181,7 +187,7 @@ async function mysqlCopies(c: Copy, dbs: Database[]): Promise<string[]> {
   const my = await import("./mysql.js");
   const sync = await import("./mysql-sync.js");
   await my.installMysql(c.spec, c.config, c.run);
-  const lines: string[] = [];
+  const lines = await replaceRetired(c, dbs);
   for (const db of dbs) {
     const notes = await annotationsOf(c.run, "statefulset", db.name);
     if (notes?.[sync.PROMOTED] === "true") throw promoted(c.spec, db.name);

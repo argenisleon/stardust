@@ -91,7 +91,23 @@ Sin esa marca no borra nada y se detiene. También se detiene si la toma de cont
 
 Otra opción es destruir A y crear un suplente en otra nube con `standby: { of: b.yaml, ... }`. Su `apply` deja a B de principal.
 
-**Probado:** el ciclo completo A → B → A con MySQL, por el MCP ([abajo](#mysql-ida-y-vuelta-por-el-mcp)). Sin probar con PostgreSQL ni con Cloudflare: A quedó desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente.
+**Probado:** el ciclo completo A → B → A con PostgreSQL desde la línea de comandos (aquí abajo) y con MySQL por el MCP ([más abajo](#mysql-ida-y-vuelta-por-el-mcp)).
+
+### Prueba de la vuelta
+
+En DigitalOcean, el 6 de diciembre de 2026: `rj-a` en nyc3 (principal), `rj-b` en tor1 (suplente) y el testigo `dns-prueba` en sfo3, con PostgreSQL `tienda` de 2 instancias y el DNS del testigo delante.
+
+| Paso | Resultado |
+|---|---|
+| Crear A, y B como suplente | A en 10 min 18 s. El primer `apply` de B **falló**: buscaba las bases viejas antes de instalar PostgreSQL. Corregido (ahora busca después de instalar cada motor) y probado en el mismo B: réplica en sincronía, certificado copiado y zona en el testigo. |
+| 100 filas en A y `failover b.yaml --yes` | 1 min 44 s. B tenía las 100 filas y quedó marcada `took-over-from=rj-a` con la hora; el DNS, solo en B. |
+| 50 filas más en B | B con 150; la copia vieja de A, con 100. |
+| B como principal y A como suplente (los specs como se describe arriba) | El `apply` de B solo cambió el firewall (el despliegue de sus apps falló una vez por tiempo de espera de la API y se repitió). El `apply` de A tardó 2 min 31 s: borró `tienda` con sus 2 discos, creó la réplica en sincronía con B y volvió a poner el DNS con failover, ahora con B de principal. |
+| Comprobar | A con las 150 filas (100 de A y 50 de B) y en recuperación. B espera a A en cada commit (`streaming sync`), y una fila nueva en B llegó a A en menos de 2 s. En DigitalOcean, 4 discos: los 2 nuevos de A y los 2 de B; ninguno suelto. |
+| Parar la app de B | El testigo respondió con A en 3 s, y A sirvió HTTPS con certificado válido. Al volver la app de B, el DNS volvió a B. |
+| Borrar | A y B, 15 recursos y 2 discos cada uno; el testigo, 6. Sin máquinas, discos, balanceadores, IP ni etiquetas de discos en la cuenta, y los registros de prueba de Cloudflare borrados. |
+
+Sin probar: con `traffic: cloudflare` (A queda desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente), y con A sin responder durante el failover.
 
 ## Límites
 
