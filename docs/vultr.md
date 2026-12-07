@@ -84,4 +84,6 @@ También probados el 7 de diciembre: **MySQL** como copia en sincronía de uno e
 
 **Autoescalado:** probado el 2026-12-07 de 2 a 3 nodos y de vuelta, con las llaves de `vultr_setup` ([tokens.md](tokens.md#en-un-clúster-real-el-mismo-día)). El autoscaler necesita leer la ISO y el firewall y actualizar el firewall, además de las instancias.
 
-**Sin probar todavía:** MySQL creado en Vultr desde cero, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout`, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
+**La ISO de Talos se desconecta** una vez instalado Talos: Vultr arranca el servidor desde la ISO con la que se creó, y si siguiera conectada, cualquier reinicio que pase por el firmware (un cambio de tamaño, un reinicio, el mantenimiento de Vultr) volvería a arrancarla y Talos se detendría sin volver. `apply` y el autoscaler la desconectan (Vultr reinicia cada servidor desde su disco, cerca de un minuto). En un clúster creado antes del 2026-12-07, el siguiente `apply` lo hace. Probado con un `rollout` del plano de control de `medium` a `large` ([tokens.md](tokens.md#con-infisical-balanceador-y-rollout-clúster-vlb-el-mismo-día)).
+
+**Sin probar todavía:** MySQL creado en Vultr desde cero, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout` de los nodos de trabajo, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).

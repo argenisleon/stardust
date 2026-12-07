@@ -168,7 +168,21 @@ Encontró además dos problemas de stardust, ya arreglados: la imagen del agente
 
 Después, con el controlador de discos en el plano de control (clúster `vcp`, el mismo día): `apply` permitió solo la dirección del nodo del plano de control en los dos usuarios; el autoscaler, creado con los permisos de `requirements`, creció a 3 nodos en 2 min 18 s sin un error; y un disco para un pod fijado al nodo nuevo, cuya dirección Vultr no permitía, se creó y montó en 17 s. Vultr volvió a quedarse un momento sin el tamaño `vc2-2c-4gb` en `ewr` (el primer `apply` creó 1 de 3 servidores): el siguiente `plan` creó los 2 que faltaban.
 
-Sin probar: guardar las llaves en Infisical, un grupo con balanceador (el autoscaler necesitaría también `load balancers`), y `rollout` reemplazando un nodo del plano de control.
+#### Con Infisical, balanceador y `rollout` (clúster `vlb`, el mismo día)
+
+Spec con `credentials: { infisical: staging }` en una carpeta enlazada a un proyecto de Infisical vacío, y un grupo `web` de 2 a 3 con autoescalado detrás de un balanceador:
+
+| Qué | Resultado |
+|---|---|
+| `vultr-setup --yes` | Guardó las 3 llaves en Infisical (`staging`), sin archivo local. `check`, `plan`, `apply`, `rollout` y `destroy` las tomaron de ahí al arrancar. |
+| `check` antes del `apply` | La llave del autoscaler, permitida solo desde el plano de control, salía `failed`; ahora sale `ok` diciendo que no se puede probar desde esta computadora, como la de discos. |
+| Un `apply` cortado a medias (la sesión se cerró) | El siguiente `plan`/`apply` terminó lo que faltaba: permitió el plano de control e instaló los discos. |
+| Autoescalado detrás del balanceador | Con `load balancers` en su política, creó el nodo y lo agregó al balanceador sin un error. |
+| `rollout` del nodo del plano de control, `small` → `medium` | Vultr lo cambió de tamaño y el nodo **no volvió**: arrancó desde la ISO de Talos, que seguía conectada, y Talos se detuvo ("Please reboot from the disk"); reiniciarlo hizo lo mismo. Visto en la consola de Vultr. Arreglado: `apply` y el agente desconectan la ISO cuando Talos ya está instalado (Vultr reinicia el servidor desde el disco, cerca de un minuto) y OpenTofu ignora el cambio. |
+| `apply` con el arreglo | Desconectó la ISO de los 2 nodos que aún la tenían; volvieron `Ready` y el `plan` no recreó ningún servidor. |
+| `rollout` `medium` → `large` con el arreglo | Completo en 2 min 23 s: el nodo volvió solo desde su disco, y al final `rollout` comprobó *Access Control* (la dirección no cambia: Vultr la conserva al cambiar de tamaño). |
+
+Sin probar: que el agente 0.1.11 desconecte la ISO de un nodo que crea el autoscaler.
 
 ## Google Cloud
 

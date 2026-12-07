@@ -119,6 +119,7 @@ When a rollout is refused, explain the reason and the way out; never bypass it o
 - **Moving the cluster to another provider or region:** create a new cluster there with its own spec, move the workloads, then remove the old cluster.
 - **Changing the control plane count or the Talos or Kubernetes version:** not supported online yet; say so.
 - **Resizing down on Vultr:** Vultr only resizes up. Suggest a new pool of the smaller size, moving the workloads, then removing the old pool.
+- **A Vultr node that does not come back after a resize or reboot** (rollout stops with "did not become Ready in time"): it booted the Talos installer ISO, which clusters applied before 2026-12-07 still have attached. `apply` detaches it (each server reboots from its disk, about a minute): run `plan` and `apply` before a `rollout` on such a cluster. If a node is already stuck, `apply` detaches its ISO too and it boots from the disk.
 
 Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.
 

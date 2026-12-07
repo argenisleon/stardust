@@ -24,7 +24,7 @@ export const APPS = {
   deployer: "stardust-deployer",
   registrySecret: "stardust-registry",
   // The agent image also carries the deployer.
-  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.10",
+  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.11",
   /** How long a replica with a port keeps serving after it is told to stop, while the nodes stop sending it requests. */
   drainSeconds: 10,
   /** On the pods of an app whose variables stardust keeps: changes when they change. */

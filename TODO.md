@@ -31,6 +31,11 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
 
+## Pequeños
+
+- **`rollout` repetido tras uno cortado:** si el primero ya cambió el tamaño del nodo y se detuvo, el segundo vuelve a "cambiarlo" sin que Vultr lo reinicie, y espera un reinicio que no llega hasta agotar el tiempo (visto el 2026-12-07). Debería no esperar un reinicio cuando el tamaño ya era el pedido.
+- **Test intermitente:** `applyStandby: refuses a cluster whose copy was promoted` pasa cerca de sus 5 s y a veces falla por tiempo (1 de 4 veces en la rama principal, el 2026-12-07).
+
 ## Para equipos
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
