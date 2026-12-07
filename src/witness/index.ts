@@ -52,14 +52,21 @@ export async function planWitness(w: Witness, env: Record<string, string | undef
   const cost = witnessCost(w);
   plan.notes.push(`Cost: about ${cost.monthly.toFixed(2)} ${cost.currency} per month (${cost.lines.join("; ")}).`);
   plan.notes.push(`Alerts by ${settings.channels.join(", and by ")}.`);
-  if ([...plan.replace, ...plan.delete].includes("digitalocean_volume.telemetry")) {
-    plan.notes.push("WARNING: the volume of the metrics is deleted, and every metric kept on it is lost. A volume can grow but not shrink: give telemetry.disk back its size to keep it.");
-  }
-  if (w.telemetry) plan.notes.push(`Telemetry: VictoriaMetrics keeps the metrics ${w.telemetry.retention} days on a volume of ${w.telemetry.disk} GiB; Grafana shows them. Then each cluster gets platform: { telemetry: { witness: <this file> } }.`);
+  plan.notes.push(...telemetryNotes(w, plan));
   if (plan.replace.some((a) => /^(hcloud_server|vultr_instance|digitalocean_droplet)\./.test(a))) {
     plan.notes.push("The machine is replaced: for about 3 minutes nobody watches the clusters. Its address and certificate stay, so the clusters need no change.");
   }
   return plan;
+}
+
+/** What the plan does to telemetry: above all, whether the metrics are lost. */
+function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
+  const notes: string[] = [];
+  if ([...plan.replace, ...plan.delete].includes("digitalocean_volume.telemetry")) {
+    notes.push("WARNING: the volume of the metrics is deleted, and every metric kept on it is lost. A volume can grow but not shrink: give telemetry.disk back its size to keep it.");
+  }
+  if (w.telemetry) notes.push(`Telemetry: VictoriaMetrics keeps the metrics ${w.telemetry.retention} days on a volume of ${w.telemetry.disk} GiB; Grafana shows them. Then each cluster gets platform: { telemetry: { witness: <this file> } }.`);
+  return notes;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

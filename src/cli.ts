@@ -148,13 +148,21 @@ const planWitness: WitnessAction = async (w, file, _values, witness) => {
   console.error(`Review it, then: stardust witness ${file} --plan-id ${plan.planId}`);
 };
 
+/** The first option given picks the action; with none, a plan. */
+function witnessAction(values: WitnessValues): WitnessAction {
+  const picks: [boolean, WitnessAction][] = [
+    [!!values.remove, removeWitness], [!!values.test, testWitness], [!!values.query, queryWitness],
+    [!!values.open, openWitness], [!!values["plan-id"], applyWitness],
+  ];
+  return picks.find(([given]) => given)?.[1] ?? planWitness;
+}
+
 async function witnessCommand(file: string, values: WitnessValues): Promise<void> {
   const { parseWitness } = await import("./witness/spec.js");
   const w = parseWitness(await readFile(file, "utf8"));
   // Its token may be kept with credentials-set, like a cluster's.
   await (await import("./credentials.js")).loadCredentials(w);
-  const action = values.remove ? removeWitness : values.test ? testWitness : values.query ? queryWitness : values.open ? openWitness : values["plan-id"] ? applyWitness : planWitness;
-  await action(w, file, values, await import("./witness/index.js"));
+  await witnessAction(values)(w, file, values, await import("./witness/index.js"));
 }
 
 async function main(): Promise<void> {

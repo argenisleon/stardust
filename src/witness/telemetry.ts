@@ -23,7 +23,7 @@ export const TELEMETRY_RELEASES = {
 };
 
 /** Where the volume is mounted, and the folders in it. */
-export const TELEMETRY_DATA = "/var/lib/stardust-telemetry";
+const TELEMETRY_DATA = "/var/lib/stardust-telemetry";
 
 /** The volume's name in DigitalOcean, which also names its device. */
 export const volumeName = (w: Witness): string => `stardust-telemetry-${w.name}`;
@@ -182,7 +182,7 @@ export function dashboard(): Record<string, unknown> {
  * volume (formatted by DigitalOcean), installs VictoriaMetrics and Grafana
  * checked against their digests, and starts them. It can run again.
  */
-export function telemetrySetup(w: Witness): string {
+function telemetrySetup(w: Witness): string {
   const { victoriaMetrics: vm, grafana } = TELEMETRY_RELEASES;
   const device = `/dev/disk/by-id/scsi-0DO_Volume_${volumeName(w)}`;
   return `#!/bin/sh

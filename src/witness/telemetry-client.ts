@@ -53,6 +53,26 @@ export async function queryTelemetry(w: Witness, password: string, query: string
   return formatSamples(body.data?.result ?? []);
 }
 
+/** Passes a request of the browser on to the witness's Grafana, with the key that reads instead of its cookies. */
+function grafanaProxy(endpoint: Endpoint, view: string, request: typeof fetch) {
+  return async (req: Request, url: URL): Promise<Response> => {
+    const headers = new Headers(req.headers);
+    for (const h of ["host", "cookie", "origin", "referer"]) headers.delete(h);
+    headers.set("authorization", `Bearer ${view}`);
+    const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+    try {
+      const res = await request(`${endpoint.url}${url.pathname}${url.search}`, { method: req.method, headers, body, redirect: "manual", tls: { ca: endpoint.ca }, decompress: false });
+      const out = new Headers(res.headers);
+      // Grafana's absolute redirects name its own host; here they stay on this page.
+      const location = out.get("location");
+      if (location) out.set("location", location.replace(/^https?:\/\/[^/]+/, ""));
+      return new Response(res.body, { status: res.status, headers: out });
+    } catch (err) {
+      return new Response(`The witness does not answer: ${(err as Error).message}`, { status: 502 });
+    }
+  };
+}
+
 export interface TelemetryPage {
   url: string;
   close: () => void;
@@ -70,30 +90,18 @@ export async function openTelemetry(w: Witness, password: string, opts: { find?:
   const view = telemetryKeys(password).view;
   const token = randomBytes(16).toString("hex");
   const cookie = `stardust-telemetry=${token}`;
+  const proxy = grafanaProxy(endpoint, view, request);
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(req) {
+    fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === `/open/${token}`) {
         return new Response(null, { status: 302, headers: { location: "/grafana/d/stardust/stardust", "set-cookie": `${cookie}; HttpOnly; SameSite=Strict; Path=/` } });
       }
       if (!(req.headers.get("cookie") ?? "").split(/;\s*/).includes(cookie)) return new Response("Open the address stardust gave you.", { status: 403 });
       if (!url.pathname.startsWith("/grafana")) return new Response("not found", { status: 404 });
-      const headers = new Headers(req.headers);
-      for (const h of ["host", "cookie", "origin", "referer"]) headers.delete(h);
-      headers.set("authorization", `Bearer ${view}`);
-      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
-      try {
-        const res = await request(`${endpoint.url}${url.pathname}${url.search}`, { method: req.method, headers, body, redirect: "manual", tls: { ca: endpoint.ca }, decompress: false });
-        const out = new Headers(res.headers);
-        // Grafana's absolute redirects name its own host; here they stay on this page.
-        const location = out.get("location");
-        if (location) out.set("location", location.replace(/^https?:\/\/[^/]+/, ""));
-        return new Response(res.body, { status: res.status, headers: out });
-      } catch (err) {
-        return new Response(`The witness does not answer: ${(err as Error).message}`, { status: 502 });
-      }
+      return proxy(req, url);
     },
   });
   const timer = setTimeout(() => server.stop(true), timeoutMs);
