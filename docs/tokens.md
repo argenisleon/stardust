@@ -102,7 +102,7 @@ Una llave de API tiene los permisos de su usuario. Cree un usuario para stardust
 | Token | Permisos |
 |---|---|
 | `VULTR_API_KEY` | `instances`, `ISOs`, `firewall groups`, y `load balancers` si el spec tiene balanceador |
-| `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos |
+| `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, `ISOs: list, read`, `firewall groups: list, read, create, update, delete`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos. El OpenTofu del autoscaler lee la ISO de Talos y el firewall, y cada nodo nuevo agrega sus reglas al firewall (medido el 2026-12-07). |
 | `STARDUST_CSI_TOKEN` (volúmenes) | La llave de **otro** usuario con `block storage`, `instances` y `VFS: list, read`; en *Access Control*, las direcciones de los nodos, que cambian cuando se reemplazan |
 
 El controlador de discos lista los sistemas de archivos de Vultr (VFS) antes de crear un disco, aunque nunca crea ninguno: sin `VFS: list, read` las reclamaciones quedan en `Pending` con un 403. `check` lo comprueba.

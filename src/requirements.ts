@@ -201,7 +201,9 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
     note: "A token apart from HCLOUD_TOKEN, in the same project. Hetzner cannot limit it further; being apart, it can be revoked without touching the deploy token.",
   }),
   vultr: (d) => ({
-    permissions: ["instances", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
+    // Measured on Vultr on 2026-12-07: the agent's OpenTofu reads the Talos ISO and the firewall group, and a
+    // new node adds its rules to that group.
+    permissions: ["instances", "ISOs: list, read", "firewall groups: list, read, create, update, delete", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
     create: "https://my.vultr.com/settings/#settingsapi",
     note: "The key of another Vultr user with only these permissions; in Access Control allow only the addresses of the nodes.",
   }),
