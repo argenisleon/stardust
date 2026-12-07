@@ -22,6 +22,16 @@ Hoy funcionan con un valor por defecto; cambiar si hace falta.
 
 Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y stardust los toma al arrancar (`docs/tokens.md`, "Credenciales en Infisical"), en vez del llavero del sistema. Goliiive: organización `goliiive`; sus variables de Laravel ya estaban en el proyecto `goliiive-laravel`, y `goliiive-infra` (vacío) es para los tokens de stardust.
 
+## Menos pasos en los paneles
+
+`cloudflare_setup` ya crea el token de Cloudflare y la llave de R2 desde un token de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
+
+- **Google Cloud:** crear las cuentas de servicio, darles los roles de `requirements` y sus claves JSON, desde la sesión de `gcloud` de la persona.
+- **Vultr:** crear el usuario de stardust y el del autoscaler con sus permisos (`/v2/users`) y sus llaves.
+- **DigitalOcean Spaces:** el bucket de las copias y una llave limitada a él (`/v2/spaces/keys`), para quien no use R2.
+
+Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
+
 ## Para equipos
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.

@@ -276,10 +276,14 @@ async function checkRegistry(spec: Spec, env: Env, request: Fetch): Promise<Chec
 async function checkCloudflare(env: Env, request: Fetch): Promise<CheckResult> {
   const name = "STARDUST_CLOUDFLARE_TOKEN";
   const headers = { authorization: `Bearer ${env[name]!.trim()}` };
-  const verify = await request("https://api.cloudflare.com/client/v4/user/tokens/verify", { headers, signal: timeout() });
-  const body = (await verify.json().catch(() => ({}))) as { result?: { status?: string } };
-  if (!verify.ok || body.result?.status !== "active") return result(name, "failed", "Cloudflare does not accept this token: it was deleted, expired, disabled or mistyped.");
   const account = env.STARDUST_CLOUDFLARE_ACCOUNT?.trim() ?? "";
+  // A user token is verified at /user, an account token (as cloudflare_setup creates) at its account.
+  const active = async (path: string) => {
+    const verify = await request(`https://api.cloudflare.com/client/v4${path}/tokens/verify`, { headers, signal: timeout() });
+    const body = (await verify.json().catch(() => ({}))) as { result?: { status?: string } };
+    return verify.ok && body.result?.status === "active";
+  };
+  if (!(await active("/user")) && !(await active(`/accounts/${account}`))) return result(name, "failed", "Cloudflare does not accept this token: it was deleted, expired, disabled or mistyped, or it is an account token of another account.");
   const res = await request(`https://api.cloudflare.com/client/v4/accounts/${account}`, { headers, signal: timeout() });
   if (!res.ok) return result(name, "failed", `It is active but does not reach account ${account}: wrong account id, or the token is of another account.`);
   return result(name, "ok", "Active, and it reaches the account. Cloudflare does not show a token's permissions to the token itself; apply will tell.");

@@ -182,6 +182,13 @@ test("a Cloudflare token is checked active and in its account, only by reading",
   assert.ok(good.asked.every((a) => a.startsWith("GET ")));
   assert.match((await find(cf(false, true))).detail, /does not accept this token/);
   assert.match((await find(cf(true, false))).detail, /does not reach account/);
+  // An account token, as cloudflare_setup creates: /user does not know it, its account does.
+  const accountToken = provider((url) => {
+    if (url.endsWith("/user/tokens/verify")) return { status: 401, body: { success: false } };
+    if (url.endsWith("/tokens/verify")) return { status: 200, body: { result: { status: "active" } } };
+    return { status: 200 };
+  });
+  assert.equal((await find(accountToken)).status, "ok");
 });
 
 test("a witness's DigitalOcean token must read reserved addresses", async () => {

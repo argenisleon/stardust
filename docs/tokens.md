@@ -159,6 +159,23 @@ Los guarda cifrados con el resto de las credenciales del clúster o, si la carpe
 
 Con todo creado, borre el token de instalación o guárdelo para otro clúster: puede crear tokens con cualquier permiso de la cuenta.
 
+#### Probado el 7 de diciembre de 2026
+
+Con un token de instalación que tenía solo esos dos permisos, en una cuenta de Cloudflare con R2:
+
+| Qué | Resultado |
+|---|---|
+| CLI, spec con `monitor: cloudflare` y PostgreSQL | Creó el bucket, el token del monitor y el de las copias, y la contraseña, en 9,7 s. Antes de terminar, la llave leyó el bucket. |
+| El token del monitor | Activo; leyó Workers, D1 y Email Routing, y R2 le respondió 403: tiene solo lo pedido. |
+| La llave de las copias | Leyó su bucket; otro bucket de la misma cuenta le respondió `AccessDenied`. |
+| CLI, spec suplente con `traffic: cloudflare` | Creó el token del balanceador; leyó las zonas y los monitores. No se usó con un balanceador real: Load Balancing es de pago y no está activado. |
+| MCP: `cloudflare_setup_plan` y `cloudflare_setup_apply`, con el bucket ya existente | Lo usó tal cual; un id inventado fue rechazado; `check` dio bien el token y la llave. |
+| Repetir el plan con todo creado | "Nothing": no crea otro. |
+
+Lo que encontró: `check` daba por inválido un token **de cuenta** (como los que crea esto), porque solo lo verificaba en `/user/tokens/verify`. Ahora prueba también en la cuenta. Al terminar se borraron los 5 tokens y el bucket de la prueba.
+
+Sin probar: guardar en Infisical en vez del archivo cifrado (los tests lo cubren con un CLI falso), y que la llave escriba (`check` solo lee; el permiso es el de lectura y escritura de R2).
+
 ## Testigo
 
 El testigo tiene su propio spec y su propio token, aparte del de los clústeres.
@@ -179,10 +196,10 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | DigitalOcean, autoscaler | **Probado** el 2026-12-06: con la lista de arriba sin `load_balancer`, creó `tokens-do-web-2` cuando hubo un pod pendiente y la borró (también en DigitalOcean) al quitar la carga. La primera versión, sin `tag: create` ni `firewall: update`, no pudo crecer: `You are missing the required permission tag:create`, y el plan del agente cambiaba el firewall `peers`. Con balanceador (clúster `lbtok-do`), la lista completa con `load_balancer: read, update`: creó `lbtok-do-web-2` en 93 s y la agregó al balanceador; al quitar la carga la sacó del balanceador y la borró. |
 | DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
 | Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
-| Cloudflare, balanceador | Sin probar. |
+| Cloudflare, balanceador | Creado por `cloudflare_setup` el 2026-12-07 y verificado leyendo; sin usar en un balanceador real. |
 | Vultr, despliegue | **Probado** el 2026-12-07 ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
 | Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. No se probó con un usuario aparte limitado a exactamente `block storage`, `instances` y VFS. |
 | Vultr, autoscaler | Sin probar. |
 | Hetzner, Google Cloud | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
-| Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`); no se comprobó aquí que la llave estuviera limitada a un bucket. |
+| Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`). La que crea `cloudflare_setup` está limitada a su bucket: probado el 2026-12-07, otro bucket le respondió `AccessDenied`. |
