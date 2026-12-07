@@ -142,8 +142,10 @@ test("witness server: a cluster out of sync sends one email and one ntfy, and an
   await call("POST", "/ping/a", { ok: true, detail: "" });
   await until(() => notes.length >= 2);
   assert.equal(notes[1]!.title, "[stardust] a: resuelto");
-  const status = (await (await call("GET", "/status")).json()) as { checks: { name: string; alerted: number }[] };
-  assert.deepEqual(status.checks.map((c) => [c.name, c.alerted]), [["a", 0]]);
+  // The server marks it resolved once every channel is done, the email too: ntfy can arrive first.
+  const alerted = async () => ((await (await call("GET", "/status")).json()) as { checks: { name: string; alerted: number }[] }).checks.map((c) => [c.name, c.alerted]);
+  for (let end = Date.now() + 3000; JSON.stringify(await alerted()) !== '[["a",0]]' && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(await alerted(), [["a", 0]]);
 });
 
 test("witness server: forgets a cluster, and sends a test alert", async () => {
