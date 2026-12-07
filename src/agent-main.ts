@@ -32,6 +32,31 @@ async function attachedVolumes(names: string[]): Promise<string[]> {
   return attachedTo(await res.text(), names);
 }
 
+/** The nodes that are Ready, from the API. */
+async function readyNodeNames(): Promise<string[]> {
+  const res = await kubernetes("GET", "/api/v1/nodes");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { readyNodes } = await import("./vultr-iso.js");
+  return readyNodes(await res.text());
+}
+
+let detaching = false;
+/** Detaches the Talos ISO of the new Vultr nodes once they join, up to 15 minutes; one run at a time. */
+async function detachOnceJoined(cluster: string, key: string): Promise<void> {
+  if (detaching) return;
+  detaching = true;
+  try {
+    const { detachWhenJoined } = await import("./vultr-iso.js");
+    const { detached, left } = await detachWhenJoined(cluster, key, readyNodeNames, { tries: 90, ms: 10_000 });
+    if (detached.length) log(`detached the Talos ISO from ${detached.join(", ")}`);
+    if (left.length) log(`the Talos ISO stays on ${left.join(", ")}: not Ready after 15 minutes`);
+  } catch (err) {
+    log(`could not detach the Talos ISO: ${(err as Error).message}`);
+  } finally {
+    detaching = false;
+  }
+}
+
 const agent = new Autoscaler({
   loadSpec: async () => parseSpec(await readFile(specFile, "utf8")),
   loadMembers: async (spec) => {
@@ -42,12 +67,9 @@ const agent = new Autoscaler({
   apply: async (spec, nodes, removes) => {
     await engine.write(spec, dir, nodes);
     await applyGuarded((args) => engine.tofu(dir, args), removes, "autoscaling");
-    // A new Vultr node would halt in the Talos installer at its first reboot (vultr-iso.ts).
-    if (spec.provider === "vultr" && process.env.VULTR_API_KEY) {
-      const { detachIsos } = await import("./vultr-iso.js");
-      const done = await detachIsos(spec.name, process.env.VULTR_API_KEY).catch((err: Error) => (log(`could not detach the Talos ISO: ${err.message}`), []));
-      if (done.length) log(`detached the Talos ISO from ${done.join(", ")}`);
-    }
+    // A new Vultr node would halt in the Talos installer at its first reboot (vultr-iso.ts). In the
+    // background: its ISO goes once the node joins, which takes minutes the loop must not wait.
+    if (spec.provider === "vultr" && process.env.VULTR_API_KEY) void detachOnceJoined(spec.name, process.env.VULTR_API_KEY);
   },
   forgetNode,
   attachedVolumes,

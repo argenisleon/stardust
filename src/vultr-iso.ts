@@ -34,28 +34,57 @@ async function call<T>(key: string, request: Request, method: string, path: stri
   return (body ? JSON.parse(body) : undefined) as T;
 }
 
-/**
- * Detaches the ISO from the servers of a cluster that still have it, and returns their labels. Each of
- * them reboots from its disk. `only` limits it to some labels (the nodes an apply just created).
- */
-export async function detachIsos(cluster: string, key: string, request: Request = fetch, only?: string[]): Promise<string[]> {
+/** The servers of the cluster whose ISO is still attached. */
+async function mounted(cluster: string, key: string, request: Request): Promise<Instance[]> {
   const list = await call<{ instances?: Instance[] }>(key, request, "GET", `/instances?tag=${encodeURIComponent(VULTR_ISO.tag(cluster))}&per_page=500`);
-  const detached: string[] = [];
-  for (const inst of (list.instances ?? []).filter((i) => !only || only.includes(i.label))) {
+  const out: Instance[] = [];
+  for (const inst of list.instances ?? []) {
     const iso = await call<{ iso_status?: { state?: string } }>(key, request, "GET", `/instances/${inst.id}/iso`);
-    if (iso.iso_status?.state !== "isomounted") continue;
-    await call(key, request, "POST", `/instances/${inst.id}/iso/detach`);
-    detached.push(inst.label);
+    if (iso.iso_status?.state === "isomounted") out.push(inst);
   }
-  return detached.sort();
+  return out;
+}
+
+/** The nodes that are Ready, from a NodeList (`kubectl get nodes -o json`, or the API). */
+export function readyNodes(nodeList: string): string[] {
+  const list = JSON.parse(nodeList) as { items?: { metadata?: { name?: string }; status?: { conditions?: { type: string; status: string }[] } }[] };
+  return (list.items ?? []).filter((n) => n.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True")).map((n) => n.metadata?.name ?? "").filter(Boolean);
+}
+
+/**
+ * Detaches the ISO of each server once its node has joined the cluster: before that Talos may still be
+ * installing to the disk, and the reboot that detaching makes leaves a disk with nothing to boot (seen on
+ * 2026-12-07: "Custom OS selected. Please mount an ISO"). A node Ready runs Talos from its disk already.
+ * Waits for the ones not Ready yet, up to `tries`; returns what it detached and what it left.
+ */
+export async function detachWhenJoined(cluster: string, key: string, ready: () => Promise<string[]>, opts: { tries?: number; ms?: number; request?: Request } = {}): Promise<{ detached: string[]; left: string[] }> {
+  const request = opts.request ?? fetch;
+  const tries = opts.tries ?? 30;
+  const detached: string[] = [];
+  let left: Instance[] = [];
+  for (let i = 0; i < tries; i++) {
+    left = await mounted(cluster, key, request);
+    const joined = new Set(await ready().catch(() => [] as string[]));
+    for (const inst of left.filter((x) => joined.has(x.label))) {
+      await call(key, request, "POST", `/instances/${inst.id}/iso/detach`);
+      detached.push(inst.label);
+    }
+    left = left.filter((x) => !joined.has(x.label));
+    if (!left.length) break;
+    if (i < tries - 1) await new Promise((r) => setTimeout(r, opts.ms ?? 10_000));
+  }
+  return { detached: detached.sort(), left: left.map((x) => x.label).sort() };
 }
 
 /** For the output of apply: never throws, so a failure only warns. */
-export async function detachIsosNote(cluster: string, key: string | undefined, request: Request = fetch): Promise<string> {
+export async function detachIsosNote(cluster: string, key: string | undefined, ready: () => Promise<string[]>, opts: { tries?: number; ms?: number; request?: Request } = {}): Promise<string> {
   if (!key) return "";
   try {
-    const done = await detachIsos(cluster, key, request);
-    return done.length ? `Vultr: detached the Talos ISO from ${done.join(", ")}; each reboots from its disk (about a minute), so a later reboot or resize does not boot the installer again.` : "";
+    const { detached, left } = await detachWhenJoined(cluster, key, ready, opts);
+    return [
+      detached.length ? `Vultr: detached the Talos ISO from ${detached.join(", ")}; each reboots from its disk (about a minute), so a later reboot or resize does not boot the installer again.` : "",
+      left.length ? `Warning: ${left.join(", ")} had not joined the cluster, so their Talos ISO stays attached: run apply again once they are Ready, or a reboot or resize leaves them halted in the installer.` : "",
+    ].filter(Boolean).join("\n");
   } catch (err) {
     return `Warning: could not detach the Talos ISO from the servers (${(err as Error).message.split("\n")[0]}). Until it is detached, a node that reboots or is resized halts in the installer. Run apply again.`;
   }
