@@ -72,6 +72,21 @@ test("the cost counts the disks of the databases", () => {
   assert.deepEqual(lines.filter((l) => l.item.startsWith("disk")).map((l) => [l.quantity, l.monthly]), [[20, 2], [10, 1]]);
 });
 
+test("the cost of a standby says the disks of its copies are not counted", async () => {
+  const { formatEstimate } = await import("../src/cost.js");
+  const b = parseSpec(`
+name: b
+provider: digitalocean
+region: tor1
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: { storage: true }
+standby: { of: a.yaml, databases: [tienda] }`);
+  assert.match(formatEstimate(estimate(b)), /Not included: the disks of the copies of tienda.*a\.yaml/);
+  assert.equal(estimate(spec("{ storage: true }")).notes, undefined);
+});
+
 test("apply installs in order what is missing, and keeps the databases the spec dropped", async () => {
   const dir = tempDir("stardust-platform-");
   const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }, { name: vieja }], postgres: [{ name: blog }] }");

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -214,21 +214,44 @@ server.registerTool(
   },
 );
 
+const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
+
+/** Where plan records the folder of the spec, for apply to read the paths of the spec from it. */
+const PLAN_FOLDER = "plan-folder.json";
+
+/** The spec given as text or as a file, and the folder its paths are read from (the server's, for text). */
+async function specOrFile(spec: string | undefined, specFile: string | undefined): Promise<{ parsed: Spec; baseDir: string }> {
+  if (spec !== undefined && specFile !== undefined) throw new Error("Pass the spec or specFile, not both.");
+  if (specFile !== undefined) {
+    const { spec: parsed, baseDir } = await specAt(specFile);
+    return { parsed, baseDir };
+  }
+  if (spec === undefined) throw new Error("Pass the spec as YAML text, or specFile with the path of its file.");
+  return { parsed: parseSpec(spec), baseDir: process.cwd() };
+}
+
+async function planFolder(dir: string): Promise<string | undefined> {
+  const raw = await readFile(path.join(dir, PLAN_FOLDER), "utf8").catch(() => undefined);
+  return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
+}
+
 server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster.",
-    inputSchema: { spec: specArg },
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
+    inputSchema: { spec: specArg.optional(), specFile: specFileArg.optional() },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
-  async ({ spec }) => {
+  async ({ spec, specFile }) => {
     try {
-      const parsed = parseSpec(spec);
+      const { parsed, baseDir } = await specOrFile(spec, specFile);
       const f = findings(parsed);
       if (f.hasErrors) return fail(new Error(f.report));
       await loadCredentials(parsed);
-      const summary = await engine.plan(parsed, engine.workdir(parsed));
+      const dir = engine.workdir(parsed);
+      const summary = await engine.plan(parsed, dir);
+      await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
       return text(JSON.stringify(summary, null, 2));
     } catch (err) {
       return fail(err);
@@ -253,14 +276,13 @@ server.registerTool(
       const dir = engine.workdir({ name: cluster } as Spec);
       const planned = await plannedSpec(dir);
       if (planned) await loadCredentials(planned);
-      return text((await applyWithApps(dir, planId, { auth: registryAuthFor(planned) })).text);
+      const baseDir = await planFolder(dir);
+      return text((await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}) })).text);
     } catch (err) {
       return fail(err);
     }
   },
 );
-
-const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
 
 /** The spec in that file, and its folder, from which the paths of the spec are read. */
 async function specAt(file: string): Promise<{ spec: Spec; baseDir: string }> {

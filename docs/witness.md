@@ -70,7 +70,7 @@ Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Par
 
 ## DNS en los testigos
 
-> **Sin probar en una nube.** Probado con pruebas automáticas: la zona y su validación, el servidor del testigo contra un PowerDNS falso, la copia de certificados y el envío a varios testigos. La configuración pasa `tofu validate` en los tres proveedores.
+> **[Probado en DigitalOcean](#prueba-del-dns) el 6 de diciembre de 2026** con un solo testigo. Sin probar: dos testigos a la vez, Hetzner y Vultr.
 
 La alternativa abierta al balanceador de Cloudflare de un [clúster suplente](standby.md): los testigos responden el DNS de los dominios de las apps.
 
@@ -138,6 +138,23 @@ Lo que encontró la prueba, ya corregido:
 
 - DigitalOcean ya no ofrece Debian 12: el testigo usa Debian 13 en los tres proveedores.
 - El token de DigitalOcean necesita el permiso `reserved_ip` (create, read, update, delete), que los clústeres no usan.
+
+## Prueba del DNS
+
+En DigitalOcean, el 6 de diciembre de 2026: clúster `dns-a` en nyc3, su suplente `dns-b` en tor1 (PostgreSQL en sincronía) y el testigo `dns-prueba` en sfo3, con la zona `stardust-prueba.goliiive.com` delegada en él desde Cloudflare.
+
+| Paso | Resultado |
+|---|---|
+| PowerDNS en el testigo | LMDB, API y puerto 53 bien. `ifurlup` **no verifica** el certificado TLS; pasa al segundo grupo cuando el primero falla, y los registros viejos se borran. |
+| Parar la app de A | El testigo respondió con B en unos 6 s; 1.1.1.1 y 8.8.8.8, en 30 s o menos. B sirvió HTTPS con el certificado copiado de A. |
+| Volver a arrancarla | El DNS volvió a A en 24 s o menos. |
+| `failover b.yaml --yes` | 72 s: paró las apps de A, promovió PostgreSQL (las 100 filas, y acepta escrituras) y dejó el DNS solo en B, aunque la app de A respondiera. |
+| Borrar | Los tres destruidos, y los registros de prueba de Cloudflare borrados. |
+
+Lo que encontró la prueba:
+
+- PostgreSQL con 2 instancias necesita 2 nodos: cada instancia va en uno distinto.
+- Dos `apply` a la vez en el mismo computador se quedaron sin memoria y dejaron el bloqueo del estado tomado. Se aplican de uno en uno.
 
 ## Desde Claude Code
 

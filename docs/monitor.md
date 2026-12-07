@@ -79,4 +79,4 @@ curl -H "authorization: Bearer <clave>" https://stardust-monitor.<subdominio>.wo
 
 ## Desde Claude Code
 
-Con las herramientas MCP `monitor_plan` y `monitor_apply` (con `remove: true` para dejar de vigilar), en dos pasos. Por el MCP no se ha probado contra un clúster real; usa el mismo código que la línea de comandos (`src/operations.ts`).
+Con las herramientas MCP `monitor_plan` y `monitor_apply` (con `remove: true` para dejar de vigilar), en dos pasos. Probado por el MCP el 6 de diciembre de 2026 en DigitalOcean, con un clúster y su suplente (`mcpfo-a` en nyc3, `mcpfo-b` en tor1): los dos informaron `ok` al minuto de `monitor_apply` y, con `remove: true`, se borró la tarea de cada clúster y su fila en D1. Una vez, quitar el monitor falló con `ECONNRESET` al hablar con el Worker; con otro `monitor_plan` funcionó. Sin probar por el MCP: el monitor con testigo y las alertas (se probaron desde la línea de comandos, arriba).

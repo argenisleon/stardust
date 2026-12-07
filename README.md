@@ -168,7 +168,7 @@ bun run mcp
 | `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores) y las que faltan según un `.env.example` | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
-| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador | No |
+| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |

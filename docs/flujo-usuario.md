@@ -40,7 +40,7 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 | 1 | `requirements` (hecha) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
 | 2 | `credentials` (hecha) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
 | 3 | `check` (hecha) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
-| 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. | El plan y el costo. |
+| 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan y el costo. |
 | 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. | El resultado. |
 
 `plan` y `apply` leen las credenciales guardadas. Las variables de entorno siguen funcionando y tienen prioridad, para CI y para quien ya las usa.

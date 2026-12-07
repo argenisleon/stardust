@@ -570,7 +570,7 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
       `  - port: ${SYNC.port}`,
       `    note: Replica of ${req.from} in ${spec.name}`,
       `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
-      "Then run plan and apply for that cluster, and this again. Nothing was changed.",
+      "Then change that cluster, which keeps running (rollout_plan and rollout_run, or rollout on the command line), and run this again. Nothing was changed.",
     ].join("\n"));
   }
 

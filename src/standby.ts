@@ -75,7 +75,7 @@ async function loadMain(spec: Spec, baseDir: string): Promise<Main & { dir: stri
 export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: { baseDir?: string; log?: (m: string) => void }): Promise<string[]> {
   const engine = await import("./engine.js");
   const { backupConfig } = await import("./backup.js");
-  if (!opts.baseDir) throw new SpecError("A standby cluster is applied from the command line, from the folder of its spec.");
+  if (!opts.baseDir) throw new SpecError("A standby cluster needs the folder of its spec, to read the main one's: give plan the spec file (specFile), not its text.");
   const config = backupConfig();
   if (!config) throw new SpecError("The copies of the databases need the STARDUST_BACKUP_ variables; see docs/postgresql.md.");
   const main = await loadMain(spec, opts.baseDir);

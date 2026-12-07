@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Sin probar en clústeres todavía.** Las piezas que usa sí están probadas en DigitalOcean: la réplica síncrona de [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y de [MySQL](mysql.md#réplica-en-otro-clúster), y el [monitor](monitor.md).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL y el [DNS de un testigo](witness.md#prueba-del-dns). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago), un suplente de MySQL y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -87,4 +87,20 @@ Para volver a estar protegido, se crea otro clúster con `standby: { of: b.yaml,
 
 ## Desde Claude Code
 
-El skill `stardust-deploy` lo hace con las herramientas MCP `failover_plan` (qué pasaría, con un identificador) y `failover` (lo hace con ese identificador, tras un sí explícito). No se deshace. Por el MCP solo se probó que las herramientas se negaran sin un plan; el failover en sí se probó desde la línea de comandos (arriba), y ambas usan el mismo código (`src/operations.ts`).
+El skill `stardust-deploy` lo hace con las herramientas MCP `failover_plan` (qué pasaría, con un identificador) y `failover` (lo hace con ese identificador, tras un sí explícito). No se deshace. Para crear el suplente, `plan` recibe el archivo del spec (`specFile`), no su texto: `apply` lee el spec de A desde esa carpeta.
+
+### Probado por el MCP
+
+El 6 de diciembre de 2026 en DigitalOcean, todo con las herramientas MCP, como lo usa el agente: A `mcpfo-a` en nyc3 y B `mcpfo-b` en tor1 (1 control plane y 2 nodos pequeños cada uno), PostgreSQL `tienda` de 2 instancias y una app en segundo plano.
+
+| Paso | Resultado |
+|---|---|
+| `plan` y `apply` de A | 9 min 23 s. |
+| `apply` de B, con el spec como texto | Creó las máquinas, pero no la copia: no sabía en qué carpeta estaba el spec de A. **Corregido**: `plan` acepta `specFile`. |
+| `apply` de B con `specFile` | Dijo qué `inbound` poner en A, sin cambiar nada. |
+| `rollout_plan` y `rollout_run` de A | El puerto quedó abierto en 25 s. |
+| `apply` de B otra vez | La copia, en sincronía (`sync`), con las 100 filas, y la app en segundo plano parada. |
+| `failover` con un id equivocado | Se negó. |
+| `failover_plan` y `failover` | 73 s: paró la app de A, promovió `tienda` (las 175 filas, y acepta escrituras) y arrancó la app en B. |
+| B como principal: sin `standby` y con `tienda` en `platform` | `plan` sin cambios; `apply` dejó la base como estaba (`already there`), con sus filas. |
+| `destroy_plan` y `destroy` de los dos | Destruidos con sus discos; no quedó nada en DigitalOcean. |

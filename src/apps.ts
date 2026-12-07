@@ -306,7 +306,7 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
   for (const app of apps.filter((a) => a.secrets || a.database)) {
     let fromFile = { vars: {} as Record<string, string>, digest: "" };
     if (app.secrets) {
-      if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets: deploy it with the command line, from the folder of its spec.`);
+      if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets, read from the folder of its spec: give plan the spec file (specFile), not its text, or use apps_plan and apps_apply.`);
       const file = path.resolve(opts.baseDir, app.secrets);
       let cached = files.get(file);
       if (!cached) {

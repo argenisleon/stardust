@@ -17,6 +17,8 @@ export interface Estimate {
   totals: Record<string, number>;
   /** Autoscaled pools: what the whole cluster costs at their minimum and maximum size. */
   range?: { min: number; max: number; currency: string };
+  /** What is left out because it is described in another spec. */
+  notes?: string[];
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -48,16 +50,19 @@ export function estimate(spec: Spec): Estimate {
   for (const db of spec.platform?.mysql ?? []) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, DISK_GIB_MONTHLY);
   for (const db of spec.platform?.postgres ?? []) add(`disks of PostgreSQL '${db.name}' (${db.instances} instances), GiB`, spec.provider, db.size * db.instances, DISK_GIB_MONTHLY);
 
+  const notes = spec.standby
+    ? [`Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${DISK_GIB_MONTHLY.toFixed(2)} per GiB a month.`]
+    : undefined;
   const totals: Record<string, number> = {};
   for (const line of lines) totals[line.currency] = round((totals[line.currency] ?? 0) + line.monthly);
   const scaled = spec.pools.filter((p) => p.autoscale);
-  if (scaled.length === 0) return { asOf: CATALOG.asOf, lines, totals };
+  if (scaled.length === 0) return { asOf: CATALOG.asOf, lines, totals, ...(notes ? { notes } : {}) };
   const currency = CATALOG.providers[spec.provider].currency;
   const delta = (pick: (p: (typeof scaled)[number]) => number) =>
     scaled.reduce((sum, p) => sum + (pick(p) - p.count) * (nodeMonthly(spec.provider, p.size, spec.region) + nodeExtrasMonthly(spec.provider)), 0);
   const total = totals[currency] ?? 0;
   return {
-    asOf: CATALOG.asOf, lines, totals,
+    asOf: CATALOG.asOf, lines, totals, ...(notes ? { notes } : {}),
     range: { min: round(total + delta((p) => p.autoscale!.min)), max: round(total + delta((p) => p.autoscale!.max)), currency },
   };
 }
@@ -71,6 +76,7 @@ export function formatEstimate(e: Estimate): string {
     ...rows,
     "",
     `Estimated total: ${totals} per month (list prices as of ${e.asOf}; traffic, disks outside the platform section, backup storage and taxes not included).`,
+    ...(e.notes ?? []),
     ...(e.range ? [`With autoscaling the cluster costs between ${e.range.min.toFixed(2)} and ${e.range.max.toFixed(2)} ${e.range.currency} per month, depending on load.`] : []),
   ].join("\n");
 }

@@ -50,7 +50,7 @@ Before planning, make sure of these and tell the user what is missing:
 
 ### 3. Plan and cost
 
-Call `validate`, then `plan`. Summarize what will be created, and call out anything replaced or deleted. Call `estimate` and show the monthly cost; with autoscaled pools, show it at the minimum and at the maximum.
+Call `validate`, then `plan` with `specFile`, the path of the spec file (not its text): `apply` reads from its folder the apps' secrets files and, for a standby, the spec of the main cluster. Summarize what will be created, and call out anything replaced or deleted. Call `estimate` and show the monthly cost; with autoscaled pools, show it at the minimum and at the maximum.
 
 ### 4. Apply only on explicit approval
 
@@ -81,7 +81,8 @@ When `apply` fails:
 **Watching a cluster and taking over** (clusters with database copies in another cluster, the `standby` section):
 
 - **A witness** (a small machine on a third provider that the clusters report to): its spec starts with `witness:`. `requirements`, `credentials` and `check` take it like a cluster spec (its token is saved apart). Then `witness_plan`, show it and its cost, `witness_apply` after approval, and `witness_test` so the user sees an alert arrive. To delete it, `witness_remove_plan` and `witness_remove`.
-- **The monitor** of a cluster (`monitor: cloudflare` or `monitor: { witness: <file> }` in its spec): `monitor_plan` and, after approval, `monitor_apply`; with `remove: true` to stop watching.
+- **Creating a standby** (a cluster whose spec has `standby: { of: <main spec>, databases: [...] }`): `plan` with its `specFile` and `apply`, from the same folder as the main cluster. The first `apply` creates the machines and then says the main cluster's firewall does not let them reach the database port, printing the `inbound` lines. Add them to the main cluster's spec, change it with `rollout_plan` and `rollout_run` (it keeps running), then `plan` and `apply` the standby again: this time it copies the databases and deploys its apps, with the background ones stopped until failover.
+- **The monitor** of a cluster (`monitor: cloudflare` or `monitor: { witness: <file> }` in its spec): `monitor_plan` and, after approval, `monitor_apply`; with `remove: true` to stop watching. If `monitor_apply` fails with a network error (such as `ECONNRESET`), call `monitor_plan` again and retry; repeating it is safe.
 - **Failover** makes the standby cluster the main one when the main is lost, or on purpose. It has no undo: call `failover_plan` with the standby's spec, show all of it, and ask for an explicit yes naming the cluster. Then `failover` with that id. Afterwards take `standby` out of that cluster's spec and put its databases in its `platform`, so the next plan matches what runs; the old main cluster must not be used again.
 
 For any other change, never use `plan` and `apply` on a running cluster: they resize or delete all the nodes of a group at once. Everything must stay online, so use the rollout tools:
