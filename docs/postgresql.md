@@ -20,7 +20,7 @@ Los manifiestos de ambos se aceptan en una API de Kubernetes 1.37 real, sin nodo
 |---|---|---|
 | Datos que se pueden perder si se pierde el clúster | Hasta 24 horas | Como máximo 1 minuto (eran 5; 122 s en la prueba con 5) |
 | Recuperar un momento exacto | No | Sí, dentro de la ventana de retención |
-| Cae un nodo | Se espera al disco | Pasa a la réplica: 25 s en la prueba |
+| Cae un nodo | Se espera al disco | Pasa a la réplica: de 8 a 25 s en las pruebas |
 
 ## Cifrado
 
@@ -246,6 +246,22 @@ Clúster `mcppg-do` en nyc3 (1 nodo de control y 2 `web`, `small`) con `platform
 | `destroy_plan` y `destroy` sin decir qué hacer con los 3 discos | Se negó; ese identificador deja de valer y hay que pedir otro `destroy_plan`. |
 | `destroy` con `volumes: delete` | Borró 14 recursos y los 3 discos en 54 s; no quedó nada en la cuenta. Las copias siguen en R2. |
 
+## Perder el nodo del principal (2026-12-07)
+
+Clúster `pgg-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.8 y su [vigía de nodos](volumenes.md#vigía-de-nodos-apagados), dos bases y un escritor por base que inserta una fila numerada por segundo y apunta si se confirmó. El principal de `tienda` (2 instancias) y la única instancia de `solo` estaban en el mismo nodo, y los escritores en el otro. Se apagó ese nodo por la API de DigitalOcean.
+
+| | `tienda`, 2 instancias | `solo`, 1 instancia |
+|---|---|---|
+| Escrituras que fallaron | 8 (unos 8 s) | 58 (unos 62 s) |
+| Filas confirmadas que faltaban | 0 de 454 | 0 de 391 |
+| Qué pasó | La réplica pasó a principal | El vigía marcó el nodo a los 46 s; el disco se soltó entonces y la base arrancó en el otro nodo |
+| Al encender el nodo | La instancia caída volvió como réplica, con las mismas 1 018 filas | — |
+
+- **Con 2 instancias el apagado no tocó los discos**: CloudNativePG cambió de principal mientras Talos cerraba el nodo. La instancia caída esperó (`Pending`) hasta que volvió su nodo, porque no puede compartir nodo con la otra.
+- **Con 1 instancia, el disco esperó al vigía**: sin él habrían sido unos 7 minutos, como [MySQL](mysql.md#perder-el-nodo-de-la-base-2026-12-07).
+- El vigía quitó la marca 15 s después de encender la máquina.
+- **La prueba encontró un fallo**: el primer `apply` se cortó mientras instalaba PostgreSQL, justo después del plugin de copias. `platform --yes` daba PostgreSQL por instalado y fallaba al crear la base (`namespaces "databases" not found`). Ahora comprueba también el secreto de las copias, que se aplica al final, y termina la instalación.
+
 ## Problemas encontrados
 
 - **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**
@@ -256,7 +272,7 @@ Clúster `mcppg-do` en nyc3 (1 nodo de control y 2 `web`, `small`) con `platform
 - De la réplica síncrona: un clúster nuevo creado con `inbound` desde el principio (el arreglo de kube-proxy por configuración de Talos solo se probó en uno existente), la renovación tras caducar de verdad el certificado, y otros proveedores (`inbound` compila para los cuatro, pero solo se probó en DigitalOcean).
 - Una réplica entre clústeres que lea de R2 (la réplica se probó con Spaces, y R2 con una sola base).
 - Que el autoescalado quite el nodo del **principal**.
-- Perder un nodo de golpe, con su disco aún conectado.
+- Perder un nodo que se cuelga sin apagarse, con su disco aún conectado: el vigía no actúa si la máquina sigue encendida, y el disco se suelta a los 6 minutos.
 - Que se borren las copias de más de 30 días.
 - Una base grande: las copias y la recuperación tardan según su tamaño.
 - Actualizar CloudNativePG y PostgreSQL.

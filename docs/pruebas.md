@@ -57,6 +57,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Telemetría: métricas de nodos, pods y 3 bases en el testigo, Grafana, reemplazo del testigo | DigitalOcean, sfo3 (testigo) + nyc3 | 8 107 series; el reemplazo (3 min 56 s) no perdió ninguna muestra | [telemetria.md](telemetria.md#probado) |
 | 2026-12-07 | Vigía de nodos apagados (agente 0.1.8): MySQL perdiendo su nodo | DigitalOcean, nyc3 | Nodo marcado a los 42 s; MySQL de vuelta en unos 80 s (antes 6 min 48 s); 0 trabajos perdidos; marca quitada al volver el nodo | [volumenes.md](volumenes.md#quinta-prueba-vigía-de-nodos-apagados-2026-12-07) |
 | 2026-12-07 | Telemetría por el MCP, con un token del testigo limitado a `requirements`; `apply` cortado a medias | DigitalOcean, sfo3 (testigo) + nyc3 | El token bastó; tras el corte, `plan` terminó de mover el estado y `apply` siguió | [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado) |
+| 2026-12-07 | PostgreSQL perdiendo el nodo del principal, con 2 y con 1 instancia, y el vigía de nodos | DigitalOcean, nyc3 | 2 instancias: 8 s de escrituras fallidas; 1 instancia: 62 s; 0 filas confirmadas perdidas. Encontró y arregló un `platform` que no terminaba una instalación cortada | [postgresql.md](postgresql.md#perder-el-nodo-del-principal-2026-12-07) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -77,7 +78,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Contar las escrituras perdidas sin `--sync` | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
 | Réplica síncrona: clúster nuevo con `inbound` desde el principio, renovar tras caducar el certificado, otros proveedores | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
 | Réplica entre clústeres que lea de R2 | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
-| PostgreSQL: que el autoescalado quite el nodo del principal; perder un nodo de golpe con su disco conectado | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
+| PostgreSQL: que el autoescalado quite el nodo del principal; un nodo que se cuelga sin apagarse | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
 | PostgreSQL: borrar copias de más de 30 días, una base grande, actualizar CloudNativePG | [postgresql.md](postgresql.md#lo-que-falta-por-probar) |
 | Marca `safe-to-evict` desde el código, con un clúster nuevo | [postgresql.md](postgresql.md#problemas-encontrados) |
 | MySQL: recuperar desde otro clúster | [mysql.md](mysql.md) |
