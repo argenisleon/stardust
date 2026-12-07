@@ -44,3 +44,21 @@ pools: [{ name: web, count: 1 }]`)) as any;
   const patch = JSON.parse(tf.resource.talos_machine_configuration_apply.cp_1.config_patches[0]);
   assert.equal(patch.machine.install.image, "${data.talos_image_factory_urls.vultr.urls.installer}", "the Talos installed to disk is the version of the ISO");
 });
+
+test("a Vultr load balancer reaches the nodes as a source of its own, and its quirks do not change every plan", () => {
+  const tf = compile(parseSpec(`
+name: shop
+provider: vultr
+region: ewr
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools:
+  - { name: web, count: 2, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }`)) as any;
+  const rule = tf.resource.vultr_firewall_rule.lb_web_30443_lb_web;
+  assert.equal(rule.source, "${vultr_load_balancer.lb_web.id}", "not its public address, which is not where it calls from");
+  assert.deepEqual([rule.subnet, rule.subnet_size], ["0.0.0.0", 0]);
+  assert.deepEqual(rule.lifecycle, { ignore_changes: ["source"], replace_triggered_by: ["vultr_load_balancer.lb_web.id"] });
+  assert.deepEqual(tf.resource.vultr_load_balancer.lb_web.lifecycle, { ignore_changes: ["health_check[0].path"] });
+  const admin = Object.values(tf.resource.vultr_firewall_rule).find((r: any) => r.notes === "Kubernetes API" && r.subnet === "203.0.113.7") as any;
+  assert.equal(admin.source, undefined, "other rules keep their addresses");
+});

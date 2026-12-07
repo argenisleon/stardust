@@ -33,6 +33,17 @@ const lbIp: Record<Provider, (l: Lb) => string> = {
 };
 
 const ipOf = (n: Node) => nodeIp[n.provider](n);
+/** Only what comes through that load balancer, in a Vultr firewall rule; nothing for the other sources. */
+const vultrSource = (s: Source): Obj => {
+  if (s.kind !== "lb") return {};
+  const balancer = `vultr_load_balancer.${s.lb.key}.id`;
+  return {
+    source: `\${${balancer}}`,
+    // Vultr answers "loadbalancer" where its id was given, which would replace the rule on every plan.
+    // Another load balancer still replaces it.
+    lifecycle: { ignore_changes: ["source"], replace_triggered_by: [balancer] },
+  };
+};
 const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
 
 /**
@@ -209,11 +220,14 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           s.kind === "any" ? ["0.0.0.0", 0]
           : s.kind === "cidr" ? [s.cidr.split("/")[0], Number(s.cidr.split("/")[1])]
           : s.kind === "node" ? [ipOf(s.node), 32]
-          : [lbIp.vultr(s.lb), 32];
+          // A Vultr load balancer does not reach the nodes from its public address: the rule names it as its
+          // source (seen on 2026-12-07: with the address, the balancer answered nothing).
+          : ["0.0.0.0", 0];
         const suffix = s.kind === "node" ? s.node.key : s.kind === "lb" ? s.lb.key : s.kind === "any" ? "any" : `cidr_${i}`;
         res("vultr_firewall_rule", `${r.id}_${suffix}`, {
           firewall_group_id: "${vultr_firewall_group.cluster.id}",
           protocol: r.proto, ip_type: "v4", subnet, subnet_size: size, port: String(r.port), notes: r.note,
+          ...vultrSource(s),
         });
       });
     }
@@ -234,6 +248,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         label: lb.name,
         forwarding_rules: lb.ports.map((p) => ({ frontend_protocol: "tcp", frontend_port: p.listen, backend_protocol: "tcp", backend_port: p.target })),
         health_check: [{ protocol: "tcp", port: lb.ports[0]!.target }],
+        // A TCP check has no path, and Vultr answers it empty where the provider expects "/": a change on every plan.
+        lifecycle: { ignore_changes: ["health_check[0].path"] },
         attached_instances: mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${vultr_instance.${n.key}.id}`),
         // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
         ...(lb.kind === "api"
