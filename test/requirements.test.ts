@@ -105,7 +105,9 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
     ...(["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!),
     witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30 } })[0]!,
   ];
-  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...witness]) {
+  const vultrDisks = requirements(spec("platform: { storage: true }", "vultr"));
+  assert.equal(vultrDisks.find((r) => r.name === "STARDUST_CSI_TOKEN")!.create, "https://my.vultr.com/settings/#settingsapi");
+  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...vultrDisks, ...witness]) {
     for (const p of r.permissions) assert.ok(doc.includes(`\`${p}\``), `${r.name}: ${p} is not in docs/tokens.md`);
   }
 });

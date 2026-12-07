@@ -380,7 +380,7 @@ async function main(): Promise<void> {
       const { installStorage, STORAGE, storageToken } = await import("./storage.js");
       storageToken(spec);
       if (!values.yes) {
-        console.log(`Would install the DigitalOcean volume driver in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
+        console.log(`Would install the volume driver of ${spec.provider} in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
         console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account.`);
         console.log("Run it again with --yes to install it.");
         break;

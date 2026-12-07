@@ -212,8 +212,21 @@ function autoscalerCredential(d: Deploy): Requirement {
   };
 }
 
-/** Volumes: a separate DigitalOcean token, kept in the cluster by the disk driver. */
-const storageCredential = (): Requirement => ({
+/** Volumes on Vultr: the key of another user, which the disk driver uses from the nodes. */
+const vultrStorageCredential = (): Requirement => ({
+  name: STORAGE.tokenEnv,
+  purpose: "Lets the cluster create, attach and delete its disks (volumes).",
+  kept: "cluster",
+  secret: true,
+  permissions: ["block storage", "instances"],
+  create: "https://my.vultr.com/settings/#settingsapi",
+  note: "The key of another Vultr user, apart from VULTR_API_KEY, with only these permissions. The driver calls Vultr from the nodes: in Access Control allow their addresses, which change when nodes are replaced. It reaches every disk of the account.",
+});
+
+/** Volumes: a separate token, kept in the cluster by the disk driver. */
+const storageCredential = (provider: Spec["provider"]): Requirement => (provider === "vultr" ? vultrStorageCredential() : digitalOceanStorageCredential());
+
+const digitalOceanStorageCredential = (): Requirement => ({
   name: STORAGE.tokenEnv,
   purpose: "Lets the cluster create, attach and delete its disks (volumes).",
   kept: "cluster",
@@ -332,7 +345,7 @@ export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
   return [
     ...deployCredentials(spec),
-    ...(p?.storage ? [storageCredential()] : []),
+    ...(p?.storage ? [storageCredential(spec.provider)] : []),
     ...(p && (p.mysql.length || p.postgres.length) ? backupCredentials() : []),
     ...appCredentials(spec),
     ...cloudflareCredentials(spec),

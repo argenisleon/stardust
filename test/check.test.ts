@@ -75,7 +75,34 @@ test("Hetzner and Vultr: valid or not, and the Vultr permissions no cluster need
   const risky = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 200, body: { account: { acls: ["subscriptions", "billing", "manage_users"] } } })).fetchFn);
   assert.equal(risky[0]!.status, "warning");
   assert.match(risky[0]!.detail, /billing, manage_users/);
-  assert.match((await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 403 })).fetchFn))[0]!.detail, /Access Control/);
+  assert.match((await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 401 })).fetchFn))[0]!.detail, /Access Control/);
+});
+
+test("Vultr: a key limited to what the cluster needs is valid, and a refused address is named", async () => {
+  // Seen on 2026-12-07: a user with only the permissions of requirements cannot read the account.
+  const limited = provider((url) => (url.endsWith("/account") ? { status: 403, body: { error: "Permission denied. You do not have the required IAM permissions for this action." } } : { status: 200, body: { instances: [] } }));
+  const ok = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, limited.fetchFn);
+  assert.equal(ok[0]!.status, "ok");
+  assert.match(ok[0]!.detail, /can read instances/);
+  assert.deepEqual(limited.asked, ["GET https://api.vultr.com/v2/account", "GET https://api.vultr.com/v2/instances?per_page=1"]);
+
+  const without = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 403 })).fetchFn);
+  assert.equal(without[0]!.status, "failed");
+  assert.match(without[0]!.detail, /cannot read instances/);
+
+  const elsewhere = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 401, body: { error: "Unauthorized IP address: 203.0.113.9", status: 401 } })).fetchFn);
+  assert.match(elsewhere[0]!.detail, /refuses requests from 203\.0\.113\.9: add it to Access Control/);
+});
+
+test("Vultr: the key of the volumes is checked against the disks, and must not be the deploy key", async () => {
+  const withStorage = spec("vultr", "platform: { storage: true }");
+  const disks = provider((url) => (url.endsWith("/account") ? { status: 403 } : { status: 200, body: { blocks: [] } }));
+  const results = await checkCredentials(withStorage, { VULTR_API_KEY: "deploy", STARDUST_CSI_TOKEN: "volumes" }, disks.fetchFn);
+  const csi = results.find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(csi.status, "ok");
+  assert.ok(disks.asked.includes("GET https://api.vultr.com/v2/blocks?per_page=1"));
+  const same = await checkCredentials(withStorage, { VULTR_API_KEY: "k", STARDUST_CSI_TOKEN: "k" }, disks.fetchFn);
+  assert.match(same.find((r) => r.name === "STARDUST_CSI_TOKEN")!.detail, /same as VULTR_API_KEY/);
 });
 
 test("Google Cloud asks Google which of the permissions the spec uses the key has", async () => {

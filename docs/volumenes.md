@@ -13,7 +13,7 @@ Que una app o una base de datos guarde datos que sobrevivan a un reinicio, a un 
 
 ## Propuesta
 
-Usar los **discos del proveedor** con su controlador oficial (CSI), empezando por DigitalOcean.
+Usar los **discos del proveedor** con su controlador oficial (CSI): DigitalOcean y, desde el 7 de diciembre de 2026, Vultr.
 
 | Opción | Si se pierde el nodo | Por qué sí o por qué no |
 |---|---|---|
@@ -24,6 +24,18 @@ Usar los **discos del proveedor** con su controlador oficial (CSI), empezando po
 Límites de los discos: cada uno se usa **desde un solo nodo a la vez** y en una sola región. Una app con disco no puede tener 2 réplicas sobre él, así que se corta mientras cambia de nodo. Las bases de datos que no admitan cortes necesitan réplicas propias (CloudNativePG).
 
 Los clústeres con nodos en varios proveedores quedan fuera: un disco de DigitalOcean no se conecta a un nodo de Hetzner.
+
+## Vultr
+
+[`vultr-csi`](https://github.com/vultr/vultr-csi) v0.19.1, con la imagen fijada por digest y los mismos contenedores auxiliares que en DigitalOcean. Lo que cambia:
+
+- **Tipo de disco según la región** (medido contra la API el 7 de diciembre de 2026). NVMe solo existe en algunas regiones (`ewr` y `ams` de las del catálogo): desde 1 GB, a 0,10 USD por GB al mes. En las demás (`mia`, `mex`, `sao`, `scl`, `fra`) solo hay HDD, **de 40 GB como mínimo**; `validate` rechaza una base o un Redis más pequeño ahí. El precio del HDD (0,025 USD por GB) es de lista, no medido.
+- **Vultr no tiene etiquetas en los discos.** El controlador nombra cada disco como su volumen, así que stardust le hace usar el prefijo `stardust-<clúster>-pvc`, y `destroy` encuentra los discos del clúster por ese nombre.
+- **La llave** (`STARDUST_CSI_TOKEN`) es la de otro usuario de Vultr, con `block storage` e `instances`. El controlador llama a Vultr desde los nodos, así que *Access Control* debe permitir sus direcciones.
+- **El controlador pregunta al servicio de metadatos** de Vultr en qué región corre, así que usa la red del nodo.
+- **Sin vigía de nodos apagados** ([más abajo](#vigía-de-nodos-apagados)): solo conoce DigitalOcean. Si un nodo se apaga, Kubernetes suelta sus discos a los 6 minutos.
+
+**Sin probar todavía en un clúster real.**
 
 ## DigitalOcean
 

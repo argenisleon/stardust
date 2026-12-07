@@ -1,4 +1,5 @@
 import { CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
+import { diskOf } from "./disks.js";
 import { expandLbs, type Provider, type Spec } from "./spec.js";
 
 const instances = (n: number): string => (n === 1 ? "1 instance" : `${n} instances`);
@@ -24,10 +25,11 @@ export interface Estimate {
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
-/** DigitalOcean volumes, the only disks the platform uses for now. */
-const DISK_GIB_MONTHLY = 0.1;
+/** A GiB of the disks of the platform, per month, where the spec is (disks.ts); DigitalOcean's when it has none yet. */
+const diskGibMonthly = (spec: Spec): number => diskOf(spec.provider, spec.region)?.monthlyPerGib ?? 0.1;
 
 export function estimate(spec: Spec): Estimate {
+  const DISK_GIB_MONTHLY = diskGibMonthly(spec);
   const lines: CostLine[] = [];
   const add = (item: string, provider: Provider, quantity: number, unitMonthly: number) => {
     if (quantity === 0) return;
@@ -69,7 +71,7 @@ export function estimate(spec: Spec): Estimate {
 
 /** What a standby's estimate leaves out: its copies are described in the main cluster's spec. */
 function withNotes(e: Estimate, spec: Spec): Estimate {
-  if (spec.standby) e.notes = [`Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${DISK_GIB_MONTHLY.toFixed(2)} per GiB a month.`];
+  if (spec.standby) e.notes = [`Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${diskGibMonthly(spec).toFixed(3).replace(/0$/, "")} per GiB a month.`];
   return e;
 }
 

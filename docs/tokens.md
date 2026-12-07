@@ -103,6 +103,11 @@ Una llave de API tiene los permisos de su usuario. Cree un usuario para stardust
 |---|---|
 | `VULTR_API_KEY` | `instances`, `ISOs`, `firewall groups`, y `load balancers` si el spec tiene balanceador |
 | `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos |
+| `STARDUST_CSI_TOKEN` (volúmenes) | La llave de **otro** usuario con `block storage` e `instances`; en *Access Control*, las direcciones de los nodos, que cambian cuando se reemplazan |
+
+**Una llave limitada no puede leer la cuenta.** Vultr responde 403 a `/v2/account` con un usuario que solo tiene estos permisos (visto el 7 de diciembre de 2026). `check` la da por válida si puede leer lo que le toca (`instances`, o `blocks` la de volúmenes), y avisa de que no puede listar qué más permite.
+
+**Si su conexión sale por varias direcciones**, Vultr rechaza las llamadas que lleguen por una que no esté en *Access Control* (`Unauthorized IP address: …`). `check` dice cuál es; añada todas.
 
 ## Google Cloud
 

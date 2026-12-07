@@ -99,10 +99,12 @@ async function checkDigitalOcean(name: string, token: string, permissions: strin
   return result(name, "ok", `Valid, and it can read what this cluster needs. ${DO_WRITES}`);
 }
 
-async function checkVolumesToken(env: Env, permissions: string[], request: Fetch): Promise<CheckResult> {
-  const token = env.STARDUST_CSI_TOKEN!.trim();
-  if (token === env.DIGITALOCEAN_TOKEN?.trim()) return result("STARDUST_CSI_TOKEN", "failed", "It is the same as DIGITALOCEAN_TOKEN. It is kept in the cluster, so it must be a token limited to volumes.");
-  return checkDigitalOcean("STARDUST_CSI_TOKEN", token, permissions, request, true);
+async function checkVolumesToken(c: Ctx): Promise<CheckResult> {
+  const token = c.env.STARDUST_CSI_TOKEN!.trim();
+  const deploy = c.spec.provider === "vultr" ? "VULTR_API_KEY" : "DIGITALOCEAN_TOKEN";
+  if (token === c.env[deploy]?.trim()) return result("STARDUST_CSI_TOKEN", "failed", `It is the same as ${deploy}. It is kept in the cluster, so it must be limited to volumes.`);
+  if (c.spec.provider === "vultr") return checkVultr("STARDUST_CSI_TOKEN", token, c.request, "blocks");
+  return checkDigitalOcean("STARDUST_CSI_TOKEN", token, c.perms("STARDUST_CSI_TOKEN"), c.request, true);
 }
 
 const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group"];
@@ -134,9 +136,29 @@ async function checkHetzner(name: string, token: string, request: Fetch): Promis
 /** Vultr permissions that no cluster needs. */
 const VULTR_RISKY = ["manage_users", "billing", "dns", "support"];
 
-async function checkVultr(name: string, token: string, request: Fetch): Promise<CheckResult> {
+/** Why Vultr answered 401: the key itself, or the address the request came from, which it names. */
+async function vultrRefusal(res: Response): Promise<string> {
+  const address = /Unauthorized IP address: ([0-9a-f.:]+)/i.exec(await res.text().catch(() => ""))?.[1];
+  return address
+    ? `Vultr refuses requests from ${address}: add it to Access Control of the user of this key. A connection that leaves through several addresses needs each of them there.`
+    : "Vultr does not accept this key, or not from this address (Access Control).";
+}
+
+/**
+ * A key whose user cannot read the account, as one limited to what requirements lists cannot (seen on
+ * 2026-12-07): it is valid when it can read what it is for.
+ */
+async function checkLimitedVultr(name: string, token: string, reads: string, request: Fetch): Promise<CheckResult> {
+  const res = await request(`https://api.vultr.com/v2/${reads}?per_page=1`, { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
+  if (res.status === 401) return result(name, "failed", await vultrRefusal(res));
+  if (!res.ok) return result(name, "failed", `Vultr accepts this key, but its user cannot read ${reads} (HTTP ${res.status}): give it the permissions requirements lists.`);
+  return result(name, "ok", `Valid, and it can read ${reads}. Its user cannot read the account, so what else it may do cannot be listed.`);
+}
+
+async function checkVultr(name: string, token: string, request: Fetch, reads = "instances"): Promise<CheckResult> {
   const res = await request("https://api.vultr.com/v2/account", { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
-  if (res.status === 401 || res.status === 403) return result(name, "failed", "Vultr does not accept this key, or not from this address (Access Control).");
+  if (res.status === 401) return result(name, "failed", await vultrRefusal(res));
+  if (res.status === 403) return checkLimitedVultr(name, token, reads, request);
   if (!res.ok) return result(name, "failed", `Vultr answered HTTP ${res.status}.`);
   const acls: string[] = ((await res.json()) as { account?: { acls?: string[] } }).account?.acls ?? [];
   const risky = acls.filter((a) => VULTR_RISKY.includes(a));
@@ -262,7 +284,7 @@ interface Ctx {
 /** Each check runs when the spec uses its credential and the variables it needs are set. */
 const CHECKS: Array<{ name: string; needs: string[]; run: (c: Ctx) => Promise<CheckResult> }> = [
   { name: "DIGITALOCEAN_TOKEN", needs: ["DIGITALOCEAN_TOKEN"], run: (c) => checkDigitalOcean("DIGITALOCEAN_TOKEN", c.env.DIGITALOCEAN_TOKEN!, c.perms("DIGITALOCEAN_TOKEN"), c.request) },
-  { name: "STARDUST_CSI_TOKEN", needs: ["STARDUST_CSI_TOKEN"], run: (c) => checkVolumesToken(c.env, c.perms("STARDUST_CSI_TOKEN"), c.request) },
+  { name: "STARDUST_CSI_TOKEN", needs: ["STARDUST_CSI_TOKEN"], run: (c) => checkVolumesToken(c) },
   { name: "HCLOUD_TOKEN", needs: ["HCLOUD_TOKEN"], run: (c) => checkHetzner("HCLOUD_TOKEN", c.env.HCLOUD_TOKEN!, c.request) },
   { name: "VULTR_API_KEY", needs: ["VULTR_API_KEY"], run: (c) => checkVultr("VULTR_API_KEY", c.env.VULTR_API_KEY!, c.request) },
   { name: "GOOGLE_CREDENTIALS", needs: ["GOOGLE_CREDENTIALS"], run: (c) => checkGoogle("GOOGLE_CREDENTIALS", c.env.GOOGLE_CREDENTIALS!, c.spec, c.env, c.request) },

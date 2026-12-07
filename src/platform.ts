@@ -1,3 +1,4 @@
+import { CATALOG } from "./catalog.js";
 import { backupConfig, type BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
 import { SpecError, type Spec } from "./spec.js";
@@ -84,7 +85,7 @@ export function describePlatform(spec: Spec): string[] {
   const p = spec.platform;
   if (!p) return [];
   return [
-    ...(p.storage ? ["volumes on DigitalOcean disks"] : []),
+    ...(p.storage ? [`volumes on ${CATALOG.providers[spec.provider].label} disks`] : []),
     ...p.mysql.map((d) => `MySQL '${d.name}' (${d.size} GiB)`),
     ...p.postgres.map((d) => `PostgreSQL '${d.name}' (${d.instances} x ${d.size} GiB)`),
     ...p.redis.map((r) => `Redis '${r.name}' (${r.memory} of memory, ${r.size} GiB of disk)`),

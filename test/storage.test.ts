@@ -4,7 +4,7 @@ import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { parseSpec } from "../src/spec.js";
-import { guardVolumes, installStorage, markStorage, STORAGE, storageManifests, storageToken, volumeApi, volumeTag, type Volume } from "../src/storage.js";
+import { guardVolumes, installStorage, markStorage, STORAGE, storageManifests, storageProvider, storageToken, volumeApi, volumeTag, vultrVolumePrefix, type Volume } from "../src/storage.js";
 
 const example = (name: string) => parseSpec(readFileSync(new URL(`../examples/${name}.yaml`, import.meta.url), "utf8"));
 const spec = example("digitalocean-apps");
@@ -35,7 +35,7 @@ test("volumes need their own limited token and nodes that can share disks", () =
   assert.equal(storageToken(spec, env), "volumes-only");
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "main" }), /STARDUST_CSI_TOKEN is not set/);
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "x", STARDUST_CSI_TOKEN: "x" }), /same as/);
-  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean/);
+  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean and Vultr/);
 });
 
 test("the token only reaches the controller, and disks are tagged and kept by default", () => {
@@ -158,4 +158,73 @@ test("the tag of the disks is deleted with the deploy token, and a failure does 
   assert.deepEqual(calls, [{ url: `https://api.digitalocean.com/v2/tags/${volumeTag(spec.name)}`, method: "DELETE", auth: "Bearer main" }]);
   const offline = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
   await volumeApi(spec.name, env, offline).forget?.();
+});
+
+// ---- Vultr ---------------------------------------------------------------------
+
+const vultr = (region = "ewr", platform = "{ storage: true }") => parseSpec(`
+name: shop
+provider: vultr
+region: ${region}
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: ${platform}`);
+// SAFETY: the manifests are plain objects built in storage.ts; the tests read a few of their fields.
+const find = (items: unknown[], kind: string, name: string) => (items as any[]).find((o) => o.kind === kind && o.metadata.name === name);
+
+test("Vultr: its own driver, the key only in the controller, and disks named after the cluster", () => {
+  const items = storageManifests(vultr(), "volumes-only");
+  assert.ok(find(items, "CSIDriver", "block.csi.vultr.com"));
+  assert.deepEqual(find(items, "StorageClass", "stardust").parameters, { storage_type: "block", disk_type: "nvme" });
+  assert.equal(find(items, "StorageClass", "stardust").reclaimPolicy, "Retain");
+  const controller = find(items, "StatefulSet", "csi-vultr-controller").spec.template.spec;
+  assert.equal(controller.hostNetwork, true, "the plugin asks the metadata service where it runs");
+  const provisioner = controller.containers.find((c: any) => c.name === "csi-provisioner");
+  assert.ok(provisioner.args.includes("--volume-name-prefix=stardust-shop-pvc"));
+  const plugin = controller.containers.find((c: any) => c.name === "csi-vultr-plugin");
+  assert.match(plugin.image, /^docker\.io\/vultr\/vultr-csi:v[0-9.]+@sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(plugin.env, [{ name: "VULTR_API_KEY", valueFrom: { secretKeyRef: { name: "csi-vultr-token", key: "access-token" } } }]);
+  const node = find(items, "DaemonSet", "csi-vultr-node").spec.template.spec;
+  assert.equal(JSON.stringify(node).includes("VULTR_API_KEY"), false, "the nodes only mount");
+  assert.equal((items as any[]).some((o) => o.metadata.name === "stardust-node-guard"), false, "the guard only knows DigitalOcean");
+  assert.equal(JSON.stringify(items).includes("digitalocean"), false);
+});
+
+test("Vultr: a region without NVMe disks gets HDD ones, of 40 GiB or more", () => {
+  assert.equal(find(storageManifests(vultr("mia"), "k"), "StorageClass", "stardust").parameters.disk_type, "hdd");
+  assert.throws(() => vultr("mia", "{ storage: true, redis: [{ name: cache }] }"), /smallest disk of vultr in mia is 40 GiB; give 'cache' size: 40 or more/);
+  assert.equal(vultr("mia", "{ storage: true, redis: [{ name: cache, size: 40 }] }").platform!.redis[0]!.size, 40);
+  assert.equal(vultr("ewr", "{ storage: true, redis: [{ name: cache }] }").platform!.redis[0]!.size, 1);
+  assert.throws(() => storageToken(vultr(), { VULTR_API_KEY: "k", STARDUST_CSI_TOKEN: "k" }), /same as VULTR_API_KEY/);
+});
+
+test("Vultr: only the disks the driver of this cluster named are listed, on every page, and deleted", async () => {
+  const asked: string[] = [];
+  const mine = `${vultrVolumePrefix("shop")}-0123456789abcdef`;
+  const pages: Record<string, unknown> = {
+    "": { blocks: [{ id: "a", label: mine, size_gb: 10 }, { id: "b", label: "stardust-shop-pvc-pvc-0123456789abcdef", size_gb: 5 }], meta: { links: { next: "cur2" } } },
+    cur2: { blocks: [{ id: "c", label: "something-else", size_gb: 40 }, { id: "d", label: "", size_gb: 1 }], meta: { links: { next: "" } } },
+  };
+  const request = (async (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method} ${url.replace("https://api.vultr.com/v2/blocks", "")}`);
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    return new Response(JSON.stringify(pages[new URL(url).searchParams.get("cursor") ?? ""]), { status: 200 });
+  }) as typeof fetch;
+  const api = volumeApi("shop", { STARDUST_CSI_TOKEN: "k" }, request, "vultr");
+  assert.deepEqual(await api.list(), [{ id: "a", name: mine, size_gigabytes: 10 }], "not the disks of cluster 'shop-pvc', nor anyone else's");
+  await api.remove("a");
+  assert.deepEqual(asked, ["GET ?per_page=500", "GET ?per_page=500&cursor=cur2", "DELETE /a"]);
+});
+
+test("Vultr: destroy asks the API of the provider the volumes were installed on", async () => {
+  const dir = temp();
+  await markStorage(dir, "shop", "vultr");
+  assert.equal(await storageProvider(dir), "vultr");
+  const old = temp();
+  await markStorage(old, "shop");
+  assert.equal(await storageProvider(old, vultr()), "digitalocean", "what was written wins over the spec");
+  assert.equal(await storageProvider(temp(), vultr()), "vultr");
+  const { api } = fakeApi([{ id: "1", name: "x", size_gigabytes: 10 }]);
+  await assert.rejects(guardVolumes(dir, vultr(), undefined, unreachable, { api, sleep: noSleep }), /has 1 disk/);
 });

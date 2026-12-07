@@ -1,7 +1,7 @@
 import * as engine from "./engine.js";
 import { saveReview, takeReview } from "./reviewed.js";
 import { SpecError, type Spec } from "./spec.js";
-import { describeVolumes, storageInstalled, volumeApi, type Volume, type VolumeChoice } from "./storage.js";
+import { describeVolumes, storageInstalled, storageProvider, volumeApi, type Volume, type VolumeChoice } from "./storage.js";
 
 /**
  * Destroying from the MCP server goes in two steps, like plan and apply:
@@ -13,7 +13,7 @@ export interface DestroyDeps {
   /** What OpenTofu would delete: the resources in the state. */
   resources: (dir: string) => Promise<string[]>;
   /** The cluster's disks, or undefined when they cannot be listed. */
-  volumes: (cluster: string) => Promise<Volume[] | undefined>;
+  volumes: (cluster: string, dir: string, spec: Spec) => Promise<Volume[] | undefined>;
   destroy: (dir: string, volumes: VolumeChoice) => Promise<string>;
   now: () => number;
   /** Whether the cluster's API answers; when it does not, destroy cannot tell whether volumes were installed from elsewhere. */
@@ -22,11 +22,14 @@ export interface DestroyDeps {
 
 const defaults: DestroyDeps = {
   resources: async (dir) => (await engine.tofu(dir, ["state", "list"])).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("data.")),
-  volumes: (cluster) => volumeApi(cluster).list().catch(() => undefined),
+  volumes: async (cluster, dir, spec) => volumeApi(cluster, undefined, undefined, await storageProvider(dir, spec)).list().catch(() => undefined),
   destroy: (dir, volumes) => engine.destroy(dir, volumes),
   now: () => Date.now(),
   answers: (dir) => engine.kubectl(dir, ["get", "--raw", "/readyz", "--request-timeout=10s"]).then(() => true, () => false),
 };
+
+/** The providers whose clusters may have disks stardust does not keep in the state. */
+const HAS_VOLUMES = new Set<Spec["provider"]>(["digitalocean", "vultr"]);
 
 function volumesText(volumes: Volume[] | undefined): string {
   if (volumes === undefined) return "Whether it has disks cannot be told: the cluster does not answer, or its disks could not be listed (is STARDUST_CSI_TOKEN saved?). Destroy needs volumes: keep to go on; any disks stay, still charged, and can be deleted in the provider's panel.";
@@ -35,14 +38,14 @@ function volumesText(volumes: Volume[] | undefined): string {
 }
 
 /**
- * The disks to show. Without volumes installed from here, a DigitalOcean cluster
+ * The disks to show. Without volumes installed from here, a DigitalOcean or Vultr cluster
  * that does not answer may still have them (installed from another computer):
  * destroy then needs a choice, so say so now.
  */
 async function disksOf(spec: Spec, dir: string, deps: DestroyDeps): Promise<Volume[] | undefined> {
-  if (spec.platform?.storage || (await storageInstalled(dir))) return deps.volumes(spec.name);
-  if (spec.provider !== "digitalocean" || (await deps.answers(dir))) return [];
-  return deps.volumes(spec.name);
+  if (spec.platform?.storage || (await storageInstalled(dir))) return deps.volumes(spec.name, dir, spec);
+  if (!HAS_VOLUMES.has(spec.provider) || (await deps.answers(dir))) return [];
+  return deps.volumes(spec.name, dir, spec);
 }
 
 export async function previewDestroy(dir: string, deps: DestroyDeps = defaults): Promise<{ id: string; text: string }> {

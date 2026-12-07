@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { z } from "zod";
+import { diskOf } from "./disks.js";
 
 export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp"] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -112,7 +113,7 @@ const DbSize = z.number().int().min(1).max(16384).default(10);
 const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
 
 const Platform = z.object({
-  /** Volumes on DigitalOcean disks; databases need them. */
+  /** Volumes on the disks of the provider (DigitalOcean, Vultr); databases need them. */
   storage: z.boolean().default(false),
   /** One instance each, with a daily encrypted dump (mysql.ts). GiB of disk. */
   mysql: z.array(z.object({ name: DbName, size: DbSize }).strict()).default([]),
@@ -224,6 +225,16 @@ function checkApps(spec: Raw, ctx: Ctx): void {
   });
 }
 
+/** The disks of a region may have a smallest size: 40 GiB for the HDD ones of Vultr. */
+function checkDiskSizes(spec: Raw, platform: NonNullable<Raw["platform"]>, ctx: Ctx): void {
+  const min = diskOf(spec.provider, spec.region)?.minGib ?? 1;
+  for (const kind of ["mysql", "postgres", "redis"] as const) {
+    platform[kind].forEach((d, i) => {
+      if (d.size < min) issue(ctx, ["platform", kind, i, "size"], `the smallest disk of ${spec.provider} in ${spec.region} is ${min} GiB; give '${d.name}' size: ${min} or more`);
+    });
+  }
+}
+
 function checkPlatform(spec: Raw, ctx: Ctx): void {
   const platform = spec.platform;
   if (!platform) return;
@@ -236,7 +247,8 @@ function checkPlatform(spec: Raw, ctx: Ctx): void {
     names.add(db.name);
   }
   if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases and Redis need storage: true for their disks");
-  if (platform.storage && spec.provider !== "digitalocean") issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean for now");
+  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean and Vultr for now");
+  checkDiskSizes(spec, platform, ctx);
   const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
   platform.postgres.forEach((db, i) => {
     if (db.instances > nodes) issue(ctx, ["platform", "postgres", i, "instances"], `${db.instances} instances need as many nodes outside the control plane, and the pools have ${nodes}`);
