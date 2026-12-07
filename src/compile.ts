@@ -240,6 +240,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         label: n.name,
         firewall_group_id: "${vultr_firewall_group.cluster.id}",
         tags: [clusterTag, n.role, n.group],
+        // apply detaches the ISO once Talos is installed (vultr-iso.ts): that is not a change to undo.
+        lifecycle: { ignore_changes: ["iso_id"] },
       });
     }
     for (const lb of lbs.filter((l) => l.provider === "vultr")) {

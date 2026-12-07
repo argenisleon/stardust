@@ -42,6 +42,12 @@ const agent = new Autoscaler({
   apply: async (spec, nodes, removes) => {
     await engine.write(spec, dir, nodes);
     await applyGuarded((args) => engine.tofu(dir, args), removes, "autoscaling");
+    // A new Vultr node would halt in the Talos installer at its first reboot (vultr-iso.ts).
+    if (spec.provider === "vultr" && process.env.VULTR_API_KEY) {
+      const { detachIsos } = await import("./vultr-iso.js");
+      const done = await detachIsos(spec.name, process.env.VULTR_API_KEY).catch((err: Error) => (log(`could not detach the Talos ISO: ${err.message}`), []));
+      if (done.length) log(`detached the Talos ISO from ${done.join(", ")}`);
+    }
   },
   forgetNode,
   attachedVolumes,

@@ -451,11 +451,21 @@ export async function apply(dir: string, planId: string): Promise<string> {
   }
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
   const out = await applySaved(spec, dir);
+  const iso = await detachVultrIsos(spec, dir);
   const previous = await loadApplied(dir);
   // Before anything else: without the firewall, the API may not answer. On failure the cluster still exists.
   await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
   const before = await checkFirewalls(spec);
   const settled = await settle(spec, dir, previous);
   const after = await checkFirewalls(spec);
-  return [out, before, settled, after === before ? "" : after].filter(Boolean).join("\n");
+  return [out, iso, before, settled, after === before ? "" : after].filter(Boolean).join("\n");
+}
+
+/** On Vultr, the Talos ISO off the servers that have it; they reboot, so it waits for the API again. */
+async function detachVultrIsos(spec: Spec, dir: string): Promise<string> {
+  if (spec.provider !== "vultr") return "";
+  const { detachIsosNote } = await import("./vultr-iso.js");
+  const note = await detachIsosNote(spec.name, process.env.VULTR_API_KEY);
+  if (note.startsWith("Vultr: detached")) await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
+  return note;
 }
