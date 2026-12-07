@@ -128,9 +128,29 @@ Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y 
 | `stardust-<clúster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | Las direcciones de los nodos |
 | `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos |
 
-**Las direcciones de los nodos** solo se conocen con el clúster en marcha. Vuelva a llamar a `vultr_setup_plan` después de `apply` y cada vez que se reemplacen nodos: agrega las nuevas y quita las de los nodos que ya no están. Hasta entonces los discos quedan en `Pending` y el autoscaler falla.
+**Las direcciones de los nodos** solo se conocen con el clúster en marcha. Si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, justo después de crear las máquinas y antes de instalar los discos: no crea usuarios ni llaves, solo cambia *Access Control*, y si falla avisa sin detener el `apply`. Después de un `rollout`, o cuando el autoscaler agrega nodos, llame a `vultr_setup_plan`: agrega las nuevas y quita las de los nodos que ya no están. Sin eso los discos quedan en `Pending` y el autoscaler falla.
+
+**Un usuario de servicio nuevo no permite ninguna dirección.** Antes del `apply`, `check` da `Unauthorized IP address` para las llaves del autoscaler y de los discos: es lo esperado.
 
 Las llaves se guardan como las de Cloudflare: cifradas, o en el proyecto de Infisical enlazado. Una llave ya puesta cuyo usuario no creó stardust no se toca.
+
+La llave de instalación también necesita *Access Control*: permita en su usuario la dirección de esta computadora, todas si su conexión sale por varias.
+
+#### Probado el 7 de diciembre de 2026
+
+Con la llave de un usuario de servicio cuya política tenía solo esas acciones, y un spec de prueba en Vultr con autoscaler y discos:
+
+| Qué | Resultado |
+|---|---|
+| `vultr-setup --yes` | Creó los 3 usuarios de servicio, sus 3 políticas (asignadas a cada uno) y sus llaves en 7,6 s. Vultr aceptó la versión `2026-03-20` de las políticas y devolvió la llave al crear el usuario (su llave "Default"): no hizo falta crear otra. |
+| *Access Control* | El de despliegue quedó con las 2 direcciones de `adminCidrs`. Los otros dos, sin ninguna: un usuario de servicio nuevo no permite ninguna dirección. |
+| `check` antes de los nodos | La de despliegue leyó las instancias; las del autoscaler y los discos, `Unauthorized IP address`. |
+| Nodos simulados (las 2 direcciones de esta computadora) | Los permitió en los dos usuarios; `check` dio bien las 3 llaves, la de discos leyendo discos y VFS. Repetirlo: nada que cambiar. |
+| Un nodo reemplazado (queda 1 dirección) | Quitó la otra de los dos usuarios; el de despliegue conservó las suyas. |
+
+La llave de instalación funcionó solo después de permitir en su usuario **las dos** direcciones por las que sale esta conexión: con una, la mitad de las llamadas daban `Unauthorized IP address`. Al terminar se borraron los 3 usuarios y las 3 políticas.
+
+Sin probar: un clúster real con estas llaves (solo se leyó con ellas), el paso de `apply` que permite los nodos (lo cubren los tests), y guardar en Infisical.
 
 ## Google Cloud
 
@@ -220,7 +240,7 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | Cloudflare, balanceador | Creado por `cloudflare_setup` el 2026-12-07 y verificado leyendo; sin usar en un balanceador real. |
 | Vultr, despliegue | **Probado** el 2026-12-07 ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
 | Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. No se probó con un usuario aparte limitado a exactamente `block storage`, `instances` y VFS. |
-| Vultr, autoscaler | Sin probar. |
+| Vultr, autoscaler | Creada por `vultr_setup` el 2026-12-07 con solo `instances`, y leyó las instancias; sin probar en un clúster que crezca. |
 | Hetzner, Google Cloud | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
 | Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`). La que crea `cloudflare_setup` está limitada a su bucket: probado el 2026-12-07, otro bucket le respondió `AccessDenied`. |

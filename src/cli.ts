@@ -682,7 +682,7 @@ async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): P
 async function vultrSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
   const v = await import("./vultr-setup.js");
   const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
-  const nodes = () => v.nodeAddresses(spec);
+  const nodes = () => v.clusterNodes(spec);
   if (!yes) {
     for (const line of v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes))) console.log(line);
     console.log(`New keys would be kept in ${keep.where}. Run it again with --yes to do it.`);

@@ -261,6 +261,13 @@ const indented = (title: string, lines: string[]) => [title, ...lines.map((l) =>
 function afterMachines(dir: string, run: Kubectl, opts: DeployOptions): Step[] {
   return [
     {
+      // Before the disks: their driver calls Vultr from the nodes, which must be allowed first.
+      when: (s) => s.provider === "vultr" && !!process.env.STARDUST_VULTR_SETUP_KEY?.trim(),
+      log: "Allowing the nodes in Vultr's Access Control",
+      run: async (s) => (await import("./vultr-setup.js")).allowNodes(s, (args) => run(args)),
+      warning: (r) => `Warning: ${r}`,
+    },
+    {
       // The apps may need its disks and databases, so it goes first.
       when: (s) => !!s.platform,
       log: "Installing the platform",

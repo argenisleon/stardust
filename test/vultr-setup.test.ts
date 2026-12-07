@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { requirements } from "../src/requirements.js";
 import { parseSpec } from "../src/spec.js";
-import { actionsFor, describeVultrSetup, planVultrSetup, roles, runVultrSetup } from "../src/vultr-setup.js";
+import { actionsFor, allowNodes, describeVultrSetup, nodeAddresses, planVultrSetup, roles, runVultrSetup } from "../src/vultr-setup.js";
 
 const spec = parseSpec(`
 name: shop
@@ -93,4 +93,18 @@ test("a key the person made is left alone, and an unknown cluster says the nodes
   assert.deepEqual(plan.users.map((u) => u.role.user), ["stardust-shop-autoscaler", "stardust-shop-disks"]);
   assert.ok(plan.notes.some((n) => /not one stardust made/.test(n)) && plan.notes.some((n) => /after apply/.test(n)));
   await assert.rejects(planVultrSetup(spec, {}, v.request), /STARDUST_VULTR_SETUP_KEY/);
+});
+
+test("apply allows the new nodes, and never creates a user or a key on its own", async () => {
+  const v = fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]);
+  const kubectl = async () => "198.51.100.5 198.51.100.4";
+  const env = { STARDUST_VULTR_SETUP_KEY: "s", VULTR_API_KEY: "x", STARDUST_AUTOSCALER_TOKEN: "y" };
+  const lines = await allowNodes(spec, kubectl, env, v.request);
+  assert.ok(!v.calls.some((c) => c.method === "POST" && (c.path === "/users" || c.path.endsWith("/apikeys"))), "the disks user is missing, but only a plan may create it");
+  assert.deepEqual(v.calls.filter((c) => c.method === "POST").map((c) => `${c.path} ${c.body!.subnet}`), ["/users/b/ip-whitelist 198.51.100.4", "/users/b/ip-whitelist 198.51.100.5"]);
+  assert.match(lines.join("\n"), /stardust-shop-autoscaler: \+198.51.100.4\/32/);
+  assert.deepEqual(await allowNodes(spec, kubectl, {}, v.request), [], "without the setup key it does nothing");
+  const failing = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
+  assert.match((await allowNodes(spec, kubectl, env, failing)).join(), /^Warning: .*vultr-setup/, "a failure warns and never stops apply");
+  assert.equal(await nodeAddresses(async () => { throw new Error("no cluster"); }), undefined);
 });

@@ -187,12 +187,12 @@ async function createUser(call: Call, role: Role): Promise<{ id: string; key?: s
 }
 
 /** Creates or changes what planVultrSetup said and returns the keys to keep. The caller saves them; they are never printed. */
-export async function runVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes?: () => Promise<string[] | undefined>): Promise<{ values: Record<string, string>; lines: string[] }> {
+export async function runVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes?: () => Promise<string[] | undefined>, opts: { onlyAccess?: boolean } = {}): Promise<{ values: Record<string, string>; lines: string[] }> {
   const call = setupCall(env, request);
   const plan = await planVultrSetup(spec, env, request, nodes);
   const values: Record<string, string> = {};
   const lines: string[] = [];
-  for (const u of plan.users) {
+  for (const u of plan.users.filter((x) => !opts.onlyAccess || (x.id && !x.key))) {
     let id = u.id;
     let key: string | undefined;
     if (!id) {
@@ -209,10 +209,27 @@ export async function runVultrSetup(spec: Spec, env: Env = process.env, request:
   return { values, lines };
 }
 
-/** The addresses the nodes of the cluster deployed from this folder call Vultr from, or undefined when it does not answer. */
-export async function nodeAddresses(spec: Spec): Promise<string[] | undefined> {
-  const jsonpath = "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}";
-  const out = await kubectl(workdir(spec), ["get", "nodes", "-o", jsonpath, "--request-timeout=20s"]).catch(() => undefined);
+/** The addresses the nodes call Vultr from, or undefined when the cluster does not answer. */
+export async function nodeAddresses(run: (args: string[]) => Promise<string>): Promise<string[] | undefined> {
+  const jsonpath = 'jsonpath={.items[*].status.addresses[?(@.type=="InternalIP")].address}';
+  const out = await run(["get", "nodes", "-o", jsonpath, "--request-timeout=20s"]).catch(() => undefined);
   const list = out?.split(/\s+/).filter(Boolean).sort();
   return list?.length ? list : undefined;
+}
+
+/** The nodes of the cluster deployed from this folder. */
+export const clusterNodes = (spec: Spec) => nodeAddresses((args) => kubectl(workdir(spec), args));
+
+/**
+ * After apply: lets the new nodes call Vultr with the keys stardust made, when the setup key is at hand.
+ * Only Access Control: it never creates a user or a key without the person seeing a plan. Never throws.
+ */
+export async function allowNodes(spec: Spec, run: (args: string[]) => Promise<string>, env: Env = process.env, request: Request = fetch): Promise<string[]> {
+  if (spec.provider !== "vultr" || !env[VULTR_SETUP.env]?.trim()) return [];
+  try {
+    const { lines } = await runVultrSetup(spec, env, request, () => nodeAddresses(run), { onlyAccess: true });
+    return lines.length ? lines : ["Vultr: Access Control already allows every node."];
+  } catch (err) {
+    return [`Warning: could not allow the nodes in Vultr's Access Control (${(err as Error).message.split("\n")[0]}). Run vultr-setup (vultr_setup_plan) to do it.`];
+  }
 }

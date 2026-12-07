@@ -280,8 +280,9 @@ export const storageInstalled = async (dir: string): Promise<boolean> => (await 
  * nodes, and a key only works from the addresses its user allows: until they are there, claims stay
  * Pending. Never fails: a cluster that does not answer gets the advice without the addresses.
  */
-export async function storageAdvice(spec: Spec, run: Kubectl): Promise<string> {
-  if (spec.provider !== "vultr") return "";
+export async function storageAdvice(spec: Spec, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
+  // With the setup key, apply allows the nodes itself (vultr-setup.ts).
+  if (spec.provider !== "vultr" || env.STARDUST_VULTR_SETUP_KEY?.trim()) return "";
   const out = await run(["get", "nodes", "-o", "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}", "--request-timeout=20s"]).catch(() => "");
   const addresses = out.split(/\s+/).filter(Boolean).sort().map((a) => `${a}/32`);
   const which = addresses.length ? addresses.join(", ") : "the address of every node";
@@ -295,7 +296,7 @@ export async function installStorage(spec: Spec, dir: string, run: Kubectl, env:
   const { id } = storageFlavor(spec);
   await run(["rollout", "status", `statefulset/csi-${id}-controller`, "-n", namespace, "--timeout=5m"]);
   await run(["rollout", "status", `daemonset/csi-${id}-node`, "-n", namespace, "--timeout=5m"]);
-  const advice = await storageAdvice(spec, run);
+  const advice = await storageAdvice(spec, run, env);
   return `Volumes are ready. Claims use the class 'stardust', which keeps the disk when the claim is deleted; 'stardust-delete' deletes it.${advice ? `\n${advice}` : ""}`;
 }
 

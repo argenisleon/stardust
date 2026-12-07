@@ -24,10 +24,11 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 ## Menos pasos en los paneles
 
-`cloudflare_setup` ya crea el token de Cloudflare y la llave de R2 desde un token de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
+`cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, y `vultr_setup` los usuarios y llaves de Vultr, cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
 
 - **Google Cloud:** crear las cuentas de servicio, darles los roles de `requirements` y sus claves JSON, desde la sesión de `gcloud` de la persona.
-- **Vultr:** crear el usuario de stardust y el del autoscaler con sus permisos (`/v2/users`) y sus llaves.
+- **Vultr, nodos nuevos sin `apply`:** con la llave de instalación, `apply` permite las direcciones de los nodos en *Access Control*. Falta hacerlo también en `rollout` y cuando el autoscaler crea un nodo (hoy: `vultr_setup_plan` a mano). Desde el clúster pediría la llave de instalación dentro, que puede crear usuarios: mejor desde esta computadora.
+- **Vultr, el testigo:** `vultr_setup` solo cubre los clústeres; el testigo en Vultr sigue pidiendo su llave a mano.
 - **DigitalOcean Spaces:** el bucket de las copias y una llave limitada a él (`/v2/spaces/keys`), para quien no use R2.
 
 Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
@@ -38,8 +39,7 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 
 - **Cambiar las instancias de una base que ya existe:** `platform` solo crea las bases; subir `instances` en el spec no hace nada. Un suplente exige 2 en el principal, y en la prueba entre nubes hubo que subirlas con `kubectl` ([docs/standby.md](docs/standby.md#prueba-entre-dos-nubes)).
 - **Suplente entre dos nubes, lo que falta:** con apps y `traffic` (el DNS de un testigo), con MySQL, la vuelta y el monitor. El caso base ya está probado.
-- **Llave de discos de Vultr con un usuario aparte:** la prueba usó otra llave del mismo usuario del despliegue. Crear un usuario con solo `block storage`, `instances` y `VFS: list, read` y repetir; la llave `csi` de `stardust-pruebas` se puede borrar después.
-- **Vultr, las direcciones de los nodos en *Access Control*:** la llave de los discos solo funciona desde las direcciones que su usuario permita, y los nodos cambian de dirección al reemplazarse. Decidir si stardust avisa en cada `apply` de las direcciones que hay que permitir, o si se recomienda permitir todas con una llave muy limitada.
+- **Usuarios de `vultr_setup` en un clúster real:** sus políticas se crearon con las acciones de `requirements` y sus llaves leyeron lo suyo (2026-12-07), pero no se desplegó un clúster con ellas. La política medida a mano para `stardust-pruebas` tenía además `storage.block.Clone`, `compute.iso.ListPublic` y `metrics.instance.*`: ver si alguna hace falta. Después, borrar la llave `csi` de `stardust-pruebas`.
 - **Vigía de nodos apagados en Vultr:** hoy solo pregunta a DigitalOcean. Necesita una imagen nueva del agente.
 - **Probar un segundo ambiente de verdad** ([docs/ambientes.md](docs/ambientes.md)): crear producción a partir de prueba con el agente, desplegarlo, y promover una versión con un pull request. Lo hecho hasta ahora no creó servidores.
 - **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.

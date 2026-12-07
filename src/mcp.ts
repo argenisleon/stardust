@@ -698,7 +698,7 @@ server.registerTool(
     try {
       const v = await import("./vultr-setup.js");
       const t = await targetAt(specFile);
-      const plan = await v.planVultrSetup(t.spec, process.env, fetch, () => v.nodeAddresses(t.spec));
+      const plan = await v.planVultrSetup(t.spec, process.env, fetch, () => v.clusterNodes(t.spec));
       const lines = v.describeVultrSetup(t.spec, plan);
       if (!plan.users.some((u) => !u.id || u.key || u.allow.length || u.disallow.length)) return text(lines.join("\n"));
       await mkdir(engine.workdir(t.spec), { recursive: true });
@@ -723,7 +723,7 @@ server.registerTool(
       const t = await targetAt(specFile);
       const keep = newCredentialsKeeper(t.spec, t.baseDir);
       await approved(t, "vultr_setup", planId);
-      const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, () => v.nodeAddresses(t.spec));
+      const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, () => v.clusterNodes(t.spec));
       const saved = Object.keys(values).length ? [await keep.save(values)] : [];
       return text([...lines, ...saved, "Next: check, to try them."].join("\n"));
     } catch (err) {
