@@ -1,7 +1,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { diskOf } from "./disks.js";
-import { guardManifests } from "./node-guard.js";
+import { guardManifests, type GuardProvider } from "./node-guard.js";
 import { expandNodes, SpecError, type Spec } from "./spec.js";
 
 /**
@@ -62,8 +62,8 @@ interface Flavor {
    * works from the addresses its user allows: there they do not change when the autoscaler adds or removes nodes.
    */
   controllerOnControlPlane: boolean;
-  /** The guard of powered off machines (node-guard.ts) only knows DigitalOcean. */
-  guard: boolean;
+  /** The guard of powered off machines (node-guard.ts), where it knows how to ask about a machine. */
+  guard?: GuardProvider;
 }
 
 const DO_URL = "--url=https://api.digitalocean.com/";
@@ -76,7 +76,7 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     nodeArgs: [DO_URL],
     controllerOnHostNetwork: false,
     controllerOnControlPlane: false,
-    guard: true,
+    guard: "digitalocean",
   },
   vultr: {
     id: "vultr", label: "Vultr", driver: "block.csi.vultr.com",
@@ -89,7 +89,7 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     nodeArgs: [],
     controllerOnHostNetwork: true,
     controllerOnControlPlane: true,
-    guard: false,
+    guard: "vultr",
   },
 };
 
@@ -246,7 +246,7 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
       },
     },
     // Lets go of the disks of a machine that is powered off, instead of after 6 minutes.
-    ...(f.guard ? guardManifests(tokenSecret) : []),
+    ...(f.guard ? guardManifests(tokenSecret, f.guard) : []),
   ];
 }
 

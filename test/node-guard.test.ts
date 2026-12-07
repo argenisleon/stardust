@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, dropletMachine, GUARD, guardManifests, guardPatch, parseNodes, suspects } from "../src/node-guard.js";
+import { decide, dropletMachine, GUARD, GUARD_PROVIDERS, guardManifests, instanceMachine, guardPatch, parseNodes, suspects } from "../src/node-guard.js";
 
 const now = Date.parse("2026-12-07T05:00:00Z");
 const ago = (s: number) => new Date(now - s * 1000).toISOString();
@@ -71,5 +71,18 @@ test("the guard can only read and taint nodes, and leaves a dead node in seconds
   const pod = items.find((i) => i.kind === "Deployment").spec.template.spec;
   const leave = pod.tolerations.filter((t: any) => t.effect === "NoExecute");
   assert.deepEqual(leave.map((t: any) => t.tolerationSeconds), [10, 10]);
-  assert.equal(pod.containers[0].env[0].valueFrom.secretKeyRef.name, "csi-do-token");
+  assert.equal(pod.containers[0].env[1].valueFrom.secretKeyRef.name, "csi-do-token");
+});
+
+test("a Vultr instance is off only when Vultr says stopped", () => {
+  const of = (power_status?: string) => instanceMachine(JSON.stringify({ instances: [{ power_status }] }));
+  assert.equal(of("stopped"), "off");
+  assert.equal(of("running"), "on");
+  assert.equal(of(undefined), "unknown", "a state it does not know never marks a node");
+  assert.equal(instanceMachine(JSON.stringify({ instances: [] })), "gone");
+  assert.equal(instanceMachine(JSON.stringify({ instances: [{ power_status: "stopped" }, { power_status: "running" }] })), "unknown", "two machines with that label");
+  assert.equal(instanceMachine(JSON.stringify({ error: "Unauthorized IP address" })), "unknown");
+  assert.equal(GUARD_PROVIDERS.vultr.url("shop-web-1"), "https://api.vultr.com/v2/instances?label=shop-web-1");
+  const env = (guardManifests("csi-vultr-token", "vultr") as any[]).find((o) => o.kind === "Deployment").spec.template.spec.containers[0].env;
+  assert.deepEqual(env.map((e: { name: string }) => e.name).slice(0, 2), ["STARDUST_GUARD_PROVIDER", "VULTR_API_KEY"]);
 });

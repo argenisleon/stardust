@@ -187,7 +187,8 @@ test("Vultr: its own driver, the key only in the controller, and disks named aft
   assert.deepEqual(plugin.env, [{ name: "VULTR_API_KEY", valueFrom: { secretKeyRef: { name: "csi-vultr-token", key: "access-token" } } }]);
   const node = find(items, "DaemonSet", "csi-vultr-node").spec.template.spec;
   assert.equal(JSON.stringify(node).includes("VULTR_API_KEY"), false, "the nodes only mount");
-  assert.equal((items as any[]).some((o) => o.metadata.name === "stardust-node-guard"), false, "the guard only knows DigitalOcean");
+  const guard = find(items, "Deployment", "stardust-node-guard").spec.template.spec.containers[0];
+  assert.deepEqual(guard.env.slice(0, 2), [{ name: "STARDUST_GUARD_PROVIDER", value: "vultr" }, { name: "VULTR_API_KEY", valueFrom: { secretKeyRef: { name: "csi-vultr-token", key: "access-token" } } }], "the guard asks Vultr, with the key of the disks");
   assert.equal(JSON.stringify(items).includes("digitalocean"), false);
 });
 

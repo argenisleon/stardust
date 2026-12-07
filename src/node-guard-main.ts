@@ -1,22 +1,31 @@
 #!/usr/bin/env bun
 import { kubernetesApi } from "./in-cluster.js";
-import { decide, dropletMachine, GUARD, guardPatch, parseNodes, suspects, type GuardAction, type Machine, type NodeView } from "./node-guard.js";
+import { decide, GUARD, GUARD_PROVIDERS, guardPatch, parseNodes, suspects, type GuardAction, type GuardProvider, type Machine, type NodeView } from "./node-guard.js";
 
 /** Entry point of the node guard, which runs from the agent image next to the disk driver. */
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
-/** Whether the droplet of a node is on, off or gone. Any doubt is "unknown", which never marks. */
+// A guard installed before it knew other providers has no variable: it was DigitalOcean's.
+const named = process.env.STARDUST_GUARD_PROVIDER ?? "digitalocean";
+if (!(named in GUARD_PROVIDERS)) {
+  log(`the guard does not know the provider '${named}'`);
+  process.exit(1);
+}
+// SAFETY: checked just above to be one of the keys.
+const provider = GUARD_PROVIDERS[named as GuardProvider];
+
+/** Whether the machine of a node is on, off or gone. Any doubt is "unknown", which never marks. */
 async function machine(name: string): Promise<Machine> {
   try {
-    const res = await fetch(`https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(name)}`, {
-      headers: { authorization: `Bearer ${process.env.DIGITALOCEAN_ACCESS_TOKEN ?? ""}` },
+    const res = await fetch(provider.url(name), {
+      headers: { authorization: `Bearer ${process.env[provider.tokenVar] ?? ""}` },
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return dropletMachine(await res.text());
+    return provider.read(await res.text());
   } catch (err) {
-    log(`could not ask DigitalOcean about ${name}: ${(err as Error).message}`);
+    log(`could not ask ${provider.label} about ${name}: ${(err as Error).message}`);
     return "unknown";
   }
 }

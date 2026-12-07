@@ -103,10 +103,28 @@ export function guardPatch(node: K8sNode, action: GuardAction["action"]): unknow
     : { metadata: { annotations: { [GUARD.annotation]: null } }, spec: { taints: others } };
 }
 
+/** The state of a Vultr instance, from GET /v2/instances?label=<node>. */
+export function instanceMachine(json: string): Machine {
+  // SAFETY: the body of the instances list of Vultr's API.
+  const { instances } = JSON.parse(json) as { instances?: { power_status?: string }[] };
+  if (!instances) return "unknown";
+  if (instances.length === 0) return "gone";
+  if (instances.length > 1) return "unknown";
+  // "stopped" is the only state Vultr gives a halted machine; anything else may still write to its disks.
+  return instances[0]!.power_status === "stopped" ? "off" : instances[0]!.power_status === "running" ? "on" : "unknown";
+}
+
+/** Where the guard asks about a machine, by provider: the address for a node, how to read the answer, and the variable of its token. */
+export const GUARD_PROVIDERS = {
+  digitalocean: { label: "DigitalOcean", tokenVar: "DIGITALOCEAN_ACCESS_TOKEN", url: (node: string) => `https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(node)}`, read: dropletMachine },
+  vultr: { label: "Vultr", tokenVar: "VULTR_API_KEY", url: (node: string) => `https://api.vultr.com/v2/instances?label=${encodeURIComponent(node)}`, read: instanceMachine },
+} as const;
+export type GuardProvider = keyof typeof GUARD_PROVIDERS;
+
 type Obj = Record<string, unknown>;
 
-/** Runs from the agent image next to the disk driver, with its token, which can read droplets. */
-export function guardManifests(tokenSecret: string): Obj[] {
+/** Runs from the agent image next to the disk driver, with its token, which can read the machines. */
+export function guardManifests(tokenSecret: string, provider: GuardProvider = "digitalocean"): Obj[] {
   const { name, namespace } = GUARD;
   const labels = { app: name, "app.kubernetes.io/managed-by": "stardust" };
   const metadata = { name, namespace, labels };
@@ -140,7 +158,8 @@ export function guardManifests(tokenSecret: string): Obj[] {
               name: "guard", image: AUTOSCALER.agentImage,
               command: ["tini", "--", "bun", "src/node-guard-main.ts"],
               env: [
-                { name: "DIGITALOCEAN_ACCESS_TOKEN", valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } },
+                { name: "STARDUST_GUARD_PROVIDER", value: provider },
+                { name: GUARD_PROVIDERS[provider].tokenVar, valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } },
                 { name: "NODE_EXTRA_CA_CERTS", value: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" },
               ],
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
