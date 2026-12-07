@@ -401,14 +401,30 @@ export async function settleState(spec: Spec, dir: string): Promise<string> {
     await state.backup(dir, tofu);
     return "State saved in the cluster; copy on disk updated.";
   }
-  try {
-    await writeKubeconfig(dir);
-    await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
-    await state.moveToCluster(dir, tofu, () => write(spec, dir));
-    return "State moved into the cluster (secret tfstate-default-" + spec.name + " in kube-system); a copy stays on disk.";
-  } catch (err) {
-    return `Warning: the state could not be moved into the cluster and stays on disk (${(err as Error).message.split("\n")[0]}).`;
+  let reason = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await writeKubeconfig(dir);
+      await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
+      await state.moveToCluster(dir, tofu, () => write(spec, dir));
+      return "State moved into the cluster (secret tfstate-default-" + spec.name + " in kube-system); a copy stays on disk.";
+    } catch (err) {
+      // Seen once right after a cluster was created, and gone a few minutes later.
+      reason = errorReason(err as Error);
+      if (attempt === 1) await new Promise((r) => setTimeout(r, 15_000));
+    }
   }
+  return `Warning: the state could not be moved into the cluster and stays on disk (${reason}). The next apply tries again; until then this folder holds the only copy of the state.`;
+}
+
+/**
+ * The line of an error that says what went wrong: tofu's start with a header such as
+ * "tofu init failed:" and give the reason in an "Error:" line below it.
+ */
+export function errorReason(err: Error): string {
+  const lines = err.message.split("\n").map((l) => l.trim()).filter(Boolean);
+  const detail = lines.find((l) => l.startsWith("Error:")) ?? lines[1];
+  return lines[0]?.endsWith(":") && detail ? `${lines[0]} ${detail}` : (lines[0] ?? err.message);
 }
 
 /** Recovers the state from the copy on disk when the cluster cannot be reached. */

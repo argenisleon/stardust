@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EngineError, retryUnreachable } from "../src/engine.js";
+import { EngineError, errorReason, retryUnreachable } from "../src/engine.js";
 
 const flaky = (failures: number, message: string) => {
   let calls = 0;
@@ -45,4 +45,11 @@ test("it gives up after the last wait, and never repeats a request the cluster a
   let other = 0;
   await assert.rejects(retryUnreachable(async () => { other++; throw new Error("dial tcp: a bug, not the network"); }, [1], sleep));
   assert.equal(other, 1, "only errors of running a command");
+});
+
+test("a warning shows the line of a tofu error that says why, not only its header", () => {
+  const tofuError = new EngineError("tofu init failed:\n\nError: Failed to get existing workspaces: connection refused\n\nmore detail");
+  assert.equal(errorReason(tofuError), "tofu init failed: Error: Failed to get existing workspaces: connection refused");
+  assert.equal(errorReason(new Error("kubectl not found")), "kubectl not found");
+  assert.equal(errorReason(new Error("tofu init failed:\nsomething odd")), "tofu init failed: something odd");
 });
