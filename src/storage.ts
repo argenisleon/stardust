@@ -275,6 +275,19 @@ export async function storageProvider(dir: string, spec?: Spec): Promise<Storage
 /** Whether volumes were installed from this folder, by apply, platform or storage. */
 export const storageInstalled = async (dir: string): Promise<boolean> => (await markedCluster(dir)) !== undefined;
 
+/**
+ * What the user must still do for the disks to work, or "". On Vultr the driver calls the API from the
+ * nodes, and a key only works from the addresses its user allows: until they are there, claims stay
+ * Pending. Never fails: a cluster that does not answer gets the advice without the addresses.
+ */
+export async function storageAdvice(spec: Spec, run: Kubectl): Promise<string> {
+  if (spec.provider !== "vultr") return "";
+  const out = await run(["get", "nodes", "-o", "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}", "--request-timeout=20s"]).catch(() => "");
+  const addresses = out.split(/\s+/).filter(Boolean).sort().map((a) => `${a}/32`);
+  const which = addresses.length ? addresses.join(", ") : "the address of every node";
+  return `The disk driver calls Vultr from the nodes: in Access Control of the Vultr user of ${STORAGE.tokenEnv}, allow ${which}. Until then no disk is created (claims stay Pending), and the list changes when nodes are added or replaced.`;
+}
+
 export async function installStorage(spec: Spec, dir: string, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
   const token = storageToken(spec, env);
   await markStorage(dir, spec.name, spec.provider);
@@ -282,7 +295,8 @@ export async function installStorage(spec: Spec, dir: string, run: Kubectl, env:
   const { id } = storageFlavor(spec);
   await run(["rollout", "status", `statefulset/csi-${id}-controller`, "-n", namespace, "--timeout=5m"]);
   await run(["rollout", "status", `daemonset/csi-${id}-node`, "-n", namespace, "--timeout=5m"]);
-  return "Volumes are ready. Claims use the class 'stardust', which keeps the disk when the claim is deleted; 'stardust-delete' deletes it.";
+  const advice = await storageAdvice(spec, run);
+  return `Volumes are ready. Claims use the class 'stardust', which keeps the disk when the claim is deleted; 'stardust-delete' deletes it.${advice ? `\n${advice}` : ""}`;
 }
 
 export interface Volume {

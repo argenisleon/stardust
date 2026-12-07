@@ -117,8 +117,9 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
 
   if (p.storage) {
     log("Installing volumes");
-    await installStorage(spec, opts.dir, run, env);
-    lines.push("Volumes: ready.");
+    const said = await installStorage(spec, opts.dir, run, env);
+    // What is left for the user, as the Access Control of Vultr, comes after the first line.
+    lines.push(["Volumes: ready.", ...said.split("\n").slice(1)].join(" "));
   }
   if (p.mysql.length) {
     const my = await import("./mysql.js");

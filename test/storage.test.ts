@@ -4,7 +4,7 @@ import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { parseSpec } from "../src/spec.js";
-import { guardVolumes, installStorage, markStorage, STORAGE, storageManifests, storageProvider, storageToken, volumeApi, volumeTag, vultrVolumePrefix, type Volume } from "../src/storage.js";
+import { guardVolumes, installStorage, markStorage, STORAGE, storageAdvice, storageManifests, storageProvider, storageToken, volumeApi, volumeTag, vultrVolumePrefix, type Volume } from "../src/storage.js";
 
 const example = (name: string) => parseSpec(readFileSync(new URL(`../examples/${name}.yaml`, import.meta.url), "utf8"));
 const spec = example("digitalocean-apps");
@@ -227,4 +227,18 @@ test("Vultr: destroy asks the API of the provider the volumes were installed on"
   assert.equal(await storageProvider(temp(), vultr()), "vultr");
   const { api } = fakeApi([{ id: "1", name: "x", size_gigabytes: 10 }]);
   await assert.rejects(guardVolumes(dir, vultr(), undefined, unreachable, { api, sleep: noSleep }), /has 1 disk/);
+});
+
+test("Vultr: installing says which addresses of the nodes the key of the driver must be allowed from", async () => {
+  const asked: string[][] = [];
+  const run = async (args: string[]) => {
+    asked.push(args);
+    return args[0] === "get" ? "45.77.150.254 68.232.175.37" : "";
+  };
+  const said = await installStorage(vultr(), temp(), run, { VULTR_API_KEY: "deploy", STARDUST_CSI_TOKEN: "volumes" });
+  assert.match(said, /^Volumes are ready\./);
+  assert.match(said, /Access Control of the Vultr user of STARDUST_CSI_TOKEN, allow 45\.77\.150\.254\/32, 68\.232\.175\.37\/32/);
+  assert.ok(asked.some((a) => a.includes("statefulset/csi-vultr-controller")));
+  assert.match(await storageAdvice(vultr(), unreachable), /allow the address of every node/, "a cluster that does not answer still gets the advice");
+  assert.equal(await storageAdvice(spec, unreachable), "", "DigitalOcean tokens are not tied to addresses");
 });
