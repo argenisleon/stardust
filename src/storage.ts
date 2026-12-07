@@ -261,7 +261,10 @@ export async function guardVolumes(
   if (!cluster) return nothing;
   if (!marked) {
     // Volumes may have been installed from another computer.
-    const installed = await run(["get", "csidriver", DRIVER, "--ignore-not-found", "-o", "name", "--request-timeout=20s"]).then((out) => out.trim() !== "", () => undefined);
+    // A raw request: "get csidriver" first asks the API what kinds it has, which
+    // --request-timeout does not cover, and hangs when the cluster is gone.
+    const installed = await run(["get", "--raw", `/apis/storage.k8s.io/v1/csidrivers/${DRIVER}`, "--request-timeout=20s"])
+      .then((out) => out.trim() !== "", (err: Error) => (/NotFound|not found/i.test(err.message) ? false : undefined));
     if (installed === false) return nothing;
   }
   const api = (opts.api ?? ((c) => volumeApi(c)))(cluster);

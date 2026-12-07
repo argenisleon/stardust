@@ -77,6 +77,14 @@ export async function moveToDisk(dir: string, tofu: Tofu, rewrite: Rewrite): Pro
 }
 
 /** Recovers the state from the copy on disk when the cluster can no longer be reached. */
+/** When the copy on disk was written and how many resources it holds, or undefined without one. */
+export async function backupInfo(dir: string): Promise<{ at: Date; resources: number } | undefined> {
+  const info = await stat(backupFile(dir)).catch(() => undefined);
+  if (!info) return undefined;
+  const parsed = JSON.parse(await readFile(backupFile(dir), "utf8").catch(() => "{}")) as { resources?: unknown[] };
+  return { at: info.mtime, resources: parsed.resources?.length ?? 0 };
+}
+
 export async function restoreFromBackup(dir: string, tofu: Tofu, rewrite: Rewrite): Promise<void> {
   if (!(await exists(backupFile(dir)))) throw new Error("There is no state backup on disk for this cluster.");
   JSON.parse(await readFile(backupFile(dir), "utf8")); // refuse a truncated backup before touching anything

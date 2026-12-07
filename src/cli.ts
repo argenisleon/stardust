@@ -554,8 +554,7 @@ async function main(): Promise<void> {
       break;
     }
     case "restore-state":
-      await engine.restoreState(spec, engine.workdir(spec));
-      console.log("State restored from the copy on disk. It now lives on disk until the next successful apply or rollout.");
+      console.log(await (await import("./operations.js")).runStateRestore(spec));
       break;
     case "rollout": {
       check(spec);

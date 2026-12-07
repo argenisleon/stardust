@@ -82,3 +82,27 @@ export async function runMonitor(spec: Spec, baseDir: string, remove: boolean, l
   log(`Monitor at ${endpoint.url}`);
   return mon.installCheck(spec, backup, endpoint, run);
 }
+
+/**
+ * Recovering the state from the copy on disk, for when the cluster that keeps
+ * it cannot be reached. Says how old the copy is and warns when the cluster
+ * does answer: then nothing needs recovering, and an old copy would forget
+ * what changed since (nodes the autoscaler added, a rollout).
+ */
+export async function describeStateRestore(spec: Spec): Promise<string[]> {
+  const dir = engine.workdir(spec);
+  const info = await engine.state.backupInfo(dir);
+  if (!info) throw new SpecError(`There is no copy of the state of '${spec.name}' on this computer (${dir}): it is written after each apply and rollout made from here.`);
+  const answers = await engine.kubectl(dir, ["get", "--raw", "/readyz", "--request-timeout=10s"]).then(() => true, () => false);
+  return [
+    `Would replace the state of '${spec.name}' with the copy on disk from ${info.at.toISOString()}, which lists ${info.resources} resource(s). From then on it lives on disk until the next apply or rollout made from here.`,
+    answers
+      ? "Warning: the cluster answers right now, so its own state can be read and this is not needed. A copy older than the last change would forget it, and the next apply could create or delete things again."
+      : "The cluster does not answer, so its state cannot be read; this lets plan, apply and destroy work again.",
+  ];
+}
+
+export async function runStateRestore(spec: Spec): Promise<string> {
+  await engine.restoreState(spec, engine.workdir(spec));
+  return "State restored from the copy on disk. It now lives on disk until the next successful apply or rollout.";
+}

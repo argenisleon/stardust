@@ -62,6 +62,7 @@ When `apply` fails:
 
 - **A permission is missing** (for example `You are missing the required permission tag:create`): say which token lacks it. The user creates a new token with the permissions `requirements` lists, saves it with `credentials`, and you run `check`, `plan` and ask for approval again. What was already created stays and keeps costing; the next `apply` continues from there.
 - **The API does not answer** (`connection ... timed out` on port 6443 or 50000): the user's public address is probably not in `adminCidrs`. Some connections change address (mobile data, some providers alternate two): ask them to check theirs, add every address they use to `adminCidrs`, and plan again.
+- **The state cannot be read** (`could not be read`, `error loading state`, or the hint to run restore_state): the cluster keeps its own state, so when its machines are gone (deleted in the provider's panel, a lost region) stardust cannot see what exists. Call `restore_state_plan`: it says how old the copy on this computer is and whether the cluster answers. If it answers, do not restore; the problem is elsewhere (often `adminCidrs`). If not, after approval `restore_state`, then `destroy_plan` to clean up what is left, or `plan` to build it again.
 - **"planning again gives other changes":** node autoscaling changed the cluster after the plan. `apply` already plans again on its own and goes on when the changes are the same; when they differ it stops. Plan again, show it and ask again.
 
 ## Changing a running cluster

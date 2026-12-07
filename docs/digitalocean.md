@@ -109,6 +109,8 @@ Desde Claude Code, el skill `stardust-deploy` lo hace con las herramientas MCP `
 
 Las máquinas ya creadas se siguen cobrando. `destroy` borra lo que el estado conozca; lo que quede, bórrelo en el panel.
 
+Si las máquinas desaparecen fuera de stardust (borradas en el panel, una región perdida), el estado que guardaba el clúster ya no se puede leer: `plan`, `apply` y `destroy` fallan. `restore-state` (o, desde Claude Code, `restore_state_plan` y `restore_state`) lo recupera de la copia en disco que deja cada `apply` y `rollout`, y después `destroy` borra lo que quedó. Probado el 2026-12-06 por el MCP: con las dos máquinas de `mcpstate-do` borradas desde la API de DigitalOcean, `restore_state_plan` dijo la edad de la copia y que el clúster no respondía; tras `restore_state`, `destroy` con `volumes: keep` borró los firewalls, la imagen y la etiqueta que quedaban. La prueba encontró que `destroy` se colgaba buscando el controlador de volúmenes en un clúster que ya no existe (`kubectl get csidriver` consulta antes la API sin límite de tiempo); ahora usa una petición directa con límite.
+
 Con un grupo con `autoscale`, el autoscaler del clúster escribe el estado cada vez que agrega o quita un nodo, y OpenTofu rechaza un plan hecho antes ("Saved plan is stale"). `apply` entonces pausa el autoscaler y planifica de nuevo: si salen los mismos cambios que se revisaron, los aplica; si no, pide un plan nuevo. Probado el 2026-12-06: un plan sin cambios hecho antes de que el autoscaler agregara `web-2` se aplicó con "planned again with the same changes", y `web-2` siguió en el clúster.
 
 ## Lo que ya está comprobado en una cuenta real

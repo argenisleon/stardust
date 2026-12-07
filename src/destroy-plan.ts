@@ -1,6 +1,6 @@
 import * as engine from "./engine.js";
 import { saveReview, takeReview } from "./reviewed.js";
-import { SpecError } from "./spec.js";
+import { SpecError, type Spec } from "./spec.js";
 import { describeVolumes, storageInstalled, volumeApi, type Volume, type VolumeChoice } from "./storage.js";
 
 /**
@@ -16,6 +16,8 @@ export interface DestroyDeps {
   volumes: (cluster: string) => Promise<Volume[] | undefined>;
   destroy: (dir: string, volumes: VolumeChoice) => Promise<string>;
   now: () => number;
+  /** Whether the cluster's API answers; when it does not, destroy cannot tell whether volumes were installed from elsewhere. */
+  answers: (dir: string) => Promise<boolean>;
 }
 
 const defaults: DestroyDeps = {
@@ -23,20 +25,34 @@ const defaults: DestroyDeps = {
   volumes: (cluster) => volumeApi(cluster).list().catch(() => undefined),
   destroy: (dir, volumes) => engine.destroy(dir, volumes),
   now: () => Date.now(),
+  answers: (dir) => engine.kubectl(dir, ["get", "--raw", "/readyz", "--request-timeout=10s"]).then(() => true, () => false),
 };
 
 function volumesText(volumes: Volume[] | undefined): string {
-  if (volumes === undefined) return "Its disks could not be listed (is STARDUST_CSI_TOKEN saved?). To go on anyway, destroy with volumes: keep; any disks stay, still charged.";
+  if (volumes === undefined) return "Whether it has disks cannot be told: the cluster does not answer, or its disks could not be listed (is STARDUST_CSI_TOKEN saved?). Destroy needs volumes: keep to go on; any disks stay, still charged, and can be deleted in the provider's panel.";
   if (!volumes.length) return "It has no disks.";
   return `It has ${volumes.length} disk(s), with the data of its apps and databases:\n${describeVolumes(volumes)}\nDestroy needs volumes: keep (they stay, still charged) or volumes: delete (they and their data are gone).`;
+}
+
+/**
+ * The disks to show. Without volumes installed from here, a DigitalOcean cluster
+ * that does not answer may still have them (installed from another computer):
+ * destroy then needs a choice, so say so now.
+ */
+async function disksOf(spec: Spec, dir: string, deps: DestroyDeps): Promise<Volume[] | undefined> {
+  if (spec.platform?.storage || (await storageInstalled(dir))) return deps.volumes(spec.name);
+  if (spec.provider !== "digitalocean" || (await deps.answers(dir))) return [];
+  return deps.volumes(spec.name);
 }
 
 export async function previewDestroy(dir: string, deps: DestroyDeps = defaults): Promise<{ id: string; text: string }> {
   const spec = await engine.loadApplied(dir);
   if (!spec) throw new SpecError("There is no cluster with that name deployed from here, so there is nothing to destroy.");
-  const resources = await deps.resources(dir);
+  const resources = await deps.resources(dir).catch((err: Error) => {
+    throw new SpecError(`The state of '${spec.name}' could not be read (${err.message.split("\n")[0]}). If the cluster is gone, run restore_state_plan and restore_state, then destroy_plan again.`);
+  });
   // The applied spec lacks storage when platform_apply installed it on a running cluster.
-  const volumes = spec.platform?.storage || (await storageInstalled(dir)) ? await deps.volumes(spec.name) : [];
+  const volumes = await disksOf(spec, dir, deps);
   const id = await saveReview(dir, "destroy", spec.name, deps);
   // Talos resources are settings kept in the state, not things in the provider's account.
   const cloud = resources.filter((r) => !r.startsWith("talos_"));
@@ -58,7 +74,7 @@ export async function destroyReviewed(dir: string, id: string, volumes: VolumeCh
     return await deps.destroy(dir, volumes);
   } catch (err) {
     // The engine speaks to the command line; here the choice is the volumes argument.
-    const message = (err as Error).message.replace(/--keep-volumes/g, "volumes: keep").replace(/--delete-volumes/g, "volumes: delete");
+    const message = (err as Error).message.replace(/--keep-volumes/g, "volumes: keep").replace(/--delete-volumes/g, "volumes: delete").replace(/run restore-state and then destroy again/g, "run restore_state_plan and restore_state, then destroy_plan again");
     throw new SpecError(`${message}${/volumes: (keep|delete)/.test(message) ? " Run destroy_plan again for a new id." : ""}`);
   }
 }

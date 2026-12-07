@@ -88,6 +88,14 @@ test("clusters without volumes are destroyed as before, without asking DigitalOc
   assert.equal(await (await guardVolumes(temp(), example("hetzner-small"), undefined, unreachable, { api: never }))(), "");
 });
 
+test("the driver is looked for with a raw request, and NotFound means none", async () => {
+  const asked: string[][] = [];
+  const notFound = async (args: string[]) => { asked.push(args); throw new Error('Error from server (NotFound): the server could not find the requested resource'); };
+  const never = () => { throw new Error("must not be asked"); };
+  assert.equal(await (await guardVolumes(temp(), spec, undefined, notFound, { api: never }))(), "");
+  assert.deepEqual(asked[0]!.slice(0, 2), ["get", "--raw"], "no discovery, which the timeout does not cover");
+});
+
 test("volumes installed from another computer are noticed", async () => {
   await assert.rejects(guardVolumes(temp(), spec, undefined, answers(`csidriver/${STORAGE.driver}`), { api: fakeApi([disk]).api }), /pvc-1/);
 });

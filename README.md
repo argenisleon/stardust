@@ -186,6 +186,7 @@ bun run mcp
 | `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
 | `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
+| `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
 

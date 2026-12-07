@@ -26,9 +26,9 @@ Before finishing, ask: could a user doing this from Claude Code, with only the s
 - **Pre-push audit:** `fallow-audit` blocks new complexity, unused exports, import cycles and duplicates. Fix them (split functions, unexport); do not skip the hook.
 - **Branches:** work on a branch and merge to the default branch after the checks pass; do not push someone else's unpushed work without saying so.
 
-## Known gaps (2026-12-06)
+## CLI and MCP (2026-12-06)
 
-CLI commands with no MCP tool yet, so a user in Claude Code cannot do them without a terminal. Close them under the rule above, starting with the first:
+How the CLI commands map to MCP tools, for the ones that are not one to one:
 
 `apps` and `platform` are covered by `apps_plan`/`apps_apply` and `platform_plan`/`platform_apply` (`storage` is part of the platform). `apps-env`, which puts variables in the cluster without keeping them in the repository, has no tool on purpose: from the agent, variables go in the app's secrets file (`app_secrets_edit`).
 
@@ -36,4 +36,4 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `monitor`, `witness` and `failover` are covered by `monitor_plan`/`monitor_apply`, the `witness_*` tools and `failover_plan`/`failover`; `requirements`, `credentials` and `check` take a witness spec too.
 
-1. `restore-state` (recover the OpenTofu state when the cluster cannot be reached).
+`restore-state` is covered by `restore_state_plan`/`restore_state`. Every command a user needs has an MCP tool; keep it so.

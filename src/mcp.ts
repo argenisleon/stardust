@@ -712,6 +712,49 @@ server.registerTool(
 );
 
 server.registerTool(
+  "restore_state_plan",
+  {
+    title: "Restore state plan",
+    description: "For when plan, apply or destroy fail because the cluster that keeps its own state cannot be reached (for example its machines are gone): says how old the copy of the state on this computer is, whether the cluster answers, and returns an id. Changes nothing. Show it to the user before restore_state.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { describeStateRestore } = await import("./operations.js");
+      const t = await targetAt(specFile);
+      const lines = await describeStateRestore(t.spec);
+      const { saveReview } = await import("./reviewed.js");
+      const id = await saveReview(engine.workdir(t.spec), "restore_state", t.spec.name);
+      return text([...lines, `To do it, call restore_state with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "restore_state",
+  {
+    title: "Restore state",
+    description: "Replaces the state of the cluster with the copy on this computer, as restore_state_plan described, so plan, apply and destroy work again. Only call it with the id of a restore_state_plan the user approved; then usually destroy_plan or plan follows.",
+    inputSchema: { specFile: specFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { runStateRestore } = await import("./operations.js");
+      const t = await targetAt(specFile);
+      const { takeReview } = await import("./reviewed.js");
+      await takeReview(engine.workdir(t.spec), "restore_state", planId, t.spec.name);
+      return text(await runStateRestore(t.spec));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
   "destroy_plan",
   {
     title: "Destroy plan",

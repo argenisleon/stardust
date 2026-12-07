@@ -25,6 +25,7 @@ function setup(storage = false, volumes: DestroyDeps["volumes"] = async () => []
     volumes,
     destroy: async (_dir, choice) => { destroyed.push(choice); return "Destroy complete!"; },
     now: () => clock,
+    answers: async () => true,
   };
   return { dir, deps, destroyed, later: (ms: number) => { clock += ms; } };
 }
@@ -77,6 +78,22 @@ test("when destroy refuses for the disks, it says the choice in the words of the
   s.deps.destroy = async () => { throw new Error("Cluster 'shop' has 1 disk(s). Nothing was destroyed. Add --keep-volumes to keep them, or --delete-volumes to delete them."); };
   const { id } = await previewDestroy(s.dir, s.deps);
   await assert.rejects(destroyReviewed(s.dir, id, undefined, s.deps), /Add volumes: keep to keep them, or volumes: delete .* Run destroy_plan again/);
+});
+
+test("when the state cannot be read, destroy_plan points to restore_state", async () => {
+  const s = setup();
+  s.deps.resources = async () => { throw new Error("Error: error loading state: dial tcp 192.0.2.1:6443: i/o timeout"); };
+  await assert.rejects(previewDestroy(s.dir, s.deps), /could not be read .* restore_state_plan and restore_state, then destroy_plan again/);
+  const ok = setup();
+  ok.deps.destroy = async () => { throw new Error("Could not stop node autoscaling, so nothing was deleted (timeout). If the cluster is gone, run restore-state and then destroy again."); };
+  const { id } = await previewDestroy(ok.dir, ok.deps);
+  await assert.rejects(destroyReviewed(ok.dir, id, undefined, ok.deps), /run restore_state_plan and restore_state, then destroy_plan again/);
+});
+
+test("a cluster that does not answer may have disks from elsewhere: destroy_plan says the choice is needed", async () => {
+  const s = setup(false, async () => undefined);
+  s.deps.answers = async () => false;
+  assert.match((await previewDestroy(s.dir, s.deps)).text, /cannot be told: the cluster does not answer.* volumes: keep/);
 });
 
 test("a cluster that was never applied from here has nothing to destroy", async () => {
