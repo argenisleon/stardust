@@ -231,6 +231,21 @@ STARDUST_BACKUP_ACCESS_KEY / STARDUST_BACKUP_SECRET_KEY = una llave de R2 con "O
 
 **Arreglo de kube-proxy.** Con `inbound` en la spec, Talos configura kube-proxy con `--nodeport-addresses=0.0.0.0/0`, para que el puerto responda también en la IP pública. Talos solo escribe kube-proxy al crear el clúster, así que en uno existente `apply` cambia ese parámetro directamente. Probado así en A. El cortafuegos del proveedor sigue dejando pasar solo los puertos y direcciones de `inbound`.
 
+## Desde Claude Code, con las herramientas MCP (2026-12-07)
+
+Clúster `mcppg-do` en nyc3 (1 nodo de control y 2 `web`, `small`) con `platform: { storage: true, postgres: [{ name: tienda, size: 1 }] }` y las copias en Cloudflare R2, todo por el servidor MCP como lo usa el agente:
+
+| Paso | Resultado |
+|---|---|
+| `plan` con `specFile` y `apply` | 8 min 13 s; `tienda` con 2 instancias de 1 GiB. |
+| Una fila, `database_backup`, anotar la hora, otra fila | La copia terminó en 13 s. |
+| `database_backups` | Listó `tienda-20261207t071718z`: el **archivo** de la base, no la copia que dio `database_backup` (`tienda-20261207t071948z`). Parecía que la copia faltaba; ahora los dos mensajes dicen qué es cada cosa. |
+| `database_restore_plan` a `tienda2` con `at` (la hora anotada) y 1 instancia | Dijo qué crearía, 0.10 USD al mes, y dio un identificador. |
+| `database_restore` con otro nombre | Se negó. |
+| `database_restore` | 81 s. `tienda2` tenía solo la fila de antes de esa hora; `tienda`, las dos. |
+| `destroy_plan` y `destroy` sin decir qué hacer con los 3 discos | Se negó; ese identificador deja de valer y hay que pedir otro `destroy_plan`. |
+| `destroy` con `volumes: delete` | Borró 14 recursos y los 3 discos en 54 s; no quedó nada en la cuenta. Las copias siguen en R2. |
+
 ## Problemas encontrados
 
 - **El autoescalado no quitaba ningún nodo con una base de datos**, ni el que él mismo había añadido al vaciar otro: 17 minutos sin candidatos. Arreglado con la marca `safe-to-evict`; aplicada a mano en la prueba, quitó el nodo en 12 minutos sin cortar las escrituras (movió una réplica). **El cambio en el código no se ha probado con un clúster nuevo.**

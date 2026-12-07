@@ -48,7 +48,10 @@ export async function listBackups(spec: Spec, which: Engine, fromCluster?: strin
     ? await (await import("./postgres.js")).listArchives(storage(), cluster)
     : await (await import("./mysql.js")).listDumps(storage(), cluster);
   const kind = which === "postgres" ? "PostgreSQL" : "MySQL";
-  return found.length ? `${kind} copies of cluster '${cluster}':\n${found.join("\n")}` : `Cluster '${cluster}' has no ${kind} copies in the backup storage.`;
+  const what = which === "postgres"
+    ? `PostgreSQL archives of cluster '${cluster}', one per database since it was created: its full copies and every change, so a restore (from: the database, at: a moment) reaches any moment of it`
+    : `MySQL copies of cluster '${cluster}'`;
+  return found.length ? `${what}:\n${found.join("\n")}` :`Cluster '${cluster}' has no ${kind} copies in the backup storage.`;
 }
 
 /** Saves a full copy of a database now, besides the continuous (PostgreSQL) or daily (MySQL) ones. */

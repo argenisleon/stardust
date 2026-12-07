@@ -322,7 +322,7 @@ export async function backupDatabase(name: string, run: Kubectl, opts: Options =
   }]);
   for (let i = 0; i < 360; i++) {
     const { status } = JSON.parse(await run(["get", BACKUPS, backup, ...inDb, "-o", "json"])) as { status?: { phase?: string; error?: string } };
-    if (status?.phase === "completed") return `Saved '${backup}'.`;
+    if (status?.phase === "completed") return `Saved a full copy of '${name}' (${backup}) in its archive, with the changes since. The archive, not each copy, is what the list of backups shows: a restore from it reaches any moment after its first copy.`;
     if (status?.phase === "failed" || status?.phase === "invalid backup definition") throw new SpecError(`The backup of '${name}' failed: ${status.error ?? "no reason given"}`);
     await sleep(5_000);
   }

@@ -120,7 +120,7 @@ Clúster `mcpdb-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con `platf
 | `destroy_plan` y `destroy` sin decir qué hacer con los discos | Listó los 2 discos con su costo y se negó a borrar |
 | `destroy` con `volumes: delete` | Borró los 12 recursos y los 2 discos; no quedó nada |
 
-PostgreSQL usa las mismas herramientas (`engine: postgres`); no se probó por el MCP.
+PostgreSQL usa las mismas herramientas (`engine: postgres`), [probadas por el MCP](postgresql.md#desde-claude-code-con-las-herramientas-mcp-2026-12-07) el 7 de diciembre de 2026.
 
 ## Perder el nodo de la base (2026-12-07)
 
