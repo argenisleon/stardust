@@ -40,9 +40,7 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
-- **Cambiar las instancias de una base que ya existe:** `platform` solo crea las bases; subir `instances` en el spec no hace nada. Un suplente exige 2 en el principal, y en la prueba entre nubes hubo que subirlas con `kubectl` ([docs/standby.md](docs/standby.md#prueba-entre-dos-nubes)).
 - **Suplente entre dos nubes, lo que falta:** solo `traffic: cloudflare` (ver arriba). Con PostgreSQL, MySQL, apps, el DNS y los avisos de un testigo, `failover` y la vuelta ya está probado.
-- **`apps` no actualiza el spec aplicado:** tras cambiar un dominio con `apps`, el suplente compara con el spec viejo del principal y se niega hasta un `apply` completo ([docs/standby.md](docs/standby.md#con-apps-visitantes-y-la-vuelta)).
 - **Usuarios de `vultr_setup`:** los tres probados en clústeres reales el 2026-12-07: despliegue y discos (`docs/standby.md`), y el autoscaler creciendo y encogiéndose (`docs/tokens.md`). Queda por borrar a mano en Vultr la llave `csi` y el usuario `stardust-pruebas` con su política `stardust-pruebas-k8s`, si ya no se usan.
 - **Vigía de nodos apagados en Vultr:** hoy solo pregunta a DigitalOcean. Necesita una imagen nueva del agente.
 - **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.

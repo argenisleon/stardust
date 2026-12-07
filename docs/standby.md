@@ -164,7 +164,7 @@ Lo que enseñó:
 
 - **El balanceador de Vultr no respondía**: el firewall permitía su dirección pública, que no es desde donde llega a los nodos. Corregido ([vultr.md](vultr.md)).
 - **Let's Encrypt da 5 certificados por semana para un mismo dominio.** Las pruebas anteriores los habían gastado con `tienda.stardust-prueba…`, y el principal se quedó sin certificado; el suplente lo dijo ("the main cluster has no certificate yet"). Se siguió con otro nombre. En una prueba repetida, cambie de nombre de dominio.
-- **El comando `apps` no actualiza el spec aplicado** que el suplente compara: tras cambiar el dominio con `apps`, el suplente dijo que el principal no servía ese dominio hasta que se hizo un `apply` completo del principal.
+- **El comando `apps` no actualizaba el spec aplicado** que el suplente compara: tras cambiar el dominio con `apps`, el suplente dijo que el principal no servía ese dominio hasta que se hizo un `apply` completo del principal. Arreglado después: `apps` y `platform` dejan su sección en el spec aplicado (probado en un clúster solo: el dominio nuevo quedó en el spec aplicado; no se repitió con un suplente).
 - **Aplicar el suplente mientras el principal se aplica** falla al leer su estado. Hay que esperar a que termine.
 
 #### Con MySQL y los avisos del testigo

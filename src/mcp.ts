@@ -513,7 +513,7 @@ server.registerTool(
   "platform_plan",
   {
     title: "Platform plan",
-    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, and returns an id. Changes nothing; it never deletes a database. Use it when platform was added to the spec of a cluster already deployed; show it to the user before platform_apply.",
+    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). Use it when platform was added to the spec of a cluster already deployed, or the instances of a database changed; show it to the user before platform_apply.",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },

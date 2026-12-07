@@ -40,7 +40,8 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 
 ## Reglas
 
-- **Cada paso se puede repetir.** Lo que ya está se deja como está: una base existente no se toca, aunque cambie su `size`.
+- **Cada paso se puede repetir.** Lo que ya está se deja como está: una base existente conserva sus datos y su disco, aunque cambie su `size`. Dos cosas sí siguen al spec: la memoria de un Redis y las **instancias de un PostgreSQL** ([postgresql.md](postgresql.md#cambiar-las-instancias)).
+- **`platform` y `apps` dejan su sección en el spec aplicado**, el que comparan el siguiente `plan` y un clúster suplente. Antes solo lo hacía un `apply` completo.
 - **Nunca se borra una base por editar el archivo.** Si una base del clúster ya no está en `platform`, `apply` la conserva y lo dice. Se borra a mano.
 - **Si falla la plataforma, no se despliegan las apps**, que podrían depender de ella. Las máquinas sí quedan creadas. Corrija el problema y ejecute `platform --yes` y luego `apps --yes`.
 - Un nombre no puede repetirse entre MySQL, PostgreSQL y Redis: viven en el mismo espacio de nombres, con un servicio de su nombre.
