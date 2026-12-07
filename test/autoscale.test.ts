@@ -34,6 +34,9 @@ test("an autoscaled pool has the nodes the autoscaler left it with", () => {
   const names = (members?: Record<string, number[]>) => expandNodes(spec, members).filter((n) => n.group === "web").map((n) => n.name);
   assert.deepEqual(names(), ["demo-web-1", "demo-web-2"], "before the first deployment it starts at count");
   assert.deepEqual(names({ web: [4, 1, 3] }), ["demo-web-1", "demo-web-3", "demo-web-4"]);
+  // An apply cut short after web-1 (Vultr out of a size for a moment): the next plan creates the rest of min.
+  assert.deepEqual(names({ web: [1] }), ["demo-web-1", "demo-web-2"]);
+  assert.deepEqual(names({ web: [3] }), ["demo-web-1", "demo-web-3"]);
   assert.deepEqual(
     membersFromState(spec, ["hcloud_server.cp_1", "hcloud_server.web_1", "hcloud_server.web_3", "hcloud_firewall.base", "talos_machine_configuration_apply.web_3", ""]),
     { web: [1, 3] },

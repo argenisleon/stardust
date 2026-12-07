@@ -363,12 +363,22 @@ export type Members = Record<string, number[]>;
  * has whatever nodes the autoscaler left it with, given by `members`; without
  * that (before the first deployment) it starts with 1..count.
  */
+/**
+ * An autoscaled pool never below its minimum: an apply cut short (seen on Vultr, a size out of stock
+ * for a moment) leaves fewer machines than the pool may have, and the next plan must create the rest.
+ */
+function atLeast(indices: number[], min: number): number[] {
+  const out = [...indices];
+  for (let i = 1; out.length < min; i++) if (!out.includes(i)) out.push(i);
+  return out.sort((a, b) => a - b);
+}
+
 export function expandNodes(spec: Spec, members: Members = {}): Node[] {
   const nodes: Node[] = [];
   for (let i = 1; i <= spec.controlPlane.count; i++) nodes.push(makeNode(spec.name, "cp", spec, i, spec.controlPlane.size));
   for (const pool of spec.pools) {
     const known = pool.autoscale ? members[pool.name] : undefined;
-    const indices = known ? [...known].sort((a, b) => a - b) : Array.from({ length: pool.count }, (_, k) => k + 1);
+    const indices = known ? atLeast([...known].sort((a, b) => a - b), pool.autoscale!.min) : Array.from({ length: pool.count }, (_, k) => k + 1);
     for (const i of indices) nodes.push(makeNode(spec.name, pool.name, spec, i, pool.size));
   }
   return nodes;
