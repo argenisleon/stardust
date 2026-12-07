@@ -77,7 +77,7 @@ function appFieldset(a: AppSecrets): string {
 
 async function render(spec: Spec, baseDir: string, env: Env, error?: string): Promise<string> {
   const { apps } = await appSecretsStatus(spec, baseDir);
-  const pw = hasPassword(env) ? "" : passwordField(PASSWORD_ENV, "The password of the secrets files of this repository (at least 16 characters). Everyone who deploys these apps needs it.");
+  const pw = hasPassword(env) ? "" : passwordField(PASSWORD_ENV, "The password of the secrets files of this repository (at least 16 characters). Everyone who deploys these apps needs it. To stop typing it, keep it in Infisical (docs/tokens.md).");
   return page(`Variables of the apps of ${spec.name}`, [
     `<h1>Secret variables of the apps of <code>${esc(spec.name)}</code></h1>`,
     `<p>They are saved encrypted in the repository, in the file each app names. Commit those files; never commit a plain .env.</p>`,

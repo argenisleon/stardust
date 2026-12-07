@@ -6,6 +6,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import type { Holder } from "./credentials.js";
+import { passwordsFromInfisical } from "./infisical.js";
 import { lint } from "./lint.js";
 import { executeRollout, formatRollout, previewRollout, RolloutError } from "./rollout.js";
 import { scale } from "./scale.js";
@@ -132,6 +133,8 @@ async function witnessCommand(file: string, values: WitnessValues): Promise<void
 }
 
 async function main(): Promise<void> {
+  const infisical = await passwordsFromInfisical(process.env);
+  if (infisical) console.error(infisical);
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {

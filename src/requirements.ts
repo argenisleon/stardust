@@ -278,7 +278,7 @@ function appCredentials(spec: Spec): Requirement[] {
       kept: "local",
       secret: true,
       permissions: [],
-      note: "The one the files were encrypted with (secrets-set).",
+      note: "The one the files were encrypted with (secrets-set). It can come from Infisical (docs/tokens.md).",
     });
   }
   return out;

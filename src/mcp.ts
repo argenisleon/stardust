@@ -12,6 +12,7 @@ import * as engine from "./engine.js";
 import { startCredentialsPage, type CredentialsPage } from "./credentials-page.js";
 import { loadCredentials, plannedSpec, requirementsOf, savedNames, type Holder } from "./credentials.js";
 import { lint } from "./lint.js";
+import { passwordsFromInfisical } from "./infisical.js";
 import { formatRequirements } from "./requirements.js";
 import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
 import { scale } from "./scale.js";
@@ -877,4 +878,7 @@ server.registerTool(
   },
 );
 
+// Before any tool runs: the passwords kept in Infisical, when this folder is linked to it.
+const infisical = await passwordsFromInfisical(process.env);
+if (infisical) console.error(infisical);
 await server.connect(new StdioServerTransport());

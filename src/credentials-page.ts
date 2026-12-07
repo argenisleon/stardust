@@ -30,7 +30,7 @@ async function form(spec: Holder, env: Env, error?: string): Promise<string> {
   const list = requirementsOf(spec).filter((r) => r.name !== PASSWORD_ENV);
   const state = (r: Requirement) => (env[r.name]?.trim() ? "set in the environment" : saved.includes(r.name) ? "saved" : r.optional ? `optional: ${r.optional}` : "missing");
   const exists = (await readSecretsFile(credentialsFile(keyOf(spec), env))) !== undefined;
-  const pw = hasPassword(env) ? "" : passwordField(PASSWORD_ENV, exists ? "The password the credentials of this cluster were saved with." : "A password of at least 16 characters to encrypt them. Keep it: without it they cannot be read.");
+  const pw = hasPassword(env) ? "" : passwordField(PASSWORD_ENV, exists ? "The password the credentials of this cluster were saved with." : "A password of at least 16 characters to encrypt them. Keep it: without it they cannot be read. To stop typing it, keep it in Infisical (docs/tokens.md).");
   return page(`Credentials of ${spec.name}`, [
     `<h1>Credentials of <code>${esc(spec.name)}</code></h1>`,
     `<p>They are saved encrypted on this computer, in <code>${esc(credentialsFile(keyOf(spec), env))}</code>. Create each token with only the permissions listed: those kept in the cluster could be read by anyone who takes it.</p>`,

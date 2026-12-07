@@ -21,6 +21,18 @@ Después de crearlos, `check` prueba cada token contra su proveedor, solo leyend
 
 Los tokens del clúster deben ser **distintos** del de despliegue: si alguien compromete el clúster solo obtiene esos, que no pueden borrar la cuenta. `check` y `apply` rechazan un token del clúster igual al de despliegue.
 
+## Las contraseñas en Infisical
+
+`STARDUST_SECRETS_PASSWORD` y `STARDUST_BACKUP_PASSWORD` no se guardan en ningún lado: o están en el entorno, o se escriben en la página de `credentials` en cada sesión. Para no escribirlas, pueden vivir en [Infisical](https://infisical.com) (su nube, el plan gratuito alcanza). stardust las pide al CLI de Infisical al arrancar, y nada más: los tokens siguen cifrados en `~/.stardust`.
+
+1. En Infisical, un proyecto (por ejemplo `stardust`) con las contraseñas en el entorno **Production**, con estos nombres exactos: `STARDUST_SECRETS_PASSWORD` y, si usa copias de seguridad, `STARDUST_BACKUP_PASSWORD`.
+2. El CLI: `scoop bucket add org https://github.com/Infisical/scoop-infisical.git` y `scoop install infisical` en Windows, `brew install infisical/get-cli/infisical` en macOS. Luego `infisical login`, que abre el navegador; la sesión queda en el llavero del sistema.
+3. En la carpeta de sus specs (o una superior): `infisical init`, que escribe `.infisical.yaml` con el id del proyecto. No contiene secretos y puede ir en el repositorio.
+
+Al arrancar, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o sus superiores y, si falta alguna de las dos contraseñas en el entorno, la piden con `infisical secrets get`. Otro entorno de Infisical: `STARDUST_INFISICAL_ENV=dev`. Lo que ya está en el entorno gana. Si el CLI no está, la sesión venció o Infisical no las tiene, stardust lo dice en su registro y pide la contraseña en la página, como siempre.
+
+Para que otra persona despliegue, se le da acceso al proyecto de Infisical en vez de pasarle la contraseña, y se le quita cuando deje de hacerlo.
+
 ## DigitalOcean
 
 Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Custom Scopes**, nunca *Full Access*.

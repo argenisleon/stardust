@@ -17,8 +17,9 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 
 Hoy funcionan con un valor por defecto; cambiar si hace falta.
 
-- **Una contraseña o dos.** La misma `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y las variables de las apps en el repositorio. Si otra persona va a desplegar desde el repositorio, conviene separarlas: compartiría la de las apps sin la de los tokens.
-- **Guardar la contraseña en el llavero del sistema** (Windows Credential Manager, Keychain de macOS), para no escribirla en cada sesión.
+- **Una contraseña o dos.** La misma `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y las variables de las apps en el repositorio. Separarlas antes de que otra persona despliegue Goliiive: compartiría la de las apps sin la de los tokens. Con Infisical, cada una sería un secreto con su propio acceso.
+
+Decidido el 2026-12-06: las contraseñas viven en Infisical Cloud y stardust las toma al arrancar (`docs/tokens.md`, "Las contraseñas en Infisical"), en vez del llavero del sistema.
 
 ## Mejoras propuestas
 
