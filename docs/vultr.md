@@ -75,4 +75,6 @@ La llave del controlador de discos fue otra llave del mismo usuario del desplieg
 
 La primera parte de la prueba se hizo desde una conexión que sale por dos direcciones, con solo una permitida en Vultr: una de cada cuatro conexiones era rechazada. Con las llamadas en paralelo de OpenTofu, casi todo `plan` fallaba; hubo que ejecutarlo en serie (`TF_CLI_ARGS_plan=-parallelism=1`, y lo mismo para `apply` y `destroy`) y repetir los que salían por la dirección rechazada. Con todas las direcciones permitidas no hace falta.
 
-**Sin probar todavía:** PostgreSQL y MySQL con sus copias, las apps, el balanceador, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control, las demás regiones (y sus discos HDD), y un suplente en Vultr de un clúster de DigitalOcean.
+También está probado como **suplente de un clúster de DigitalOcean**, con PostgreSQL en sincronía y `failover` ([standby.md](standby.md#prueba-entre-dos-nubes)).
+
+**Sin probar todavía:** MySQL, una base de datos creada en Vultr con sus copias diarias, las apps, el balanceador, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).

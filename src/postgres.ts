@@ -306,8 +306,13 @@ export async function installPostgres(spec: Spec, config: BackupConfig, run: Kub
   return "PostgreSQL is ready. Create a database with postgres-create --name <name>.";
 }
 
-async function requireInstalled(run: Kubectl): Promise<void> {
-  if (!(await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("PostgreSQL is not installed in this cluster. Run postgres first.");
+/** `other` names the cluster when it is not the one of the command: the main cluster a copy follows. */
+async function requireInstalled(run: Kubectl, other?: string): Promise<void> {
+  if ((await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) return;
+  // Seen on 2026-12-07: a standby applied while its main cluster was still being created was told "this cluster".
+  throw new SpecError(other
+    ? `PostgreSQL is not installed in cluster '${other}', the one to follow. Wait until its apply has ended, or apply it, and try again.`
+    : "PostgreSQL is not installed in this cluster. Run postgres first.");
 }
 
 const exists = async (run: Kubectl, name: string) => (await run(["get", CLUSTERS, name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
@@ -558,7 +563,7 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
   if (peer.spec.name === spec.name) throw new SpecError("--from-spec is the spec of another cluster, the one that has the database.");
   checkDatabase(spec, req);
   await requireInstalled(run);
-  await requireInstalled(peer.run);
+  await requireInstalled(peer.run, peer.spec.name);
   const there = async (path: string) => (await peer.run(["get", CLUSTERS, req.from, ...inDb, "--ignore-not-found", "-o", `jsonpath={${path}}`])).trim();
   if (!(await there(".metadata.name"))) throw new SpecError(`Cluster '${peer.spec.name}' has no database '${req.from}'.`);
   if ((await there(".spec.replica.enabled")) === "true") throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' is itself a replica; follow the main one.`);

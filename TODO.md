@@ -36,7 +36,8 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
-- **Suplente en Vultr de un clúster de DigitalOcean** (el cambio de nube): los discos de Vultr ya funcionan ([docs/vultr.md](docs/vultr.md#probado)). Falta probar PostgreSQL con sus copias en Vultr y después el suplente y `failover` entre las dos nubes. Crea servidores en las dos: pide aprobación del costo.
+- **Cambiar las instancias de una base que ya existe:** `platform` solo crea las bases; subir `instances` en el spec no hace nada. Un suplente exige 2 en el principal, y en la prueba entre nubes hubo que subirlas con `kubectl` ([docs/standby.md](docs/standby.md#prueba-entre-dos-nubes)).
+- **Suplente entre dos nubes, lo que falta:** con apps y `traffic` (el DNS de un testigo), con MySQL, la vuelta y el monitor. El caso base ya está probado.
 - **Llave de discos de Vultr con un usuario aparte:** la prueba usó otra llave del mismo usuario del despliegue. Crear un usuario con solo `block storage`, `instances` y `VFS: list, read` y repetir; la llave `csi` de `stardust-pruebas` se puede borrar después.
 - **Vultr, las direcciones de los nodos en *Access Control*:** la llave de los discos solo funciona desde las direcciones que su usuario permita, y los nodos cambian de dirección al reemplazarse. Decidir si stardust avisa en cada `apply` de las direcciones que hay que permitir, o si se recomienda permitir todas con una llave muy limitada.
 - **Vigía de nodos apagados en Vultr:** hoy solo pregunta a DigitalOcean. Necesita una imagen nueva del agente.

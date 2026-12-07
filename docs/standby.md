@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago) y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Y el 7 de diciembre, [entre dos nubes](#prueba-entre-dos-nubes): el principal en DigitalOcean y el suplente en Vultr. Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago). Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -123,6 +123,29 @@ En DigitalOcean, el 6 de diciembre de 2026: `dn-a` en nyc3 (principal), `dn-b` e
 Lo que se cambió: el `plan` de un suplente ahora dice que lo escrito en él después del failover se pierde (antes solo decía que borraba la base).
 
 Sin probar: con `traffic: cloudflare` (A queda desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente).
+
+### Prueba entre dos nubes
+
+El 7 de diciembre de 2026: el principal `xc-a` en DigitalOcean (`nyc3`) y el suplente `xc-b` en Vultr (`ewr`), cada uno con 1 nodo de control y 2 de trabajo. PostgreSQL `tienda` de 1 GiB con 2 instancias y 100 filas; sin apps ni `traffic`.
+
+| Paso | Resultado |
+|---|---|
+| `apply` del principal, con PostgreSQL | 7 min 45 s |
+| `apply` del suplente en Vultr, hasta tener los nodos | 5 min 4 s |
+| `apply` del suplente, crear la copia | 2 min 40 s; quedó con las 100 filas |
+| Escribir una fila en DigitalOcean | En Vultr al momento; Vultr figura como réplica síncrona (`sync`) del principal |
+| Escribir en Vultr antes del `failover` | Rechazado: solo lee |
+| Apagar los 2 nodos de trabajo del principal y `failover` en Vultr | 142 s; las 101 filas estaban, y aceptó escrituras |
+| `destroy` de los dos, con sus discos | Vultr: 27 recursos y 4 discos. DigitalOcean: 14 recursos y 2 discos en 41 s |
+
+Lo que hubo que hacer a mano, y lo que enseñó:
+
+- **Las direcciones de los nodos de Vultr** hay que permitirlas a la llave de sus discos antes de que el suplente pueda crear la copia ([vultr.md](vultr.md)). `apply` las lista; la copia espera hasta entonces.
+- **El principal necesita 2 instancias** de la base. Se creó con 1, y stardust no cambia las instancias de una base que ya existe: se subió a 2 en el clúster con `kubectl`.
+- **Aplicar el suplente mientras el principal se está creando** falla con un aviso que decía "este clúster" cuando hablaba del principal. Ahora nombra al principal y dice que se espere a su `apply`.
+- **`destroy` del principal apagado** dice que se use `restore-state` y después `destroy`, y así funcionó. Un `destroy` cortado a medias dejó la carpeta sin su estado; `restore-state` lo recuperó de la copia en disco.
+
+Sin probar entre dos nubes: las apps y `traffic`, MySQL, la vuelta (el principal viejo como suplente del nuevo) y el [monitor](monitor.md).
 
 ## Límites
 
