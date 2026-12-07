@@ -314,41 +314,50 @@ async function fromCluster(cache: Map<string, Vars>, secret: string, run: Kubect
   return cached;
 }
 
+type Held = { vars: Record<string, string>; digest: string };
+const nothing: Held = { vars: {}, digest: "" };
+
+/** The variables of the app's project in Infisical, read once per project, environment and folder. */
+async function vaultVars(app: App, cache: Map<string, Held>): Promise<Held> {
+  if (!app.infisical) return nothing;
+  const key = JSON.stringify(app.infisical);
+  const held = cache.get(key) ?? (await infisicalVars(app.infisical));
+  cache.set(key, held);
+  return held;
+}
+
+/** The variables of the app's encrypted file, opened once per file. */
+async function fileVars(app: App, cache: Map<string, Held>, opts: Pick<DeployOptions, "baseDir" | "secretsPassword">): Promise<Held> {
+  if (!app.secrets) return nothing;
+  if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets, read from the folder of its spec: give plan the spec file (specFile), not its text, or use apps_plan and apps_apply.`);
+  const file = path.resolve(opts.baseDir, app.secrets);
+  let held = cache.get(file);
+  if (!held) {
+    const text = await readSecretsFile(file);
+    if (text === undefined) throw new SpecError(`App '${app.name}' has secrets in ${app.secrets}, which does not exist. Create it with secrets-set.`);
+    held = { vars: decryptSecrets(text, opts.secretsPassword ?? secretsPassword(), app.secrets), digest: fileDigest(text) };
+    cache.set(file, held);
+  }
+  return held;
+}
+
 /** The secret variables of each app that has `secrets`, `infisical`, `database` or `redis`, with a digest that changes when they do. */
-export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<Map<string, { vars: Record<string, string>; digest: string }>> {
-  const out = new Map<string, { vars: Record<string, string>; digest: string }>();
-  const files = new Map<string, { vars: Record<string, string>; digest: string }>();
+export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<Map<string, Held>> {
+  const out = new Map<string, Held>();
+  const files = new Map<string, Held>();
+  const vaults = new Map<string, Held>();
   const secrets = new Map<string, Vars>();
   const none: Vars = { vars: {}, version: "" };
-  const vaults = new Map<string, { vars: Record<string, string>; digest: string }>();
   for (const app of apps.filter((a) => a.secrets || a.infisical || a.database || a.redis)) {
-    let fromVault = { vars: {} as Record<string, string>, digest: "" };
-    if (app.infisical) {
-      const key = JSON.stringify(app.infisical);
-      const cached = vaults.get(key) ?? (await infisicalVars(app.infisical));
-      vaults.set(key, cached);
-      fromVault = cached;
-    }
-    let fromFile = { vars: {} as Record<string, string>, digest: "" };
-    if (app.secrets) {
-      if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets, read from the folder of its spec: give plan the spec file (specFile), not its text, or use apps_plan and apps_apply.`);
-      const file = path.resolve(opts.baseDir, app.secrets);
-      let cached = files.get(file);
-      if (!cached) {
-        const text = await readSecretsFile(file);
-        if (text === undefined) throw new SpecError(`App '${app.name}' has secrets in ${app.secrets}, which does not exist. Create it with secrets-set.`);
-        cached = { vars: decryptSecrets(text, opts.secretsPassword ?? secretsPassword(), app.secrets), digest: fileDigest(text) };
-        files.set(file, cached);
-      }
-      fromFile = cached;
-    }
+    const fromVault = await vaultVars(app, vaults);
+    const fromFile = await fileVars(app, files, opts);
     const fromDb = app.database
       ? await fromCluster(secrets, `${app.database}-app`, run, `App '${app.name}' uses database '${app.database}', which this cluster does not have. Create it with mysql-create or postgres-create.`, (raw) => databaseEnv(raw, DATABASES))
       : none;
     const fromRedis = app.redis
       ? await fromCluster(secrets, secretOf(app.redis), run, `App '${app.name}' uses Redis '${app.redis}', which this cluster does not have. Add it to platform.redis and run platform.`, redisEnv)
       : none;
-    // What the cluster gives wins over a file that names another.
+    // What the cluster gives wins over a file that names another, and the file over Infisical.
     const digest = [fromVault.digest, fromFile.digest, fromDb.version && `-${app.database}.${fromDb.version}`, fromRedis.version && `-${app.redis}.r${fromRedis.version}`].join("");
     out.set(app.name, { vars: { ...fromVault.vars, ...fromFile.vars, ...fromDb.vars, ...fromRedis.vars }, digest });
   }

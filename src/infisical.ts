@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { App } from "./spec.js";
 
 /** The Infisical environment of the linked project to read at start; prod unless the user says otherwise. */
-export const INFISICAL_ENV = "STARDUST_INFISICAL_ENV";
+const INFISICAL_ENV = "STARDUST_INFISICAL_ENV";
 
 type Env = Record<string, string | undefined>;
 /** Runs the infisical CLI and returns its stdout; replaced by a fake in tests. */
@@ -55,6 +55,12 @@ export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), ru
   } catch (err) {
     return `Could not read the credentials from Infisical: ${(err as Error).message}. Run 'infisical login', or enter them on the page as before.`;
   }
+}
+
+/** At the start of the CLI and the MCP server: the credentials, and a line on stderr when Infisical is used. */
+export async function takeInfisicalCredentials(): Promise<void> {
+  const note = await credentialsFromInfisical(process.env);
+  if (note) console.error(note);
 }
 
 type Source = NonNullable<App["infisical"]>;
