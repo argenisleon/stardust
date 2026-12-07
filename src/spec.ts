@@ -51,8 +51,8 @@ const Pool = z.object({
 const App = z.object({
   name: Name.refine((n) => !n.startsWith("stardust-"), "names starting with 'stardust-' are reserved"),
   image: z.string().regex(
-    /^ghcr\.io\/[a-z0-9]+([._-]+[a-z0-9]+)*(\/[a-z0-9]+([._-]+[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})?$/,
-    "must be an image in ghcr.io, in lowercase, such as ghcr.io/owner/app or ghcr.io/owner/app:main",
+    /^(ghcr|docker)\.io\/[a-z0-9]+([._-]+[a-z0-9]+)*(\/[a-z0-9]+([._-]+[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})?$/,
+    "must be an image in ghcr.io or a public one in docker.io, in lowercase, such as ghcr.io/owner/app:main or docker.io/library/nginx:1.29",
   ),
   /**
    * Where the application listens; it also receives it as PORT. Without it the

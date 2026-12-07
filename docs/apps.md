@@ -41,7 +41,7 @@ apps:
 | `autoscale` | Entre `min` y `max` réplicas, para mantener el uso de CPU cerca de `cpuPercent` (70) | Réplicas fijas |
 | `env` | Variables de entorno. **No ponga contraseñas**: quedan en el archivo | Ninguna |
 
-Use `replicas` o `autoscale`, no los dos. Solo se admiten imágenes de `ghcr.io`.
+Use `replicas` o `autoscale`, no los dos. Se admiten imágenes de `ghcr.io` (públicas o privadas, con el token de [requirements](tokens.md)) e imágenes **públicas** de Docker Hub, escritas completas: `docker.io/library/nginx:1.29`, `docker.io/valkey/valkey:9.2`. El token de ghcr.io nunca se envía a Docker Hub. Los nodos descargan de Docker Hub sin cuenta, con su límite de descargas por dirección; para la imagen propia de una app, mejor ghcr.io.
 
 El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30443, como en [`examples/digitalocean-apps.yaml`](../examples/digitalocean-apps.yaml).
 

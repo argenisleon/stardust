@@ -58,7 +58,9 @@ test("the spec accepts apps and rejects the ones that could not work", () => {
   assert.deepEqual([app.cpu, app.memory, app.autoscale!.cpuPercent], ["100m", "256Mi", 70]);
   assert.equal(parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['203.0.113.7/32']\ncontrolPlane: {}").apps, undefined);
   const bad = (extra: string, message: RegExp) => assert.throws(() => spec(`  - { name: shop, port: 3000, ${extra} }`), message, extra);
-  bad("image: docker.io/acme/shop", /ghcr\.io/);
+  bad("image: quay.io/acme/shop", /ghcr\.io or a public one in docker\.io/);
+  bad("image: docker.io/nginx", /docker\.io\/library\/nginx/);
+  assert.equal(spec("  - { name: web, port: 80, image: docker.io/library/nginx:1.29 }").apps![0]!.image, "docker.io/library/nginx:1.29");
   bad("image: ghcr.io/Acme/shop", /lowercase/);
   bad("image: ghcr.io/acme/shop, replicas: 2, autoscale: { min: 1, max: 3 }", /not both/);
   bad("image: ghcr.io/acme/shop, autoscale: { min: 4, max: 3 }", /min must not be greater/);
@@ -178,6 +180,15 @@ test("the registry is asked for the digest of a tag, with the token when there i
   assert.deepEqual(authFromDockerConfig(dockerConfig("ghcr.io", auth), "ghcr.io"), auth);
   assert.deepEqual(authFromDockerConfig(JSON.stringify({ auths: { "ghcr.io": { auth: Buffer.from("me:p:at").toString("base64") } } }), "ghcr.io"), auth);
   assert.equal(authFromDockerConfig(dockerConfig("ghcr.io", auth), "docker.io"), undefined);
+});
+
+test("a Docker Hub image is looked up anonymously, and the token of ghcr.io never goes there", async () => {
+  const hub = registry({ "library/nginx:1.29": DIGEST });
+  assert.equal(await resolveDigest("docker.io/library/nginx:1.29", { username: "me", password: "ghcr-secret" }, hub.fetch), DIGEST);
+  assert.match(hub.requests[0]!.url, /^https:\/\/auth\.docker\.io\/token\?service=registry\.docker\.io&scope=repository%3Alibrary%2Fnginx%3Apull$/);
+  assert.equal(hub.requests[0]!.authorization, undefined, "no token sent to Docker Hub");
+  assert.equal(hub.requests[1]!.url, "https://registry-1.docker.io/v2/library/nginx/manifests/1.29");
+  await assert.rejects(resolveDigest("quay.io/acme/shop", undefined, hub.fetch), /only images in ghcr\.io and docker\.io/);
 });
 
 test("the deployer changes an app only when its tag points to another image", async () => {

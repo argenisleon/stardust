@@ -15,6 +15,16 @@ export interface RegistryAuth {
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
+/**
+ * The registries an app may come from: where to ask for a token, and where
+ * its API is. Only ghcr.io gets the registry token: a Docker Hub image must be
+ * public, and the token of one registry is never sent to another.
+ */
+const REGISTRIES: Record<string, { token: string; service: string; api: string; private: boolean }> = {
+  "ghcr.io": { token: "https://ghcr.io/token", service: "ghcr.io", api: "https://ghcr.io", private: true },
+  "docker.io": { token: "https://auth.docker.io/token", service: "registry.docker.io", api: "https://registry-1.docker.io", private: false },
+};
+
 export function parseImage(image: string): ImageRef {
   const m = /^([^/]+)\/([^:@]+)(?::([^@]+))?(?:@(sha256:[0-9a-f]{64}))?$/.exec(image);
   if (!m) throw new Error(`'${image}' is not an image reference.`);
@@ -37,15 +47,19 @@ export async function resolveDigest(image: string, auth?: RegistryAuth, fetchFn:
   const ref = parseImage(image);
   if (ref.digest) return ref.digest;
   const name = `${ref.registry}/${ref.repository}:${ref.tag}`;
+  const registry = REGISTRIES[ref.registry];
+  if (!registry) throw new Error(`${name}: only images in ${Object.keys(REGISTRIES).join(" and ")} can be deployed.`);
+  if (!registry.private) auth = undefined;
   const signal = () => AbortSignal.timeout(20_000);
   const basic = auth ? { authorization: `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString("base64")}` } : undefined;
-  const tokenUrl = `https://${ref.registry}/token?service=${ref.registry}&scope=${encodeURIComponent(`repository:${ref.repository}:pull`)}`;
+  const tokenUrl = `${registry.token}?service=${registry.service}&scope=${encodeURIComponent(`repository:${ref.repository}:pull`)}`;
   const granted = await fetchFn(tokenUrl, { headers: basic, signal: signal() });
   if (!granted.ok) {
     throw new Error(`${name}: ${auth ? "the registry refused the token" : "the image is private or does not exist; a token is needed"} (HTTP ${granted.status}).`);
   }
   const { token } = (await granted.json()) as { token?: string };
-  const res = await fetchFn(`https://${ref.registry}/v2/${ref.repository}/manifests/${ref.tag}`, {
+  // HEAD: Docker Hub does not count it against its pull limits.
+  const res = await fetchFn(`${registry.api}/v2/${ref.repository}/manifests/${ref.tag}`, {
     method: "HEAD", headers: { accept: ACCEPT, authorization: `Bearer ${token}` }, signal: signal(),
   });
   if (res.status === 404) throw new Error(`${name} does not exist yet. Push it first.`);
