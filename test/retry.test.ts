@@ -21,6 +21,17 @@ test("a connection that did not get through is tried again, and waits between tr
   assert.deepEqual(waited, [1, 2]);
 });
 
+test("apply is tried again when it could not fetch the schema it validates against: nothing was sent yet", async () => {
+  // Found on DigitalOcean, from a network that drops a share of connections.
+  const schema = flaky(1, 'kubectl apply failed: error: error validating "STDIN": error validating data: Get "https://201.79.48.149:6443/openapi/v2?timeout=32s": read tcp 192.168.3.5:49371->201.79.48.149:6443: wsarecv: A connection attempt failed because the connected party did not properly respond after a period of time');
+  assert.equal(await retryUnreachable(schema.attempt, [1], async () => {}), "ok");
+  assert.equal(schema.calls(), 2);
+  // A manifest the cluster found wrong is not the network.
+  const invalid = flaky(1, 'kubectl apply failed: error: error validating "STDIN": error validating data: ValidationError(Deployment.spec): unknown field "replica"');
+  await assert.rejects(retryUnreachable(invalid.attempt, [1], async () => {}), /unknown field/);
+  assert.equal(invalid.calls(), 1);
+});
+
 test("it gives up after the last wait, and never repeats a request the cluster answered", async () => {
   const sleep = async () => {};
   const down = flaky(10, "tofu init failed:\nError: Get \"https://1.2.3.4:6443/api\": dial tcp 1.2.3.4:6443: i/o timeout");

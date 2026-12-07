@@ -19,9 +19,12 @@ export class EngineError extends Error {}
 /**
  * The connection to the cluster's API was not made, so the request never
  * reached it and trying again is safe. Some networks drop a share of new
- * connections; right after a machine starts, so does the API.
+ * connections; right after a machine starts, so does the API. Also when
+ * `kubectl apply` could not fetch the schema it validates a manifest against:
+ * that comes before anything is sent (found on DigitalOcean, a read that
+ * timed out on an open connection).
  */
-const UNREACHABLE = /dial tcp|connectex|Unable to connect to the server|i\/o timeout|TLS handshake timeout|connection refused|no route to host/i;
+const UNREACHABLE = /dial tcp|connectex|Unable to connect to the server|i\/o timeout|TLS handshake timeout|connection refused|no route to host|error validating data: Get "[^"]*\/openapi\//i;
 export const RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000];
 
 export async function retryUnreachable<T>(

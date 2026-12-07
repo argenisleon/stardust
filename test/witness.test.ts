@@ -70,6 +70,9 @@ test("compileWitness: one machine open on 443 only, a fixed address, and a certi
     // Outbound on DigitalOcean is all ports; inbound is 443 only on every provider.
     assert.deepEqual(ports.filter((p) => p !== "1-65535"), ["443"], provider);
   }
+  // A tag on DigitalOcean would need tag: create, and stay in the account after the witness is removed.
+  const droplet = (compileWitness({ name: "t", provider: "digitalocean", region: "tor1" }) as { resource: { digitalocean_droplet: { this: Record<string, unknown> } } }).resource.digitalocean_droplet.this;
+  assert.equal(droplet.tags, undefined);
 });
 
 test("witnessCost: the machine and its address, in the provider's currency", () => {

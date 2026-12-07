@@ -66,7 +66,7 @@ stardust monitor b.yaml --yes
 
 Para cambiar los ajustes (otro correo, añadir ntfy), se repiten el plan y el `--plan-id`: la máquina se reemplaza y durante unos 3 minutos nadie vigila. Los clústeres siguen informando a la misma dirección.
 
-Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Para borrar el testigo: `stardust witness testigo.yaml --remove --yes`.
+Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Para borrar el testigo: `stardust witness testigo.yaml --remove --yes`. No deja nada en la cuenta: en DigitalOcean la máquina no lleva etiquetas, que sobrevivirían al testigo. Hasta el 2026-12-06 llevaba `stardust-witness`; si queda vacía en la cuenta, se puede borrar a mano. En un testigo creado antes, el siguiente plan quita la etiqueta; el proveedor de DigitalOcean la cambia sin recrear la máquina, pero revise que el plan diga `update` y no `replace` (no se ha probado).
 
 ## DNS en los testigos
 

@@ -186,8 +186,9 @@ export function compileWitness(w: Witness): Obj {
     });
   } else {
     res("digitalocean_reserved_ip", "this", { region: w.region });
+    // No tags: the firewall finds the machine by its id, and a tag would need tag: create and outlive the witness.
     res("digitalocean_droplet", "this", {
-      name, image: "debian-13-x64", size: machine.type, region: w.region, user_data: userData, ipv6: false, tags: ["stardust-witness"],
+      name, image: "debian-13-x64", size: machine.type, region: w.region, user_data: userData, ipv6: false,
     });
     res("digitalocean_reserved_ip_assignment", "this", { ip_address: "${digitalocean_reserved_ip.this.ip_address}", droplet_id: "${digitalocean_droplet.this.id}" });
     res("digitalocean_firewall", "this", {
