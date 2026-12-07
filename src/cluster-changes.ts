@@ -61,6 +61,7 @@ export async function previewPlatformChange(t: Target): Promise<string> {
   return [
     `Would install in cluster '${t.spec.name}' what is missing of: ${pieces.join(", ")}.`,
     "Databases that already exist are left as they are; none is ever deleted.",
+    ...(t.spec.platform?.redis.length ? ["A Redis that already exists only gets the memory of the spec, if it changed: it restarts for a few seconds and keeps its jobs."] : []),
     idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply"),
   ].join("\n");
 }

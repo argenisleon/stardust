@@ -37,6 +37,25 @@ When load varies, give the pool `autoscale: { min, max }` instead of resizing it
 
 Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not with stardust. Every stardust cluster ships with metrics-server, so a `HorizontalPodAutoscaler` works out of the box; suggest one when the user expects variable load. Pods only spread over nodes that exist: if the autoscaler may need more capacity than the pool has, scale the pool too.
 
+## Databases and queues
+
+What the apps need inside the cluster goes in `platform` (DigitalOcean only for now, with `storage: true` for the disks); apps point at it by name:
+
+```yaml
+platform:
+  storage: true
+  mysql: [{ name: shop, size: 20 }]            # GiB; or postgres: [{ name, size, instances }]
+  redis: [{ name: queue, memory: 256Mi }]      # size: GiB of disk, 1 by default
+apps:
+  - { name: web, image: ghcr.io/acme/shop, port: 80, database: shop, redis: queue }
+  - { name: worker, image: ghcr.io/acme/shop, command: [php, artisan, queue:work], database: shop, redis: queue }
+```
+
+- **A queue does not always need Redis.** Most frameworks can keep jobs in the database (Laravel's `database` queue driver): suggest that for a few jobs a minute, and Redis when there are many, when the app already uses Redis (Horizon, caches, locks), or when the user asks.
+- Redis here is Valkey (same protocol, BSD license), one instance, written to its disk every second so a restart keeps the jobs, and it never evicts keys: when `memory` is full it refuses new jobs. Size `memory` for the jobs that can pile up; its disk is small.
+- A Redis is not copied to a standby cluster: give the standby its own Redis in its `platform`; jobs waiting when it takes over are lost.
+- A worker is an app without `port`, with the same image and a `command`.
+
 ## Spec format
 
 ```yaml

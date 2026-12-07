@@ -14,7 +14,7 @@ platform:
   storage: true            # los discos de las copias
 standby:
   of: a.yaml               # el spec de A, desde la carpeta de este
-  databases: [tienda]      # de la platform de A: PostgreSQL o MySQL, según A
+  databases: [tienda]      # de la platform de A: PostgreSQL o MySQL, según A; un Redis no se copia (ver redis.md)
   traffic: cloudflare      # opcional: Cloudflare delante de los dos,
                            # o { witness: [testigo.yaml, testigo2.yaml] }: el DNS de los testigos
 apps:                      # las mismas que A, con los mismos dominios

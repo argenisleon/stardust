@@ -132,6 +132,7 @@ apps:
     port: 80
     secrets: secrets/tienda.env    # desde la carpeta del spec; varias apps pueden compartirlo
     database: tienda               # opcional: una base del clúster (MySQL o PostgreSQL)
+    redis: cola                    # opcional: un Redis del clúster; da REDIS_URL, REDIS_HOST, REDIS_PORT y REDIS_PASSWORD
 ```
 
 | Orden | Qué hace |
@@ -185,7 +186,7 @@ El desplegador es un pod con la imagen del agente de stardust. Solo puede leer y
 ## Límites
 
 - **Sin panel web:** los logs se ven con `kubectl -n stardust-apps logs deployment/tienda`.
-- **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md), [MySQL](mysql.md) o un servicio externo).
+- **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) o un servicio externo).
 - **Con 1 réplica**, cambiar su nodo corta la app; `validate` lo avisa.
 - **Un puerto y un contenedor por app.** Las tareas programadas van en un [proceso de fondo](#procesos-de-fondo) que las lanza, no como CronJob.
 - **La imagen de las apps es para `linux/amd64`**, que es lo que construye el archivo generado.

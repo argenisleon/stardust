@@ -4,6 +4,7 @@ import * as engine from "./engine.js";
 import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
 import path from "node:path";
 import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
+import { redisEnv, secretOf } from "./redis.js";
 import { SpecError, type App, type Spec } from "./spec.js";
 
 /** Where the databases of the cluster keep how to reach them (postgres.ts, mysql.ts). */
@@ -298,12 +299,27 @@ export function appWarnings(spec: Spec): string[] {
   ];
 }
 
-/** The secret variables of each app that has `secrets` or `database`, with a digest that changes when they do. */
+type Vars = { vars: Record<string, string>; version: string };
+
+/** The variables from a secret of the namespace of the databases, read once per secret. */
+async function fromCluster(cache: Map<string, Vars>, secret: string, run: Kubectl, missing: string, read: (raw: string) => Record<string, string>): Promise<Vars> {
+  let cached = cache.get(secret);
+  if (!cached) {
+    const raw = await run(["get", "secret", secret, "-n", DATABASES, "--ignore-not-found", "-o", "json"]);
+    if (!raw.trim()) throw new SpecError(missing);
+    cached = { vars: read(raw), version: String((JSON.parse(raw) as { metadata?: { resourceVersion?: string } }).metadata?.resourceVersion ?? "") };
+    cache.set(secret, cached);
+  }
+  return cached;
+}
+
+/** The secret variables of each app that has `secrets`, `database` or `redis`, with a digest that changes when they do. */
 export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<Map<string, { vars: Record<string, string>; digest: string }>> {
   const out = new Map<string, { vars: Record<string, string>; digest: string }>();
   const files = new Map<string, { vars: Record<string, string>; digest: string }>();
-  const databases = new Map<string, { vars: Record<string, string>; version: string }>();
-  for (const app of apps.filter((a) => a.secrets || a.database)) {
+  const secrets = new Map<string, Vars>();
+  const none: Vars = { vars: {}, version: "" };
+  for (const app of apps.filter((a) => a.secrets || a.database || a.redis)) {
     let fromFile = { vars: {} as Record<string, string>, digest: "" };
     if (app.secrets) {
       if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets, read from the folder of its spec: give plan the spec file (specFile), not its text, or use apps_plan and apps_apply.`);
@@ -317,19 +333,15 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
       }
       fromFile = cached;
     }
-    let fromDb = { vars: {} as Record<string, string>, version: "" };
-    if (app.database) {
-      let cached = databases.get(app.database);
-      if (!cached) {
-        const raw = await run(["get", "secret", `${app.database}-app`, "-n", DATABASES, "--ignore-not-found", "-o", "json"]);
-        if (!raw.trim()) throw new SpecError(`App '${app.name}' uses database '${app.database}', which this cluster does not have. Create it with mysql-create or postgres-create.`);
-        cached = { vars: databaseEnv(raw, DATABASES), version: String((JSON.parse(raw) as { metadata?: { resourceVersion?: string } }).metadata?.resourceVersion ?? "") };
-        databases.set(app.database, cached);
-      }
-      fromDb = cached;
-    }
-    // The database of the cluster wins over a file that names another.
-    out.set(app.name, { vars: { ...fromFile.vars, ...fromDb.vars }, digest: `${fromFile.digest}${fromDb.version ? `-${app.database}.${fromDb.version}` : ""}` });
+    const fromDb = app.database
+      ? await fromCluster(secrets, `${app.database}-app`, run, `App '${app.name}' uses database '${app.database}', which this cluster does not have. Create it with mysql-create or postgres-create.`, (raw) => databaseEnv(raw, DATABASES))
+      : none;
+    const fromRedis = app.redis
+      ? await fromCluster(secrets, secretOf(app.redis), run, `App '${app.name}' uses Redis '${app.redis}', which this cluster does not have. Add it to platform.redis and run platform.`, redisEnv)
+      : none;
+    // What the cluster gives wins over a file that names another.
+    const digest = [fromFile.digest, fromDb.version && `-${app.database}.${fromDb.version}`, fromRedis.version && `-${app.redis}.r${fromRedis.version}`].join("");
+    out.set(app.name, { vars: { ...fromFile.vars, ...fromDb.vars, ...fromRedis.vars }, digest });
   }
   return out;
 }
@@ -337,7 +349,7 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
   const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
-  const extra = [app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : ""].filter(Boolean).join(", ");
+  const extra = [app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : ""].filter(Boolean).join(", ");
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
@@ -348,7 +360,7 @@ export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOpt
   if (!apps.length && !stale.length) return "The spec has no apps and the cluster has none: nothing to do.";
   // Names only: the values are never printed.
   let secrets: string[] = [];
-  if (apps.some((a) => a.secrets || a.database)) {
+  if (apps.some((a) => a.secrets || a.database || a.redis)) {
     try {
       secrets = [...(await appEnvs(apps, run, opts))].map(([name, { vars }]) => `Would give ${name} ${Object.keys(vars).length} secret variable(s): ${Object.keys(vars).sort().join(", ")}.`);
     } catch (err) {

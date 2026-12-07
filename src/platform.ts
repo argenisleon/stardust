@@ -5,7 +5,7 @@ import { installStorage, storageToken } from "./storage.js";
 
 /**
  * The `platform` section of the spec: what `apply` installs after the machines
- * and before the apps, in this order: volumes, MySQL, PostgreSQL. Each step can
+ * and before the apps, in this order: volumes, MySQL, PostgreSQL, Redis. Each step can
  * run again. Databases are created once; one that leaves the spec is kept, and
  * `apply` says so: deleting data is never a side effect of editing the file.
  */
@@ -24,13 +24,44 @@ const ofKind = async (run: Kubectl, kind: string, namespace: string, label?: str
   return ((JSON.parse(raw) as { items?: { metadata: { name: string } }[] }).items ?? []).map((i) => i.metadata.name);
 };
 
+type Existing = { mysql: string[]; postgres: string[]; redis: string[] };
+type Engine = keyof Existing;
+const ENGINES: Record<Engine, string> = { mysql: "MySQL", postgres: "PostgreSQL", redis: "Redis" };
+
 /** The databases of the cluster, by engine. Empty lists when an engine is not installed. */
-async function existing(run: Kubectl): Promise<{ mysql: string[]; postgres: string[] }> {
+async function existing(run: Kubectl): Promise<Existing> {
   const crd = (await run(["get", "crd", "clusters.postgresql.cnpg.io", "--ignore-not-found", "-o", "name"])).trim();
   return {
     mysql: await ofKind(run, "statefulsets", NS, "stardust.dev/mysql"),
     postgres: crd ? await ofKind(run, "clusters.postgresql.cnpg.io", NS) : [],
+    redis: await ofKind(run, "statefulsets", NS, "stardust.dev/redis"),
   };
+}
+
+/** A name the spec gives to one engine, taken in the cluster by another, is refused before anything changes. */
+function checkNames(spec: Spec, before: Existing): void {
+  const p = spec.platform!;
+  for (const engine of Object.keys(ENGINES) as Engine[]) {
+    for (const { name } of p[engine]) {
+      const other = (Object.keys(ENGINES) as Engine[]).find((e) => e !== engine && before[e].includes(name));
+      if (other) throw new SpecError(`'${name}' is a ${ENGINES[other]} database in this cluster; give the ${ENGINES[engine]} one another name.`);
+    }
+  }
+}
+
+async function applyRedis(spec: Spec, before: Existing, run: Kubectl, log: (message: string) => void): Promise<string[]> {
+  const { createRedis, resizeRedis } = await import("./redis.js");
+  const lines: string[] = [];
+  for (const r of spec.platform!.redis) {
+    // Its memory follows the spec: the way out when a queue fills up. Its disk does not.
+    if (before.redis.includes(r.name)) {
+      lines.push(await resizeRedis(r, run, { log }));
+      continue;
+    }
+    await createRedis(r, run, { log });
+    lines.push(`Redis '${r.name}': created, ${r.memory} of memory, ${r.size} GiB of disk.`);
+  }
+  return lines;
 }
 
 /** Variables it needs, checked before anything changes. */
@@ -53,6 +84,7 @@ export function describePlatform(spec: Spec): string[] {
     ...(p.storage ? ["volumes on DigitalOcean disks"] : []),
     ...p.mysql.map((d) => `MySQL '${d.name}' (${d.size} GiB)`),
     ...p.postgres.map((d) => `PostgreSQL '${d.name}' (${d.instances} x ${d.size} GiB)`),
+    ...p.redis.map((r) => `Redis '${r.name}' (${r.memory} of memory, ${r.size} GiB of disk)`),
   ];
 }
 
@@ -65,9 +97,7 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
   const config = platformNeeds(spec, env);
   const lines: string[] = [];
   const before = await existing(run);
-  // Both engines keep how to reach a database in <name>-app: a name of the other engine is refused before anything changes.
-  for (const db of p.mysql) if (before.postgres.includes(db.name)) throw new SpecError(`'${db.name}' is a PostgreSQL database in this cluster; give the MySQL one another name.`);
-  for (const db of p.postgres) if (before.mysql.includes(db.name)) throw new SpecError(`'${db.name}' is a MySQL database in this cluster; give the PostgreSQL one another name.`);
+  checkNames(spec, before);
 
   if (p.storage) {
     log("Installing volumes");
@@ -100,10 +130,11 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
       lines.push(`PostgreSQL '${db.name}': created, ${db.instances} x ${db.size} GiB.`);
     }
   }
+  if (p.redis.length) lines.push(...(await applyRedis(spec, before, run, log)));
   // Never deleted here: removing a line of the spec must not remove data.
   // The copies a standby keeps are its standby section's (the old main's own are replaced there).
-  const wanted = new Set([...p.mysql, ...p.postgres].map((d) => d.name).concat(spec.standby?.databases ?? []));
-  const kept = [...before.mysql.map((n) => `MySQL '${n}'`), ...before.postgres.map((n) => `PostgreSQL '${n}'`)].filter((d) => !wanted.has(d.split("'")[1]!));
+  const wanted = new Set([...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name).concat(spec.standby?.databases ?? []));
+  const kept = (Object.keys(ENGINES) as Engine[]).flatMap((e) => before[e].map((n) => `${ENGINES[e]} '${n}'`)).filter((d) => !wanted.has(d.split("'")[1]!));
   if (kept.length) lines.push(`Kept, though the spec does not list them: ${kept.join(", ")}. Delete them by hand if they are no longer needed.`);
   return lines;
 }

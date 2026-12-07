@@ -16,6 +16,7 @@ const Ipv4Cidr = z
   .regex(/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/, "must be an IPv4 CIDR such as 203.0.113.7/32");
 
 const Port = z.number().int().min(1).max(65535);
+const Memory = z.string().regex(/^[1-9]\d*(Mi|Gi)$/, "must be memory such as 256Mi or 1Gi");
 
 /** Talos API, trustd, Kubernetes API and KubeSpan: their own rules decide who reaches them. */
 export const RESERVED_PORTS = [50000, 50001, 6443, 51820];
@@ -67,7 +68,7 @@ const App = z.object({
   domain: z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as app.example.com").optional(),
   /** What each replica asks for. Memory is also its limit. */
   cpu: z.string().regex(/^([1-9]\d*m|[1-9]\d*|\d+\.\d+)$/, "must be CPU such as 250m or 1").default("100m"),
-  memory: z.string().regex(/^[1-9]\d*(Mi|Gi)$/, "must be memory such as 256Mi or 1Gi").default("256Mi"),
+  memory: Memory.default("256Mi"),
   /** 2 when neither this nor `autoscale` is given. */
   replicas: z.number().int().min(1).max(100).optional(),
   /** Adds and removes replicas to keep their CPU use near `cpuPercent` of what they ask for. */
@@ -85,6 +86,8 @@ const App = z.object({
   secrets: z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p) && !p.split(/[\\/]/).includes(".."), "must be a path inside the folder of the spec, such as secrets/shop.env").optional(),
   /** A database of the cluster (MySQL or PostgreSQL): the app gets how to reach it as DATABASE_URL and DB_ variables. */
   database: Name.optional(),
+  /** A Redis of the platform: the app gets how to reach it as REDIS_URL and REDIS_HOST, REDIS_PORT, REDIS_PASSWORD. */
+  redis: Name.optional(),
   /** Not for passwords: these are stored in the spec. */
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
 }).strict();
@@ -103,6 +106,8 @@ const Platform = z.object({
   mysql: z.array(z.object({ name: DbName, size: DbSize }).strict()).default([]),
   /** With replicas on other nodes and continuous backups (postgres.ts). GiB of disk of each instance. */
   postgres: z.array(z.object({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) }).strict()).default([]),
+  /** For queues and caches, one instance each, kept on its disk and never evicting (redis.ts). GiB of disk; memory of the instance. */
+  redis: z.array(z.object({ name: DbName, size: DbSize.default(1), memory: Memory.default("256Mi") }).strict()).default([]),
 }).strict();
 
 /** Another spec, from the folder of this one: both are deployed from the same place. */
@@ -200,14 +205,15 @@ function checkApps(spec: Raw, ctx: Ctx): void {
 function checkPlatform(spec: Raw, ctx: Ctx): void {
   const platform = spec.platform;
   if (!platform) return;
-  const dbs = [...platform.mysql.map((d, i) => ({ ...d, path: ["platform", "mysql", i, "name"] })), ...platform.postgres.map((d, i) => ({ ...d, path: ["platform", "postgres", i, "name"] }))];
+  const named = (kind: "mysql" | "postgres" | "redis") => platform[kind].map((d, i) => ({ name: d.name, path: ["platform", kind, i, "name"] }));
+  const dbs = [...named("mysql"), ...named("postgres"), ...named("redis")];
   const names = new Set<string>();
   for (const db of dbs) {
-    // Both keep how to reach them in the secret <name>-app.
+    // All live in one namespace, with a service of their name.
     if (names.has(db.name)) issue(ctx, db.path, `database name '${db.name}' is used twice`);
     names.add(db.name);
   }
-  if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases need storage: true for their disks");
+  if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases and Redis need storage: true for their disks");
   if (platform.storage && spec.provider !== "digitalocean") issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean for now");
   const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
   platform.postgres.forEach((db, i) => {
@@ -215,11 +221,21 @@ function checkPlatform(spec: Raw, ctx: Ctx): void {
   });
 }
 
+/** An app names a Redis where it wants a database, or the other way round: caught here when the platform lists them. */
+function checkAppLinks(spec: Raw, ctx: Ctx): void {
+  const redis = new Set((spec.platform?.redis ?? []).map((r) => r.name));
+  const dbs = new Set([...(spec.platform?.mysql ?? []), ...(spec.platform?.postgres ?? [])].map((d) => d.name));
+  (spec.apps ?? []).forEach((app, i) => {
+    if (app.database && redis.has(app.database)) issue(ctx, ["apps", i, "database"], `'${app.database}' is a Redis: give it as redis: ${app.database}`);
+    if (app.redis && dbs.has(app.redis)) issue(ctx, ["apps", i, "redis"], `'${app.redis}' is a database: give it as database: ${app.redis}`);
+  });
+}
+
 function checkStandby(spec: Raw, ctx: Ctx): void {
   const standby = spec.standby;
   if (!standby) return;
   const platform = spec.platform;
-  const own = new Set([...(platform?.mysql ?? []), ...(platform?.postgres ?? [])].map((d) => d.name));
+  const own = new Set(platform ? [...platform.mysql, ...platform.postgres, ...platform.redis].map((d) => d.name) : []);
   standby.databases.forEach((name, i) => {
     if (own.has(name)) issue(ctx, ["standby", "databases", i], `'${name}' is also in platform: a copy of the main cluster's cannot be created empty too`);
     if (standby.databases.indexOf(name) !== i) issue(ctx, ["standby", "databases", i], `'${name}' is listed twice`);
@@ -242,7 +258,7 @@ function checkPools(spec: Raw, ctx: Ctx): void {
 }
 
 export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
-  for (const check of [checkInbound, checkApps, checkPlatform, checkStandby, checkPools]) check(spec, ctx);
+  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPools]) check(spec, ctx);
 });
 
 export type Spec = z.infer<typeof SpecSchema>;

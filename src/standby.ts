@@ -51,6 +51,7 @@ export function databasesOf(spec: Spec, main: Spec): { name: string; engine: Eng
     if (pg) return { name, engine: "postgres" as const, size: pg.size, instances: pg.instances };
     const my = main.platform?.mysql.find((d) => d.name === name);
     if (my) return { name, engine: "mysql" as const, size: my.size, instances: 1 };
+    if (main.platform?.redis.some((r) => r.name === name)) throw new SpecError(`'${name}' is a Redis of cluster '${main.name}': it is not copied. List a Redis in the platform of this cluster instead; it starts empty.`);
     throw new SpecError(`The platform of cluster '${main.name}' has no database '${name}'.`);
   });
 }

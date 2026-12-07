@@ -23,7 +23,7 @@ pools: [{ name: web, count: 2 }]
 platform: ${platform}`);
 
 /** A cluster with these MySQL and PostgreSQL databases, answering what the installers ask. */
-function cluster(opts: { mysql?: string[]; postgres?: string[]; operator?: boolean } = {}) {
+function cluster(opts: { mysql?: string[]; postgres?: string[]; redis?: string[]; operator?: boolean } = {}) {
   const calls: string[] = [];
   const created: string[] = [];
   const list = (names: string[]) => JSON.stringify({ items: names.map((name) => ({ metadata: { name } })) });
@@ -34,6 +34,8 @@ function cluster(opts: { mysql?: string[]; postgres?: string[]; operator?: boole
     if (line.startsWith("get storageclass")) return "storageclass.storage.k8s.io/stardust";
     if (line.startsWith("get crd clusters.postgresql.cnpg.io")) return opts.postgres ? "crd/clusters" : "";
     if (line.startsWith("get statefulsets -n databases -l stardust.dev/mysql")) return list(opts.mysql ?? []);
+    if (line.startsWith("get statefulsets -n databases -l stardust.dev/redis")) return list(opts.redis ?? []);
+    if (/^get secret [a-z-]+-redis /.test(line)) return JSON.stringify({ data: { "valkey.conf": Buffer.from("maxmemory 201326592\n").toString("base64") } });
     if (line.startsWith("get clusters.postgresql.cnpg.io -n databases")) return list(opts.postgres ?? []);
     const one = /^get clusters\.postgresql\.cnpg\.io ([a-z0-9-]+) /.exec(line);
     if (one) return created.includes(`Cluster/${one[1]}`) ? `cluster/${one[1]}` : "";
@@ -49,27 +51,28 @@ function cluster(opts: { mysql?: string[]; postgres?: string[]; operator?: boole
 
 test("the platform is checked with the rest of the spec", () => {
   const s = spec("{ storage: true, mysql: [{ name: tienda }], postgres: [{ name: blog, size: 5 }] }");
-  assert.deepEqual(s.platform, { storage: true, mysql: [{ name: "tienda", size: 10 }], postgres: [{ name: "blog", size: 5, instances: 2 }] });
-  assert.throws(() => spec("{ mysql: [{ name: tienda }] }"), /databases need storage: true/);
+  assert.deepEqual(s.platform, { storage: true, mysql: [{ name: "tienda", size: 10 }], postgres: [{ name: "blog", size: 5, instances: 2 }], redis: [] });
+  assert.throws(() => spec("{ mysql: [{ name: tienda }] }"), /databases and Redis need storage: true/);
   assert.throws(() => spec("{ storage: true, mysql: [{ name: x }], postgres: [{ name: x }] }"), /'x' is used twice/);
   assert.throws(() => spec("{ storage: true, postgres: [{ name: blog, instances: 3 }] }"), /3 instances need as many nodes/);
   assert.throws(() => spec("{ storage: true }", "hetzner"), /only available on DigitalOcean/);
   assert.throws(() => spec("{ storage: true, mysql: [{ name: Tienda }] }"), /lowercase/);
-  assert.throws(() => spec("{ storage: true, redis: [] }"), /redis/);
+  assert.throws(() => spec("{ storage: true, mongo: [] }"), /mongo/);
 });
 
 test("plan names what apply installs, and stops early without the variables it needs", () => {
-  const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog }] }");
-  assert.deepEqual(describePlatform(s), ["volumes on DigitalOcean disks", "MySQL 'tienda' (20 GiB)", "PostgreSQL 'blog' (2 x 10 GiB)"]);
+  const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog }], redis: [{ name: cola }] }");
+  assert.deepEqual(describePlatform(s), ["volumes on DigitalOcean disks", "MySQL 'tienda' (20 GiB)", "PostgreSQL 'blog' (2 x 10 GiB)", "Redis 'cola' (256Mi of memory, 1 GiB of disk)"]);
   assert.equal(platformNeeds(s, env)?.bucket, "backups");
   assert.throws(() => platformNeeds(s, { STARDUST_CSI_TOKEN: "x" }), /STARDUST_BACKUP_/);
   assert.throws(() => platformNeeds(s, {}), /STARDUST_CSI_TOKEN/);
   assert.equal(platformNeeds(spec("{ storage: true }"), { STARDUST_CSI_TOKEN: "x" }), undefined, "volumes alone need no backups");
+  assert.equal(platformNeeds(spec("{ storage: true, redis: [{ name: cola }] }"), { STARDUST_CSI_TOKEN: "x" }), undefined, "nor does Redis");
 });
 
 test("the cost counts the disks of the databases", () => {
-  const lines = estimate(spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog, size: 5 }] }")).lines;
-  assert.deepEqual(lines.filter((l) => l.item.startsWith("disk")).map((l) => [l.quantity, l.monthly]), [[20, 2], [10, 1]]);
+  const lines = estimate(spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog, size: 5 }], redis: [{ name: cola, size: 3 }] }")).lines;
+  assert.deepEqual(lines.filter((l) => l.item.startsWith("disk")).map((l) => [l.quantity, l.monthly]), [[20, 2], [10, 1], [3, 0.3]]);
 });
 
 test("the cost of a standby says the disks of its copies are not counted", async () => {
@@ -89,19 +92,22 @@ standby: { of: a.yaml, databases: [tienda] }`);
 
 test("apply installs in order what is missing, and keeps the databases the spec dropped", async () => {
   const dir = tempDir("stardust-platform-");
-  const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }, { name: vieja }], postgres: [{ name: blog }] }");
-  const c = cluster({ mysql: ["vieja", "olvidada"], postgres: ["antigua"], operator: true });
+  const s = spec("{ storage: true, mysql: [{ name: tienda, size: 20 }, { name: vieja }], postgres: [{ name: blog }], redis: [{ name: cola }, { name: cache }] }");
+  const c = cluster({ mysql: ["vieja", "olvidada"], postgres: ["antigua"], redis: ["cache", "suelta"], operator: true });
   const lines = await applyPlatform(s, c.run, { dir, env });
   assert.deepEqual(lines, [
     "Volumes: ready.",
     "MySQL 'tienda': created, 20 GiB.",
     "MySQL 'vieja': already there.",
     "PostgreSQL 'blog': created, 2 x 10 GiB.",
-    "Kept, though the spec does not list them: MySQL 'olvidada', PostgreSQL 'antigua'. Delete them by hand if they are no longer needed.",
+    "Redis 'cola': created, 256Mi of memory, 1 GiB of disk.",
+    "Redis 'cache': already there.",
+    "Kept, though the spec does not list them: MySQL 'olvidada', PostgreSQL 'antigua', Redis 'suelta'. Delete them by hand if they are no longer needed.",
   ]);
   // Volumes first, then MySQL, then PostgreSQL; nothing deleted.
   const at = (text: string) => c.created.findIndex((k) => k.includes(text));
-  assert.ok(at("csi-do-controller") < at("StatefulSet/tienda") && at("StatefulSet/tienda") < at("Cluster/blog"));
+  assert.ok(at("csi-do-controller") < at("StatefulSet/tienda") && at("StatefulSet/tienda") < at("Cluster/blog") && at("Cluster/blog") < at("StatefulSet/cola"));
+  assert.ok(!c.created.includes("StatefulSet/cache"), "an existing Redis is left alone");
   assert.ok(!c.created.includes("StatefulSet/vieja"), "an existing database is left alone");
   assert.ok(!c.calls.some((l) => l.startsWith("delete")));
   assert.ok(!c.calls.some((l) => l.includes("cnpg-1.")), "the operator was there, so it is not downloaded again");
@@ -126,4 +132,7 @@ test("a name taken by the other engine stops before creating anything", async ()
   const c = cluster({ postgres: ["tienda"] });
   await assert.rejects(applyPlatform(spec("{ storage: true, mysql: [{ name: tienda }] }"), c.run, { dir, env }), /PostgreSQL database in this cluster/);
   assert.ok(!c.created.includes("StatefulSet/tienda"));
+  const r = cluster({ mysql: ["cola"] });
+  await assert.rejects(applyPlatform(spec("{ storage: true, redis: [{ name: cola }] }"), r.run, { dir, env }), /'cola' is a MySQL database in this cluster; give the Redis one another name/);
+  assert.ok(!r.created.includes("StatefulSet/cola"));
 });
