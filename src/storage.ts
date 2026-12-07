@@ -1,5 +1,6 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { guardManifests } from "./node-guard.js";
 import { expandNodes, SpecError, type Spec } from "./spec.js";
 
 /**
@@ -161,6 +162,8 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
         },
       },
     },
+    // Lets go of the disks of a machine that is powered off, instead of after 6 minutes.
+    ...guardManifests("csi-do-token"),
   ];
 }
 

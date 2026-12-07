@@ -2,5 +2,5 @@
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
   "ignorePatterns": ["tools/oxlint/anti-slop/**"],
   "ignoreDependencies": ["@oxlint/plugins"],
-  "entry": ["test/run.mjs", "test/*.test.ts", "scripts/*.ts", "oxlint.config.ts"]
+  "entry": ["src/*-main.ts", "test/run.mjs", "test/*.test.ts", "scripts/*.ts", "oxlint.config.ts"]
 }
