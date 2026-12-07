@@ -28,7 +28,7 @@ const ACTIONS: Record<string, string[]> = {
   "block storage": crud("storage.block"),
   "VFS: list, read": ["storage.vfs.List", "storage.vfs.Read"],
   "ISOs: list, read": ["compute.iso.List", "compute.iso.Read"],
-  "firewall groups: list, read, create, update, delete": crud("network.firewall"),
+  "firewall groups: list, read, update": ["network.firewall.List", "network.firewall.Read", "network.firewall.Update"],
 };
 const POLICY_VERSION = "2026-03-20";
 

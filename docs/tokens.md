@@ -102,7 +102,7 @@ Una llave de API tiene los permisos de su usuario. Cree un usuario para stardust
 | Token | Permisos |
 |---|---|
 | `VULTR_API_KEY` | `instances`, `ISOs`, `firewall groups`, y `load balancers` si el spec tiene balanceador |
-| `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, `ISOs: list, read`, `firewall groups: list, read, create, update, delete`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos. El OpenTofu del autoscaler lee la ISO de Talos y el firewall, y cada nodo nuevo agrega sus reglas al firewall (medido el 2026-12-07). |
+| `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, `ISOs: list, read`, `firewall groups: list, read, update`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos. El OpenTofu del autoscaler lee la ISO de Talos y el firewall, y cada nodo que agrega o quita cambia las reglas del firewall: Vultr lo cuenta como `update` del grupo, sin `create` ni `delete` (medido el 2026-12-07). |
 | `STARDUST_CSI_TOKEN` (volúmenes) | La llave de **otro** usuario con `block storage`, `instances` y `VFS: list, read`; en *Access Control*, las direcciones de los nodos, que cambian cuando se reemplazan |
 
 El controlador de discos lista los sistemas de archivos de Vultr (VFS) antes de crear un disco, aunque nunca crea ninguno: sin `VFS: list, read` las reclamaciones quedan en `Pending` con un 403. `check` lo comprueba.
@@ -130,7 +130,7 @@ Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y 
 
 **Las direcciones de los nodos** solo se conocen con el clúster en marcha. Si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, justo después de crear las máquinas y antes de instalar los discos: no crea usuarios ni llaves, solo cambia *Access Control*, y si falla avisa sin detener el `apply`. En un clúster nuevo espera hasta 3 minutos a que los nodos del spec se registren; si alguno falta, lo avisa y hay que llamar a `vultr_setup_plan` cuando estén en `Ready`. Después de un `rollout`, o cuando el autoscaler agrega nodos, llame a `vultr_setup_plan`: agrega las nuevas y quita las de los nodos que ya no están. Sin eso los discos quedan en `Pending` y el autoscaler falla.
 
-**Un usuario de servicio nuevo no permite ninguna dirección.** Antes del `apply`, `check` da `Unauthorized IP address` para las llaves del autoscaler y de los discos: es lo esperado.
+**Un usuario de servicio nuevo no permite ninguna dirección.** Por eso el de discos permite también `adminCidrs`: `destroy` lista y borra los discos desde su computadora.
 
 Las llaves se guardan como las de Cloudflare: cifradas, o en el proyecto de Infisical enlazado. Una llave ya puesta cuyo usuario no creó stardust no se toca.
 
@@ -151,7 +151,22 @@ Con la llave de un usuario de servicio cuya política tenía solo esas acciones,
 
 La llave de instalación funcionó solo después de permitir en su usuario **las dos** direcciones por las que sale esta conexión: con una, la mitad de las llamadas daban `Unauthorized IP address`. Al terminar se borraron los 3 usuarios y las 3 políticas.
 
-Sin probar: un clúster real con estas llaves (solo se leyó con ellas), el paso de `apply` que permite los nodos (lo cubren los tests), y guardar en Infisical.
+#### En un clúster real, el mismo día
+
+Clúster `vreal` en `ewr` (1 nodo de control y un grupo `web` de 2 a 3 con autoescalado y discos), solo con la llave de instalación y la contraseña: todas las llaves de Vultr las creó `vultr-setup`.
+
+| Qué | Resultado |
+|---|---|
+| `plan` y `apply` con la llave de despliegue creada por stardust | Creó los 27 recursos. Su política (instancias, ISOs y firewall) bastó: no hicieron falta `compute.iso.ListPublic` ni `metrics.instance.*`. |
+| El paso nuevo de `apply` | Permitió las 3 direcciones de los nodos en los usuarios del autoscaler y de los discos, antes de instalar los discos. |
+| Un disco de 1 GiB con la llave de discos | Creado, conectado y escrito en 12 s. |
+| Autoscaler creciendo de 2 a 3 nodos | Con solo `instances` falló: su OpenTofu lee la ISO y el firewall. Se midió agregando permisos de a uno: necesita `compute.iso.List`/`Read` y `network.firewall.List`/`Read`/`Update`. Las reglas del nodo nuevo se crean con `Update` del grupo: sin `network.firewall.Create` ni `Delete`, creció en 2 min (de la carga a los pods corriendo) y se encogió (borró la máquina y sus 3 reglas). |
+| `vultr-setup` tras el crecimiento | Detectó el nodo nuevo y lo permitió en los dos usuarios. |
+| `destroy` | La primera vez se negó sin borrar nada: lista los discos con la llave de discos desde esta computadora, y su usuario solo permitía los nodos. Ahora el usuario de discos permite también `adminCidrs` (el mismo arreglo llegó a la vez desde otra prueba); con eso borró los 32 recursos y la cuenta quedó sin servidores, ISOs, firewalls ni discos. Se borraron también los 3 usuarios y sus políticas. |
+
+Encontró además dos problemas de stardust, ya arreglados: la imagen del agente 0.1.9 rechazaba un spec de Vultr con discos (el autoscaler no arrancaba; ahora 0.1.10), y un `apply` cortado por Vultr (un tamaño agotado un momento) dejaba un grupo con autoescalado por debajo de su mínimo, sin que el siguiente `plan` creara lo que faltaba.
+
+Sin probar: guardar las llaves en Infisical, y un grupo con balanceador (el autoscaler necesitaría también `load balancers`).
 
 ## Google Cloud
 

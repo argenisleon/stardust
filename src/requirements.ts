@@ -202,8 +202,8 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
   }),
   vultr: (d) => ({
     // Measured on Vultr on 2026-12-07: the agent's OpenTofu reads the Talos ISO and the firewall group, and a
-    // new node adds its rules to that group.
-    permissions: ["instances", "ISOs: list, read", "firewall groups: list, read, create, update, delete", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
+    // node added or removed changes its rules, which Vultr counts as updating the group (no create or delete).
+    permissions: ["instances", "ISOs: list, read", "firewall groups: list, read, update", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
     create: "https://my.vultr.com/settings/#settingsapi",
     note: "The key of another Vultr user with only these permissions; in Access Control allow only the addresses of the nodes.",
   }),

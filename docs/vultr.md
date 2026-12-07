@@ -82,4 +82,6 @@ También probados, en esa prueba del suplente: un **balanceador** delante de un 
 
 También probados el 7 de diciembre: **MySQL** como copia en sincronía de uno en DigitalOcean, su `failover`, los avisos del testigo y un clúster desplegado con los usuarios de `vultr_setup` ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
 
-**Sin probar todavía:** MySQL creado en Vultr desde cero, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
+**Autoescalado:** probado el 2026-12-07 de 2 a 3 nodos y de vuelta, con las llaves de `vultr_setup` ([tokens.md](tokens.md#en-un-clúster-real-el-mismo-día)). El autoscaler necesita leer la ISO y el firewall y actualizar el firewall, además de las instancias.
+
+**Sin probar todavía:** MySQL creado en Vultr desde cero, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout`, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
