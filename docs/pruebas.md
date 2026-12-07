@@ -53,6 +53,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Redis cambiando de nodo al apagarse el suyo (dos veces); app con imagen de Docker Hub seguida por el agente 0.1.7 | DigitalOcean, nyc3 | 53,5 s y 45,8 s sin cola, 0 trabajos perdidos; nginx fijado a su digest sin errores | [redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026), [apps.md](apps.md#prueba-en-digitalocean) |
 | 2026-12-07 | MySQL perdiendo su nodo, con un worker de Laravel real (`queue:work`, `predis`) | DigitalOcean, nyc3 | MySQL de vuelta en 6 min 48 s; 0 de 753 trabajos perdidos; el worker se retrasó 4 min y medio más por las esperas de reinicio | [mysql.md](mysql.md#perder-el-nodo-de-la-base-2026-12-07), [redis.md](redis.md#un-worker-de-laravel-real-7-de-diciembre-de-2026) |
 | 2026-12-07 | Credenciales y variables de la app desde Infisical: Goliiive con sus variables de `dev`, por el MCP | DigitalOcean, nyc3 | El MCP tomó los 9 tokens de Infisical; `web` arrancó con 157 variables y la base del clúster; `apply` 10 min | [apps.md](apps.md#variables-en-infisical), [tokens.md](tokens.md#credenciales-en-infisical) |
+| 2026-12-07 | Telemetría: métricas de nodos, pods y 3 bases en el testigo, Grafana, reemplazo del testigo | DigitalOcean, sfo3 (testigo) + nyc3 | 8 107 series; el reemplazo (3 min 56 s) no perdió ninguna muestra | [telemetria.md](telemetria.md#probado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -63,7 +64,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría en el testigo (VictoriaMetrics, Grafana, `platform.telemetry`) | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: token limitado, varios clústeres, volumen lleno, por el MCP | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

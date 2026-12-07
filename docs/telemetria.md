@@ -1,6 +1,6 @@
 # Telemetría
 
-> **Sin probar en una nube todavía.** Lo que hay está cubierto por pruebas automáticas (`test/telemetry.test.ts`, `test/witness-server.test.ts`): los manifiestos, la compilación del testigo, las rutas y las llaves del servidor, la consulta y la página local de Grafana. Falta comprobar en DigitalOcean que el testigo instala VictoriaMetrics y Grafana, que las métricas llegan y que el panel las muestra.
+> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Sin probar: un token limitado a la lista de `requirements` y varios clústeres en el mismo testigo.
 
 Las métricas de los clústeres (CPU, memoria, disco y red de cada nodo; CPU, memoria y reinicios de cada pod; uso de los volúmenes; PostgreSQL, MySQL y Redis) se guardan en el [testigo](witness.md), fuera de los clústeres, y se ven en Grafana. Un clúster caído no se lleva consigo las métricas que explican por qué cayó.
 
@@ -53,13 +53,13 @@ Los dos se descargan comprobando su suma publicada. El único puerto abierto sig
 
 | Pieza | Qué mide |
 |---|---|
-| `vmagent` | Recoge cada 30 s y envía al testigo. Si el testigo no responde, guarda hasta 400 MB en su disco y los envía después. |
+| `vmagent` | Recoge cada 30 s y envía al testigo. Si el testigo no responde, guarda hasta 520 MiB en el disco del nodo y los envía después. |
 | `node-exporter` (uno por nodo) | CPU, memoria, disco y red de cada nodo. |
 | `kube-state-metrics` | Pods que reinician o no arrancan, réplicas de cada despliegue. No lee los secretos. |
 | Las métricas de los kubelets | CPU y memoria de cada contenedor, uso de cada volumen. |
 | PostgreSQL | Sus propias métricas (CloudNativePG las publica). |
 | Un exporter por base MySQL y por Redis | Conexiones, consultas, memoria, llaves. Leen la contraseña del secreto de su base. |
-| Las apps que lo pidan | Con las anotaciones `prometheus.io/scrape: "true"` y `prometheus.io/port` en sus pods. |
+| Las apps que lo pidan | Con las anotaciones `prometheus.io/scrape: "true"` y `prometheus.io/port` en sus pods; ese puerto tiene que estar entre los `ports` del contenedor. |
 
 Cada métrica lleva la etiqueta `cluster` con el nombre del clúster, así que varios clústeres comparten el testigo y el panel deja elegir cuál ver.
 
@@ -104,9 +104,31 @@ Consultas útiles:
 | «No data» | El clúster aún no aplicó `platform.telemetry`, o `vmagent` no llega al testigo: `kubectl -n stardust-telemetry logs deploy/vmagent`. |
 | Grafana responde 502 | Grafana no arrancó en el testigo (en la primera creación tarda unos minutos en instalarse). |
 
+## Probado
+
+En DigitalOcean, el 7 de diciembre de 2026, con la CLI: testigo `vigia` en sfo3 (`telemetry: { disk: 10, retention: 7 }`) y clúster `tel-do` en nyc3 (1 nodo de control y 1 nodo pequeños; MySQL `tienda`, PostgreSQL `pedidos` de 1 instancia y Redis `cola`).
+
+| Paso | Resultado |
+|---|---|
+| Crear el testigo | Respondió 3 min 12 s después de `--plan-id`, con VictoriaMetrics y Grafana instalados en el volumen. |
+| Crear el clúster con `platform.telemetry` | 13 min en total; la telemetría se instaló al final, con exporters para `cola` y `tienda`. |
+| Métricas | A los pocos minutos, 8 107 series: los 6 trabajos (`node`, `kubelet`, `cadvisor`, `kube-state-metrics`, `databases`, `apps`) arriba y ninguno caído. `mysql_up`, `redis_up` y `cnpg_collector_up` en 1. |
+| `--open` | Grafana abrió sin contraseña en `127.0.0.1`. El panel `stardust` mostró datos en todas sus filas (nodos, pods, volúmenes, PostgreSQL, MySQL, Redis). Sin la cookie de la dirección, 403. |
+| Llaves | La de escribir, la del monitor y la de leer al escribir: 403. La de leer, 200. La ruta de borrar series: 403 con cualquier llave. Los puertos 8428 y 3000 no responden desde fuera. |
+| Reemplazar la máquina del testigo (cambiar `retention`) | El plan reemplazó la máquina y no tocó el volumen. Tardó 3 min 56 s. La muestra más antigua seguía ahí, y durante el corte hubo 2 muestras por minuto: vmagent guardó en su disco lo que no pudo enviar (32 envíos fallidos, 0 descartados) y lo mandó al volver. |
+| Quitar `telemetry` del spec del clúster | `platform` borró el espacio de nombres, los exporters y los permisos; las bases siguieron igual. |
+| Borrar | Clúster (12 recursos y 3 discos) y testigo (7 recursos, con el volumen) borrados; nada quedó en la cuenta. |
+
+Lo que encontró la prueba, ya corregido:
+
+- Las consultas justo después de instalar dicen «No data» durante uno o dos minutos: VictoriaMetrics tarda en mostrar las series nuevas.
+- Los pods con varios puertos (cert-manager) daban objetivos duplicados en el trabajo `apps`: ahora solo se lee el puerto que nombra la anotación.
+- vmagent no acepta menos de unos 512 MiB de cola en disco y subía solo el valor por encima del límite del `emptyDir`: ahora son 520 MiB, con 640 Mi de límite.
+- Tras crear un testigo con telemetría, el siguiente paso que se mostraba solo hablaba del monitor: ahora dice también cómo enviarle las métricas.
+
 ## Sin probar todavía
 
-- Todo en una nube real: creación del testigo con el volumen, la instalación en el arranque, la llegada de las métricas y el panel.
-- Que `node-exporter` funcione en Talos con el espacio de nombres en `privileged`.
-- Que el token del testigo baste con los permisos de `block_storage` que pide `requirements` (vea [tokens.md](tokens.md)).
-- Reemplazar la máquina del testigo sin perder las métricas del volumen.
+- Un token de DigitalOcean limitado a la lista de `requirements` (la prueba usó uno con más permisos; vea [tokens.md](tokens.md)).
+- Varios clústeres enviando al mismo testigo.
+- El volumen lleno: qué pasa cuando las métricas no caben en `disk`.
+- Desde Claude Code con las herramientas MCP (`telemetry_query`, `telemetry_open`); la prueba usó la CLI, que llama al mismo código.

@@ -139,6 +139,7 @@ Open it in the browser; it stays open for 2 hours, or until Ctrl+C.`);
 const applyWitness: WitnessAction = async (w, file, values, witness) => {
   console.log(await witness.applyWitness(w, values["plan-id"] ?? ""));
   console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
+  if (w.telemetry) console.log(`For its metrics: platform: { telemetry: { witness: ${path.basename(file)} } }, and stardust platform <cluster spec>.`);
 };
 
 const planWitness: WitnessAction = async (w, file, _values, witness) => {

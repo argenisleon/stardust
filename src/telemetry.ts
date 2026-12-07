@@ -82,6 +82,8 @@ export function scrapeConfig(): Obj {
         kubernetes_sd_configs: [{ role: "pod" }],
         relabel_configs: [
           { source_labels: ["__meta_kubernetes_pod_annotation_prometheus_io_scrape"], regex: "true", action: "keep" },
+          // One target per pod: the container port the annotation names (a pod with several ports gave duplicates).
+          { source_labels: ["__meta_kubernetes_pod_annotation_prometheus_io_port", "__meta_kubernetes_pod_container_port_number"], action: "keep_if_equal" },
           { source_labels: ["__meta_kubernetes_pod_annotation_prometheus_io_path"], regex: "(.+)", target_label: "__metrics_path__" },
           { source_labels: ["__address__", "__meta_kubernetes_pod_annotation_prometheus_io_port"], regex: "([^:]+)(?::\\d+)?;(\\d+)", replacement: "$1:$2", target_label: "__address__" },
           { source_labels: ["__meta_kubernetes_namespace"], target_label: "namespace" },
@@ -130,8 +132,8 @@ function vmagent(cluster: string, witness: Endpoint): Obj[] {
                 "-remoteWrite.tlsCAFile=/config/ca.crt",
                 `-remoteWrite.label=cluster=${cluster}`,
                 "-remoteWrite.tmpDataPath=/buffer",
-                // While the witness does not answer, up to this much waits on the disk; the oldest goes first.
-                "-remoteWrite.maxDiskUsagePerURL=400MB",
+                // While the witness does not answer, up to this much waits on the disk; the oldest goes first. vmagent takes no less than about 512 MiB.
+                "-remoteWrite.maxDiskUsagePerURL=520MiB",
               ],
               ports: [{ name: "http", containerPort: 8429 }],
               resources: { requests: { cpu: "50m", memory: "128Mi" }, limits: { memory: "256Mi" } },
@@ -141,7 +143,7 @@ function vmagent(cluster: string, witness: Endpoint): Obj[] {
             volumes: [
               { name: "config", configMap: { name: "vmagent" } },
               { name: "key", secret: { secretName: "telemetry-key" } },
-              { name: "buffer", emptyDir: { sizeLimit: "500Mi" } },
+              { name: "buffer", emptyDir: { sizeLimit: "640Mi" } },
             ],
           },
         },

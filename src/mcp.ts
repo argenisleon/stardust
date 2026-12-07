@@ -663,7 +663,7 @@ server.registerTool(
   async ({ specFile, planId }) => {
     try {
       const { w, witness } = await witnessAt(specFile);
-      return text(`${await witness.applyWitness(w, planId)}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.`);
+      return text(`${await witness.applyWitness(w, planId)}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
     } catch (err) {
       return fail(err);
     }
