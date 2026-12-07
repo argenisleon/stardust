@@ -158,6 +158,8 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
 | Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
 | Cloudflare, balanceador | Sin probar. |
-| Hetzner, Vultr, Google Cloud | Sin probar con tokens limitados. Las pruebas de esos proveedores usaron tokens con todos los permisos. |
+| Vultr, despliegue | **Probado** el 2026-12-07 ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
+| Vultr, volúmenes y autoscaler | Sin probar. |
+| Hetzner, Google Cloud | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
 | Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`); no se comprobó aquí que la llave estuviera limitada a un bucket. |

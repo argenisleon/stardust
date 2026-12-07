@@ -1,0 +1,69 @@
+# Vultr
+
+> **Probado el 7 de diciembre de 2026** en `ewr` (Nueva Jersey): primer despliegue, `destroy` y el controlador de discos instalado. **Los discos todavía no se han probado de principio a fin**; ver "Probado" al final.
+
+Un clúster en Vultr se describe como cualquier otro, con `provider: vultr`:
+
+```yaml
+name: shop
+provider: vultr
+region: ewr
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { size: small, count: 1 }
+pools:
+  - { name: web, size: small, count: 2 }
+platform:
+  storage: true        # discos de Vultr; ver volumenes.md
+```
+
+## La llave de API
+
+En Vultr una llave tiene los permisos de su usuario, y solo funciona desde las direcciones que ese usuario permita.
+
+1. Cree un usuario solo para stardust (*Account → Users*), con la API habilitada y **solo** los permisos que lista `requirements`: instancias, ISOs y firewall, más balanceadores si el spec tiene uno.
+2. En *Access Control* de ese usuario, permita su dirección pública con `/32`. No active "Allow all IPv4".
+3. Guarde la llave con `credentials` (o en Infisical), como `VULTR_API_KEY`.
+
+**Si su conexión sale por varias direcciones** (dos proveedores de internet, o un router que reparte la carga), permita todas. Vultr rechaza cada conexión que llegue por una que no esté en la lista, con `Unauthorized IP address: …`, y `plan` y `apply` fallan a ratos. `check` dice qué dirección fue rechazada.
+
+**Una llave limitada no puede leer la cuenta.** `check` la da por válida si puede leer las instancias, y avisa de que no puede listar qué más permite.
+
+## Cómo arranca un nodo
+
+Vultr no tiene imágenes de Talos, así que stardust sube la ISO de Talos a la cuenta (una por clúster) y cada servidor arranca de ella. Talos se instala entonces en el disco, con el instalador de la misma versión.
+
+- La ISO se descarga de la fábrica de imágenes de Talos. La fábrica responde con una redirección a una dirección firmada que **dura una hora**, y Vultr no sigue redirecciones: `plan` resuelve esa dirección y la deja en el plan. **Aplique el plan antes de una hora**; `plan` lo avisa cuando la ISO está por crearse. Pasada la hora, vuelva a planificar.
+- Una vez creada, la ISO no cambia aunque cada `plan` resuelva una dirección distinta. Una versión nueva de Talos la reemplaza.
+
+## Límites
+
+- **Tamaños:** Vultr solo permite subir de tamaño, no bajar. `scale` y `rollout` lo rechazan antes de empezar.
+- **Discos:** NVMe solo en `ewr` y `ams`; en las demás regiones, HDD de 40 GB como mínimo ([volumenes.md](volumenes.md#vultr)).
+- **Sin vigía de nodos apagados:** si un nodo se apaga, Kubernetes tarda 6 minutos en soltar sus discos.
+- **Desplegar desde GitHub Actions** ([ci.md](ci.md)) solo existe para DigitalOcean.
+- `sao` no tiene balanceadores.
+
+## Probado
+
+El 7 de diciembre de 2026, en `ewr`, con una llave limitada a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas, y Talos v1.14.7 con Kubernetes v1.37.0.
+
+| Paso | Resultado |
+|---|---|
+| `plan` y `apply` de 1 nodo de control y 2 de trabajo (27 recursos) | 4 min 41 s, con las llamadas a Vultr en serie; los 3 nodos en `Ready` |
+| Subir la ISO de Talos (366 MB) | 21 s |
+| Crear cada servidor | 22 a 23 s |
+| Añadir un tercer nodo de trabajo (`count: 3`) | `apply` en 1 min 35 s; el nodo en `Ready` 2 min después de empezar, con la misma ISO y Talos v1.14.7 |
+| Segundo `plan` sin cambios en el spec | Ningún cambio: la ISO no se reemplaza |
+| Controlador de discos (`vultr-csi` v0.19.1) en Talos | Arrancó en los 3 nodos y se registró; leyó la región del servicio de metadatos |
+| `destroy` | 21 recursos en 37 s, y 32 en 43 s con el cuarto nodo; la cuenta quedó sin servidores, ISOs, firewalls ni discos |
+| `check` con la llave limitada | `ok`: puede leer las instancias |
+
+Lo que encontró la prueba, ya arreglado:
+
+- **La ISO desaparecía a los 30 s** y `apply` se quedaba esperándola sin fin (más de 8 minutos): Vultr no sigue la redirección de la fábrica. Ahora `plan` la resuelve.
+- **Los nodos quedaban en Talos v1.14.0** con el catálogo en v1.14.7: al instalar desde la ISO se usaba el instalador por defecto. Ahora se instala el de la versión del spec.
+- **`check` daba por inválida una llave limitada**, porque no puede leer la cuenta.
+
+La prueba se hizo desde una conexión que sale por dos direcciones, con solo una permitida en Vultr: una de cada cuatro conexiones era rechazada. Con las llamadas en paralelo de OpenTofu, casi todo `plan` fallaba; hubo que ejecutarlo en serie (`TF_CLI_ARGS_plan=-parallelism=1`, y lo mismo para `apply` y `destroy`) y repetir los que salían por la dirección rechazada. Con todas las direcciones permitidas no hace falta.
+
+**Sin probar todavía:** crear, conectar, mover y ampliar un disco (falta la llave del controlador con las direcciones de los nodos permitidas), las bases de datos, las apps, el balanceador, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control, las demás regiones (y sus discos HDD), y un suplente en Vultr de un clúster de DigitalOcean.

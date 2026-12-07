@@ -41,4 +41,6 @@ pools: [{ name: web, count: 1 }]`)) as any;
   assert.match(iso.url, /var\.vultr_iso_url != "" \? var\.vultr_iso_url : data\.talos_image_factory_urls\.vultr\.urls\.iso/);
   assert.deepEqual(iso.lifecycle, { ignore_changes: ["url"], replace_triggered_by: ["terraform_data.talos_iso"] });
   assert.equal(tf.resource.talos_image_factory_schematic.this.schematic, SCHEMATIC);
+  const patch = JSON.parse(tf.resource.talos_machine_configuration_apply.cp_1.config_patches[0]);
+  assert.equal(patch.machine.install.image, "${data.talos_image_factory_urls.vultr.urls.installer}", "the Talos installed to disk is the version of the ISO");
 });

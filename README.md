@@ -105,6 +105,8 @@ pools:
         - { listen: 443, target: 30443 }
 ```
 
+Vultr tiene su guía, con lo probado y sus límites: [`docs/vultr.md`](docs/vultr.md).
+
 Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
 La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. Un [clúster suplente](docs/standby.md) (`standby` en su spec) mantiene esas copias solo, toma el lugar del principal con `failover` y puede tener Cloudflare delante de los dos. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder; vive en Cloudflare o en un [testigo](docs/witness.md) en un tercer proveedor.

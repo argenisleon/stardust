@@ -26,6 +26,9 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
+- **Terminar la prueba de discos en Vultr** ([docs/vultr.md](docs/vultr.md#probado)): falta la llave de un segundo usuario de Vultr (`block storage` e `instances`) con las direcciones de los nodos en *Access Control*, y permitir la segunda dirección de salida (`177.229.215.74`) al usuario de despliegue. Después: bases de datos y un suplente en Vultr de un clúster de DigitalOcean.
+- **Vultr, las direcciones de los nodos en *Access Control*:** la llave de los discos solo funciona desde las direcciones que su usuario permita, y los nodos cambian de dirección al reemplazarse. Decidir si stardust avisa en cada `apply` de las direcciones que hay que permitir, o si se recomienda permitir todas con una llave muy limitada.
+- **Vigía de nodos apagados en Vultr:** hoy solo pregunta a DigitalOcean. Necesita una imagen nueva del agente.
 - **Probar un segundo ambiente de verdad** ([docs/ambientes.md](docs/ambientes.md)): crear producción a partir de prueba con el agente, desplegarlo, y promover una versión con un pull request. Lo hecho hasta ahora no creó servidores.
 - **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.
 

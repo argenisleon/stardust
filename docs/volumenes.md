@@ -35,7 +35,7 @@ Los clústeres con nodos en varios proveedores quedan fuera: un disco de Digital
 - **El controlador pregunta al servicio de metadatos** de Vultr en qué región corre, así que usa la red del nodo.
 - **Sin vigía de nodos apagados** ([más abajo](#vigía-de-nodos-apagados)): solo conoce DigitalOcean. Si un nodo se apaga, Kubernetes suelta sus discos a los 6 minutos.
 
-**Sin probar todavía en un clúster real.**
+**Probado a medias el 7 de diciembre de 2026** ([vultr.md](vultr.md#probado)): el controlador arrancó en los 3 nodos de un clúster real con Talos, se registró y leyó la región. Una reclamación pidió a Vultr un disco con el nombre `stardust-vt1-pvc-…`, y Vultr la rechazó porque la prueba no tenía una llave válida para el controlador. Falta crear, conectar, mover y ampliar un disco.
 
 ## DigitalOcean
 
