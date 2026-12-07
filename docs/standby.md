@@ -167,7 +167,31 @@ Lo que enseñó:
 - **El comando `apps` no actualiza el spec aplicado** que el suplente compara: tras cambiar el dominio con `apps`, el suplente dijo que el principal no servía ese dominio hasta que se hizo un `apply` completo del principal.
 - **Aplicar el suplente mientras el principal se aplica** falla al leer su estado. Hay que esperar a que termine.
 
-Sin probar entre dos nubes: MySQL, el [monitor](monitor.md) y `traffic: cloudflare`.
+#### Con MySQL y los avisos del testigo
+
+El mismo día: `xm-a` en DigitalOcean (`nyc3`) con MySQL `ventas`, `xm-b` en Vultr (`ewr`) como su suplente, y los dos con `monitor: { witness: testigo.yaml }`, un testigo en DigitalOcean (`sfo3`) que avisa por ntfy. El clúster de Vultr se desplegó con los usuarios y llaves que crea `vultr_setup` ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)), no con llaves hechas a mano.
+
+| Paso | Resultado |
+|---|---|
+| Crear el testigo | 2 min 34 s |
+| `apply` del principal con MySQL, y abrir su puerto 30306 a los 3 nodos de Vultr (`inbound`) | 4 min 18 s y 41 s |
+| `apply` del suplente: MySQL `ventas` como copia en sincronía | La copia quedó con las 10 filas y rechaza escrituras. Antes se detuvo 5 minutos con el disco en `Pending`: ver abajo |
+| `monitor` en los dos | 4 s cada uno |
+| Apagar el MySQL del suplente | Aviso "xm-b: sin sincronía" a los 17 s: `MySQL ventas: no recibe de xm-a/ventas` |
+| Encenderlo de nuevo | "xm-b: resuelto" a los 54 s |
+| Apagar los 3 servidores del principal | "xm-b: sin sincronía" a los 45 s; "xm-a: no responde" a los 2 min 46 s |
+| `failover` en Vultr | 113 s; las 10 filas estaban y aceptó otra. Un minuto después, "xm-b: resuelto" |
+| `destroy` del suplente con su disco | 27 recursos y 1 disco, tras el arreglo de abajo |
+| `destroy` del principal apagado | Se negó: no puede leer el estado de un clúster que no responde. Con `restore-state` antes, sí |
+
+Lo que enseñó:
+
+- **`apply` decía que Vultr ya permitía todos los nodos, y no permitía ninguno.** En un clúster nuevo, las máquinas existen antes de que los nodos se registren; `apply` no leyó ninguno y lo dio por hecho. El disco de MySQL quedó en `Pending` con `Unauthorized IP address`. Ahora `apply` espera a los nodos del spec (hasta 3 minutos) y, si faltan, lo avisa y dice que se llame a `vultr_setup_plan`.
+- **`destroy` no podía listar los discos** con la llave que creó `vultr_setup`: su usuario solo permitía los nodos, y `destroy` llama a Vultr desde la computadora. Ahora ese usuario permite también las direcciones de `adminCidrs`.
+- **El principal no avisó** de que se quedó sin réplica durante los 23 s que el MySQL del suplente estuvo apagado: su revisión de cada minuto no cayó en ese intervalo. Avisó el suplente.
+- **Un principal apagado no se puede destruir sin `restore-state`**: `destroy` lo dice.
+
+Sin probar entre dos nubes: `traffic: cloudflare`.
 
 ## Límites
 

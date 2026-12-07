@@ -126,9 +126,9 @@ Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y 
 |---|---|---|
 | `stardust-<clúster>` | `VULTR_API_KEY` | Las direcciones de `adminCidrs`; solo agrega, no quita las que usted haya puesto |
 | `stardust-<clúster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | Las direcciones de los nodos |
-| `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos |
+| `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos, y las de `adminCidrs`: `destroy` lista y borra los discos desde su computadora |
 
-**Las direcciones de los nodos** solo se conocen con el clúster en marcha. Si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, justo después de crear las máquinas y antes de instalar los discos: no crea usuarios ni llaves, solo cambia *Access Control*, y si falla avisa sin detener el `apply`. Después de un `rollout`, o cuando el autoscaler agrega nodos, llame a `vultr_setup_plan`: agrega las nuevas y quita las de los nodos que ya no están. Sin eso los discos quedan en `Pending` y el autoscaler falla.
+**Las direcciones de los nodos** solo se conocen con el clúster en marcha. Si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, justo después de crear las máquinas y antes de instalar los discos: no crea usuarios ni llaves, solo cambia *Access Control*, y si falla avisa sin detener el `apply`. En un clúster nuevo espera hasta 3 minutos a que los nodos del spec se registren; si alguno falta, lo avisa y hay que llamar a `vultr_setup_plan` cuando estén en `Ready`. Después de un `rollout`, o cuando el autoscaler agrega nodos, llame a `vultr_setup_plan`: agrega las nuevas y quita las de los nodos que ya no están. Sin eso los discos quedan en `Pending` y el autoscaler falla.
 
 **Un usuario de servicio nuevo no permite ninguna dirección.** Antes del `apply`, `check` da `Unauthorized IP address` para las llaves del autoscaler y de los discos: es lo esperado.
 
@@ -147,6 +147,7 @@ Con la llave de un usuario de servicio cuya política tenía solo esas acciones,
 | `check` antes de los nodos | La de despliegue leyó las instancias; las del autoscaler y los discos, `Unauthorized IP address`. |
 | Nodos simulados (las 2 direcciones de esta computadora) | Los permitió en los dos usuarios; `check` dio bien las 3 llaves, la de discos leyendo discos y VFS. Repetirlo: nada que cambiar. |
 | Un nodo reemplazado (queda 1 dirección) | Quitó la otra de los dos usuarios; el de despliegue conservó las suyas. |
+| Un clúster real con esos usuarios (despliegue y discos), como suplente con MySQL ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)) | `apply`, un disco, `failover` y `destroy` funcionaron con las políticas tal como se crean. Encontró dos fallos, ya arreglados: `apply` daba los nodos por permitidos sin haber leído ninguno, y `destroy` no podía listar los discos desde la computadora. |
 
 La llave de instalación funcionó solo después de permitir en su usuario **las dos** direcciones por las que sale esta conexión: con una, la mitad de las llamadas daban `Unauthorized IP address`. Al terminar se borraron los 3 usuarios y las 3 políticas.
 
@@ -238,8 +239,8 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
 | Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
 | Cloudflare, balanceador | Creado por `cloudflare_setup` el 2026-12-07 y verificado leyendo; sin usar en un balanceador real. |
-| Vultr, despliegue | **Probado** el 2026-12-07 ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
-| Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. No se probó con un usuario aparte limitado a exactamente `block storage`, `instances` y VFS. |
+| Vultr, despliegue | **Probado con exactamente la lista** el 2026-12-07, con el usuario que crea `vultr_setup` (sin balanceador): `apply` y `destroy`. Antes, ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
+| Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. El mismo día, con el usuario aparte que crea `vultr_setup`, limitado a exactamente `block storage`, `instances` y VFS: crear, conectar y borrar un disco funcionó. |
 | Vultr, autoscaler | Creada por `vultr_setup` el 2026-12-07 con solo `instances`, y leyó las instancias; sin probar en un clúster que crezca. |
 | Hetzner, Google Cloud | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |

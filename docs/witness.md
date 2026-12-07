@@ -1,6 +1,6 @@
 # Testigo
 
-> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr, el correo por SMTP (probado solo con pruebas automáticas) y los avisos de réplica sin sincronía con el testigo.
+> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr y el correo por SMTP (probado solo con pruebas automáticas). Los avisos de réplica sin sincronía se probaron el 7 de diciembre con MySQL entre DigitalOcean y Vultr ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
 
 El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máquina pequeña en un proveedor distinto al de los clústeres, que también es software abierto de punta a punta. Los clústeres le informan cada minuto y él envía los avisos. Las reglas son las mismas que en Cloudflare (un aviso por incidente, otro cuando termina, «no responde» a los 3 minutos sin señal).
 

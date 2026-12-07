@@ -69,7 +69,7 @@ test("creates the users, their policies and keys, and allows adminCidrs and the 
   assert.ok(doc.Statement[0]!.Action.includes("compute.iso.Create"), "the deploy user uploads the Talos ISO");
   assert.ok(v.calls.some((c) => /^\/policies\/p-\d+\/users\/u-\d+$/.test(c.path)), "attaches each policy to its user");
   const allowed = v.calls.filter((c) => c.method === "POST" && c.path.endsWith("/ip-whitelist")).map((c) => `${c.body!.subnet}/${c.body!.subnet_size}`);
-  assert.deepEqual(allowed, ["203.0.113.7/32", "198.51.100.1/32", "198.51.100.2/32", "198.51.100.1/32", "198.51.100.2/32"]);
+  assert.deepEqual(allowed, ["203.0.113.7/32", "198.51.100.1/32", "198.51.100.2/32", "203.0.113.7/32", "198.51.100.1/32", "198.51.100.2/32"], "the disks user allows the person too: destroy deletes the disks from there");
   assert.ok(!lines.join("\n").includes("KEY-"), "never says a key");
 });
 
@@ -84,7 +84,7 @@ test("run again after nodes are replaced: only Access Control changes", async ()
   assert.deepEqual(values, {});
   assert.ok(!v.calls.some((c) => c.path === "/users" && c.method === "POST"));
   const changes = v.calls.filter((c) => c.path.endsWith("/ip-whitelist") && c.method !== "GET").map((c) => `${c.method} ${c.path.split("/")[2]} ${c.body!.subnet}`);
-  assert.deepEqual(changes, ["POST b 198.51.100.3", "DELETE b 198.51.100.1", "POST c 198.51.100.3", "DELETE c 198.51.100.1"], "the deploy user keeps the other address its person allowed");
+  assert.deepEqual(changes, ["POST b 198.51.100.3", "DELETE b 198.51.100.1", "POST c 203.0.113.7", "POST c 198.51.100.3", "DELETE c 198.51.100.1"], "the deploy user keeps the other address its person allowed");
 });
 
 test("a key the person made is left alone, and an unknown cluster says the nodes come later", async () => {
@@ -97,14 +97,25 @@ test("a key the person made is left alone, and an unknown cluster says the nodes
 
 test("apply allows the new nodes, and never creates a user or a key on its own", async () => {
   const v = fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]);
-  const kubectl = async () => "198.51.100.5 198.51.100.4";
+  const kubectl = async () => "198.51.100.5 198.51.100.4 198.51.100.6";
   const env = { STARDUST_VULTR_SETUP_KEY: "s", VULTR_API_KEY: "x", STARDUST_AUTOSCALER_TOKEN: "y" };
   const lines = await allowNodes(spec, kubectl, env, v.request);
   assert.ok(!v.calls.some((c) => c.method === "POST" && (c.path === "/users" || c.path.endsWith("/apikeys"))), "the disks user is missing, but only a plan may create it");
-  assert.deepEqual(v.calls.filter((c) => c.method === "POST").map((c) => `${c.path} ${c.body!.subnet}`), ["/users/b/ip-whitelist 198.51.100.4", "/users/b/ip-whitelist 198.51.100.5"]);
+  assert.deepEqual(v.calls.filter((c) => c.method === "POST").map((c) => `${c.path} ${c.body!.subnet}`), ["/users/b/ip-whitelist 198.51.100.4", "/users/b/ip-whitelist 198.51.100.5", "/users/b/ip-whitelist 198.51.100.6"]);
   assert.match(lines.join("\n"), /stardust-shop-autoscaler: \+198.51.100.4\/32/);
   assert.deepEqual(await allowNodes(spec, kubectl, {}, v.request), [], "without the setup key it does nothing");
   const failing = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
   assert.match((await allowNodes(spec, kubectl, env, failing)).join(), /^Warning: .*vultr-setup/, "a failure warns and never stops apply");
   assert.equal(await nodeAddresses(async () => { throw new Error("no cluster"); }), undefined);
+  // A new cluster: the machines are there before the nodes register.
+  const fast = { tries: 3, ms: 1 };
+  const none = await allowNodes(spec, async () => "", env, fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]).request, fast);
+  assert.match(none.join(), /^Warning: the nodes have not joined/, "no node read is not 'every node allowed'");
+  let asked = 0;
+  const late = fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]);
+  const joining = async () => (++asked < 3 ? "198.51.100.4" : "198.51.100.4 198.51.100.5 198.51.100.6");
+  assert.doesNotMatch((await allowNodes(spec, joining, env, late.request, fast)).join("\n"), /Warning/);
+  assert.equal(late.calls.filter((c) => c.method === "POST").length, 3, "it waits for the 3 nodes of the spec");
+  const some = await allowNodes(spec, async () => "198.51.100.4", env, fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]).request, fast);
+  assert.match(some.join("\n"), /\+198.51.100.4\/32[\s\S]*Warning: 2 of the 3 nodes/);
 });

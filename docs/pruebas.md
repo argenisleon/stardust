@@ -67,6 +67,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Volúmenes en Vultr: crear, mover y ampliar un disco, Redis de la plataforma y `destroy` con discos | Vultr, ewr | Disco listo en 15 s; ampliado en 68 s; Redis cambió de nodo en 19 s; `destroy` borró 3 discos | [vultr.md](vultr.md#probado) |
 | 2026-12-07 | Suplente en otra nube: principal en DigitalOcean, suplente en Vultr, PostgreSQL en sincronía y `failover` con el principal apagado | DigitalOcean nyc3 + Vultr ewr | Copia creada en 2 min 40 s; `failover` en 142 s; 101 de 101 filas | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | 2026-12-07 | Suplente en otra nube con apps, balanceadores, DNS de un testigo, `failover` y la vuelta | DigitalOcean nyc3 / sfo3 + Vultr ewr + Cloudflare | DNS en Vultr a los 26 s; `failover` en 139 s; el viejo principal volvió como suplente en 2 min 39 s | [standby.md](standby.md#con-apps-visitantes-y-la-vuelta) |
+| 2026-12-07 | Suplente en otra nube con MySQL, avisos del testigo por ntfy y un clúster de Vultr con los usuarios de `vultr_setup` | DigitalOcean nyc3 / sfo3 + Vultr ewr | "Sin sincronía" a los 17 s, "resuelto" a los 54 s, "no responde" a los 2 min 46 s; `failover` en 113 s sin perder filas. Encontró y arregló dos fallos de *Access Control* en `vultr_setup` | [standby.md](standby.md#con-mysql-y-los-avisos-del-testigo) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -76,7 +77,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Un segundo ambiente real: `environment_new` desde el agente, sus variables con `like`, dos workflows en un repositorio y promover una versión | [ambientes.md](ambientes.md#probado) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
-| Suplente entre dos nubes con MySQL, con el monitor y con `traffic: cloudflare` | [standby.md](standby.md#prueba-entre-dos-nubes) |
+| Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
 | Telemetría: varios clústeres en un testigo, volumen lleno | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
@@ -97,9 +98,9 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Apps: el tope de 30 s entre reinicios en un clúster que ya corría, y con un `queue:work` real tras perder la base | [apps.md](apps.md#procesos-de-fondo) |
 | Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
 | Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
-| Vultr: MySQL, copias diarias de una base propia, balanceador del API, `rollout`, autoescalado, 3 nodos de control, regiones con HDD | [vultr.md](vultr.md#probado) |
+| Vultr: MySQL creado allí desde cero, copias diarias de una base propia, balanceador del API, `rollout`, autoescalado, 3 nodos de control, regiones con HDD | [vultr.md](vultr.md#probado) |
 | Volúmenes en Hetzner y Google Cloud | [volumenes.md](volumenes.md#fases) |
 | Token de Cloudflare para el balanceador usado en un balanceador real (se creó, pero Load Balancing es de pago); llave de backups escribiendo (se probó leyendo) | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
-| Tokens limitados en Hetzner y Google Cloud; en Vultr, las llaves de `vultr_setup` en un clúster real (solo se leyó con ellas) | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| Tokens limitados en Hetzner y Google Cloud; en Vultr, la llave del autoscaler de `vultr_setup` en un clúster que crezca | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | Google Cloud en real (solo pasa `tofu validate`) | [google-cloud.md](google-cloud.md) |
 | Hetzner en real: [primer-despliegue.md](primer-despliegue.md) no anota ningún resultado | [primer-despliegue.md](primer-despliegue.md) |

@@ -80,4 +80,6 @@ También está probado como **suplente de un clúster de DigitalOcean**, con Pos
 
 También probados, en esa prueba del suplente: un **balanceador** delante de un grupo (creado en 1 min 20 s), una **app** con su dominio y certificado, Vultr como **principal** tras un `failover` con una base propia de 2 instancias, y un `plan` sin cambios después de todo ello.
 
-**Sin probar todavía:** MySQL, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
+También probados el 7 de diciembre: **MySQL** como copia en sincronía de uno en DigitalOcean, su `failover`, los avisos del testigo y un clúster desplegado con los usuarios de `vultr_setup` ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
+
+**Sin probar todavía:** MySQL creado en Vultr desde cero, las copias diarias de una base creada en Vultr, el balanceador del API con 3 nodos de control, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).

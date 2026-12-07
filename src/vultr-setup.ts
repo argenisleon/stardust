@@ -103,16 +103,25 @@ function setupCall(env: Env, request: Request): Call {
 
 const set = (env: Env, name: string) => !!env[name]?.trim();
 
-/** What a user should allow, or undefined when it cannot be known now (the nodes of a cluster not running). */
-const wantedFrom = (spec: Spec, role: Role, nodes: string[] | undefined): string[] | undefined => (role.from === "admin" ? spec.adminCidrs : nodes?.map((n) => (n.includes("/") ? n : `${n}/${n.includes(":") ? 128 : 32}`)));
+const asCidr = (n: string) => (n.includes("/") ? n : `${n}/${n.includes(":") ? 128 : 32}`);
+
+/**
+ * What a user should allow. The keys used from inside the cluster allow its nodes, and the disks one the
+ * person's addresses too: destroy lists and deletes the disks from there, with the cluster already gone.
+ */
+const wantedFrom = (spec: Spec, role: Role, nodes: string[] | undefined): string[] => [
+  ...(role.from === "admin" || role.env === STORAGE.tokenEnv ? spec.adminCidrs : []),
+  ...(role.from === "nodes" ? (nodes ?? []).map(asCidr) : []),
+];
 
 /** One role: is the user there, is its key set, and what its Access Control lacks or has too much of. */
 async function planRole(call: Call, spec: Spec, role: Role, env: Env, users: { id: string; name: string }[], nodes: string[] | undefined): Promise<UserPlan> {
   const id = users.find((u) => u.name === role.user)?.id;
-  const wanted = wantedFrom(spec, role, nodes) ?? [];
+  const wanted = wantedFrom(spec, role, nodes);
   const current = id ? ((await call<{ ip_whitelist?: Subnet[] }>("GET", `/users/${id}/ip-whitelist`)).ip_whitelist ?? []).map(cidr) : [];
-  // adminCidrs only adds: the person may have allowed more addresses of their own.
-  const disallow = role.from === "nodes" && wanted.length ? current.filter((c) => !wanted.includes(c)) : [];
+  // adminCidrs only adds: the person may have allowed more addresses of their own. And with the nodes
+  // not known (the cluster does not answer), none is taken out.
+  const disallow = role.from === "nodes" && nodes?.length ? current.filter((c) => !wanted.includes(c)) : [];
   return { role, ...(id ? { id } : {}), key: !set(env, role.env), allow: wanted.filter((c) => !current.includes(c)), disallow };
 }
 
@@ -229,15 +238,36 @@ export async function nodeAddresses(run: (args: string[]) => Promise<string>): P
 /** The nodes of the cluster deployed from this folder. */
 export const clusterNodes = (spec: Spec) => nodeAddresses((args) => kubectl(workdir(spec), args));
 
+/** The nodes the spec asks for at least: a new node takes a while to register after its machine is there. */
+const expectedNodes = (spec: Spec) => spec.controlPlane.count + spec.pools.reduce((n, p) => n + (p.autoscale?.min ?? p.count), 0);
+
+/** Asks for the nodes until all the spec's are there, or the tries run out; then answers with the ones there are. */
+async function awaitedNodes(spec: Spec, run: (args: string[]) => Promise<string>, wait: { tries: number; ms: number }): Promise<string[] | undefined> {
+  let found: string[] | undefined;
+  for (let i = 0; i < wait.tries; i++) {
+    found = await nodeAddresses(run);
+    if ((found?.length ?? 0) >= expectedNodes(spec)) break;
+    if (i < wait.tries - 1) await new Promise((r) => setTimeout(r, wait.ms));
+  }
+  return found;
+}
+
+const RUN_SETUP = "Run vultr-setup (vultr_setup_plan) once the nodes are Ready: until then their disks and the autoscaler are refused by Vultr.";
+
 /**
  * After apply: lets the new nodes call Vultr with the keys stardust made, when the setup key is at hand.
  * Only Access Control: it never creates a user or a key without the person seeing a plan. Never throws.
  */
-export async function allowNodes(spec: Spec, run: (args: string[]) => Promise<string>, env: Env = process.env, request: Request = fetch): Promise<string[]> {
+export async function allowNodes(spec: Spec, run: (args: string[]) => Promise<string>, env: Env = process.env, request: Request = fetch, wait = { tries: 18, ms: 10_000 }): Promise<string[]> {
   if (spec.provider !== "vultr" || !env[VULTR_SETUP.env]?.trim()) return [];
   try {
-    const { lines } = await runVultrSetup(spec, env, request, () => nodeAddresses(run), { onlyAccess: true });
-    return lines.length ? lines : ["Vultr: Access Control already allows every node."];
+    const nodes = await awaitedNodes(spec, run, wait);
+    // Nothing allowed is not "everything allowed": say it, or the disks fail later with no word of why.
+    if (!nodes) return [`Warning: the nodes have not joined the cluster yet, so Vultr's Access Control does not allow them. ${RUN_SETUP}`];
+    const { lines } = await runVultrSetup(spec, env, request, async () => nodes, { onlyAccess: true });
+    const said = lines.length ? lines : ["Vultr: Access Control already allows every node."];
+    const missing = expectedNodes(spec) - nodes.length;
+    return missing > 0 ? [...said, `Warning: ${missing} of the ${expectedNodes(spec)} nodes had not joined the cluster and are not allowed yet. ${RUN_SETUP}`] : said;
   } catch (err) {
     return [`Warning: could not allow the nodes in Vultr's Access Control (${(err as Error).message.split("\n")[0]}). Run vultr-setup (vultr_setup_plan) to do it.`];
   }
