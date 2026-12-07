@@ -20,6 +20,11 @@ Hoy funcionan con un valor por defecto; cambiar si hace falta.
 - **Una contraseña o dos.** La misma `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y las variables de las apps en el repositorio. Si otra persona va a desplegar desde el repositorio, conviene separarlas: compartiría la de las apps sin la de los tokens.
 - **Guardar la contraseña en el llavero del sistema** (Windows Credential Manager, Keychain de macOS), para no escribirla en cada sesión.
 
+## Mejoras propuestas
+
+- **Soltar antes el disco de un nodo caído.** Cuando un nodo se apaga sin que su base suelte el disco, Kubernetes espera 6 minutos para forzarlo ([mysql.md](docs/mysql.md#perder-el-nodo-de-la-base-2026-12-07)). El agente del clúster podría ver en la API del proveedor que la máquina está apagada y marcar el nodo con `node.kubernetes.io/out-of-service`, que suelta el disco enseguida. Bajaría de unos 7 minutos a 1 o 2. Hay que probar que no suelta un disco de una máquina que sigue escribiendo.
+- **Que el worker de Laravel vuelva en cuanto vuelve la base.** `queue:work` se sale al perder la conexión, y las esperas de reinicio de Kubernetes llegan a 5 minutos. Ver si Kubernetes 1.37 permite acortarlas en el kubelet desde la configuración de Talos.
+
 ## Goliiive
 
 Lo hecho: prueba del 4 de diciembre en DigitalOcean con una copia vacía (web, cola y tareas corrieron, HTTPS válido; la app respondía 500 por no tener tablas). Desde entonces ya existen: la imagen construida en GitHub Actions (`apps_workflow`), las variables importadas desde un `.env` a un archivo cifrado (`app_secrets_edit`), MySQL con copias, y suplente con failover y vuelta probados con MySQL.

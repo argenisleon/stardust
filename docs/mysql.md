@@ -1,6 +1,6 @@
 # MySQL
 
-> **Probado en DigitalOcean el 4 de diciembre de 2026** con una copia de prueba de una app Laravel (web, cola y tareas programadas). `mysql`, `mysql-create`, `mysql-backup`, `mysql-backups` y `mysql-restore` funcionaron a la primera: una tabla de 400 filas con texto UTF-8 volvió con la misma suma de comprobación. `apps-env` cargó 31 variables en 3 apps y las reinició. Sin probar: perder el nodo de la base, y recuperar desde otro clúster.
+> **Probado en DigitalOcean el 4 de diciembre de 2026** con una copia de prueba de una app Laravel (web, cola y tareas programadas). `mysql`, `mysql-create`, `mysql-backup`, `mysql-backups` y `mysql-restore` funcionaron a la primera: una tabla de 400 filas con texto UTF-8 volvió con la misma suma de comprobación. `apps-env` cargó 31 variables en 3 apps y las reinició. Perder el nodo de la base se probó el 7 de diciembre: volvió en otro nodo en 6 min 48 s sin perder nada ([abajo](#perder-el-nodo-de-la-base-2026-12-07)). Sin probar: recuperar desde otro clúster.
 
 Una app que necesita MySQL tiene dos caminos, y en los dos recibe las mismas variables:
 
@@ -15,7 +15,7 @@ Una instancia de MySQL 8.4 con su disco (`storage`), y un volcado diario a Space
 
 | Qué | Cómo es |
 |---|---|
-| Se cae su nodo | La base espera a que su disco pase a otro nodo: unos minutos sin base de datos |
+| Se cae su nodo | La base espera a que su disco pase a otro nodo: unos 7 minutos sin base de datos ([probado](#perder-el-nodo-de-la-base-2026-12-07)) |
 | Se pierde el clúster | Se recupera el último volcado: se pierde lo que cambió después, **hasta 24 horas** (o desde el último `mysql-backup`) |
 | Cifrado | rclone cifra cada volcado con una clave derivada de `STARDUST_BACKUP_PASSWORD`. Con la clave del bucket sola no se leen. Sin la contraseña no se recupera nada |
 | Retención | 30 días; los volcados viejos se borran después de guardar uno nuevo |
@@ -121,3 +121,18 @@ Clúster `mcpdb-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con `platf
 | `destroy` con `volumes: delete` | Borró los 12 recursos y los 2 discos; no quedó nada |
 
 PostgreSQL usa las mismas herramientas (`engine: postgres`); no se probó por el MCP.
+
+## Perder el nodo de la base (2026-12-07)
+
+Clúster `lq-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con MySQL `tienda`, Redis `cola` y la app de [`examples/apps/laravel-queue`](../examples/apps/laravel-queue): un productor que encola un trabajo numerado por segundo y el `queue:work` de Laravel, que guarda cada uno en MySQL. Redis y las apps se pasaron al otro nodo antes, para que el apagado solo tocara la base. Se apagó el nodo de MySQL desde la API de DigitalOcean.
+
+| Qué | Resultado |
+|---|---|
+| MySQL de vuelta en el otro nodo, con sus datos | 6 min 48 s |
+| Trabajos perdidos | 0 de 753 |
+| Trabajo más retrasado | 11 min 16 s |
+| Reintentos | 6 trabajos necesitaron 2 o 3 intentos |
+
+- **Casi todo el tiempo fue el disco.** MySQL tarda más que Redis en pararse, el nodo se apagó antes de que soltara su disco, y Kubernetes solo lo fuerza a soltarse a los 6 minutos. Redis, que se para en un instante, volvió en menos de un minuto en la misma situación ([redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026)).
+- **El worker de Laravel se sale al perder la base** (sale con código 0, a propósito) y Kubernetes lo reinicia con esperas cada vez mayores: 6 salidas en 6 minutos, y la última espera fue de 5 minutos. Por eso la cola no se movió hasta 4 minutos y medio después de que MySQL volviera. Los trabajos esperan en Redis y no se pierden, pero se retrasan.
+- **El productor no notó nada**: solo escribe en Redis.
