@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { destination, groupName, r2Key, runSetup, wanted } from "../src/cloudflare-setup.js";
+import { groupName, r2Key, runSetup, wanted } from "../src/cloudflare-setup.js";
+import { newCredentialsKeeper } from "../src/credentials.js";
 import { requirements } from "../src/requirements.js";
 import { parseSpec } from "../src/spec.js";
 
@@ -81,5 +82,5 @@ test("setup creates the bucket and the tokens, and returns the values to keep", 
 });
 
 test("nothing is created without a place to keep it", () => {
-  assert.throws(() => destination(both, "/nowhere-linked", { STARDUST_HOME: "/tmp/x" }), /STARDUST_SECRETS_PASSWORD/);
+  assert.throws(() => newCredentialsKeeper(both, "/nowhere-linked", { STARDUST_HOME: "/tmp/x" }), /STARDUST_SECRETS_PASSWORD/);
 });

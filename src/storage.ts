@@ -285,7 +285,7 @@ export async function storageAdvice(spec: Spec, run: Kubectl): Promise<string> {
   const out = await run(["get", "nodes", "-o", "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}", "--request-timeout=20s"]).catch(() => "");
   const addresses = out.split(/\s+/).filter(Boolean).sort().map((a) => `${a}/32`);
   const which = addresses.length ? addresses.join(", ") : "the address of every node";
-  return `The disk driver calls Vultr from the nodes: in Access Control of the Vultr user of ${STORAGE.tokenEnv}, allow ${which}. Until then no disk is created (claims stay Pending), and the list changes when nodes are added or replaced.`;
+  return `The disk driver calls Vultr from the nodes: in Access Control of the Vultr user of ${STORAGE.tokenEnv}, allow ${which}. Until then no disk is created (claims stay Pending), and the list changes when nodes are added or replaced. If stardust made that user (vultr-setup), run vultr-setup again: it allows them.`;
 }
 
 export async function installStorage(spec: Spec, dir: string, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {

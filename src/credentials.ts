@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { requirements, witnessRequirements, type Requirement } from "./requirements.js";
 import { changeSecrets, decryptSecrets, PASSWORD_ENV, readSecretsFile, secretNames } from "./secrets.js";
-import { takeInfisicalCredentials } from "./infisical.js";
+import { linkedFolder, saveToInfisical, takeInfisicalCredentials } from "./infisical.js";
 import { parseSpec, SpecError, type Spec } from "./spec.js";
 import type { Witness } from "./witness/spec.js";
 
@@ -112,4 +112,27 @@ export async function plannedSpec(dir: string): Promise<Spec | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Where the new credentials are kept: the Infisical project the folder of the spec is linked
+ * to, or the encrypted file of the cluster. Known before anything is created, so a token is
+ * never created without a place to keep it.
+ */
+export function newCredentialsKeeper(spec: Spec, specDir: string, env: Env = process.env): { where: string; save: (values: Record<string, string>) => Promise<string> } {
+  const folder = linkedFolder(specDir);
+  const keepInEnv = (values: Record<string, string>) => Object.assign(env, values);
+  if (folder) {
+    return { where: `the Infisical project linked in ${folder}`, save: async (values) => {
+      const where = await saveToInfisical(values, folder, env, undefined, spec.credentials?.infisical);
+      keepInEnv(values);
+      return `Saved ${Object.keys(values).join(", ")} in ${where}.`;
+    } };
+  }
+  if ((env[PASSWORD_ENV] ?? "").length < 16) throw new SpecError(`To keep the new credentials encrypted, ${PASSWORD_ENV} must be set (at least 16 characters): enter it with credentials, or link the folder to Infisical.`);
+  return { where: credentialsFile(spec.name, env), save: async (values) => {
+    const said = await changeCredentials(spec, { set: values }, env);
+    keepInEnv(values);
+    return said;
+  } };
 }

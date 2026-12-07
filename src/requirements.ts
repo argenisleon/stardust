@@ -32,6 +32,15 @@ export interface Requirement {
 
 const CRUD = "create, read, update, delete";
 
+/** The key that lets stardust create the Vultr users of a cluster and their keys (vultr-setup.ts). */
+export const VULTR_SETUP = {
+  env: "STARDUST_VULTR_SETUP_KEY",
+  permissions: [
+    "account.user: Create, List, Read, Update, Delete",
+    "iam.policy: Create, List, Read, Update, Delete",
+  ],
+};
+
 /** DigitalOcean custom scopes each OpenTofu resource needs. */
 const DO_SCOPES: Record<string, string> = {
   digitalocean_droplet: `droplet: ${CRUD}`,
@@ -358,6 +367,18 @@ const cloudflareSetupCredential = (): Requirement => ({
   note: "An account token (Manage Account > Account API Tokens > Create Token > Custom). Delete it when the cluster's credentials are created, or keep it to create them again.",
 });
 
+/** Optional: the key that creates the Vultr users of the cluster for the person. */
+const vultrSetupCredential = (): Requirement => ({
+  name: VULTR_SETUP.env,
+  purpose: "Lets stardust create for you the Vultr users above, each with a policy of only its permissions, their keys, and their Access Control (vultr_setup).",
+  kept: "local",
+  secret: true,
+  optional: "when you create the Vultr users and keys yourself",
+  permissions: VULTR_SETUP.permissions,
+  create: "https://my.vultr.com/settings/#settingsapi",
+  note: "The key of a service user whose policy allows only these actions. Keep it on this computer: run vultr_setup again after apply to allow the addresses of the nodes.",
+});
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
   const backups = !!p && (p.mysql.length > 0 || p.postgres.length > 0);
@@ -369,6 +390,7 @@ export function requirements(spec: Spec): Requirement[] {
     ...appCredentials(spec),
     ...cloudflare,
     ...(backups || cloudflare.length ? [cloudflareSetupCredential()] : []),
+    ...(spec.provider === "vultr" ? [vultrSetupCredential()] : []),
   ];
 }
 

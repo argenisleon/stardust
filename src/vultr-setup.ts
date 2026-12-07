@@ -1,0 +1,218 @@
+import { randomBytes } from "node:crypto";
+import { AUTOSCALER_TOKEN } from "./autoscaler.js";
+import { kubectl, workdir } from "./engine.js";
+import { requirements, VULTR_SETUP } from "./requirements.js";
+import { SpecError, type Spec } from "./spec.js";
+import { STORAGE } from "./storage.js";
+
+/**
+ * Creates for a spec the Vultr users it needs, each with a policy of only the permissions requirements
+ * lists, and their API keys, from one key that may manage users and policies (docs/tokens.md). Keeps the
+ * Access Control of each user in step: the deploy user allows adminCidrs, the users kept in the cluster
+ * allow the addresses of its nodes, which change when nodes are replaced.
+ */
+
+type Env = Record<string, string | undefined>;
+type Request = typeof fetch;
+type Call = <T>(method: string, path: string, body?: object) => Promise<T>;
+
+const crud = (prefix: string) => ["Create", "Read", "List", "Update", "Delete"].map((v) => `${prefix}.${v}`);
+
+/** The IAM actions of each permission, in the words requirements uses (those of Vultr's panel). */
+const ACTIONS: Record<string, string[]> = {
+  instances: crud("compute.instance"),
+  ISOs: ["compute.iso.Create", "compute.iso.Read", "compute.iso.List", "compute.iso.Delete"],
+  "firewall groups": crud("network.firewall"),
+  "load balancers": crud("network.loadbalancer"),
+  "reserved IPs": crud("network.reservedip"),
+  "block storage": crud("storage.block"),
+  "VFS: list, read": ["storage.vfs.List", "storage.vfs.Read"],
+};
+const POLICY_VERSION = "2026-03-20";
+
+export function actionsFor(permissions: string[]): string[] {
+  const unknown = permissions.filter((p) => !(p in ACTIONS));
+  if (unknown.length) throw new SpecError(`No Vultr IAM action is known for ${unknown.join(", ")}; add it to src/vultr-setup.ts.`);
+  return [...new Set(permissions.flatMap((p) => ACTIONS[p]!))];
+}
+
+/** A user stardust keeps for the cluster: whose key it is, what it may do, and where it may be used from. */
+interface Role {
+  env: string;
+  user: string;
+  permissions: string[];
+  /** adminCidrs, or the addresses of the nodes, which call Vultr from inside the cluster. */
+  from: "admin" | "nodes";
+}
+
+export function roles(spec: Spec): Role[] {
+  if (spec.provider !== "vultr") return [];
+  const list = requirements(spec);
+  const suffix: Record<string, { user: string; from: Role["from"] }> = {
+    VULTR_API_KEY: { user: `stardust-${spec.name}`, from: "admin" },
+    [AUTOSCALER_TOKEN]: { user: `stardust-${spec.name}-autoscaler`, from: "nodes" },
+    [STORAGE.tokenEnv]: { user: `stardust-${spec.name}-disks`, from: "nodes" },
+  };
+  return list.filter((r) => r.name in suffix).map((r) => ({ env: r.name, ...suffix[r.name]!, permissions: r.permissions }));
+}
+
+interface Subnet { subnet: string; subnet_size: number }
+const cidr = (s: Subnet) => `${s.subnet}/${s.subnet_size}`;
+const subnetOf = (c: string): Subnet => {
+  const [subnet, size] = c.split("/");
+  return { subnet: subnet!, subnet_size: Number(size ?? (subnet!.includes(":") ? 128 : 32)) };
+};
+
+export interface UserPlan {
+  role: Role;
+  /** Id of the user when it already exists. */
+  id?: string;
+  /** A key is created: its variable is not set. */
+  key: boolean;
+  allow: string[];
+  disallow: string[];
+}
+
+export interface VultrSetupPlan {
+  users: UserPlan[];
+  notes: string[];
+}
+
+function vultr(key: string, request: Request): Call {
+  return async <T>(method: string, path: string, body?: object): Promise<T> => {
+    const res = await request(`https://api.vultr.com/v2${path}`, {
+      method,
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const why = (() => { try { return (JSON.parse(text) as { error?: string }).error ?? text; } catch { return text; } })();
+      throw new SpecError(`Vultr answered ${method} ${path.split("?")[0]}: HTTP ${res.status} ${why}`.trim());
+    }
+    return (text ? JSON.parse(text) : undefined) as T;
+  };
+}
+
+function setupCall(env: Env, request: Request): Call {
+  const key = env[VULTR_SETUP.env]?.trim();
+  if (!key) throw new SpecError(`Creating the Vultr users needs ${VULTR_SETUP.env}: the key of a user whose policy allows only ${VULTR_SETUP.permissions.join("; ")}. Enter it with credentials.`);
+  return vultr(key, request);
+}
+
+const set = (env: Env, name: string) => !!env[name]?.trim();
+
+/** What a user should allow, or undefined when it cannot be known now (the nodes of a cluster not running). */
+const wantedFrom = (spec: Spec, role: Role, nodes: string[] | undefined): string[] | undefined => (role.from === "admin" ? spec.adminCidrs : nodes?.map((n) => (n.includes("/") ? n : `${n}/${n.includes(":") ? 128 : 32}`)));
+
+/** One role: is the user there, is its key set, and what its Access Control lacks or has too much of. */
+async function planRole(call: Call, spec: Spec, role: Role, env: Env, users: { id: string; name: string }[], nodes: string[] | undefined): Promise<UserPlan> {
+  const id = users.find((u) => u.name === role.user)?.id;
+  const wanted = wantedFrom(spec, role, nodes) ?? [];
+  const current = id ? ((await call<{ ip_whitelist?: Subnet[] }>("GET", `/users/${id}/ip-whitelist`)).ip_whitelist ?? []).map(cidr) : [];
+  // adminCidrs only adds: the person may have allowed more addresses of their own.
+  const disallow = role.from === "nodes" && wanted.length ? current.filter((c) => !wanted.includes(c)) : [];
+  return { role, ...(id ? { id } : {}), key: !set(env, role.env), allow: wanted.filter((c) => !current.includes(c)), disallow };
+}
+
+/** Says what setup would create or change, reading only. `nodes` lists the addresses of the cluster's nodes, when it answers. */
+export async function planVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes: () => Promise<string[] | undefined> = async () => undefined): Promise<VultrSetupPlan> {
+  const list = roles(spec);
+  if (!list.length) return { users: [], notes: [`'${spec.name}' is not on Vultr: nothing to create.`] };
+  const call = setupCall(env, request);
+  const users = (await call<{ users?: { id: string; name: string }[] }>("GET", "/users?per_page=500")).users ?? [];
+  const addresses = list.some((r) => r.from === "nodes") ? await nodes() : [];
+  const plans: UserPlan[] = [];
+  const notes: string[] = [];
+  for (const role of list) {
+    const p = await planRole(call, spec, role, env, users, addresses);
+    if (set(env, role.env) && !p.id) {
+      notes.push(`${role.env} is already set, and its user is not one stardust made (${role.user}): it is left as it is.`);
+      continue;
+    }
+    plans.push(p);
+  }
+  if (addresses === undefined && list.some((r) => r.from === "nodes")) notes.push("The cluster does not answer (or is not created yet), so the addresses of its nodes are not known: run this again after apply to allow them.");
+  return { users: plans, notes };
+}
+
+export function describeVultrSetup(spec: Spec, plan: VultrSetupPlan): string[] {
+  const lines = [`Vultr users of '${spec.name}':`];
+  for (const u of plan.users) {
+    const what = !u.id ? `Creates the service user ${u.role.user}, with a policy of only ${u.role.permissions.join(", ")}, and its key (${u.role.env})` : u.key ? `Creates a key (${u.role.env}) for the existing user ${u.role.user}` : `User ${u.role.user}: kept`;
+    const allow = u.allow.length ? `; allows ${u.allow.join(", ")}` : "";
+    const disallow = u.disallow.length ? `; stops allowing ${u.disallow.join(", ")} (no longer a node)` : "";
+    lines.push(`- ${what}${allow}${disallow}.`);
+  }
+  const changes = plan.users.filter((u) => !u.id || u.key || u.allow.length || u.disallow.length);
+  if (!changes.length) lines.push("- Nothing to change.");
+  return [...lines, ...plan.notes];
+}
+
+/** The id of what Vultr returns, in the shapes its API uses (`{ user: { id } }` or `{ id }`). */
+const idOf = (r: unknown, key: string): string => {
+  const o = r as Record<string, { id?: string } | string | undefined>;
+  const inner = o[key];
+  const id = typeof inner === "object" ? inner?.id : (o.id as string | undefined);
+  if (!id) throw new SpecError(`Vultr returned no id for the new ${key}.`);
+  return id;
+};
+
+/** The key Vultr returns once, in the shapes it may take. */
+const keyOf = (r: unknown): string | undefined => {
+  const o = r as { api_key?: string | { api_key?: string; key?: string }; key?: string; user?: { api_key?: string } };
+  const k = typeof o.api_key === "string" ? o.api_key : o.api_key?.api_key ?? o.api_key?.key ?? o.key ?? o.user?.api_key;
+  return k || undefined;
+};
+
+async function createUser(call: Call, role: Role): Promise<{ id: string; key?: string }> {
+  const created = await call<unknown>("POST", "/users", {
+    name: role.user,
+    email: `${role.user}@stardust.invalid`,
+    // Never used: a service user only calls the API. Vultr may still ask for one.
+    password: `${randomBytes(24).toString("base64url")}aA1!`,
+    service_user: true,
+    api_enabled: true,
+  });
+  const id = idOf(created, "user");
+  const policy = await call<unknown>("POST", "/policies", {
+    name: role.user,
+    description: `Made by stardust for ${role.env} of this cluster.`,
+    policy_document: { Version: POLICY_VERSION, Statement: [{ Effect: "Allow", Action: actionsFor(role.permissions), Resource: "*" }] },
+  });
+  await call("POST", `/policies/${idOf(policy, "policy")}/users/${id}`);
+  const key = keyOf(created);
+  return key ? { id, key } : { id };
+}
+
+/** Creates or changes what planVultrSetup said and returns the keys to keep. The caller saves them; they are never printed. */
+export async function runVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes?: () => Promise<string[] | undefined>): Promise<{ values: Record<string, string>; lines: string[] }> {
+  const call = setupCall(env, request);
+  const plan = await planVultrSetup(spec, env, request, nodes);
+  const values: Record<string, string> = {};
+  const lines: string[] = [];
+  for (const u of plan.users) {
+    let id = u.id;
+    let key: string | undefined;
+    if (!id) {
+      ({ id, key } = await createUser(call, u.role));
+      lines.push(`Created the user ${u.role.user} and its policy.`);
+    }
+    if (u.key && !key) key = keyOf(await call<unknown>("POST", `/users/${id}/apikeys`, { name: "stardust", expire: false }));
+    if (u.key && !key) throw new SpecError(`Vultr created no key for ${u.role.user}: create one in its panel and enter it with credentials.`);
+    if (key) values[u.role.env] = key;
+    for (const c of u.allow) await call("POST", `/users/${id}/ip-whitelist`, subnetOf(c));
+    for (const c of u.disallow) await call("DELETE", `/users/${id}/ip-whitelist`, subnetOf(c));
+    if (u.allow.length || u.disallow.length) lines.push(`Access Control of ${u.role.user}: ${[...u.allow.map((a) => `+${a}`), ...u.disallow.map((a) => `-${a}`)].join(" ")}.`);
+  }
+  return { values, lines };
+}
+
+/** The addresses the nodes of the cluster deployed from this folder call Vultr from, or undefined when it does not answer. */
+export async function nodeAddresses(spec: Spec): Promise<string[] | undefined> {
+  const jsonpath = "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}";
+  const out = await kubectl(workdir(spec), ["get", "nodes", "-o", jsonpath, "--request-timeout=20s"]).catch(() => undefined);
+  const list = out?.split(/\s+/).filter(Boolean).sort();
+  return list?.length ? list : undefined;
+}

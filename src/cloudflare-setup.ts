@@ -1,10 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cloudflare, CLOUDFLARE, type Call, type Request } from "./cloudflare.js";
-import { changeCredentials, credentialsFile } from "./credentials.js";
-import { linkedFolder, saveToInfisical } from "./infisical.js";
 import { requirements } from "./requirements.js";
 import { listFolders } from "./s3.js";
-import { PASSWORD_ENV } from "./secrets.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
@@ -211,27 +208,4 @@ export async function runSetup(spec: Spec, env: Env = process.env, request: Requ
   if (plan.sets.includes(CLOUDFLARE.accountEnv)) values[CLOUDFLARE.accountEnv] = plan.account;
   if (plan.password) values[BACKUP.password] = randomBytes(24).toString("base64url");
   return { values, lines };
-}
-
-/**
- * Where the new credentials are kept: the Infisical project the folder of the spec is linked
- * to, or the encrypted file of the cluster. Known before anything is created, so a token is
- * never created without a place to keep it.
- */
-export function destination(spec: Spec, specDir: string, env: Env = process.env): { where: string; save: (values: Record<string, string>) => Promise<string> } {
-  const folder = linkedFolder(specDir);
-  const keepInEnv = (values: Record<string, string>) => Object.assign(env, values);
-  if (folder) {
-    return { where: `the Infisical project linked in ${folder}`, save: async (values) => {
-      const where = await saveToInfisical(values, folder, env, undefined, spec.credentials?.infisical);
-      keepInEnv(values);
-      return `Saved ${Object.keys(values).join(", ")} in ${where}.`;
-    } };
-  }
-  if ((env[PASSWORD_ENV] ?? "").length < 16) throw new SpecError(`To keep the new credentials encrypted, ${PASSWORD_ENV} must be set (at least 16 characters): enter it with credentials, or link the folder to Infisical.`);
-  return { where: credentialsFile(spec.name, env), save: async (values) => {
-    const said = await changeCredentials(spec, { set: values }, env);
-    keepInEnv(values);
-    return said;
-  } };
 }

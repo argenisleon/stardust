@@ -83,7 +83,7 @@ test("apps ask for the registry token only as optional, and the secrets password
 test("each provider asks for its own credentials, with how to limit them", () => {
   assert.deepEqual(names(spec("", "hetzner")), ["HCLOUD_TOKEN"]);
   assert.match(byName(spec("", "hetzner"), "HCLOUD_TOKEN").note!, /project only for this cluster/);
-  assert.deepEqual(names(spec("", "vultr")), ["VULTR_API_KEY"]);
+  assert.deepEqual(names(spec("", "vultr")), ["VULTR_API_KEY", "STARDUST_VULTR_SETUP_KEY"]);
   assert.match(byName(spec("", "vultr"), "VULTR_API_KEY").note!, /Access Control/);
   assert.deepEqual(names(spec("", "gcp")), ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"]);
   assert.equal(byName(spec("", "gcp"), "GOOGLE_PROJECT").secret, false);

@@ -111,6 +111,27 @@ El controlador de discos lista los sistemas de archivos de Vultr (VFS) antes de 
 
 **Si su conexión sale por varias direcciones**, Vultr rechaza las llamadas que lleguen por una que no esté en *Access Control* (`Unauthorized IP address: …`). `check` dice cuál es; añada todas.
 
+### Que stardust cree los usuarios de Vultr
+
+En vez de crear a mano los usuarios de Vultr, sus permisos y sus llaves, se le puede dar a stardust **una llave** que los crea: `STARDUST_VULTR_SETUP_KEY`. Es la llave de un usuario de servicio (*Manage Organization → Users → Service User*) con una política que permite solo:
+
+| Acciones | Para qué |
+|---|---|
+| `account.user: Create, List, Read, Update, Delete` | Crear los usuarios, sus llaves y su *Access Control* |
+| `iam.policy: Create, List, Read, Update, Delete` | Crear la política de cada usuario y asignársela |
+
+Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y `vultr_setup_apply` (`--yes`) lo hace. Por cada llave de Vultr del spec que no esté puesta, crea un usuario de servicio con una política de solo los permisos de la tabla de arriba, traducidos a las acciones de IAM de Vultr (`instances` → `compute.instance.*`, `VFS: list, read` → `storage.vfs.List` y `storage.vfs.Read`…), y su llave:
+
+| Usuario | Llave | *Access Control* |
+|---|---|---|
+| `stardust-<clúster>` | `VULTR_API_KEY` | Las direcciones de `adminCidrs`; solo agrega, no quita las que usted haya puesto |
+| `stardust-<clúster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | Las direcciones de los nodos |
+| `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos |
+
+**Las direcciones de los nodos** solo se conocen con el clúster en marcha. Vuelva a llamar a `vultr_setup_plan` después de `apply` y cada vez que se reemplacen nodos: agrega las nuevas y quita las de los nodos que ya no están. Hasta entonces los discos quedan en `Pending` y el autoscaler falla.
+
+Las llaves se guardan como las de Cloudflare: cifradas, o en el proyecto de Infisical enlazado. Una llave ya puesta cuyo usuario no creó stardust no se toca.
+
 ## Google Cloud
 
 Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccounts>, con una clave JSON cada una.

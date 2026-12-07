@@ -38,6 +38,8 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
   credentials-unset  Forget them: NAME ...
   cloudflare-setup   Create the Cloudflare token and the R2 bucket and key of the backups that are not set, with
                      STARDUST_CLOUDFLARE_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
+  vultr-setup        Create the Vultr users and keys that are not set, with STARDUST_VULTR_SETUP_KEY, and allow
+                     the addresses of the nodes in their Access Control (again after apply): --yes
   compile    Print the OpenTofu configuration (JSON)
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
@@ -369,6 +371,9 @@ async function main(): Promise<void> {
     case "cloudflare-setup":
       await cloudflareSetupCommand(spec, file, Boolean(values.yes));
       break;
+    case "vultr-setup":
+      await vultrSetupCommand(spec, file, Boolean(values.yes));
+      break;
     case "monitor": {
       const ops = await import("./operations.js");
       const baseDir = path.dirname(path.resolve(file));
@@ -662,13 +667,28 @@ main().catch((err: Error) => {
 /** Creates the Cloudflare credentials of the spec that are missing (cloudflare-setup.ts); without --yes, says what. */
 async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
   const cf = await import("./cloudflare-setup.js");
-  const keep = cf.destination(spec, path.dirname(path.resolve(file)));
+  const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
   if (!yes) {
     for (const line of cf.describeSetup(spec, await cf.planSetup(spec))) console.log(line);
     console.log(`They would be kept in ${keep.where}. Run it again with --yes to do it.`);
     return;
   }
   const { values, lines } = await cf.runSetup(spec);
+  for (const line of lines) console.log(line);
+  if (Object.keys(values).length) console.log(await keep.save(values));
+}
+
+/** Creates the Vultr users and keys of the spec that are missing, and keeps their Access Control in step (vultr-setup.ts). */
+async function vultrSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+  const v = await import("./vultr-setup.js");
+  const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
+  const nodes = () => v.nodeAddresses(spec);
+  if (!yes) {
+    for (const line of v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes))) console.log(line);
+    console.log(`New keys would be kept in ${keep.where}. Run it again with --yes to do it.`);
+    return;
+  }
+  const { values, lines } = await v.runVultrSetup(spec, process.env, fetch, nodes);
   for (const line of lines) console.log(line);
   if (Object.keys(values).length) console.log(await keep.save(values));
 }

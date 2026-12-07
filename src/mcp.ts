@@ -10,7 +10,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { startCredentialsPage, type CredentialsPage } from "./credentials-page.js";
-import { infisicalEnvironmentOf, loadCredentials, plannedSpec, requirementsOf, savedNames, type Holder } from "./credentials.js";
+import { infisicalEnvironmentOf, loadCredentials, newCredentialsKeeper, plannedSpec, requirementsOf, savedNames, type Holder } from "./credentials.js";
 import { lint } from "./lint.js";
 import { takeInfisicalCredentials } from "./infisical.js";
 import { formatRequirements } from "./requirements.js";
@@ -651,13 +651,13 @@ server.registerTool(
   },
   async ({ specFile }) => {
     try {
-      const { describeSetup, destination, planSetup } = await import("./cloudflare-setup.js");
+      const { describeSetup, planSetup } = await import("./cloudflare-setup.js");
       const t = await targetAt(specFile);
       const plan = await planSetup(t.spec);
       const lines = describeSetup(t.spec, plan);
       if (!plan.sets.length) return text(lines.join("\n"));
       await mkdir(engine.workdir(t.spec), { recursive: true });
-      return text(await reviewed(t, "cloudflare_setup", [...lines, `They are kept in ${destination(t.spec, t.baseDir).where}; their values never appear here.`]));
+      return text(await reviewed(t, "cloudflare_setup", [...lines, `They are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
     } catch (err) {
       return fail(err);
     }
@@ -674,12 +674,58 @@ server.registerTool(
   },
   async ({ specFile, planId }) => {
     try {
-      const { destination, runSetup } = await import("./cloudflare-setup.js");
+      const { runSetup } = await import("./cloudflare-setup.js");
       const t = await targetAt(specFile);
-      const keep = destination(t.spec, t.baseDir);
+      const keep = newCredentialsKeeper(t.spec, t.baseDir);
       await approved(t, "cloudflare_setup", planId);
       const { values, lines } = await runSetup(t.spec);
       return text([...lines, await keep.save(values), "Next: check, to try them."].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "vultr_setup_plan",
+  {
+    title: "Vultr users plan",
+    description: "For a spec on Vultr: says which Vultr users stardust would create from STARDUST_VULTR_SETUP_KEY instead of the user making them in the panel (the deploy user, and those kept in the cluster: autoscaler and disks), each a service user with a policy of only the permissions requirements lists and its API key, and what it would change in their Access Control (the deploy user allows adminCidrs; the others, the addresses of the nodes). Only keys not set yet; returns an id, changes nothing. Call it when requirements lists Vultr keys as missing and the user has, or agrees to create, the setup key; and again after apply or after nodes are replaced, to allow the new addresses of the nodes (until then disks stay Pending and the autoscaler fails).",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const v = await import("./vultr-setup.js");
+      const t = await targetAt(specFile);
+      const plan = await v.planVultrSetup(t.spec, process.env, fetch, () => v.nodeAddresses(t.spec));
+      const lines = v.describeVultrSetup(t.spec, plan);
+      if (!plan.users.some((u) => !u.id || u.key || u.allow.length || u.disallow.length)) return text(lines.join("\n"));
+      await mkdir(engine.workdir(t.spec), { recursive: true });
+      return text(await reviewed(t, "vultr_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "vultr_setup_apply",
+  {
+    title: "Vultr users apply",
+    description: "Creates the Vultr users, policies and keys, and changes the Access Control, that vultr_setup_plan described; keeps the new keys (encrypted, or in the linked Infisical project) and never shows them. Only call it with the id of a vultr_setup_plan the user approved. Then call check.",
+    inputSchema: { specFile: specFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const v = await import("./vultr-setup.js");
+      const t = await targetAt(specFile);
+      const keep = newCredentialsKeeper(t.spec, t.baseDir);
+      await approved(t, "vultr_setup", planId);
+      const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, () => v.nodeAddresses(t.spec));
+      const saved = Object.keys(values).length ? [await keep.save(values)] : [];
+      return text([...lines, ...saved, "Next: check, to try them."].join("\n"));
     } catch (err) {
       return fail(err);
     }
