@@ -10,7 +10,7 @@
 
 type Request = typeof fetch;
 
-export const VULTR_ISO = {
+const VULTR_ISO = {
   /** The tag every server of a cluster carries (compile.ts). */
   tag: (cluster: string) => `stardust-${cluster}`,
 };
