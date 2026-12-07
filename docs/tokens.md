@@ -139,6 +139,26 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 | `Account: Workers Scripts: Edit`, `Account: D1: Edit`, `Account: Email Routing Addresses: Read` | `monitor: cloudflare` (ver `monitor.md`); pide también `STARDUST_MONITOR_FROM` y `STARDUST_MONITOR_TO` |
 | `Account: Load Balancing: Monitors and Pools: Edit`, `Zone: Load Balancers: Edit`, `Zone: Zone: Read` | `standby.traffic: cloudflare`. Load Balancing es un complemento de pago de la zona y hay que activarlo antes. |
 
+### Que stardust cree los de Cloudflare
+
+En vez de crear a mano el token de Cloudflare y la llave de R2 de las copias, se puede dar a stardust **un solo token** que crea los demás: `STARDUST_CLOUDFLARE_SETUP_TOKEN`. Se crea en Manage Account → Account API Tokens → Create Token → Custom, con solo:
+
+| Permiso | Para qué |
+|---|---|
+| `Account: Account API Tokens: Edit` | Crear los tokens del clúster |
+| `Account: Workers R2 Storage: Edit` | Crear el bucket de las copias |
+
+Luego `cloudflare_setup_plan` (CLI: `cloudflare-setup stardust.yaml`) dice qué crearía, y `cloudflare_setup_apply` (`--yes`) lo crea. Solo crea lo que falta:
+
+- `STARDUST_CLOUDFLARE_TOKEN` (token `stardust-<clúster>`), con los permisos de la tabla de arriba, si el spec tiene `monitor: cloudflare` o `standby.traffic: cloudflare`.
+- Para las copias, si el spec tiene bases de datos: el bucket (`STARDUST_BACKUP_BUCKET`, o `stardust-backups`) si no existe, y un token `stardust-<clúster>-backups` que solo lee y escribe en ese bucket. Su id es `STARDUST_BACKUP_ACCESS_KEY` y el SHA-256 de su valor, `STARDUST_BACKUP_SECRET_KEY`: así da Cloudflare las llaves de R2. Antes de terminar comprueba que la llave lee el bucket.
+- `STARDUST_BACKUP_PASSWORD`, aleatoria, si no está.
+- `STARDUST_CLOUDFLARE_ACCOUNT`, si el token de instalación solo ve una cuenta.
+
+Los guarda cifrados con el resto de las credenciales del clúster o, si la carpeta del spec está enlazada a Infisical, en ese proyecto. Nunca borra un token: si ya hay uno con el mismo nombre, lo dice y crea otro. Si las copias van a otro almacenamiento (`STARDUST_BACKUP_ENDPOINT` que no es R2 de esa cuenta), no crea su llave.
+
+Con todo creado, borre el token de instalación o guárdelo para otro clúster: puede crear tokens con cualquier permiso de la cuenta.
+
 ## Testigo
 
 El testigo tiene su propio spec y su propio token, aparte del de los clústeres.

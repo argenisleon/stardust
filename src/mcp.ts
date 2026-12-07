@@ -1,6 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -640,6 +640,51 @@ async function approved(t: { spec: Spec; specText: string }, kind: string, id: s
   const { takeReview } = await import("./reviewed.js");
   await takeReview(engine.workdir(t.spec), kind, id, [t.specText, extra]);
 }
+
+server.registerTool(
+  "cloudflare_setup_plan",
+  {
+    title: "Cloudflare credentials plan",
+    description: "Says which Cloudflare credentials of the spec stardust would create itself from STARDUST_CLOUDFLARE_SETUP_TOKEN, instead of the user making them in the dashboard: the token of the monitor and of the load balancer, and for the backups an R2 bucket with a key limited to it (and STARDUST_BACKUP_PASSWORD if missing). Only what is not set yet. Returns an id; creates nothing. Call it when requirements lists those as missing and the user has, or agrees to create, the setup token (requirements shows its two permissions). Not for backups outside R2, nor for provider tokens: DigitalOcean and Hetzner tokens cannot be created by API.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { describeSetup, destination, planSetup } = await import("./cloudflare-setup.js");
+      const t = await targetAt(specFile);
+      const plan = await planSetup(t.spec);
+      const lines = describeSetup(t.spec, plan);
+      if (!plan.sets.length) return text(lines.join("\n"));
+      await mkdir(engine.workdir(t.spec), { recursive: true });
+      return text(await reviewed(t, "cloudflare_setup", [...lines, `They are kept in ${destination(t.spec, t.baseDir).where}; their values never appear here.`]));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "cloudflare_setup_apply",
+  {
+    title: "Cloudflare credentials apply",
+    description: "Creates in Cloudflare what cloudflare_setup_plan described and keeps the new values (encrypted, or in the linked Infisical project); never shows them. Only call it with the id of a cloudflare_setup_plan the user approved. Then call check: it tries the new token and key.",
+    inputSchema: { specFile: specFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { destination, runSetup } = await import("./cloudflare-setup.js");
+      const t = await targetAt(specFile);
+      const keep = destination(t.spec, t.baseDir);
+      await approved(t, "cloudflare_setup", planId);
+      const { values, lines } = await runSetup(t.spec);
+      return text([...lines, await keep.save(values), "Next: check, to try them."].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
 
 server.registerTool(
   "failover_plan",

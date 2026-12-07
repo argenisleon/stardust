@@ -66,7 +66,7 @@ test("only what the spec creates is asked for", () => {
 test("volumes need their own token, and databases the backup storage", () => {
   assert.deepEqual(names(spec("platform: { storage: true }")), ["DIGITALOCEAN_TOKEN", "STARDUST_CSI_TOKEN"]);
   const dbs = spec("platform: { storage: true, postgres: [{ name: blog }] }");
-  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION"]);
+  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION", "STARDUST_CLOUDFLARE_SETUP_TOKEN"]);
   assert.equal(byName(dbs, "STARDUST_CSI_TOKEN").kept, "cluster");
   assert.ok(byName(dbs, "STARDUST_BACKUP_REGION").optional);
 });
@@ -127,7 +127,7 @@ test("Cloudflare is asked for only with traffic or monitor on cloudflare, with t
   assert.ok(!names(spec()).includes("STARDUST_CLOUDFLARE_TOKEN"));
   assert.ok(!names(spec("monitor: { witness: testigo.yaml }")).includes("STARDUST_CLOUDFLARE_TOKEN"));
   const monitor = spec("monitor: cloudflare");
-  assert.deepEqual(names(monitor).filter((n) => /CLOUDFLARE|MONITOR/.test(n)), ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT", "STARDUST_MONITOR_FROM", "STARDUST_MONITOR_TO"]);
+  assert.deepEqual(names(monitor).filter((n) => /CLOUDFLARE|MONITOR/.test(n)), ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT", "STARDUST_MONITOR_FROM", "STARDUST_MONITOR_TO", "STARDUST_CLOUDFLARE_SETUP_TOKEN"]);
   assert.match(byName(monitor, "STARDUST_CLOUDFLARE_TOKEN").permissions.join(";"), /Workers Scripts: Edit/);
   assert.doesNotMatch(byName(monitor, "STARDUST_CLOUDFLARE_TOKEN").permissions.join(";"), /Load Balanc/);
 });

@@ -343,14 +343,32 @@ function cloudflareCredentials(spec: Spec): Requirement[] {
   ];
 }
 
+/**
+ * The token that lets stardust create the Cloudflare ones above, and the R2 bucket
+ * and key of the backups, instead of the person (cloudflare-setup.ts).
+ */
+const cloudflareSetupCredential = (): Requirement => ({
+  name: CLOUDFLARE.setupTokenEnv,
+  purpose: "Lets stardust create for you the Cloudflare tokens of this spec and, for the backups, an R2 bucket with a key limited to it (cloudflare_setup).",
+  kept: "local",
+  secret: true,
+  optional: "when you create the Cloudflare token and the backup key yourself",
+  permissions: CLOUDFLARE.setupPermissions,
+  create: "https://dash.cloudflare.com/?to=/:account/api-tokens",
+  note: "An account token (Manage Account > Account API Tokens > Create Token > Custom). Delete it when the cluster's credentials are created, or keep it to create them again.",
+});
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
+  const backups = !!p && (p.mysql.length > 0 || p.postgres.length > 0);
+  const cloudflare = cloudflareCredentials(spec);
   return [
     ...deployCredentials(spec),
     ...(p?.storage ? [storageCredential(spec.provider)] : []),
-    ...(p && (p.mysql.length || p.postgres.length) ? backupCredentials() : []),
+    ...(backups ? backupCredentials() : []),
     ...appCredentials(spec),
-    ...cloudflareCredentials(spec),
+    ...cloudflare,
+    ...(backups || cloudflare.length ? [cloudflareSetupCredential()] : []),
   ];
 }
 

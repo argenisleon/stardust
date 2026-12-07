@@ -36,6 +36,8 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
   credentials-set    Keep tokens: --env-file <plain .env> and/or NAME=value ... (NAME=value stays in the
                      shell history: prefer --env-file, then delete that file)
   credentials-unset  Forget them: NAME ...
+  cloudflare-setup   Create the Cloudflare token and the R2 bucket and key of the backups that are not set, with
+                     STARDUST_CLOUDFLARE_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
   compile    Print the OpenTofu configuration (JSON)
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
@@ -362,6 +364,19 @@ async function main(): Promise<void> {
         break;
       }
       console.log(await ops.runFailover(spec, baseDir, (m) => console.error(m)));
+      break;
+    }
+    case "cloudflare-setup": {
+      const cf = await import("./cloudflare-setup.js");
+      const keep = cf.destination(spec, path.dirname(path.resolve(file)));
+      if (!values.yes) {
+        for (const line of cf.describeSetup(spec, await cf.planSetup(spec))) console.log(line);
+        console.log(`They would be kept in ${keep.where}. Run it again with --yes to do it.`);
+        break;
+      }
+      const { values: created, lines } = await cf.runSetup(spec);
+      for (const line of lines) console.log(line);
+      if (Object.keys(created).length) console.log(await keep.save(created));
       break;
     }
     case "monitor": {

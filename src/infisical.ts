@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "./spec.js";
@@ -97,6 +99,26 @@ export async function setLinkedSecret(name: string, value: string, env: Env, cwd
   const environment = credentialsEnvironment(named, env);
   await run(["secrets", "set", `${name}=${value}`, ...projectArgs(folder), "--env", environment, "--type", "shared", "--silent"], folder);
   return environment;
+}
+
+/**
+ * Keeps credentials stardust created in the project and environment the folder is linked to, the same ones
+ * they are read from. They go through a file only its owner reads, deleted right after, so they never
+ * appear in a command line. Returns where they went.
+ */
+export async function saveToInfisical(vars: Record<string, string>, folder: string, env: Env = process.env, run: InfisicalRunner = runCli, named?: string): Promise<string> {
+  const environment = credentialsEnvironment(named, env);
+  const dir = await mkdtemp(path.join(tmpdir(), "stardust-"));
+  const file = path.join(dir, "new.env");
+  try {
+    await writeFile(file, Object.entries(vars).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
+    await run(["secrets", "set", "--file", file, ...projectArgs(folder), "--env", environment, "--type", "shared", "--silent"], folder);
+  } catch (err) {
+    throw new Error(`Could not save ${Object.keys(vars).join(", ")} in Infisical: ${(err as Error).message}. Run 'infisical login' and try again.`, { cause: err });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  return `Infisical (${linkFile(folder)}, environment '${environment}')`;
 }
 
 /**

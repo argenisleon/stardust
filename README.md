@@ -169,6 +169,7 @@ bun run mcp
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
 | `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
+| `cloudflare_setup_plan` / `cloudflare_setup_apply` | Con un token de Cloudflare que crea tokens, crea el de Cloudflare y el bucket de R2 con su llave para las copias, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-de-cloudflare)) | **Sí** |
 | `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` o según otro ambiente (`like`) | No |
 | `environment_new` | Escribe el spec de otro ambiente (producción a partir de prueba) en su propia carpeta, y dice lo que queda por decidir ([docs/ambientes.md](docs/ambientes.md)) | No |
 | `environment_diff` | En qué difieren dos ambientes: el spec, los nombres de sus variables secretas y lo que comparten por error | No |

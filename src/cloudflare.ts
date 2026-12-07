@@ -8,6 +8,9 @@ export type Call = <T>(method: string, path: string, body?: unknown, raw?: BodyI
 export const CLOUDFLARE = {
   tokenEnv: "STARDUST_CLOUDFLARE_TOKEN",
   accountEnv: "STARDUST_CLOUDFLARE_ACCOUNT",
+  /** The token that creates the others (cloudflare-setup.ts), and what it must be allowed in the dashboard's words. */
+  setupTokenEnv: "STARDUST_CLOUDFLARE_SETUP_TOKEN",
+  setupPermissions: ["Account: Account API Tokens: Edit", "Account: Workers R2 Storage: Edit"],
 };
 
 export interface CloudflareAccount {

@@ -58,6 +58,8 @@ La especificación de MCP prohíbe pedir datos sensibles con un formulario norma
 
 La página muestra lo mismo que `requirements`: para qué es cada token, qué marcar y el enlace del panel del proveedor.
 
+Los de Cloudflare (el token del monitor o del balanceador, y la llave de R2 de las copias) no hace falta crearlos a mano: con un token de instalación, `cloudflare_setup_plan` y `cloudflare_setup_apply` los crean y los guardan (ver [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). Los tokens de DigitalOcean y de Hetzner sí: sus APIs no dejan crearlos.
+
 ## Dónde se guardan
 
 En un archivo cifrado por clúster, **fuera del repo**: `~/.stardust/credentials/<nombre del clúster>.enc`. Así no se suben a git por error.
