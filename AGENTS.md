@@ -20,7 +20,7 @@ Before finishing, ask: could a user doing this from Claude Code, with only the s
 ## Rules
 
 - **Secrets:** never in the chat, a file of the repository, a commit or a log. Users enter them on the local page of the `credentials` tool; they are saved encrypted. Tokens get only the permissions the spec needs (`requirements`).
-- **Real clouds cost money:** show the plan and the cost before any `apply`, and destroy test clusters when done, checking nothing is left billing. Write what was tested, and what was not, in the docs (the "Probado" sections), and keep the index `docs/pruebas.md` in step: a row per test, and take out of "Sin probar todavía" what it covered.
+- **Real clouds cost money:** show the plan and the cost before any `apply`, and destroy test clusters when done, checking nothing is left billing. Write what was tested, and what was not, in the docs (the "Probado" sections), and keep the index `docs/pruebas.md` in step: a row per test, and take out of "Sin probar todavía" what it covered. Work left to do that is not a test (what needs the user, open decisions, follow-ups) goes in `TODO.md`; take it out when done.
 - **Language:** docs in Spanish; code, comments, commit messages and skills in English. Agents reply to the user in the user's language.
 - **Runtime:** Bun (`bun run lint`, `bun run typecheck`, `bun run test`). Scripts run with `--no-env-file`: a `.env` in the user's folder must never mix into stardust.
 - **Pre-push audit:** `fallow-audit` blocks new complexity, unused exports, import cycles and duplicates. Fix them (split functions, unexport); do not skip the hook.

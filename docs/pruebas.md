@@ -40,6 +40,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-06 | Testigo por el MCP (`witness_plan`, `witness_apply`, `witness_test`, `witness_remove`) | DigitalOcean | 6 USD al mes; borró los 6 recursos | [witness.md](witness.md#desde-claude-code) |
 | 2026-12-06 | MySQL por el MCP: copia, restore, `destroy` con discos | DigitalOcean nyc3 + R2 | `tienda2` tenía la fila; borró 12 recursos y 2 discos | [mysql.md](mysql.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
 | 2026-12-06 | Apps por el MCP: `app_secrets`, `apps_plan` / `apps_apply`, `platform_apply` | DigitalOcean, nyc3 | Se negó con un plan viejo; borró 12 recursos | [apps.md](apps.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
+| 2026-12-06 | Primer `apply` por el MCP con secretos de apps (`plan` con `specFile`) | DigitalOcean, nyc3 | 4 min 48 s; las 3 variables llegaron al pod | [apps.md](apps.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
 | 2026-12-06 | `destroy_plan` / `destroy` por el MCP, clúster con balanceador | DigitalOcean | Borró 13 recursos | [digitalocean.md](digitalocean.md#6-borrar-todo) |
 | 2026-12-06 | `restore-state` por el MCP tras borrar las máquinas fuera de stardust | DigitalOcean | Recuperó el estado; `destroy` borró lo que quedaba | [digitalocean.md](digitalocean.md#si-algo-falla-a-medias) |
 | 2026-12-06 | `apply` con un plan viejo por el autoscaler ("Saved plan is stale") | DigitalOcean | Planificó de nuevo y lo aplicó; `web-2` siguió | [digitalocean.md](digitalocean.md#si-algo-falla-a-medias) |
@@ -54,7 +55,6 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 |---|---|
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) y con A sin responder durante el failover | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
-| Suplente de MySQL | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
 | DNS con dos testigos a la vez | [witness.md](witness.md#dns-en-los-testigos) |

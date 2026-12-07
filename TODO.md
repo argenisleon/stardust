@@ -1,0 +1,38 @@
+# Pendientes
+
+Lo que falta hacer en stardust, fuera de las pruebas. Lo que todavía no se probó en una nube está en [docs/pruebas.md](docs/pruebas.md#sin-probar-todavía); cuando una prueba lo cubra, se quita de allí.
+
+Al terminar una tarea, se quita de aquí y se anota donde corresponda (la sección "Probado" del documento del tema, `docs/pruebas.md`).
+
+## Necesitan algo de una persona
+
+| Tarea | Qué hace falta | Para qué |
+|---|---|---|
+| Llevar Goliiive de Sevalla a DigitalOcean | Un volcado de la base de Sevalla: solo el esquema para una copia de prueba (`mysqldump --no-data --routines --triggers <base>`), o esquema y datos para la migración real, acordando cuándo parar el worker y el scheduler de Sevalla | Las migraciones de Goliiive no corren desde cero (`2022_09_01_113611` declara dos veces `AddTipomapaToExperiencias`). Es el primer uso en producción. Ver abajo. |
+| Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
+| Probar un suplente en otra nube | Un token de Hetzner o de Vultr | Un suplente en la misma nube no protege de la caída de esa nube. |
+| Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, y `stardust-pruebas-v3` si ya no hace falta. |
+
+## Decisiones abiertas
+
+Hoy funcionan con un valor por defecto; cambiar si hace falta.
+
+- **Una contraseña o dos.** La misma `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y las variables de las apps en el repositorio. Si otra persona va a desplegar desde el repositorio, conviene separarlas: compartiría la de las apps sin la de los tokens.
+- **Guardar la contraseña en el llavero del sistema** (Windows Credential Manager, Keychain de macOS), para no escribirla en cada sesión.
+
+## Goliiive
+
+Lo hecho: prueba del 4 de diciembre en DigitalOcean con una copia vacía (web, cola y tareas corrieron, HTTPS válido; la app respondía 500 por no tener tablas). Desde entonces ya existen: la imagen construida en GitHub Actions (`apps_workflow`), las variables importadas desde un `.env` a un archivo cifrado (`app_secrets_edit`), MySQL con copias, y suplente con failover y vuelta probados con MySQL.
+
+Pasos cuando llegue el volcado:
+
+1. Spec de Goliiive con el skill `stardust-design`: web, cola (`queue:work --timeout=420`) y tareas (`schedule:work`) con la misma imagen; MySQL en `platform`. Goliiive también necesita `DB_HOST_WRITE`.
+2. Workflow de la imagen en el repositorio de Goliiive (`apps_workflow`), con permiso de la persona para subirlo, y finales de línea LF (con CRLF el entrypoint falla).
+3. Variables desde su `.env` con `app_secrets_edit`, sin pasar por el chat.
+4. `plan` con `specFile`, costo, `apply`; restaurar el volcado; revisar la app en un dominio de prueba.
+5. Para la migración real: suplente en otra nube, monitor, y el cambio de DNS.
+
+## Cosas pequeñas
+
+- La etiqueta `stardust-witness` de DigitalOcean quedó de pruebas viejas del testigo; no cuesta nada, se puede borrar.
+- `rollout_plan` dice "the rollout only applies the remaining differences" cuando solo cambia el firewall (`inbound`); podría decir qué cambia.
