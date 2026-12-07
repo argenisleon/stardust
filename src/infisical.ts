@@ -53,6 +53,9 @@ async function exportVars(args: string[], cwd: string, run: InfisicalRunner): Pr
   return Object.fromEntries(Exported.parse(JSON.parse(out)).map((s) => [s.key, s.value]));
 }
 
+/** The environment a workflow must be told to read: none when the spec names it, which travels with the spec. */
+export const workflowEnvironment = (named: string | undefined, env: Env = process.env): string | undefined => (named ? undefined : credentialsEnvironment(undefined, env));
+
 /** What was taken from Infisical into an environment, and from which place, to take it back when another is asked for. */
 const held = new WeakMap<Env, { from: string; names: string[] }>();
 

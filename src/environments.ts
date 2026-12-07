@@ -98,25 +98,55 @@ function sizes(spec: Spec): string[] {
   ];
 }
 
+interface Made {
+  source: Spec;
+  created: Spec;
+  sourceFile: string;
+  target: string;
+  o: NewEnvironment;
+}
+
+/** The secrets files of the new environment, which are never copied, with the names the source holds in each. */
+async function secretsTodo(m: Made): Promise<string[]> {
+  const files = [...new Set((m.created.apps ?? []).flatMap((a) => (a.secrets ? [a.secrets] : [])))];
+  return Promise.all(files.map(async (file) => {
+    const text = await readSecretsFile(path.resolve(path.dirname(m.sourceFile), file));
+    const held = text === undefined ? "" : `; in '${m.source.name}' it holds ${list(secretNames(text, file))}`;
+    return `Secret variables: ${file} does not exist in the new folder${held}. The user enters their values for '${m.o.name}' with app_secrets_edit (specFile ${m.target}, like ${m.sourceFile}), which lists them. Never copy the file of '${m.source.name}': production gets keys of its own.`;
+  }));
+}
+
+/** What the apps of the new environment still take from the same place as the source's. */
+function appsTodo(m: Made): string[] {
+  const apps = m.created.apps ?? [];
+  const sameVariables = apps.filter((a) => a.infisical && !m.o.infisicalEnvironment).map((a) => a.name);
+  const moving = apps.filter((a) => !pinned(a.image)).map((a) => `${a.name} (${a.image})`);
+  return [
+    sameVariables.length ? `Variables in Infisical: ${list(sameVariables)} would read the same ones as in '${m.source.name}'. Give each app another environment or folder in the spec.` : "",
+    moving.length ? `Images: ${list(moving)} would follow the same tag as in '${m.source.name}', so every push would reach both at once. To decide what reaches '${m.o.name}', give each app the tag of the commit that was tested (the workflow of the app pushes one per commit) and change it in a pull request to promote a version.` : "",
+  ].filter(Boolean);
+}
+
+/** What the platform and the firewall of the new environment need looked at. */
+function platformTodo(m: Made): string[] {
+  const p = m.created.platform;
+  const databases = (p?.postgres.length ?? 0) + (p?.mysql.length ?? 0);
+  return [
+    databases ? `Databases start empty in '${m.o.name}'. To bring data, restore a copy of another cluster (database_restore_plan with fromCluster).` : "",
+    m.created.inbound?.length ? `inbound was copied: check those ports and addresses are also meant for '${m.o.name}'.` : "",
+  ].filter(Boolean);
+}
+
 /** What is left for the user and the agent after the spec is written. */
-async function pending(source: Spec, created: Spec, sourceFile: string, target: string, o: NewEnvironment): Promise<string[]> {
-  const todo: string[] = [];
-  const files = [...new Set((created.apps ?? []).flatMap((a) => (a.secrets ? [a.secrets] : [])))];
-  for (const file of files) {
-    const text = await readSecretsFile(path.resolve(path.dirname(sourceFile), file));
-    const names = text === undefined ? [] : secretNames(text, file);
-    todo.push(`Secret variables: ${file} does not exist in the new folder${names.length ? `; in '${source.name}' it holds ${list(names)}` : ""}. The user enters their values for '${o.name}' with app_secrets_edit (specFile ${target}, like ${sourceFile}), which lists them. Never copy the file of '${source.name}': production gets keys of its own.`);
-  }
-  const shared = (created.apps ?? []).filter((a) => a.infisical && !o.infisicalEnvironment);
-  if (shared.length) todo.push(`${list(shared.map((a) => a.name))} still read${shared.length > 1 ? "" : "s"} the same variables in Infisical as in '${source.name}'. Give ${shared.length > 1 ? "each" : "it"} another environment or folder in the spec.`);
-  const moving = (created.apps ?? []).filter((a) => !pinned(a.image));
-  if (moving.length) todo.push(`Images: ${list(moving.map((a) => `${a.name} (${a.image})`))} follow${moving.length > 1 ? "" : "s"} the same tag as in '${source.name}', so every push would reach both at once. To decide what reaches '${o.name}', give ${moving.length > 1 ? "each" : "it"} the tag of the commit that was tested (the workflow of the app pushes one per commit) and change it in a pull request to promote a version.`);
-  const p = created.platform;
-  if (p?.postgres.length || p?.mysql.length) todo.push(`Databases start empty in '${o.name}'. To bring data, restore a copy of another cluster (database_restore_plan with fromCluster).`);
-  if (created.inbound?.length) todo.push(`inbound was copied: check those ports and addresses are also meant for '${o.name}'.`);
-  todo.push(`Credentials: '${o.name}' has none yet. Call requirements, then credentials${o.infisicalEnvironment ? ` (or save them in the Infisical environment '${o.infisicalEnvironment}')` : ""}. Use tokens made for it, not the ones of '${source.name}'.`);
-  todo.push(`Then plan and apply as for any new cluster, and deploy_workflow once it runs if the team deploys from GitHub.`);
-  return todo;
+async function pending(m: Made): Promise<string[]> {
+  const where = m.o.infisicalEnvironment ? ` (or save them in the Infisical environment '${m.o.infisicalEnvironment}')` : "";
+  return [
+    ...(await secretsTodo(m)),
+    ...appsTodo(m),
+    ...platformTodo(m),
+    `Credentials: '${m.o.name}' has none yet. Call requirements, then credentials${where}. Use tokens made for it, not the ones of '${m.source.name}'.`,
+    `Then plan and apply as for any new cluster, and deploy_workflow once it runs if the team deploys from GitHub.`,
+  ];
 }
 
 /**
@@ -137,7 +167,7 @@ export async function newEnvironment(sourceFile: string, o: NewEnvironment): Pro
   const created = parseSpec(doc.toString());
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, doc.toString(), { flag: "wx" });
-  const todo = await pending(source, created, from, target, o);
+  const todo = await pending({ source, created, sourceFile: from, target, o });
   return {
     file: target,
     text: [
@@ -151,24 +181,26 @@ export async function newEnvironment(sourceFile: string, o: NewEnvironment): Pro
 
 // ---- comparing two environments -------------------------------------------------
 
+interface Named {
+  name: string;
+}
+// SAFETY: a user-defined guard; it only tells an object with a name from anything else.
+const isNamed = (v: unknown): v is Named => typeof v === "object" && v !== null && "name" in v;
+
+/** A list of the spec: its items by their name when they have one, else the list as one value. */
+function flattenList(value: unknown[], at: string, out: Map<string, string>, items: Set<string>): void {
+  if (!value.length || !value.every(isNamed)) return void out.set(at, JSON.stringify(value));
+  for (const { name, ...rest } of value) {
+    items.add(`${at}.${name}`);
+    flatten(rest, `${at}.${name}`, out, items);
+  }
+}
+
 /** Every value of a spec by its path, with the items of a list by their name, and the paths of those items. */
 function flatten(value: unknown, at: string, out: Map<string, string>, items: Set<string>): void {
-  if (Array.isArray(value)) {
-    const named = value.length > 0 && value.every((v) => typeof v === "object" && v !== null && "name" in v);
-    if (!named) return void out.set(at, JSON.stringify(value));
-    // SAFETY: every item was just checked to be an object with a name.
-    for (const item of value as { name: string }[]) {
-      items.add(`${at}.${item.name}`);
-      const { name: _name, ...rest } = item;
-      flatten(rest, `${at}.${item.name}`, out, items);
-    }
-    return;
-  }
-  if (typeof value === "object" && value !== null) {
-    for (const [k, v] of Object.entries(value)) flatten(v, at ? `${at}.${k}` : k, out, items);
-    return;
-  }
-  if (value !== undefined) out.set(at, String(value));
+  if (Array.isArray(value)) return flattenList(value, at, out, items);
+  if (typeof value !== "object" || value === null) return void (value !== undefined && out.set(at, String(value)));
+  for (const [k, v] of Object.entries(value)) flatten(v, at ? `${at}.${k}` : k, out, items);
 }
 
 function flat(spec: Spec): { values: Map<string, string>; items: Set<string> } {
@@ -224,39 +256,49 @@ interface Side {
   baseDir: string;
 }
 
+/** The apps both specs have, in pairs. */
+const inBoth = (a: Spec, b: Spec): [App, App][] => (a.apps ?? []).flatMap((x) => (b.apps ?? []).filter((y) => y.name === x.name).map((y): [App, App] => [x, y]));
+const hasVariables = (app: App) => !!app.secrets || !!app.infisical;
+/** The names one app holds that the other neither holds nor sets in its plain env. */
+const lacking = (held: string[], other: string[], app: App) => held.filter((n) => !other.includes(n) && !(n in app.env));
+
 async function variableDifferences(a: Side, b: Side, infisical: InfisicalNames): Promise<string[]> {
   const lines: string[] = [];
-  for (const appA of a.spec.apps ?? []) {
-    const appB = (b.spec.apps ?? []).find((x) => x.name === appA.name);
-    if (!appB || !(appA.secrets || appA.infisical || appB.secrets || appB.infisical)) continue;
+  for (const [appA, appB] of inBoth(a.spec, b.spec).filter(([x, y]) => hasVariables(x) || hasVariables(y))) {
     const [va, vb] = [await variablesOf(appA, a.baseDir, infisical), await variablesOf(appB, b.baseDir, infisical)];
-    const lacksB = va.names.filter((n) => !vb.names.includes(n) && !(n in appB.env));
-    const lacksA = vb.names.filter((n) => !va.names.includes(n) && !(n in appA.env));
+    const [lacksB, lacksA] = [lacking(va.names, vb.names, appB), lacking(vb.names, va.names, appA)];
     const parts = [
       lacksB.length ? `'${b.spec.name}' lacks ${list(lacksB)}` : "",
       lacksA.length ? `'${a.spec.name}' lacks ${list(lacksA)}` : "",
       va.note ? `in '${a.spec.name}', ${va.note}` : "",
       vb.note ? `in '${b.spec.name}', ${vb.note}` : "",
     ].filter(Boolean);
-    lines.push(`${appA.name}: ${parts.length ? parts.join("; ") : `the same ${va.names.length} name(s) in both`}.`);
+    lines.push(`${appA.name}: ${parts.join("; ") || `the same ${va.names.length} name(s) in both`}.`);
   }
   return lines;
 }
 
 const sameSource = (a: App, b: App) => !!a.infisical && !!b.infisical && a.infisical.project === b.infisical.project && a.infisical.environment === b.infisical.environment && a.infisical.path === b.infisical.path;
+const sameDomain = (a: App, b: App) => !!a.domain && a.domain === b.domain;
+const sameMovingImage = (a: App, b: App) => a.image === b.image && !pinned(a.image);
+
+/** What an app has the same in both environments and should not. */
+function sharedByApp(a: App, b: App): string[] {
+  return [
+    sameDomain(a, b) ? `${a.name} has the domain ${a.domain} in both: only one cluster can answer for it.` : "",
+    sameSource(a, b) ? `${a.name} reads the same variables in Infisical in both (environment '${a.infisical?.environment}').` : "",
+    sameMovingImage(a, b) ? `${a.name} runs ${a.image} in both: if that tag moves with each push, every push reaches both at once. Give one the tag of a commit to promote versions on purpose.` : "",
+  ].filter(Boolean);
+}
 
 /** What both environments use at once and should each have of their own. */
 function shared(a: Spec, b: Spec): string[] {
-  const lines: string[] = [];
-  if (a.credentials?.infisical && a.credentials.infisical === b.credentials?.infisical) lines.push(`Both take their tokens from the Infisical environment '${a.credentials.infisical}': give each its own (credentials.infisical).`);
-  for (const appA of a.apps ?? []) {
-    const appB = (b.apps ?? []).find((x) => x.name === appA.name);
-    if (!appB) continue;
-    if (appA.domain && appA.domain === appB.domain) lines.push(`${appA.name} has the domain ${appA.domain} in both: only one cluster can answer for it.`);
-    if (sameSource(appA, appB)) lines.push(`${appA.name} reads the same variables in Infisical in both (environment '${appA.infisical!.environment}').`);
-    if (appA.image === appB.image && !pinned(appA.image)) lines.push(`${appA.name} runs ${appA.image} in both: if that tag moves with each push, every push reaches both at once. Give one the tag of a commit to promote versions on purpose.`);
-  }
-  return lines;
+  const tokens = a.credentials?.infisical;
+  const sameTokens = !!tokens && tokens === b.credentials?.infisical;
+  return [
+    ...(sameTokens ? [`Both take their tokens from the Infisical environment '${tokens}': give each its own (credentials.infisical).`] : []),
+    ...inBoth(a, b).flatMap(([x, y]) => sharedByApp(x, y)),
+  ];
 }
 
 /** How two environments differ: their specs, the names of their secret variables, and what they share by mistake. Reads only. */

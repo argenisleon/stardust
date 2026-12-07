@@ -5,6 +5,7 @@ import { accessSecret, planIdIfReviewed, requireAccessOnRunner, restoreAccess, r
 import { closeDoors, openDoor } from "./ci-door.js";
 import { deployWorkflow } from "./ci-workflow.js";
 import * as engine from "./engine.js";
+import { workflowEnvironment } from "./infisical.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /** The commands of deploying from a workflow (docs/ci.md), apart from the main switch of the CLI. */
@@ -42,8 +43,7 @@ export async function deployWorkflowCommand(file: string, spec: Spec, values: Va
     stardustRef: str(values["stardust-ref"]) ?? stardustCommit(),
     branch: str(values.branch),
     environment: str(values.environment),
-    // A spec that names its Infisical environment needs none in the workflow.
-    infisicalEnvironment: spec.credentials?.infisical ? undefined : (process.env.STARDUST_INFISICAL_ENV ?? "prod"),
+    infisicalEnvironment: workflowEnvironment(spec.credentials?.infisical),
   });
   // The folder of the cluster and the Infisical link are found from the working directory, as plan and apply do.
   const shared = await shareAccess(spec, engine.workdir(spec));

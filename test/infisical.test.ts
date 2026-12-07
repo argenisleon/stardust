@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { credentialsEnvironment, credentialsFromInfisical, infisicalVars, linkedFolder, type InfisicalRunner } from "../src/infisical.js";
+import { credentialsEnvironment, credentialsFromInfisical, workflowEnvironment, infisicalVars, linkedFolder, type InfisicalRunner } from "../src/infisical.js";
 import { parseSpec } from "../src/spec.js";
 import { tempDir } from "./tmp.js";
 
@@ -124,4 +124,10 @@ test("the spec's environment wins over STARDUST_INFISICAL_ENV, which wins over p
   assert.equal(credentialsEnvironment("staging", { STARDUST_INFISICAL_ENV: "dev" }), "staging");
   assert.equal(credentialsEnvironment(undefined, { STARDUST_INFISICAL_ENV: "dev" }), "dev");
   assert.equal(credentialsEnvironment(undefined, {}), "prod");
+});
+
+test("a workflow is told the Infisical environment only when the spec does not name it", () => {
+  assert.equal(workflowEnvironment("staging", {}), undefined);
+  assert.equal(workflowEnvironment(undefined, {}), "prod");
+  assert.equal(workflowEnvironment(undefined, { STARDUST_INFISICAL_ENV: "dev" }), "dev");
 });
