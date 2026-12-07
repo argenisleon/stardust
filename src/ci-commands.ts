@@ -9,8 +9,8 @@ import { SpecError, type Spec } from "./spec.js";
 
 /** The commands of deploying from a workflow (docs/ci.md), apart from the main switch of the CLI. */
 
-type Values = Record<string, string | boolean | undefined>;
-const str = (v: string | boolean | undefined) => (typeof v === "string" ? v : undefined);
+type Values = Record<string, string | boolean | string[] | undefined>;
+const str = (v: Values[string]) => (typeof v === "string" ? v : undefined);
 
 export const CI_COMMANDS = new Set(["ci-door", "deploy-workflow"]);
 
@@ -42,7 +42,8 @@ export async function deployWorkflowCommand(file: string, spec: Spec, values: Va
     stardustRef: str(values["stardust-ref"]) ?? stardustCommit(),
     branch: str(values.branch),
     environment: str(values.environment),
-    infisicalEnvironment: process.env.STARDUST_INFISICAL_ENV,
+    // A spec that names its Infisical environment needs none in the workflow.
+    infisicalEnvironment: spec.credentials?.infisical ? undefined : (process.env.STARDUST_INFISICAL_ENV ?? "prod"),
   });
   // The folder of the cluster and the Infisical link are found from the working directory, as plan and apply do.
   const shared = await shareAccess(spec, engine.workdir(spec));

@@ -21,8 +21,24 @@ export interface AppSecrets {
   file: string;
   exists: boolean;
   names: string[];
-  /** In the example file, and neither in the secrets nor in the plain `env` of the app. */
+  /** In the example file or held by the same app of the spec to be like, and neither in the secrets nor in the plain `env` of the app. */
   missing: string[];
+}
+
+/** The spec of another environment, whose apps say which variables the ones of this spec need. */
+export interface Like {
+  spec: Spec;
+  baseDir: string;
+}
+
+/** The names the secrets file of each app of a spec holds; none for an app without one, or whose file is not there. */
+async function heldByApp(like: Like | undefined): Promise<Map<string, string[]>> {
+  const held = new Map<string, string[]>();
+  for (const app of like ? withSecrets(like.spec) : []) {
+    const text = await readSecretsFile(path.resolve(like!.baseDir, app.secrets));
+    if (text !== undefined) held.set(app.name, secretNames(text, app.secrets));
+  }
+  return held;
 }
 
 const withSecrets = (spec: Spec) => (spec.apps ?? []).filter((a): a is App & { secrets: string } => !!a.secrets);
@@ -30,31 +46,33 @@ const withSecrets = (spec: Spec) => (spec.apps ?? []).filter((a): a is App & { s
 /** The names of a .env-style file, without reading or keeping its values. */
 const namesOf = (text: string) => [...text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]!);
 
-export async function appSecretsStatus(spec: Spec, baseDir: string, example = ".env.example"): Promise<{ apps: AppSecrets[]; without: string[]; example?: string }> {
+export async function appSecretsStatus(spec: Spec, baseDir: string, example = ".env.example", like?: Like): Promise<{ apps: AppSecrets[]; without: string[]; example?: string; like?: string }> {
   const exampleText = await readFile(path.resolve(baseDir, example), "utf8").catch(() => undefined);
-  const wanted = exampleText === undefined ? [] : namesOf(exampleText);
+  const inExample = exampleText === undefined ? [] : namesOf(exampleText);
+  const inLike = await heldByApp(like);
+  const missingOf = (app: App, names: string[]) =>
+    [...new Set([...inExample, ...(inLike.get(app.name) ?? [])])].filter((n) => !names.includes(n) && !(n in (app.env ?? {})));
   const apps: AppSecrets[] = [];
   for (const app of withSecrets(spec)) {
     const text = await readSecretsFile(path.resolve(baseDir, app.secrets));
     const names = text === undefined ? [] : secretNames(text, app.secrets);
-    const missing = wanted.filter((n) => !names.includes(n) && !(n in (app.env ?? {})));
-    apps.push({ app: app.name, file: app.secrets, exists: text !== undefined, names, missing });
+    apps.push({ app: app.name, file: app.secrets, exists: text !== undefined, names, missing: missingOf(app, names) });
   }
   for (const app of (spec.apps ?? []).filter((a) => a.infisical)) {
     const { describeSource, infisicalVars } = await import("./infisical.js");
     // Only the names leave this function, never the values.
     const names = Object.keys((await infisicalVars(app.infisical!)).vars).sort();
-    const missing = wanted.filter((n) => !names.includes(n) && !(n in (app.env ?? {})));
-    apps.push({ app: app.name, file: describeSource(app.infisical!), exists: true, names, missing });
+    apps.push({ app: app.name, file: describeSource(app.infisical!), exists: true, names, missing: missingOf(app, names) });
   }
   const without = (spec.apps ?? []).filter((a) => !a.secrets && !a.infisical).map((a) => a.name);
-  return { apps, without, ...(exampleText === undefined ? {} : { example }) };
+  return { apps, without, ...(exampleText === undefined ? {} : { example }), ...(like ? { like: like.spec.name } : {}) };
 }
 
 export function formatAppSecrets(s: Awaited<ReturnType<typeof appSecretsStatus>>): string {
   const lines = s.apps.map((a) => {
     const held = a.exists ? (a.names.length ? `holds ${a.names.join(", ")}` : "holds no variables") : "does not exist yet";
-    return `${a.app}: ${a.file} ${held}.${a.missing.length ? ` Missing from ${s.example}: ${a.missing.join(", ")}.` : ""}`;
+    const asked = [s.example, s.like ? `'${s.like}'` : undefined].filter(Boolean).join(" and ");
+    return `${a.app}: ${a.file} ${held}.${a.missing.length ? ` Missing from ${asked}: ${a.missing.join(", ")}.` : ""}`;
   });
   if (s.without.length) lines.push(`Without secret variables: ${s.without.join(", ")}. To give one some, add secrets: secrets/<app>.env to it in the spec, or infisical: { project, environment } when they are kept in Infisical.`);
   if (!lines.length) lines.push("The spec has no apps.");
@@ -71,10 +89,16 @@ function appFieldset(a: AppSecrets): string {
     `<input name="set:${esc(a.app)}:${esc(n)}" type="password" autocomplete="off" placeholder="leave empty to keep it">`,
     `<label class="inline"><input type="checkbox" name="unset:${esc(a.app)}" value="${esc(n)}"> delete ${esc(n)}</label>`,
   ].join(""));
+  // The ones it lacks, each with its field: nobody has to remember or type their names.
+  const lacking = a.missing.map((n) => [
+    `<small><code>${esc(n)}</code> (missing)</small>`,
+    `<input name="set:${esc(a.app)}:${esc(n)}" type="password" autocomplete="off" placeholder="its value in this environment">`,
+  ].join(""));
   return [
     `<fieldset><legend>${esc(a.app)} <span class="state">${esc(a.file)}</span></legend>`,
     ...rows,
-    `<small>New variables, one NAME=value per line${a.missing.length ? ` (missing: ${esc(a.missing.join(", "))})` : ""}:</small>`,
+    ...lacking,
+    `<small>New variables, one NAME=value per line:</small>`,
     `<textarea name="add:${esc(a.app)}" rows="4" autocomplete="off" spellcheck="false"></textarea>`,
     `<small>Or import a .env file of this computer, by its full path. It stays where it is, in plain text: delete it once the app works.</small>`,
     `<input name="import:${esc(a.app)}" type="text" autocomplete="off" spellcheck="false" placeholder="C:\\Users\\me\\app\\.env">`,
@@ -82,8 +106,8 @@ function appFieldset(a: AppSecrets): string {
   ].join("");
 }
 
-async function render(spec: Spec, baseDir: string, env: Env, error?: string): Promise<string> {
-  const { apps } = await appSecretsStatus(spec, baseDir);
+async function render(spec: Spec, baseDir: string, env: Env, like: Like | undefined, error?: string): Promise<string> {
+  const { apps } = await appSecretsStatus(spec, baseDir, undefined, like);
   const pw = hasPassword(env) ? "" : passwordField(PASSWORD_ENV, "The password of the secrets files of this repository (at least 16 characters). Everyone who deploys these apps needs it. To stop typing it, keep it in Infisical (docs/tokens.md).");
   return page(`Variables of the apps of ${spec.name}`, [
     `<h1>Secret variables of the apps of <code>${esc(spec.name)}</code></h1>`,
@@ -120,9 +144,9 @@ async function changeFor(app: string, names: string[], fields: URLSearchParams):
 
 const isEmpty = (c: Change) => !Object.keys(c.set ?? {}).length && !(c.unset ?? []).length;
 
-async function save(spec: Spec, baseDir: string, env: Env, fields: URLSearchParams): Promise<{ names: string[]; html: string }> {
-  const { apps } = await appSecretsStatus(spec, baseDir);
-  const changes = await Promise.all(apps.map(async (a) => ({ a, change: await changeFor(a.app, a.names, fields) })));
+async function save(spec: Spec, baseDir: string, env: Env, like: Like | undefined, fields: URLSearchParams): Promise<{ names: string[]; html: string }> {
+  const { apps } = await appSecretsStatus(spec, baseDir, undefined, like);
+  const changes = await Promise.all(apps.map(async (a) => ({ a, change: await changeFor(a.app, [...a.names, ...a.missing], fields) })));
   const todo = changes.filter(({ change }) => !isEmpty(change));
   if (!todo.length) throw new SpecError("Nothing to save: every field was empty.");
   const password = hasPassword(env) ? env[PASSWORD_ENV]! : (fields.get(PASSWORD_ENV) ?? "");
@@ -135,7 +159,7 @@ async function save(spec: Spec, baseDir: string, env: Env, fields: URLSearchPara
   return { names, html: page("Saved", `<p class="ok">${lines.map(esc).join("<br>")}</p><p>You can close this tab and go back to the agent.</p>`) };
 }
 
-export function startAppSecretsPage(spec: Spec, baseDir: string, opts: { env?: Env; timeoutMs?: number } = {}): Promise<LocalPage> {
+export function startAppSecretsPage(spec: Spec, baseDir: string, opts: { env?: Env; timeoutMs?: number; like?: Like } = {}): Promise<LocalPage> {
   const env = opts.env ?? process.env;
-  return startLocalPage({ render: (error) => render(spec, baseDir, env, error), save: (fields) => save(spec, baseDir, env, fields) }, opts);
+  return startLocalPage({ render: (error) => render(spec, baseDir, env, opts.like, error), save: (fields) => save(spec, baseDir, env, opts.like, fields) }, opts);
 }

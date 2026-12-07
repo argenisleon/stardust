@@ -87,3 +87,9 @@ test("the workflow plans pull requests and pushes, and applies only a reviewed r
   assert.equal(wf.jobs.apply.environment, undefined);
   assert.equal(YAML.parse(deployWorkflow(spec, { specPath: "stardust.yaml", stardustRef: "x", environment: "production" })).jobs.apply.environment, "production");
 });
+
+test("the workflow names an Infisical environment only when the spec does not", () => {
+  const o = { specPath: "prod/stardust.yaml", stardustRef: "abc123" };
+  assert.equal(YAML.parse(deployWorkflow(spec, { ...o, infisicalEnvironment: "prod" })).env.STARDUST_INFISICAL_ENV, "prod");
+  assert.deepEqual(YAML.parse(deployWorkflow(spec, o)).env, { STARDUST_REF: "abc123" }, "the spec says it, and it travels with the spec");
+});

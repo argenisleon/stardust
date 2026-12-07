@@ -1,0 +1,101 @@
+# Ambientes: prueba y producción
+
+> **Probado el 7 de diciembre de 2026** sin crear servidores: los comandos, y la lectura de Infisical por ambiente contra Infisical Cloud. **No se ha desplegado todavía** un segundo ambiente real de principio a fin; ver "Probado" al final.
+
+Un ambiente es un clúster propio, con su spec. Prueba y producción son dos specs con nombres distintos, cada uno en su carpeta del mismo repositorio de despliegue:
+
+```
+.infisical.json            # un solo enlace: el proyecto de Infisical con los tokens de stardust
+test/
+  stardust.yaml            # name: shop-test   credentials: { infisical: staging }
+  secrets/web.env          # variables secretas de las apps de prueba, cifradas
+prod/
+  stardust.yaml            # name: shop-prod   credentials: { infisical: prod }
+  secrets/web.env          # las de producción
+.github/workflows/
+  stardust-shop-test.yml   # un workflow de despliegue por ambiente
+  stardust-shop-prod.yml
+```
+
+Todo lo de un clúster cuelga de su nombre, así que dos ambientes no chocan: su estado (`.stardust/<nombre>`), sus credenciales guardadas (`~/.stardust/credentials/<nombre>.enc`), su acceso para GitHub (`STARDUST_ACCESS_<NOMBRE>`), su workflow y la carpeta de sus copias de bases de datos en el bucket (`postgres/<nombre>`, `mysql/<nombre>`).
+
+## Crear un ambiente a partir de otro
+
+Con el agente, la herramienta `environment_new`; a mano:
+
+```bash
+stardust env-new test/stardust.yaml --name shop-prod --folder prod \
+  --infisical-env prod --domain web=shop.example.com
+```
+
+Escribe `prod/stardust.yaml` como copia del de prueba, con sus comentarios, y cambia solo lo que no puede ser igual:
+
+| Qué | Cómo queda |
+|---|---|
+| `name` | El nuevo |
+| `credentials.infisical` | El ambiente de Infisical de sus tokens, con `--infisical-env` |
+| `domain` de cada app | El que se dé con `--domain <app>=<dominio>` |
+| `infisical.environment` de cada app | El mismo de `--infisical-env`, en el proyecto de la app |
+| `standby` | Se quita: el ambiente nuevo no es la copia de otro clúster |
+| Rutas a un testigo (`monitor`, `telemetry`) | Se reescriben para llegar al mismo archivo desde la carpeta nueva |
+
+No crea nada en ningún proveedor ni cuesta dinero. **Se niega** si los dos ambientes compartirían algo: el nombre, la carpeta, un dominio o el ambiente de Infisical de los tokens.
+
+Al terminar dice lo que queda por decidir:
+
+1. **Tamaños.** Copia los de prueba (nodos, réplicas, discos). Cambie en el archivo lo que producción necesite y mire el costo con `cost`.
+2. **Variables secretas.** Los archivos de `secrets` no se copian: producción tiene sus propias llaves. Con el agente, `app_secrets_edit` con `like` (el spec de prueba) abre la página con un campo por cada variable que prueba tiene y producción no; solo hay que escribir los valores.
+3. **Imágenes.** Ver "Promover una versión".
+4. **Bases de datos.** Empiezan vacías. Para traer datos, restaure una copia de otro clúster (`database_restore_plan` con `fromCluster`; ver [postgresql.md](postgresql.md) y [mysql.md](mysql.md)).
+5. **Credenciales.** `requirements`, `credentials` y `check` con el spec nuevo. **Use tokens hechos para ese ambiente.**
+6. `plan` y `apply`, como cualquier clúster nuevo, y `deploy_workflow` si el equipo despliega desde GitHub ([ci.md](ci.md)).
+
+## Comparar dos ambientes
+
+```bash
+stardust env-diff test/stardust.yaml prod/stardust.yaml
+```
+
+Con el agente, `environment_diff`. Solo lee. Dice:
+
+- **Cada valor del spec que no es igual**: tamaños, número de nodos, imágenes, dominios, variables de `env`.
+- **Qué variables secretas tiene uno y le faltan al otro**, por app. Solo nombres, nunca valores; lee los archivos cifrados sin su contraseña, y las de Infisical si hay sesión.
+- **Lo que comparten y cada uno debería tener propio**: un dominio, el ambiente de Infisical de los tokens, las mismas variables de una app, o una etiqueta de imagen que se mueve.
+
+Úselo después de crear un ambiente, antes de promover una versión y cuando algo funciona en prueba y no en producción.
+
+## Tokens: cada ambiente los suyos
+
+`credentials.infisical` dice en qué ambiente del proyecto de Infisical enlazado están los tokens de ese clúster ([tokens.md](tokens.md)). stardust lee ese y ningún otro; si después trabaja con otro spec, quita primero lo que tomó del anterior. Lo mismo con las credenciales guardadas en el ordenador: las de un clúster nunca se usan en otro que no guardó las suyas, que las pide.
+
+Sin `credentials.infisical`, vale `STARDUST_INFISICAL_ENV` y, si no está, `prod`, como antes.
+
+**Límite que no depende de stardust:** un token de DigitalOcean vale para toda la cuenta (o equipo), no para un clúster. Con el token de prueba se pueden borrar los servidores de producción si están en la misma cuenta. Para aislarlos de verdad, producción va en otro equipo de DigitalOcean (u otro proyecto de Hetzner, que sí limita por proyecto).
+
+## Promover una versión
+
+El clúster despliega cada versión nueva que llega a la etiqueta que nombra la app. El workflow de la app (`apps_workflow`) sube dos etiquetas por cada push: la de la rama, que se mueve (`:main`), y la del commit, que no se mueve nunca.
+
+- **Prueba** nombra la etiqueta de la rama: cada push se despliega solo.
+- **Producción** nombra la etiqueta del commit que ya se probó: `image: ghcr.io/acme/web:<commit>`.
+
+Promover es cambiar esa etiqueta en `prod/stardust.yaml`. Con el workflow de despliegue es un pull request: GitHub comenta el plan, y alguien con permiso lo aplica. Volver atrás es poner la etiqueta anterior.
+
+Si los dos ambientes nombran la misma etiqueta que se mueve, cada push llega a los dos a la vez; `env-new` y `env-diff` lo avisan.
+
+## Siempre desde la misma carpeta
+
+stardust guarda el estado local de cada clúster en `.stardust/<nombre>` de la carpeta **desde donde se ejecuta**, no la del spec. Ejecútelo siempre desde la raíz del repositorio (`stardust plan prod/stardust.yaml`), que es también desde donde corre el agente. En un ordenador que no tiene esa carpeta, el acceso al clúster se toma de Infisical si se guardó con `deploy_workflow`.
+
+## Probado
+
+El 7 de diciembre de 2026, sin crear servidores:
+
+| Paso | Resultado |
+|---|---|
+| `env-new` de un spec de ejemplo, y `validate` del resultado | Spec válido, con el nombre nuevo y lo demás igual |
+| `env-diff` tras cambiar el número de nodos | Una línea, con el valor de cada ambiente |
+| `requirements` de dos specs con `credentials.infisical` distinto (`staging` y `prod`), contra Infisical Cloud | Cada uno tomó solo lo de su ambiente |
+| Un mismo proceso, como el servidor MCP, alternando entre los dos specs | En cada cambio tuvo el token de su ambiente; lo que solo estaba en `prod` no quedó para `staging` |
+
+**Sin probar todavía:** crear de verdad un segundo ambiente con `environment_new` desde el agente y desplegarlo; la página de `app_secrets_edit` con `like` usada por una persona; dos workflows de despliegue en el mismo repositorio; promover una versión con un pull request.

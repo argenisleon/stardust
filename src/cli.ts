@@ -20,6 +20,10 @@ const USAGE = `stardust <command> <spec.yaml> [options]
 
 Commands that only read the spec:
   validate   Check the spec and report risks
+  env-new    Write the spec of another environment (test, production) from this one, in a folder of its own:
+             --name <new cluster> --folder <its folder> [--infisical-env <environment of its tokens>]
+             [--domain <app>=<domain> ...]. Creates nothing in any provider (docs/ambientes.md)
+  env-diff   Say how two environments differ: stardust env-diff <spec.yaml> <other spec.yaml>
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost
   requirements  List the tokens and keys the spec needs, what each must be allowed to do, and which are set
@@ -172,7 +176,6 @@ async function witnessCommand(file: string, values: WitnessValues): Promise<void
 }
 
 async function main(): Promise<void> {
-  await takeInfisicalCredentials();
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
@@ -216,6 +219,9 @@ async function main(): Promise<void> {
       "spec-path": { type: "string" },
       "stardust-ref": { type: "string" },
       environment: { type: "string" },
+      folder: { type: "string" },
+      "infisical-env": { type: "string" },
+      domain: { type: "string", multiple: true },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -229,10 +235,13 @@ async function main(): Promise<void> {
     await witnessCommand(file, values);
     return;
   }
+  const environments = await import("./environments.js");
+  if (environments.ENVIRONMENT_COMMANDS.has(command)) return environments.runEnvironmentCommand(command, file, positionals.slice(2), values);
   const text = await readFile(file, "utf8");
   if (/^witness:/m.test(text) && (command === "requirements" || CREDENTIALS.has(command))) {
     const { parseWitness } = await import("./witness/spec.js");
     const w = parseWitness(text);
+    await takeInfisicalCredentials();
     if (command === "requirements") {
       const { formatRequirements, witnessRequirements } = await import("./requirements.js");
       const { savedNames } = await import("./credentials.js");
@@ -242,6 +251,8 @@ async function main(): Promise<void> {
     return credentialsCommand(command, w, positionals.slice(2), values["env-file"]);
   }
   const spec = parseSpec(text);
+  // What is kept in Infisical for this cluster, in the environment its spec names: tokens, and the password of the secrets.
+  await takeInfisicalCredentials(spec.credentials?.infisical);
   // Every command that reaches a provider or the cluster may need them.
   if (!READ_ONLY.has(command)) await (await import("./credentials.js")).loadCredentials(spec);
   const ci = await import("./ci-commands.js");

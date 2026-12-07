@@ -158,6 +158,14 @@ const SpecObject = z
       })
       .strict()
       .default({}),
+    /**
+     * Where the tokens of this cluster are kept when its folder is linked to Infisical: the environment
+     * of that project, such as staging. Each environment of an app (test, production) names its own, so
+     * the tokens of one are never used on another. Without it, STARDUST_INFISICAL_ENV, or prod.
+     */
+    credentials: z.object({
+      infisical: z.string().regex(/^[a-z0-9-]{1,64}$/, "the slug of an environment of the Infisical project, such as staging or prod"),
+    }).strict().optional(),
     /** Installed by `apply` after the machines; see Platform. */
     platform: Platform.optional(),
     /** Deployed by `apply` after the platform, and by the `apps` command alone. */

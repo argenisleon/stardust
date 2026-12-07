@@ -112,6 +112,23 @@ When a rollout is refused, explain the reason and the way out; never bypass it o
 
 Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.
 
+## Another environment (test and production)
+
+An environment is a cluster of its own with its own spec, in a folder of its own of the same repository (`test/stardust.yaml`, `prod/stardust.yaml`; docs/ambientes.md). When the user wants another environment of a system that already has a spec, do not copy the file by hand:
+
+1. Ask the name of the new cluster (such as `shop-prod`), its folder, the domain of each app that has one, and, when the folder is linked to Infisical, the Infisical environment that will hold its tokens (such as `prod`).
+2. Call `environment_new`. It writes the new spec and creates nothing in any provider. It refuses what would make the two share a name, a folder, a domain or their tokens: pass on what it asks for.
+3. It copies the sizes of the other environment. Go through the list it returns with the user (nodes, replicas, disks) and edit the new file; show the cost with `estimate`.
+4. Secret variables are never copied: production gets keys of its own. Call `app_secrets_edit` with the new spec and `like` set to the spec it was copied from: the page shows a field for each variable the other environment has, so the user only types the values. Confirm with `app_secrets` and the same `like`.
+5. Call `environment_diff` and show the user how the two differ, and anything under "Shared by both", before the first plan.
+6. Continue with "First deployment" for the new spec: its own `requirements`, `credentials` and `check`. Tell the user to make tokens for this environment, not to reuse the other's. Say plainly that a DigitalOcean token reaches the whole account, so to keep test from ever touching production they need a separate DigitalOcean team for it.
+
+Tokens never cross: each spec names its Infisical environment in `credentials.infisical`, and credentials saved on the computer are per cluster. If a tool says a token is missing right after working on another environment, that is why: this environment has none of its own yet.
+
+**Promoting a version.** The cluster deploys what reaches the image tag an app names. Test names the tag of the branch (`:main`), which moves on each push. Production names the tag of a commit (the app's workflow pushes one per commit, the full commit id), which never moves. To promote, change that tag in the production spec and run `apps_plan` and `apps_apply`, or open a pull request when the team deploys from GitHub. To go back, put the earlier tag. If `environment_diff` says both run the same moving tag, warn the user that every push reaches production at once.
+
+Always pass each spec by its path from the folder the agent runs in, and keep running from that folder: the local state of every cluster is kept in `.stardust/<name>` there.
+
 ## Deploying from GitHub (a team)
 
 When more than one person deploys, or the user does not want the deploy token on anyone's computer, offer `deploy_workflow` (docs/ci.md). It needs a cluster already created from this computer, whose spec folder is linked to an Infisical project holding stardust's credentials (`infisical init`); DigitalOcean only.
@@ -121,7 +138,9 @@ When more than one person deploys, or the user does not want the deploy token on
 3. Tell the user to create a machine identity in Infisical with Universal Auth and the Member role in that project, and to add its Client ID and Client Secret to the repository as the secrets `INFISICAL_CLIENT_ID` and `INFISICAL_CLIENT_SECRET`. Never ask for them in the chat.
 4. Explain the flow: each pull request that changes the spec gets its plan and cost as a comment; each push to the branch is planned; someone with write access applies it with Actions → Run workflow and the id of that run. It applies only if the cluster has not changed since that plan; otherwise it refuses, and the newer plan must be reviewed.
 
-If the run says there is no access to the cluster, `deploy_workflow` was not run, or the workflow reads another Infisical environment (`STARDUST_INFISICAL_ENV`). If a first plan fails with `Project ID is required`, the stardust commit in the workflow is older than the fix: generate it again. A cluster is never created from the workflow: create it from a computer first.
+With several environments, call `deploy_workflow` once per spec: each gets its own workflow, which reads the Infisical environment its spec names.
+
+If the run says there is no access to the cluster, `deploy_workflow` was not run, or the workflow reads another Infisical environment (`credentials.infisical` in the spec, else `STARDUST_INFISICAL_ENV`). If a first plan fails with `Project ID is required`, the stardust commit in the workflow is older than the fix: generate it again. A cluster is never created from the workflow: create it from a computer first.
 
 ## Removing a cluster
 

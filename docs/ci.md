@@ -20,6 +20,8 @@ flowchart LR
 2. **`deploy-workflow`** (o la herramienta `deploy_workflow` del agente) desde esa carpeta. Hace dos cosas:
    - guarda en Infisical el acceso al clúster, como `STARDUST_ACCESS_<NOMBRE>`: su `kubeconfig` y dónde vive su estado. **Es acceso de administrador**: ese proyecto de Infisical debe darse solo a quien despliega.
    - imprime el workflow, que va en `.github/workflows/stardust-<nombre>.yml` del repositorio del spec, junto con `.infisical.json`.
+
+   Con varios ambientes ([ambientes.md](ambientes.md)) hay un workflow por spec, y cada uno lee de Infisical el ambiente que su spec nombra en `credentials.infisical`. Una sola identidad de máquina sirve a todos; para que la de prueba no pueda leer lo de producción, cree dos identidades con acceso a un ambiente cada una y dé a cada workflow sus secretos.
 3. **Una identidad de máquina de Infisical** con acceso a ese proyecto (rol *Member*: cada `apply` actualiza el acceso), con *Universal Auth*. Su *Client ID* y *Client Secret* van como secretos del repositorio: `INFISICAL_CLIENT_ID` e `INFISICAL_CLIENT_SECRET`.
 
 ## Cómo funciona

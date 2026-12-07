@@ -9,6 +9,9 @@ import type { App } from "./spec.js";
 const INFISICAL_ENV = "STARDUST_INFISICAL_ENV";
 
 type Env = Record<string, string | undefined>;
+
+/** The Infisical environment that holds the credentials of a spec: the one it names, else STARDUST_INFISICAL_ENV, else prod. */
+export const credentialsEnvironment = (named: string | undefined, env: Env = process.env): string => named || env[INFISICAL_ENV] || "prod";
 /** Runs the infisical CLI and returns its stdout; replaced by a fake in tests. */
 export type InfisicalRunner = (args: string[], cwd: string) => Promise<string>;
 
@@ -50,23 +53,34 @@ async function exportVars(args: string[], cwd: string, run: InfisicalRunner): Pr
   return Object.fromEntries(Exported.parse(JSON.parse(out)).map((s) => [s.key, s.value]));
 }
 
+/** What was taken from Infisical into an environment, and from which place, to take it back when another is asked for. */
+const held = new WeakMap<Env, { from: string; names: string[] }>();
+
 /**
  * Fills what the environment lacks (tokens and passwords) with the secrets of the Infisical project the
- * folder is linked to, which should hold only stardust's. What is already set wins. Never throws: without
- * them, stardust asks for them as it always did. Returns a line for the log, or undefined when Infisical is
- * not used here.
+ * folder is linked to, which should hold only stardust's, from the environment the spec names. What the
+ * person set wins. What an earlier call took from another Infisical environment is removed first, so the
+ * tokens of one cluster are never used on another. Never throws: without them, stardust asks for them as
+ * it always did. Returns a line for the log, or undefined when Infisical is not used here or this
+ * environment of it is already loaded.
  */
-export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli): Promise<string | undefined> {
+export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli, named?: string): Promise<string | undefined> {
   const folder = linkedFolder(cwd);
   if (!folder) return undefined;
-  const environment = env[INFISICAL_ENV] || "prod";
+  const environment = credentialsEnvironment(named, env);
+  const from = `${folder}\n${environment}`;
+  const before = held.get(env);
+  if (before?.from === from) return undefined;
+  for (const n of before?.names ?? []) delete env[n];
+  held.delete(env);
   try {
     const vars = await exportVars([...projectArgs(folder), "--env", environment], folder, run);
     const taken = Object.keys(vars).filter((n) => !env[n]).sort();
     for (const n of taken) env[n] = vars[n];
+    held.set(env, { from, names: taken });
     return `Infisical (${linkFile(folder)}, environment '${environment}'): ${taken.length ? `took ${taken.join(", ")}` : "nothing the environment lacked"}.`;
   } catch (err) {
-    return `Could not read the credentials from Infisical: ${(err as Error).message}. Run 'infisical login', or enter them on the page as before.`;
+    return `Could not read the credentials from Infisical (environment '${environment}'): ${(err as Error).message}. Run 'infisical login', or enter them on the page as before.`;
   }
 }
 
@@ -74,17 +88,20 @@ export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), ru
  * Saves one secret in the project and environment the folder is linked to, the same ones the
  * credentials are read from. Throws when the folder is not linked.
  */
-export async function setLinkedSecret(name: string, value: string, env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli): Promise<string> {
+export async function setLinkedSecret(name: string, value: string, env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli, named?: string): Promise<string> {
   const folder = linkedFolder(cwd);
   if (!folder) throw new Error("this folder is not linked to an Infisical project: run 'infisical init' in it first");
-  const environment = env[INFISICAL_ENV] || "prod";
+  const environment = credentialsEnvironment(named, env);
   await run(["secrets", "set", `${name}=${value}`, ...projectArgs(folder), "--env", environment, "--type", "shared", "--silent"], folder);
   return environment;
 }
 
-/** At the start of the CLI and the MCP server: the credentials, and a line on stderr when Infisical is used. */
-export async function takeInfisicalCredentials(): Promise<void> {
-  const note = await credentialsFromInfisical(process.env);
+/**
+ * Before anything that uses credentials: the ones kept in Infisical for this spec (the environment it
+ * names in `credentials.infisical`), and a line on stderr when they were read.
+ */
+export async function takeInfisicalCredentials(named?: string): Promise<void> {
+  const note = await credentialsFromInfisical(process.env, process.cwd(), runCli, named);
   if (note) console.error(note);
 }
 

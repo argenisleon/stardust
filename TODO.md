@@ -26,6 +26,9 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
+- **Probar un segundo ambiente de verdad** ([docs/ambientes.md](docs/ambientes.md)): crear producción a partir de prueba con el agente, desplegarlo, y promover una versión con un pull request. Lo hecho hasta ahora no creó servidores.
+- **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.
+
 ## Goliiive
 
 Lo hecho: prueba del 4 de diciembre en DigitalOcean con una copia vacía (web, cola y tareas corrieron, HTTPS válido; la app respondía 500 por no tener tablas). Desde entonces ya existen: la imagen construida en GitHub Actions (`apps_workflow`), las variables importadas desde un `.env` a un archivo cifrado (`app_secrets_edit`), MySQL con copias, y suplente con failover y vuelta probados con MySQL.

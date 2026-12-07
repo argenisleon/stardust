@@ -1,0 +1,301 @@
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import YAML from "yaml";
+import { readSecretsFile, secretNames } from "./secrets.js";
+import { parseSpec, SpecError, type App, type Spec } from "./spec.js";
+
+/**
+ * Environments of the same system (test, production): each is a cluster of its own, with its spec in a
+ * folder of its own, so its secrets files, its state and its workflow never mix with another's
+ * (docs/ambientes.md). This creates one from another and says how two differ.
+ */
+
+export interface NewEnvironment {
+  /** Name of the new cluster. */
+  name: string;
+  /** Folder of the new spec; its file is named as the source's. */
+  folder: string;
+  /** The Infisical environment of its tokens and of the variables of its apps. */
+  infisicalEnvironment?: string;
+  /** The domain of each app that has one, by the name of the app. */
+  domains?: Record<string, string>;
+}
+
+const exists = (file: string) => access(file).then(() => true, () => false);
+const list = (items: string[]) => items.join(", ");
+
+/** Why the new environment cannot take its domains from what was given, or undefined. */
+function domainsProblem(source: Spec, o: NewEnvironment): string | undefined {
+  const withDomain = (source.apps ?? []).filter((a) => a.domain);
+  const given = o.domains ?? {};
+  const unknown = Object.keys(given).filter((n) => !withDomain.some((a) => a.name === n));
+  if (unknown.length) return `domains names ${list(unknown)}, which ${unknown.length > 1 ? "are not apps" : "is not an app"} of '${source.name}' with a domain. Its apps with one: ${list(withDomain.map((a) => a.name)) || "none"}.`;
+  const missing = withDomain.filter((a) => !given[a.name]);
+  if (missing.length) return `Give the domain of ${list(missing.map((a) => `${a.name} (${a.domain} in '${source.name}')`))} in '${o.name}': two clusters cannot answer for the same one.`;
+  const same = withDomain.filter((a) => given[a.name] === a.domain);
+  if (same.length) return `${list(same.map((a) => a.name))} would keep the domain of '${source.name}'. Give ${same.length > 1 ? "them others" : "it another"}.`;
+  return undefined;
+}
+
+/** Why the new environment cannot be created as asked, or undefined. */
+function problem(source: Spec, sourceFile: string, target: string, o: NewEnvironment): string | undefined {
+  if (o.name === source.name) return `The new environment needs a name of its own: '${source.name}' is the one of ${sourceFile}.`;
+  if (path.dirname(target) === path.dirname(sourceFile)) return `Give the new environment a folder of its own, such as ../${o.name}: in the folder of '${source.name}' they would share its secrets files.`;
+  const named = source.credentials?.infisical;
+  if (named && !o.infisicalEnvironment) return `'${source.name}' takes its tokens from the Infisical environment '${named}'. Give the one of '${o.name}' (infisicalEnvironment), so it has tokens of its own.`;
+  if (named && named === o.infisicalEnvironment) return `'${source.name}' already takes its tokens from the Infisical environment '${named}'. Give '${o.name}' another, so the tokens of one are never used on the other.`;
+  return domainsProblem(source, o);
+}
+
+/** A path of the spec to another spec, written from the new folder so it reaches the same file. */
+const rebased = (p: string, from: string, to: string) => path.relative(to, path.resolve(from, p)).split(path.sep).join("/");
+
+/** The copy of the document for the new environment, and what was changed in it. */
+function adapt(doc: YAML.Document, source: Spec, from: string, to: string, o: NewEnvironment): string[] {
+  const changed = [`name: ${o.name}`];
+  doc.set("name", o.name);
+  if (o.infisicalEnvironment) {
+    doc.setIn(["credentials", "infisical"], o.infisicalEnvironment);
+    changed.push(`its tokens are read from the Infisical environment '${o.infisicalEnvironment}'`);
+  }
+  (source.apps ?? []).forEach((app, i) => {
+    if (app.domain) {
+      doc.setIn(["apps", i, "domain"], o.domains![app.name]);
+      changed.push(`${app.name} answers at ${o.domains![app.name]}`);
+    }
+    if (app.infisical && o.infisicalEnvironment) {
+      doc.setIn(["apps", i, "infisical", "environment"], o.infisicalEnvironment);
+      changed.push(`${app.name} reads its variables from the Infisical environment '${o.infisicalEnvironment}' of its project`);
+    }
+  });
+  if (source.standby) {
+    doc.delete("standby");
+    changed.push(`the standby section was left out: '${o.name}' is a cluster of its own, not a copy that follows another`);
+  }
+  for (const at of [["platform", "telemetry", "witness"], ["monitor", "witness"]]) {
+    const value = doc.getIn(at);
+    if (typeof value !== "string" || from === to) continue;
+    doc.setIn(at, rebased(value, from, to));
+    changed.push(`${at.join(".")} points to the same witness, ${rebased(value, from, to)}`);
+  }
+  return changed;
+}
+
+const tagOf = (image: string) => (image.includes("@") ? "" : (/:([^:/]+)$/.exec(image)?.[1] ?? "latest"));
+/** A tag the workflow of the app never moves: the commit it was built from. */
+const pinned = (image: string) => image.includes("@") || /^[0-9a-f]{40}$/.test(tagOf(image));
+
+/** What the machines and the platform of a spec are, in a line each, for the user to say what the new environment needs. */
+function sizes(spec: Spec): string[] {
+  const p = spec.platform;
+  return [
+    `control plane: ${spec.controlPlane.count} × ${spec.controlPlane.size}`,
+    ...spec.pools.map((pool) => `pool ${pool.name}: ${pool.count} × ${pool.size}${pool.autoscale ? `, autoscaling ${pool.autoscale.min} to ${pool.autoscale.max}` : ""}`),
+    ...(p?.postgres ?? []).map((d) => `PostgreSQL ${d.name}: ${d.instances} instance(s) of ${d.size} GiB`),
+    ...(p?.mysql ?? []).map((d) => `MySQL ${d.name}: ${d.size} GiB`),
+    ...(p?.redis ?? []).map((d) => `Redis ${d.name}: ${d.memory}`),
+    ...(spec.apps ?? []).map((a) => `app ${a.name}: ${a.autoscale ? `${a.autoscale.min} to ${a.autoscale.max} replicas` : `${a.replicas ?? 1} replica(s)`}, ${a.cpu} CPU, ${a.memory}`),
+  ];
+}
+
+/** What is left for the user and the agent after the spec is written. */
+async function pending(source: Spec, created: Spec, sourceFile: string, target: string, o: NewEnvironment): Promise<string[]> {
+  const todo: string[] = [];
+  const files = [...new Set((created.apps ?? []).flatMap((a) => (a.secrets ? [a.secrets] : [])))];
+  for (const file of files) {
+    const text = await readSecretsFile(path.resolve(path.dirname(sourceFile), file));
+    const names = text === undefined ? [] : secretNames(text, file);
+    todo.push(`Secret variables: ${file} does not exist in the new folder${names.length ? `; in '${source.name}' it holds ${list(names)}` : ""}. The user enters their values for '${o.name}' with app_secrets_edit (specFile ${target}, like ${sourceFile}), which lists them. Never copy the file of '${source.name}': production gets keys of its own.`);
+  }
+  const shared = (created.apps ?? []).filter((a) => a.infisical && !o.infisicalEnvironment);
+  if (shared.length) todo.push(`${list(shared.map((a) => a.name))} still read${shared.length > 1 ? "" : "s"} the same variables in Infisical as in '${source.name}'. Give ${shared.length > 1 ? "each" : "it"} another environment or folder in the spec.`);
+  const moving = (created.apps ?? []).filter((a) => !pinned(a.image));
+  if (moving.length) todo.push(`Images: ${list(moving.map((a) => `${a.name} (${a.image})`))} follow${moving.length > 1 ? "" : "s"} the same tag as in '${source.name}', so every push would reach both at once. To decide what reaches '${o.name}', give ${moving.length > 1 ? "each" : "it"} the tag of the commit that was tested (the workflow of the app pushes one per commit) and change it in a pull request to promote a version.`);
+  const p = created.platform;
+  if (p?.postgres.length || p?.mysql.length) todo.push(`Databases start empty in '${o.name}'. To bring data, restore a copy of another cluster (database_restore_plan with fromCluster).`);
+  if (created.inbound?.length) todo.push(`inbound was copied: check those ports and addresses are also meant for '${o.name}'.`);
+  todo.push(`Credentials: '${o.name}' has none yet. Call requirements, then credentials${o.infisicalEnvironment ? ` (or save them in the Infisical environment '${o.infisicalEnvironment}')` : ""}. Use tokens made for it, not the ones of '${source.name}'.`);
+  todo.push(`Then plan and apply as for any new cluster, and deploy_workflow once it runs if the team deploys from GitHub.`);
+  return todo;
+}
+
+/**
+ * Writes the spec of a new environment from the one of another: the same cluster with another name, in
+ * a folder of its own. Refuses what would make them share something (name, folder, domains, tokens),
+ * and returns what is left to decide. Creates nothing in any provider.
+ */
+export async function newEnvironment(sourceFile: string, o: NewEnvironment): Promise<{ file: string; text: string }> {
+  const from = path.resolve(sourceFile);
+  const text = await readFile(from, "utf8");
+  const source = parseSpec(text);
+  const target = path.resolve(o.folder, path.basename(from));
+  const why = problem(source, from, target, o);
+  if (why) throw new SpecError(why);
+  if (await exists(target)) throw new SpecError(`${target} already exists. Choose another folder, or change that spec directly.`);
+  const doc = YAML.parseDocument(text);
+  const changed = adapt(doc, source, path.dirname(from), path.dirname(target), o);
+  const created = parseSpec(doc.toString());
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, doc.toString(), { flag: "wx" });
+  const todo = await pending(source, created, from, target, o);
+  return {
+    file: target,
+    text: [
+      `Wrote ${target}: the environment '${o.name}', copied from '${source.name}' (${from}). Nothing was created in any provider.`,
+      "## Changed from the copy", ...changed.map((c) => `- ${c}`),
+      `## The same as '${source.name}': ask the user what '${o.name}' needs, and change the file`, ...sizes(created).map((s) => `- ${s}`),
+      "## Left to do", ...todo.map((t, i) => `${i + 1}. ${t}`),
+    ].join("\n"),
+  };
+}
+
+// ---- comparing two environments -------------------------------------------------
+
+/** Every value of a spec by its path, with the items of a list by their name, and the paths of those items. */
+function flatten(value: unknown, at: string, out: Map<string, string>, items: Set<string>): void {
+  if (Array.isArray(value)) {
+    const named = value.length > 0 && value.every((v) => typeof v === "object" && v !== null && "name" in v);
+    if (!named) return void out.set(at, JSON.stringify(value));
+    // SAFETY: every item was just checked to be an object with a name.
+    for (const item of value as { name: string }[]) {
+      items.add(`${at}.${item.name}`);
+      const { name: _name, ...rest } = item;
+      flatten(rest, `${at}.${item.name}`, out, items);
+    }
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const [k, v] of Object.entries(value)) flatten(v, at ? `${at}.${k}` : k, out, items);
+    return;
+  }
+  if (value !== undefined) out.set(at, String(value));
+}
+
+function flat(spec: Spec): { values: Map<string, string>; items: Set<string> } {
+  const values = new Map<string, string>();
+  const items = new Set<string>();
+  const { name: _name, ...rest } = spec;
+  flatten(rest, "", values, items);
+  return { values, items };
+}
+
+/** How the specs differ: what only one has, and each value that is not the same. */
+function specDifferences(a: Spec, b: Spec): string[] {
+  const fa = flat(a);
+  const fb = flat(b);
+  const onlyA = [...fa.items].filter((i) => !fb.items.has(i));
+  const onlyB = [...fb.items].filter((i) => !fa.items.has(i));
+  const inside = (key: string, of: string[]) => of.some((i) => key === i || key.startsWith(`${i}.`));
+  const lines = [...onlyA.map((i) => `only '${a.name}' has ${i}`), ...onlyB.map((i) => `only '${b.name}' has ${i}`)];
+  for (const key of [...new Set([...fa.values.keys(), ...fb.values.keys()])].sort()) {
+    if (inside(key, onlyA) || inside(key, onlyB)) continue;
+    const [va, vb] = [fa.values.get(key), fb.values.get(key)];
+    if (va !== vb) lines.push(`${key}: ${va ?? "(not set)"} in '${a.name}', ${vb ?? "(not set)"} in '${b.name}'`);
+  }
+  return lines;
+}
+
+/** Reads the names of the variables an app keeps in Infisical; replaced by a fake in tests. */
+export type InfisicalNames = (source: NonNullable<App["infisical"]>) => Promise<string[]>;
+
+const namesInInfisical: InfisicalNames = async (source) => Object.keys((await (await import("./infisical.js")).infisicalVars(source)).vars);
+
+/** The names of the secret variables of an app (never the values), or why they could not be read. */
+async function variablesOf(app: App, baseDir: string, infisical: InfisicalNames): Promise<{ names: string[]; note?: string }> {
+  const names: string[] = [];
+  const notes: string[] = [];
+  if (app.secrets) {
+    const text = await readSecretsFile(path.resolve(baseDir, app.secrets));
+    if (text === undefined) notes.push(`${app.secrets} does not exist yet`);
+    else names.push(...secretNames(text, app.secrets));
+  }
+  if (app.infisical) {
+    try {
+      names.push(...(await infisical(app.infisical)));
+    } catch (err) {
+      notes.push((err as Error).message.split("\n")[0]!);
+    }
+  }
+  return { names: [...new Set(names)].sort(), ...(notes.length ? { note: notes.join("; ") } : {}) };
+}
+
+interface Side {
+  spec: Spec;
+  baseDir: string;
+}
+
+async function variableDifferences(a: Side, b: Side, infisical: InfisicalNames): Promise<string[]> {
+  const lines: string[] = [];
+  for (const appA of a.spec.apps ?? []) {
+    const appB = (b.spec.apps ?? []).find((x) => x.name === appA.name);
+    if (!appB || !(appA.secrets || appA.infisical || appB.secrets || appB.infisical)) continue;
+    const [va, vb] = [await variablesOf(appA, a.baseDir, infisical), await variablesOf(appB, b.baseDir, infisical)];
+    const lacksB = va.names.filter((n) => !vb.names.includes(n) && !(n in appB.env));
+    const lacksA = vb.names.filter((n) => !va.names.includes(n) && !(n in appA.env));
+    const parts = [
+      lacksB.length ? `'${b.spec.name}' lacks ${list(lacksB)}` : "",
+      lacksA.length ? `'${a.spec.name}' lacks ${list(lacksA)}` : "",
+      va.note ? `in '${a.spec.name}', ${va.note}` : "",
+      vb.note ? `in '${b.spec.name}', ${vb.note}` : "",
+    ].filter(Boolean);
+    lines.push(`${appA.name}: ${parts.length ? parts.join("; ") : `the same ${va.names.length} name(s) in both`}.`);
+  }
+  return lines;
+}
+
+const sameSource = (a: App, b: App) => !!a.infisical && !!b.infisical && a.infisical.project === b.infisical.project && a.infisical.environment === b.infisical.environment && a.infisical.path === b.infisical.path;
+
+/** What both environments use at once and should each have of their own. */
+function shared(a: Spec, b: Spec): string[] {
+  const lines: string[] = [];
+  if (a.credentials?.infisical && a.credentials.infisical === b.credentials?.infisical) lines.push(`Both take their tokens from the Infisical environment '${a.credentials.infisical}': give each its own (credentials.infisical).`);
+  for (const appA of a.apps ?? []) {
+    const appB = (b.apps ?? []).find((x) => x.name === appA.name);
+    if (!appB) continue;
+    if (appA.domain && appA.domain === appB.domain) lines.push(`${appA.name} has the domain ${appA.domain} in both: only one cluster can answer for it.`);
+    if (sameSource(appA, appB)) lines.push(`${appA.name} reads the same variables in Infisical in both (environment '${appA.infisical!.environment}').`);
+    if (appA.image === appB.image && !pinned(appA.image)) lines.push(`${appA.name} runs ${appA.image} in both: if that tag moves with each push, every push reaches both at once. Give one the tag of a commit to promote versions on purpose.`);
+  }
+  return lines;
+}
+
+/** How two environments differ: their specs, the names of their secret variables, and what they share by mistake. Reads only. */
+export async function diffEnvironments(fileA: string, fileB: string, infisical: InfisicalNames = namesInInfisical): Promise<string> {
+  const read = async (file: string): Promise<Side> => {
+    const full = path.resolve(file);
+    return { spec: parseSpec(await readFile(full, "utf8")), baseDir: path.dirname(full) };
+  };
+  const [a, b] = [await read(fileA), await read(fileB)];
+  const section = (title: string, lines: string[], none: string) => [title, ...(lines.length ? lines.map((l) => `- ${l}`) : [`- ${none}`])];
+  return [
+    `Comparing '${a.spec.name}' (${fileA}) with '${b.spec.name}' (${fileB}).`,
+    ...section("## Differences in the spec", specDifferences(a.spec, b.spec), "none besides the name"),
+    ...section("## Secret variables of the apps (names only)", await variableDifferences(a, b, infisical), "no app of both has secret variables"),
+    ...section("## Shared by both", shared(a.spec, b.spec), "nothing that each should have of its own"),
+  ].join("\n");
+}
+
+// ---- the commands of the CLI -------------------------------------------------------
+
+type Values = Record<string, string | boolean | string[] | undefined>;
+const str = (v: Values[string]) => (typeof v === "string" ? v : undefined);
+
+export const ENVIRONMENT_COMMANDS = new Set(["env-new", "env-diff"]);
+
+/** --domain web=shop.example.com, once per app. */
+function domainsOf(given: Values[string]): Record<string, string> {
+  const pairs = (Array.isArray(given) ? given : []).map((d) => d.split("="));
+  const bad = pairs.find((p) => p.length !== 2 || !p[0] || !p[1]);
+  if (bad) throw new SpecError(`--domain must be <app>=<domain>, such as web=shop.example.com; got '${bad.join("=")}'.`);
+  return Object.fromEntries(pairs);
+}
+
+export async function runEnvironmentCommand(command: string, file: string, rest: string[], values: Values): Promise<void> {
+  if (command === "env-diff") {
+    if (!rest[0]) throw new SpecError("env-diff needs two specs: stardust env-diff <spec.yaml> <other spec.yaml>.");
+    return void console.log(await diffEnvironments(file, rest[0]));
+  }
+  const [name, folder] = [str(values.name), str(values.folder)];
+  if (!name || !folder) throw new SpecError("env-new needs --name <name of the new cluster> and --folder <its folder>.");
+  console.log((await newEnvironment(file, { name, folder, infisicalEnvironment: str(values["infisical-env"]), domains: domainsOf(values.domain) })).text);
+}

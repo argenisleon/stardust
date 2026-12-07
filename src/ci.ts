@@ -58,7 +58,7 @@ export async function restoreAccess(spec: Spec, dir: string, env: Env = process.
 /** Saves the access to a cluster in its Infisical project, so a workflow (or a teammate) can reach it. */
 export async function shareAccess(spec: Spec, dir: string, env: Env = process.env, cwd = process.cwd()): Promise<string> {
   const packed = await packAccess(dir);
-  const environment = await setLinkedSecret(accessSecret(spec.name), packed, env, cwd);
+  const environment = await setLinkedSecret(accessSecret(spec.name), packed, env, cwd, undefined, spec.credentials?.infisical);
   env[accessSecret(spec.name)] = packed;
   return `Saved the access to cluster '${spec.name}' in Infisical as ${accessSecret(spec.name)} (environment '${environment}'). It reaches the cluster as its administrator: give that project only to who deploys.`;
 }

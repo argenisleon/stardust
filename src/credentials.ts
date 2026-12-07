@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { requirements, witnessRequirements, type Requirement } from "./requirements.js";
 import { changeSecrets, decryptSecrets, PASSWORD_ENV, readSecretsFile, secretNames } from "./secrets.js";
+import { takeInfisicalCredentials } from "./infisical.js";
 import { parseSpec, SpecError, type Spec } from "./spec.js";
 import type { Witness } from "./witness/spec.js";
 
@@ -21,6 +22,8 @@ const isWitness = (h: Holder): h is Witness => !("pools" in h);
 /** A witness's file is witness-<name>.enc, so it never mixes with a cluster of the same name. */
 export const keyOf = (h: Holder): string => (isWitness(h) ? `witness-${h.name}` : h.name);
 export const requirementsOf = (h: Holder): Requirement[] => (isWitness(h) ? witnessRequirements(h) : requirements(h));
+/** The Infisical environment a spec names for its credentials; a witness names none. */
+export const infisicalEnvironmentOf = (h: Holder): string | undefined => (isWitness(h) ? undefined : h.credentials?.infisical);
 
 export const credentialsFile = (cluster: string, env: Env = process.env): string =>
   path.join(env.STARDUST_HOME || path.join(homedir(), ".stardust"), "credentials", `${cluster}.enc`);
@@ -68,26 +71,36 @@ export async function changeCredentials(spec: Holder, change: { set?: Record<str
   return `Credentials of '${spec.name}' in ${file}: ${parts.join("; ") || "nothing changed"}.`;
 }
 
-/** Names this process took from the file, so a later load refreshes them instead of treating them as given by the person. */
-const fromFile = new Set<string>();
+/** Names taken from a file into an environment: the person did not give them, so a later load does not treat them as given. */
+const fromFile = new WeakMap<Env, Set<string>>();
 
 /**
- * Puts in `env` the credentials of the file that the spec uses and the
- * environment does not already give. Returns the names it took. Asks for the
- * password only when the file has something the environment lacks.
+ * Puts in `env` the credentials the spec uses that the person did not give: first the ones kept in
+ * Infisical for it (only in the environment of the process), then the ones of its file. Returns the
+ * names it took from the file. Asks for the password only when the file has something still lacking.
+ *
+ * What an earlier load took from a file is removed first when this spec uses it, whichever cluster it
+ * was of: one process serves several clusters (test and production), and the token of one must never
+ * be used on another that kept none.
  */
 export async function loadCredentials(spec: Holder, env: Env = process.env): Promise<string[]> {
+  const allowed = allowedNames(spec);
+  const taken = fromFile.get(env) ?? new Set<string>();
+  fromFile.set(env, taken);
+  for (const n of [...taken].filter((n) => allowed.has(n))) {
+    delete env[n];
+    taken.delete(n);
+  }
+  if (env === process.env) await takeInfisicalCredentials(infisicalEnvironmentOf(spec));
   const file = credentialsFile(keyOf(spec), env);
   const text = await readSecretsFile(file);
   if (text === undefined) return [];
-  const allowed = allowedNames(spec);
-  const given = (n: string) => !!env[n]?.trim() && !(env === process.env && fromFile.has(n));
-  const wanted = secretNames(text, file).filter((n) => allowed.has(n) && !given(n));
+  const wanted = secretNames(text, file).filter((n) => allowed.has(n) && !env[n]?.trim());
   if (!wanted.length) return [];
   const values = decryptSecrets(text, password(spec, env, `${wanted.join(", ")} ${wanted.length > 1 ? "are" : "is"} kept in ${file}; to use ${wanted.length > 1 ? "them" : "it"},`), file);
   for (const n of wanted) {
     env[n] = values[n];
-    if (env === process.env) fromFile.add(n);
+    taken.add(n);
   }
   return wanted;
 }

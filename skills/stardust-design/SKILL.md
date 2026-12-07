@@ -19,6 +19,7 @@ Reply in the user's language.
 4. **Validate.** Call `validate`. Fix every error; explain every warning to the user in plain words.
 5. **Show the design.** Call `diagram` and `estimate`, and show the user the Mermaid diagram as a `mermaid` code block together with the cost table. When there is a real choice (provider, region, 1 or 3 control plane nodes), show two options side by side with their cost and say which you recommend.
 6. **Save the spec** to a file in the user's repository (for example `stardust.yaml`) once they agree.
+   When the system will have more than one environment (test and production), give each a folder and a name of its own (`test/stardust.yaml` with `name: shop-test`). Design one; the stardust-deploy skill creates the others from it with `environment_new`.
 7. **Deploy** with the stardust-deploy skill when the user wants it: it gets the tokens with only the permissions this spec needs, checks them, plans, shows the cost and applies only on their approval.
 
 ## Scaling and other changes to a running cluster
@@ -82,4 +83,4 @@ providers:
     imageSelector: os=talos      # label of the Talos snapshot; this is the default
 ```
 
-Optional top-level fields: `talosVersion` (for example `v1.14.7`) and `kubernetesVersion`.
+Optional top-level fields: `talosVersion` (for example `v1.14.7`), `kubernetesVersion`, and `credentials: { infisical: staging }`, the environment of the linked Infisical project that holds this cluster's tokens (each environment names its own; without it, `prod`).

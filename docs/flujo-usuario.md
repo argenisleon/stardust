@@ -110,6 +110,17 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 
 Cuando despliega más de una persona, el agente ofrece `deploy_workflow`: los cambios del spec se proponen con un pull request, GitHub comenta el plan y el costo, y alguien con permiso de escritura aplica el plan revisado. Nadie tiene el token de despliegue en su ordenador; las credenciales y el acceso al clúster viven en Infisical. El primer despliegue sigue siendo desde un ordenador. Ver [ci.md](ci.md).
 
+## Con varios ambientes
+
+Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambientes.md)). Cuando el usuario pide otro ambiente de un sistema que ya tiene spec, el agente:
+
+1. Pregunta el nombre, el dominio de cada app y, si usa Infisical, el ambiente de sus tokens.
+2. Llama a `environment_new`, que escribe el spec nuevo y dice lo que queda por decidir.
+3. Repasa con el usuario los tamaños y cambia el archivo.
+4. Abre `app_secrets_edit` con `like`: la página lista cada variable que el otro ambiente tiene, para escribir su valor en este.
+5. Llama a `environment_diff` y muestra en qué difieren antes del primer `plan`.
+6. Sigue con el despliegue de siempre: `requirements`, `credentials`, `check`, `plan`, `apply`.
+
 ## Lo que no cambia
 
 - Diseñar sigue sin pedir credenciales.

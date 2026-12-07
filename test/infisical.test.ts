@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { credentialsFromInfisical, infisicalVars, linkedFolder, type InfisicalRunner } from "../src/infisical.js";
+import { credentialsEnvironment, credentialsFromInfisical, infisicalVars, linkedFolder, type InfisicalRunner } from "../src/infisical.js";
 import { parseSpec } from "../src/spec.js";
 import { tempDir } from "./tmp.js";
 
@@ -89,4 +89,39 @@ test("the project of the linked folder is always passed, which a machine identit
   };
   assert.match((await credentialsFromInfisical({}, root, run))!, /\.infisical\.json, environment 'prod'\): took DIGITALOCEAN_TOKEN/);
   assert.deepEqual(calls[0], ["export", "--projectId", "88055f8c-31cd-4771-83b8-5e7f1be99b1d", "--env", "prod", "--format", "json", "--silent"]);
+});
+
+test("each spec reads the Infisical environment it names, and what another gave is taken back", async () => {
+  const { inner } = linked();
+  const asked: string[] = [];
+  const run: InfisicalRunner = async (args) => {
+    const environment = args[args.indexOf("--env") + 1]!;
+    asked.push(environment);
+    return exported(environment === "prod" ? { DIGITALOCEAN_TOKEN: "of-production", STARDUST_CSI_TOKEN: "csi" } : { DIGITALOCEAN_TOKEN: "of-test" });
+  };
+  const env: Record<string, string | undefined> = { HCLOUD_TOKEN: "typed" };
+  assert.match((await credentialsFromInfisical(env, inner, run, "prod"))!, /environment 'prod'\): took DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN/);
+  assert.equal(await credentialsFromInfisical(env, inner, run, "prod"), undefined, "already loaded: the CLI is not called again");
+  assert.match((await credentialsFromInfisical(env, inner, run, "staging"))!, /environment 'staging'\): took DIGITALOCEAN_TOKEN\./);
+  assert.equal(env.DIGITALOCEAN_TOKEN, "of-test");
+  assert.equal(env.STARDUST_CSI_TOKEN, undefined, "what only production has does not stay for test");
+  assert.equal(env.HCLOUD_TOKEN, "typed");
+  assert.deepEqual(asked, ["prod", "staging"]);
+});
+
+test("when the other environment cannot be read, the tokens of the first do not stay", async () => {
+  const { inner } = linked();
+  const env: Record<string, string | undefined> = {};
+  await credentialsFromInfisical(env, inner, async () => exported({ DIGITALOCEAN_TOKEN: "of-production" }), "prod");
+  const note = await credentialsFromInfisical(env, inner, async () => {
+    throw new Error("environment not found");
+  }, "staging");
+  assert.match(note!, /environment 'staging'\): environment not found/);
+  assert.equal(env.DIGITALOCEAN_TOKEN, undefined);
+});
+
+test("the spec's environment wins over STARDUST_INFISICAL_ENV, which wins over prod", () => {
+  assert.equal(credentialsEnvironment("staging", { STARDUST_INFISICAL_ENV: "dev" }), "staging");
+  assert.equal(credentialsEnvironment(undefined, { STARDUST_INFISICAL_ENV: "dev" }), "dev");
+  assert.equal(credentialsEnvironment(undefined, {}), "prod");
 });

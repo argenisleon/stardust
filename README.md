@@ -111,6 +111,8 @@ La sección opcional `inbound` abre más puertos en todos los nodos, cada uno so
 
 La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. `apply` las despliega después de las máquinas. Vea [docs/apps.md](docs/apps.md) ([probado en DigitalOcean](docs/apps.md#prueba-en-digitalocean)).
 
+Para tener **prueba y producción**, cada ambiente es un clúster con su spec en su carpeta. `env-new` crea uno a partir de otro y `env-diff` dice en qué difieren; `credentials: { infisical: staging }` dice de qué ambiente de Infisical toma sus tokens cada uno. Vea [docs/ambientes.md](docs/ambientes.md).
+
 | Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
 |---|---|---|---|---|
 | `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` |
@@ -165,10 +167,12 @@ bun run mcp
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
 | `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
-| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` | No |
+| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` o según otro ambiente (`like`) | No |
+| `environment_new` | Escribe el spec de otro ambiente (producción a partir de prueba) en su propia carpeta, y dice lo que queda por decidir ([docs/ambientes.md](docs/ambientes.md)) | No |
+| `environment_diff` | En qué difieren dos ambientes: el spec, los nombres de sus variables secretas y lo que comparten por error | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
-| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
+| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |

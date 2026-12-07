@@ -10,7 +10,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import { startCredentialsPage, type CredentialsPage } from "./credentials-page.js";
-import { loadCredentials, plannedSpec, requirementsOf, savedNames, type Holder } from "./credentials.js";
+import { infisicalEnvironmentOf, loadCredentials, plannedSpec, requirementsOf, savedNames, type Holder } from "./credentials.js";
 import { lint } from "./lint.js";
 import { takeInfisicalCredentials } from "./infisical.js";
 import { formatRequirements } from "./requirements.js";
@@ -27,9 +27,10 @@ const holderArg = z.string().describe("The spec as YAML text: a cluster's, or a 
 
 /** A cluster spec, or a witness spec (witness/), which keeps credentials of its own. */
 async function holderOf(text: string): Promise<Holder> {
-  if (!/^witness:/m.test(text)) return parseSpec(text);
-  const { parseWitness } = await import("./witness/spec.js");
-  return parseWitness(text);
+  const holder = /^witness:/m.test(text) ? (await import("./witness/spec.js")).parseWitness(text) : parseSpec(text);
+  // What is set is told from what Infisical keeps for this holder, not for the one of the call before.
+  await takeInfisicalCredentials(infisicalEnvironmentOf(holder));
+  return holder;
 }
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
@@ -299,8 +300,59 @@ server.registerTool(
 /** The spec in that file, and its folder, from which the paths of the spec are read. */
 async function specAt(file: string): Promise<{ spec: Spec; baseDir: string }> {
   const full = path.resolve(file);
+  const spec = parseSpec(await readFile(full, "utf8"));
+  // The password of the secrets files may be kept in Infisical, in the environment this spec names.
+  await takeInfisicalCredentials(spec.credentials?.infisical);
+  return { spec, baseDir: path.dirname(full) };
+}
+
+const likeArg = z.string().optional().describe("Path of the spec of another environment of the same system (test, when this one is production): the variables its apps hold and the ones of this spec lack are listed as missing. Only their names are read");
+
+/** The spec of another environment, read without touching the credentials loaded for this one. */
+async function likeAt(file: string): Promise<{ spec: Spec; baseDir: string }> {
+  const full = path.resolve(file);
   return { spec: parseSpec(await readFile(full, "utf8")), baseDir: path.dirname(full) };
 }
+
+server.registerTool(
+  "environment_new",
+  {
+    title: "New environment from another",
+    description: "Writes the spec of a new environment (production, when test exists; or the other way) as a copy of another's, with its own cluster name, in a folder of its own. Creates nothing in any provider and costs nothing: it only writes that file. Call it when the user wants another environment of a system that already has a spec, instead of copying the file by hand: it refuses what would make the two share a name, a folder, a domain or their tokens, and returns what is left to decide (sizes, secret variables, image tags, credentials). Before calling, ask the user the name, the domain of each app that has one and, if the folder is linked to Infisical, the environment of its tokens. Do not use it to change an environment that exists: edit its spec.",
+    inputSchema: {
+      specFile: z.string().describe("Path of the spec to copy from, such as test/stardust.yaml"),
+      name: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Name of the new cluster, such as shop-prod"),
+      folder: z.string().describe("Folder of the new spec, which must not be the one of specFile, such as prod. Its secrets files go in it"),
+      infisicalEnvironment: z.string().optional().describe("Slug of the Infisical environment that holds the tokens of the new cluster and the variables of its apps, such as prod. Required when the spec to copy names one"),
+      domains: z.record(z.string(), z.string()).optional().describe("The domain of each app that has one in the spec to copy, by the name of the app: { web: shop.example.com }"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ specFile, ...o }) => {
+    try {
+      return text((await (await import("./environments.js")).newEnvironment(specFile, o)).text);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "environment_diff",
+  {
+    title: "Compare two environments",
+    description: "Says how two environments of the same system differ: each value of their specs that is not the same (sizes, counts, images, domains, plain variables), which secret variables one has and the other lacks (names only, never values), and what both use at once and should each have of their own (a domain, tokens, the same variables, an image tag that moves). Reads only. Call it after environment_new and before the first plan of the new environment, before promoting a version to production, and when something works in one environment and not in the other.",
+    inputSchema: { specFile: specFileArg, otherSpecFile: z.string().describe("Path of the spec of the other environment") },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ specFile, otherSpecFile }) => {
+    try {
+      return text(await (await import("./environments.js")).diffEnvironments(specFile, otherSpecFile));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
 
 server.registerTool(
   "app_secrets",
@@ -310,14 +362,16 @@ server.registerTool(
     inputSchema: {
       specFile: specFileArg,
       example: z.string().optional().describe("Path of an example env file listing the variables the apps need, from the folder of the spec. Default: .env.example"),
+      like: likeArg,
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  async ({ specFile, example }) => {
+  async ({ specFile, example, like }) => {
     try {
       const { appSecretsStatus, formatAppSecrets } = await import("./app-secrets.js");
+      const reference = like === undefined ? undefined : await likeAt(like);
       const { spec, baseDir } = await specAt(specFile);
-      return text(formatAppSecrets(await appSecretsStatus(spec, baseDir, example)));
+      return text(formatAppSecrets(await appSecretsStatus(spec, baseDir, example, reference)));
     } catch (err) {
       return fail(err);
     }
@@ -329,15 +383,16 @@ server.registerTool(
   {
     title: "Edit the secret variables of the apps",
     description: "Opens a page on the user's computer where they add, change or delete the secret variables of each app, or import a .env file of their computer by its path. They are saved encrypted in the app's secrets file in the repository and never pass through the chat. Use it instead of ever asking for a value in the conversation. Returns before the user finishes: when they say they saved, call app_secrets to confirm. On a running cluster, the apps get the new values with apps_plan and apps_apply.",
-    inputSchema: { specFile: specFileArg },
+    inputSchema: { specFile: specFileArg, like: likeArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
-  async ({ specFile }) => {
+  async ({ specFile, like }) => {
     try {
       const { startAppSecretsPage } = await import("./app-secrets.js");
+      const reference = like === undefined ? undefined : await likeAt(like);
       const { spec, baseDir } = await specAt(specFile);
       const after = "It works only on this computer, once, for 10 minutes. Never ask for the values in the chat. When the user says they saved, call app_secrets to confirm, and remind them to commit the secrets files.";
-      return text(await offerPage(await startAppSecretsPage(spec, baseDir), `edit the secret variables of the apps of '${spec.name}'`, after));
+      return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after));
     } catch (err) {
       return fail(err);
     }

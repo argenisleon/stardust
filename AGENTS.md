@@ -36,4 +36,6 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `monitor`, `witness` and `failover` are covered by `monitor_plan`/`monitor_apply`, the `witness_*` tools and `failover_plan`/`failover`; `requirements`, `credentials` and `check` take a witness spec too.
 
+`env-new` and `env-diff` are covered by `environment_new` and `environment_diff`. The `like` of `app_secrets` and `app_secrets_edit` (the variables another environment has) is only in the MCP: from the CLI, `env-diff` says which are missing and `secrets-set` adds them.
+
 `restore-state` is covered by `restore_state_plan`/`restore_state`. Every command a user needs has an MCP tool; keep it so.

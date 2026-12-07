@@ -60,12 +60,14 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | PostgreSQL perdiendo el nodo del principal, con 2 y con 1 instancia, y el vigía de nodos | DigitalOcean, nyc3 | 2 instancias: 8 s de escrituras fallidas; 1 instancia: 62 s; 0 filas confirmadas perdidas. Encontró y arregló un `platform` que no terminaba una instalación cortada | [postgresql.md](postgresql.md#perder-el-nodo-del-principal-2026-12-07) |
 | 2026-12-07 | Tope de 30 s entre reinicios de un contenedor que termina (agente 0.1.9) | DigitalOcean, nyc3 | 9 reinicios en 5 min, cada 32 a 42 s (antes hasta 5 min) | [apps.md](apps.md#procesos-de-fondo) |
 | 2026-12-07 | Desplegar desde GitHub Actions (`deploy-workflow`): plan en el PR, apply del plan revisado, negativas | DigitalOcean, nyc3 + Infisical + GitHub | Comentario con plan y costo; `web-2` creado desde GitHub; se negó con una ejecución de PR y con un plan ya aplicado. Encontró y arregló el `--projectId` de Infisical | [ci.md](ci.md#probado) |
+| 2026-12-07 | Ambientes: `env-new`, `env-diff` y los tokens de cada spec leídos de su ambiente de Infisical (sin crear servidores) | Infisical Cloud | Cada spec tomó solo lo suyo; un proceso que alterna entre dos no los cruzó | [ambientes.md](ambientes.md#probado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
 
 | Qué | Dónde |
 |---|---|
+| Un segundo ambiente real: `environment_new` desde el agente, sus variables con `like`, dos workflows en un repositorio y promover una versión | [ambientes.md](ambientes.md#probado) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |

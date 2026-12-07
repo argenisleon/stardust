@@ -14,7 +14,7 @@ export interface DeployWorkflowOptions {
   branch?: string;
   /** A GitHub environment whose required reviewers approve each apply, where the plan of GitHub allows it. */
   environment?: string;
-  /** The Infisical environment of the credentials. */
+  /** The Infisical environment of the credentials, when the spec does not name it. */
   infisicalEnvironment?: string;
 }
 
@@ -141,8 +141,7 @@ concurrency:
   group: stardust-${spec.name}
   cancel-in-progress: false
 env:
-  STARDUST_REF: ${o.stardustRef}
-  STARDUST_INFISICAL_ENV: ${o.infisicalEnvironment ?? "prod"}
+  STARDUST_REF: ${o.stardustRef}${o.infisicalEnvironment ? `\n  STARDUST_INFISICAL_ENV: ${o.infisicalEnvironment}` : ""}
 jobs:
   plan:
     if: github.event_name != 'workflow_dispatch'
