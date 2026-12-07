@@ -114,6 +114,11 @@ async function checkVolumesToken(c: Ctx): Promise<CheckResult> {
 async function checkVultrVolumes(token: string, request: Fetch): Promise<CheckResult> {
   const name = "STARDUST_CSI_TOKEN";
   const disks = await checkVultr(name, token, request, "blocks");
+  // A key kept in the cluster is allowed from the nodes, not from here (so vultr-setup leaves it): that is
+  // not a failure, and it cannot be tried from this computer (seen on 2026-12-07).
+  if (disks.status === "failed" && disks.detail.startsWith("Vultr refuses requests from")) {
+    return result(name, "ok", "Vultr accepts this key only from the addresses in its Access Control, and this computer is not one: right for a key kept in the cluster, which the nodes use. It cannot be tried from here; the nodes must be allowed (vultr-setup, or apply with the setup key, does it).");
+  }
   if (disks.status === "failed") return disks;
   const vfs = await request("https://api.vultr.com/v2/vfs?per_page=1", { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
   if (vfs.status === 401) return result(name, "failed", await vultrRefusal(vfs));

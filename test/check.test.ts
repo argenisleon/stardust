@@ -211,3 +211,12 @@ test("Vultr: a key of the volumes that cannot list the file systems fails, since
   assert.equal(csi.status, "failed");
   assert.match(csi.detail, /cannot list the file systems \(VFS\).*add VFS list and read/);
 });
+
+test("Vultr: a key of the volumes allowed only from the nodes is not a failure seen from this computer", async () => {
+  const withStorage = spec("vultr", "platform: { storage: true }");
+  const fromNodesOnly = provider(() => ({ status: 401, body: { error: "Unauthorized IP address: 203.0.113.9", status: 401 } }));
+  const results = await checkCredentials(withStorage, { STARDUST_CSI_TOKEN: "volumes" }, fromNodesOnly.fetchFn);
+  const csi = results.find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(csi.status, "ok");
+  assert.match(csi.detail, /only from the addresses in its Access Control.*cannot be tried from here/);
+});
