@@ -366,19 +366,9 @@ async function main(): Promise<void> {
       console.log(await ops.runFailover(spec, baseDir, (m) => console.error(m)));
       break;
     }
-    case "cloudflare-setup": {
-      const cf = await import("./cloudflare-setup.js");
-      const keep = cf.destination(spec, path.dirname(path.resolve(file)));
-      if (!values.yes) {
-        for (const line of cf.describeSetup(spec, await cf.planSetup(spec))) console.log(line);
-        console.log(`They would be kept in ${keep.where}. Run it again with --yes to do it.`);
-        break;
-      }
-      const { values: created, lines } = await cf.runSetup(spec);
-      for (const line of lines) console.log(line);
-      if (Object.keys(created).length) console.log(await keep.save(created));
+    case "cloudflare-setup":
+      await cloudflareSetupCommand(spec, file, Boolean(values.yes));
       break;
-    }
     case "monitor": {
       const ops = await import("./operations.js");
       const baseDir = path.dirname(path.resolve(file));
@@ -669,6 +659,20 @@ main().catch((err: Error) => {
 });
 
 /** check, credentials, credentials-set and credentials-unset: the tokens of the cluster. */
+/** Creates the Cloudflare credentials of the spec that are missing (cloudflare-setup.ts); without --yes, says what. */
+async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+  const cf = await import("./cloudflare-setup.js");
+  const keep = cf.destination(spec, path.dirname(path.resolve(file)));
+  if (!yes) {
+    for (const line of cf.describeSetup(spec, await cf.planSetup(spec))) console.log(line);
+    console.log(`They would be kept in ${keep.where}. Run it again with --yes to do it.`);
+    return;
+  }
+  const { values, lines } = await cf.runSetup(spec);
+  for (const line of lines) console.log(line);
+  if (Object.keys(values).length) console.log(await keep.save(values));
+}
+
 async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined): Promise<void> {
   const creds = await import("./credentials.js");
   if (command === "credentials") return openCredentialsPage(spec);

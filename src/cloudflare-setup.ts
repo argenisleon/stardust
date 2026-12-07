@@ -18,7 +18,7 @@ type Env = Record<string, string | undefined>;
 
 const SETUP_TOKEN_ENV = CLOUDFLARE.setupTokenEnv;
 const SETUP_PERMISSIONS = CLOUDFLARE.setupPermissions;
-export const DEFAULT_BUCKET = "stardust-backups";
+const DEFAULT_BUCKET = "stardust-backups";
 const BACKUP = {
   endpoint: "STARDUST_BACKUP_ENDPOINT",
   bucket: "STARDUST_BACKUP_BUCKET",
