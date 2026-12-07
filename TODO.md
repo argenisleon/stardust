@@ -45,7 +45,6 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 - **`apps` no actualiza el spec aplicado:** tras cambiar un dominio con `apps`, el suplente compara con el spec viejo del principal y se niega hasta un `apply` completo ([docs/standby.md](docs/standby.md#con-apps-visitantes-y-la-vuelta)).
 - **Usuarios de `vultr_setup`:** los tres probados en clústeres reales el 2026-12-07: despliegue y discos (`docs/standby.md`), y el autoscaler creciendo y encogiéndose (`docs/tokens.md`). Queda por borrar a mano en Vultr la llave `csi` y el usuario `stardust-pruebas` con su política `stardust-pruebas-k8s`, si ya no se usan.
 - **Vigía de nodos apagados en Vultr:** hoy solo pregunta a DigitalOcean. Necesita una imagen nueva del agente.
-- **Probar un segundo ambiente de verdad** ([docs/ambientes.md](docs/ambientes.md)): crear producción a partir de prueba con el agente, desplegarlo, y promover una versión con un pull request. Lo hecho hasta ahora no creó servidores.
 - **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.
 
 ## Goliiive

@@ -51,4 +51,6 @@ En DigitalOcean (nyc3), el 7 de diciembre de 2026, con el repositorio privado `s
 
 También encontró que un workflow que solo cambiaba de versión de stardust no volvía a planificar (ahora el workflow se vigila a sí mismo), y que el paso que cierra el firewall fallaba cuando la ejecución se paraba antes de instalar stardust (ahora no hace nada en ese caso).
 
-Sin probar: `--environment` con revisores (el plan de la cuenta no lo permite en repositorios privados), un spec con apps y secretos de apps desde el workflow, y otros proveedores.
+El mismo día, con dos ambientes en el mismo repositorio y un spec con una app y sus variables secretas ([ambientes.md](ambientes.md#un-segundo-ambiente-de-verdad)): dos workflows, uno por carpeta, y una versión de la app promovida con un pull request. Desde entonces el comentario del pull request dice también qué cambia en las apps: cada app con su imagen y, si corre otra, `image changes: it runs …`. Un workflow generado antes no lo hace: regenérelo con `deploy_workflow`.
+
+Sin probar: `--environment` con revisores (el plan de la cuenta no lo permite en repositorios privados) y otros proveedores.

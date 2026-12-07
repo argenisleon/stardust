@@ -66,6 +66,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Tope de 30 s entre reinicios de un contenedor que termina (agente 0.1.9) | DigitalOcean, nyc3 | 9 reinicios en 5 min, cada 32 a 42 s (antes hasta 5 min) | [apps.md](apps.md#procesos-de-fondo) |
 | 2026-12-07 | Desplegar desde GitHub Actions (`deploy-workflow`): plan en el PR, apply del plan revisado, negativas | DigitalOcean, nyc3 + Infisical + GitHub | Comentario con plan y costo; `web-2` creado desde GitHub; se negó con una ejecución de PR y con un plan ya aplicado. Encontró y arregló el `--projectId` de Infisical | [ci.md](ci.md#probado) |
 | 2026-12-07 | Ambientes: `env-new`, `env-diff` y los tokens de cada spec leídos de su ambiente de Infisical (sin crear servidores) | Infisical Cloud | Cada spec tomó solo lo suyo; un proceso que alterna entre dos no los cruzó | [ambientes.md](ambientes.md#probado) |
+| 2026-12-07 | Un segundo ambiente real por el MCP: `environment_new`, variables con `like`, dos workflows en un repositorio y promover una versión con un pull request | DigitalOcean, nyc3 + Infisical + GitHub | Producción pasó de la versión 1 a la 2 en 136 s sin tocar prueba. Encontró y arregló que las páginas locales no guardaban desde Chromium, y que el comentario del PR no decía qué cambiaba en las apps | [ambientes.md](ambientes.md#un-segundo-ambiente-de-verdad) |
 | 2026-12-07 | Primer despliegue en Vultr con una llave limitada, tercer nodo, controlador de discos instalado y `destroy` | Vultr, ewr | 3 nodos en `Ready` en 4 min 41 s; `destroy` de 21 en 37 s; la ISO y la versión de Talos fallaban y se arreglaron | [vultr.md](vultr.md#probado) |
 | 2026-12-07 | Volúmenes en Vultr: crear, mover y ampliar un disco, Redis de la plataforma y `destroy` con discos | Vultr, ewr | Disco listo en 15 s; ampliado en 68 s; Redis cambió de nodo en 19 s; `destroy` borró 3 discos | [vultr.md](vultr.md#probado) |
 | 2026-12-07 | Suplente en otra nube: principal en DigitalOcean, suplente en Vultr, PostgreSQL en sincronía y `failover` con el principal apagado | DigitalOcean nyc3 + Vultr ewr | Copia creada en 2 min 40 s; `failover` en 142 s; 101 de 101 filas | [standby.md](standby.md#prueba-entre-dos-nubes) |
@@ -77,7 +78,6 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
-| Un segundo ambiente real: `environment_new` desde el agente, sus variables con `like`, dos workflows en un repositorio y promover una versión | [ambientes.md](ambientes.md#probado) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |

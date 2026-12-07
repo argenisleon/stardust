@@ -1,6 +1,6 @@
 # Ambientes: prueba y producción
 
-> **Probado el 7 de diciembre de 2026** sin crear servidores: los comandos, y la lectura de Infisical por ambiente contra Infisical Cloud. **No se ha desplegado todavía** un segundo ambiente real de principio a fin; ver "Probado" al final.
+> **Probado el 7 de diciembre de 2026** en DigitalOcean: producción creada a partir de prueba con el agente, los dos desplegados, y una versión promovida con un pull request; ver "Probado" al final.
 
 Un ambiente es un clúster propio, con su spec. Prueba y producción son dos specs con nombres distintos, cada uno en su carpeta del mismo repositorio de despliegue:
 
@@ -113,4 +113,29 @@ El 7 de diciembre de 2026, sin crear servidores:
 | `requirements` de dos specs con `credentials.infisical` distinto (`staging` y `prod`), contra Infisical Cloud | Cada uno tomó solo lo de su ambiente |
 | Un mismo proceso, como el servidor MCP, alternando entre los dos specs | En cada cambio tuvo el token de su ambiente; lo que solo estaba en `prod` no quedó para `staging` |
 
-**Sin probar todavía:** crear de verdad un segundo ambiente con `environment_new` desde el agente y desplegarlo; la página de `app_secrets_edit` con `like` usada por una persona; dos workflows de despliegue en el mismo repositorio; promover una versión con un pull request.
+### Un segundo ambiente de verdad
+
+El mismo día, en DigitalOcean (`nyc3`), con el repositorio privado `stardust-deploy-test`, todo por las herramientas MCP: `shop-test` y `shop-prod` (1 nodo de control, 1 `web` con balanceador), la app `hello` en un dominio por ambiente, y los tokens de cada uno en su ambiente de Infisical (`staging` y `prod`).
+
+| Paso | Resultado |
+|---|---|
+| `environment_new` desde `test/stardust.yaml` | Escribió `prod/stardust.yaml` con su nombre, su dominio y `credentials.infisical: prod`, y dijo lo que faltaba: variables, imagen y credenciales |
+| `app_secrets_edit` con `like`, en un navegador | La página mostró un campo por cada variable que prueba tiene y producción no (`API_KEY`, `GREETING`). **Guardar falló**: ver abajo. Arreglado, guardó `prod/secrets/hello.env` |
+| `environment_diff` | Las 3 diferencias del spec (dominio, imagen, ambiente de Infisical), "los mismos 2 nombres" de variables y nada compartido |
+| `plan` y `apply` de los dos, a la vez | 13 recursos cada uno; prueba en 4 min 11 s y producción en 5 min 42 s. Cada uno tomó los tokens de su ambiente de Infisical |
+| Las dos apps por HTTPS | 200 con certificado válido en cada dominio; prueba en la versión 2 (`:latest`) y producción en la 1 (etiqueta de un commit) |
+| `deploy_workflow` de cada uno | Dos archivos, `stardust-shop-test.yml` y `stardust-shop-prod.yml`; cada acceso guardado en su ambiente de Infisical |
+| Subir los dos workflows a `main` | Corrieron los dos, cada uno desde su carpeta y con su ambiente de Infisical, con el enlace `.infisical.json` en la raíz; sin cambios |
+| Pull request que cambia la etiqueta de `hello` en `prod/stardust.yaml` | Solo corrió el workflow de producción; comentó el plan (sin cambios de máquinas) y el costo |
+| Merge y *Run workflow* con el id de la ejecución de `main` | 136 s; producción pasó de la versión 1 a la 2. Prueba no se tocó (el mismo pod) |
+| Segundo pull request, con el workflow regenerado | El comentario dice qué cambia en la app: la etiqueta nueva y `image changes: it runs …` con la que corre |
+| `destroy` de los dos | 13 recursos cada uno; después se borraron los registros DNS de prueba y los tokens del proyecto de prueba de Infisical |
+
+Lo que encontró, ya arreglado:
+
+- **Las páginas locales no guardaban desde Chromium** (la de `credentials` y la de `app_secrets_edit`): al pulsar *Save* salía la página de error del navegador y no se guardaba nada. La página pedía no enviar el *referrer*, y con eso el navegador manda `Origin: null` con el formulario, que la página rechaza por venir de otro sitio. Ahora envía su propio origen.
+- **El comentario del pull request no decía qué cambiaba en las apps**: al promover una versión solo se leía "apply then deploys the apps". Ahora el workflow añade lo que haría `apps`, y esa vista nombra la imagen que corre cuando el spec nombra otra. Los workflows ya generados hay que regenerarlos con `deploy_workflow`.
+
+Los dos ambientes usaron el mismo token de DigitalOcean, guardado dos veces: no había otro. La separación probada es la de dónde lee stardust cada token, no la de permisos.
+
+**Sin probar todavía:** la página con `like` usada por una persona (la llenó el agente en un navegador, con valores de prueba); una rama por ambiente (`apps_workflow` con `branch`); `--environment` con revisores.

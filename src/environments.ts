@@ -144,7 +144,7 @@ async function pending(m: Made): Promise<string[]> {
     ...(await secretsTodo(m)),
     ...appsTodo(m),
     ...platformTodo(m),
-    `Credentials: '${m.o.name}' has none yet. Call requirements, then credentials${where}. Use tokens made for it, not the ones of '${m.source.name}'.`,
+    `Credentials: '${m.o.name}' needs its own. Call requirements to see which it lacks, then credentials${where}. Use tokens made for it, not the ones of '${m.source.name}'.`,
     `Then plan and apply as for any new cluster, and deploy_workflow once it runs if the team deploys from GitHub.`,
   ];
 }
