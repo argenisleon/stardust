@@ -21,17 +21,21 @@ Después de crearlos, `check` prueba cada token contra su proveedor, solo leyend
 
 Los tokens del clúster deben ser **distintos** del de despliegue: si alguien compromete el clúster solo obtiene esos, que no pueden borrar la cuenta. `check` y `apply` rechazan un token del clúster igual al de despliegue.
 
-## Las contraseñas en Infisical
+## Credenciales en Infisical
 
-`STARDUST_SECRETS_PASSWORD` y `STARDUST_BACKUP_PASSWORD` no se guardan en ningún lado: o están en el entorno, o se escriben en la página de `credentials` en cada sesión. Para no escribirlas, pueden vivir en [Infisical](https://infisical.com) (su nube, el plan gratuito alcanza). stardust las pide al CLI de Infisical al arrancar, y nada más: los tokens siguen cifrados en `~/.stardust`.
+Los tokens y las contraseñas de stardust pueden vivir en [Infisical](https://infisical.com) (su nube; el plan gratuito alcanza para empezar) en vez de en `~/.stardust` o en el entorno. Es lo que conviene a un equipo: cada persona entra con su cuenta, se le da acceso solo a lo que necesita, se le quita cuando se va, y Infisical registra quién leyó o cambió qué.
 
-1. En Infisical, un proyecto (por ejemplo `stardust`) con las contraseñas en el entorno **Production**, con estos nombres exactos: `STARDUST_SECRETS_PASSWORD` y, si usa copias de seguridad, `STARDUST_BACKUP_PASSWORD`.
+1. En Infisical, **un proyecto solo para stardust** (por ejemplo `<empresa>-infra`), con los nombres exactos que lista `requirements` (`DIGITALOCEAN_TOKEN`, `STARDUST_CSI_TOKEN`, `STARDUST_BACKUP_*`, `STARDUST_REGISTRY_*`, `STARDUST_SECRETS_PASSWORD`…) en el entorno que corresponda (`prod` por defecto). Que sea aparte del de las variables de la app: quien desarrolla la app no necesita el token que puede borrar los servidores.
 2. El CLI: `scoop bucket add org https://github.com/Infisical/scoop-infisical.git` y `scoop install infisical` en Windows, `brew install infisical/get-cli/infisical` en macOS. Luego `infisical login`, que abre el navegador; la sesión queda en el llavero del sistema.
 3. En la carpeta de sus specs (o una superior): `infisical init`, que escribe `.infisical.yaml` con el id del proyecto. No contiene secretos y puede ir en el repositorio.
 
-Al arrancar, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o sus superiores y, si falta alguna de las dos contraseñas en el entorno, la piden con `infisical secrets get`. Otro entorno de Infisical: `STARDUST_INFISICAL_ENV=dev`. Lo que ya está en el entorno gana. Si el CLI no está, la sesión venció o Infisical no las tiene, stardust lo dice en su registro y pide la contraseña en la página, como siempre.
+Al arrancar, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o sus superiores y toman con `infisical export` todo lo del proyecto que no esté ya en el entorno (por eso el proyecto debe tener solo lo de stardust). Lo que ya está en el entorno gana. Otro entorno: `STARDUST_INFISICAL_ENV=dev`. Si el CLI no está, la sesión venció o falta algo, stardust lo dice en su registro y lo pide en la página de `credentials`, como siempre.
 
-Para que otra persona despliegue, se le da acceso al proyecto de Infisical en vez de pasarle la contraseña, y se le quita cuando deje de hacerlo.
+**Navegador con varias cuentas:** `infisical login` abre el perfil por defecto del navegador. Si la cuenta de la empresa está en otro perfil, abra en ese perfil `https://app.infisical.com/login?callback_port=<puerto>` (el puerto en que escucha el CLI) y acepte el aviso de Chrome "acceder a otras apps y servicios de este dispositivo": es el que deja a la página pasar la sesión al CLI. Revise con `infisical login status` que quedó la organización correcta.
+
+**Probado el 7 de diciembre de 2026** con Infisical Cloud y DigitalOcean: el MCP arrancó sin ningún token en su entorno, tomó los 9 del proyecto enlazado (`DIGITALOCEAN_TOKEN`, `STARDUST_CSI_TOKEN`, `STARDUST_BACKUP_*`, `STARDUST_REGISTRY_*`), y con ellos pasaron `requirements` y `check`, y `plan`, `apply` (10 min) y `destroy` del clúster `gol-inf`. El primer `infisical login` abrió otro perfil de Chrome y entró con otra cuenta: de ahí el aviso de arriba.
+
+Las variables de las apps también pueden venir de Infisical: vea `infisical` en [apps.md](apps.md#variables-en-infisical).
 
 ## DigitalOcean
 

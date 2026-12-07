@@ -6,7 +6,7 @@ import { estimate, formatEstimate } from "./cost.js";
 import { toMermaid } from "./diagram.js";
 import * as engine from "./engine.js";
 import type { Holder } from "./credentials.js";
-import { passwordsFromInfisical } from "./infisical.js";
+import { credentialsFromInfisical } from "./infisical.js";
 import { lint } from "./lint.js";
 import { executeRollout, formatRollout, previewRollout, RolloutError } from "./rollout.js";
 import { scale } from "./scale.js";
@@ -133,7 +133,7 @@ async function witnessCommand(file: string, values: WitnessValues): Promise<void
 }
 
 async function main(): Promise<void> {
-  const infisical = await passwordsFromInfisical(process.env);
+  const infisical = await credentialsFromInfisical(process.env);
   if (infisical) console.error(infisical);
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -385,8 +385,8 @@ async function main(): Promise<void> {
       const names = (values.name ?? "").split(",").map((n) => n.trim()).filter(Boolean);
       const known = (spec.apps ?? []).map((a) => a.name);
       if (!names.length || names.some((n) => !known.includes(n))) throw new SpecError(`apps-env needs --name with apps of the spec, separated by commas: ${known.join(", ") || "it has none"}.`);
-      const declared = (spec.apps ?? []).filter((a) => names.includes(a.name) && (a.secrets || a.database));
-      if (declared.length) throw new SpecError(`${declared.map((a) => a.name).join(", ")} take their variables from secrets or database in the spec, and apps would undo this. Use secrets-set.`);
+      const declared = (spec.apps ?? []).filter((a) => names.includes(a.name) && (a.secrets || a.infisical || a.database));
+      if (declared.length) throw new SpecError(`${declared.map((a) => a.name).join(", ")} take their variables from secrets, infisical or database in the spec, and apps would undo this. Use secrets-set.`);
       if (!values["env-file"]) throw new SpecError("apps-env needs --env-file <file> with KEY=value lines.");
       const vars = parseEnvFile(await readFile(values["env-file"], "utf8"));
       const dir = engine.workdir(spec);

@@ -165,7 +165,7 @@ bun run mcp
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
 | `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
-| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores) y las que faltan según un `.env.example` | No |
+| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
@@ -204,7 +204,7 @@ Qué está probado en nubes reales, y qué no todavía: [`docs/pruebas.md`](docs
 - **Credenciales** en el entorno: `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, o `GOOGLE_CREDENTIALS` y `GOOGLE_PROJECT`, según el proveedor.
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no permite importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **Google Cloud:** la imagen de Talos subida una vez al proyecto; vea [`docs/google-cloud.md`](docs/google-cloud.md).
-- **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o stardust las toma de Infisical si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/tokens.md#las-contraseñas-en-infisical).
+- **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o stardust las toma de Infisical, con los tokens, si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/tokens.md#credenciales-en-infisical).
 - **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde la fábrica de imágenes de Talos.
 

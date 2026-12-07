@@ -4,6 +4,7 @@ import * as engine from "./engine.js";
 import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
 import path from "node:path";
 import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
+import { describeSource, infisicalVars } from "./infisical.js";
 import { redisEnv, secretOf } from "./redis.js";
 import { SpecError, type App, type Spec } from "./spec.js";
 
@@ -313,13 +314,21 @@ async function fromCluster(cache: Map<string, Vars>, secret: string, run: Kubect
   return cached;
 }
 
-/** The secret variables of each app that has `secrets`, `database` or `redis`, with a digest that changes when they do. */
+/** The secret variables of each app that has `secrets`, `infisical`, `database` or `redis`, with a digest that changes when they do. */
 export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<Map<string, { vars: Record<string, string>; digest: string }>> {
   const out = new Map<string, { vars: Record<string, string>; digest: string }>();
   const files = new Map<string, { vars: Record<string, string>; digest: string }>();
   const secrets = new Map<string, Vars>();
   const none: Vars = { vars: {}, version: "" };
-  for (const app of apps.filter((a) => a.secrets || a.database || a.redis)) {
+  const vaults = new Map<string, { vars: Record<string, string>; digest: string }>();
+  for (const app of apps.filter((a) => a.secrets || a.infisical || a.database || a.redis)) {
+    let fromVault = { vars: {} as Record<string, string>, digest: "" };
+    if (app.infisical) {
+      const key = JSON.stringify(app.infisical);
+      const cached = vaults.get(key) ?? (await infisicalVars(app.infisical));
+      vaults.set(key, cached);
+      fromVault = cached;
+    }
     let fromFile = { vars: {} as Record<string, string>, digest: "" };
     if (app.secrets) {
       if (!opts.baseDir) throw new SpecError(`App '${app.name}' has secrets, read from the folder of its spec: give plan the spec file (specFile), not its text, or use apps_plan and apps_apply.`);
@@ -340,8 +349,8 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
       ? await fromCluster(secrets, secretOf(app.redis), run, `App '${app.name}' uses Redis '${app.redis}', which this cluster does not have. Add it to platform.redis and run platform.`, redisEnv)
       : none;
     // What the cluster gives wins over a file that names another.
-    const digest = [fromFile.digest, fromDb.version && `-${app.database}.${fromDb.version}`, fromRedis.version && `-${app.redis}.r${fromRedis.version}`].join("");
-    out.set(app.name, { vars: { ...fromFile.vars, ...fromDb.vars, ...fromRedis.vars }, digest });
+    const digest = [fromVault.digest, fromFile.digest, fromDb.version && `-${app.database}.${fromDb.version}`, fromRedis.version && `-${app.redis}.r${fromRedis.version}`].join("");
+    out.set(app.name, { vars: { ...fromVault.vars, ...fromFile.vars, ...fromDb.vars, ...fromRedis.vars }, digest });
   }
   return out;
 }
@@ -349,7 +358,7 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
   const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
-  const extra = [app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : ""].filter(Boolean).join(", ");
+  const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : ""].filter(Boolean).join(", ");
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
@@ -360,7 +369,7 @@ export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOpt
   if (!apps.length && !stale.length) return "The spec has no apps and the cluster has none: nothing to do.";
   // Names only: the values are never printed.
   let secrets: string[] = [];
-  if (apps.some((a) => a.secrets || a.database || a.redis)) {
+  if (apps.some((a) => a.secrets || a.infisical || a.database || a.redis)) {
     try {
       secrets = [...(await appEnvs(apps, run, opts))].map(([name, { vars }]) => `Would give ${name} ${Object.keys(vars).length} secret variable(s): ${Object.keys(vars).sort().join(", ")}.`);
     } catch (err) {

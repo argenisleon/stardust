@@ -40,7 +40,14 @@ export async function appSecretsStatus(spec: Spec, baseDir: string, example = ".
     const missing = wanted.filter((n) => !names.includes(n) && !(n in (app.env ?? {})));
     apps.push({ app: app.name, file: app.secrets, exists: text !== undefined, names, missing });
   }
-  const without = (spec.apps ?? []).filter((a) => !a.secrets).map((a) => a.name);
+  for (const app of (spec.apps ?? []).filter((a) => a.infisical)) {
+    const { describeSource, infisicalVars } = await import("./infisical.js");
+    // Only the names leave this function, never the values.
+    const names = Object.keys((await infisicalVars(app.infisical!)).vars).sort();
+    const missing = wanted.filter((n) => !names.includes(n) && !(n in (app.env ?? {})));
+    apps.push({ app: app.name, file: describeSource(app.infisical!), exists: true, names, missing });
+  }
+  const without = (spec.apps ?? []).filter((a) => !a.secrets && !a.infisical).map((a) => a.name);
   return { apps, without, ...(exampleText === undefined ? {} : { example }) };
 }
 
@@ -49,7 +56,7 @@ export function formatAppSecrets(s: Awaited<ReturnType<typeof appSecretsStatus>>
     const held = a.exists ? (a.names.length ? `holds ${a.names.join(", ")}` : "holds no variables") : "does not exist yet";
     return `${a.app}: ${a.file} ${held}.${a.missing.length ? ` Missing from ${s.example}: ${a.missing.join(", ")}.` : ""}`;
   });
-  if (s.without.length) lines.push(`Without a secrets file: ${s.without.join(", ")}. To give one secret variables, add secrets: secrets/<app>.env to it in the spec.`);
+  if (s.without.length) lines.push(`Without secret variables: ${s.without.join(", ")}. To give one some, add secrets: secrets/<app>.env to it in the spec, or infisical: { project, environment } when they are kept in Infisical.`);
   if (!lines.length) lines.push("The spec has no apps.");
   return lines.join("\n");
 }

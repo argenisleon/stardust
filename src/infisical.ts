@@ -1,12 +1,11 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { PASSWORD_ENV } from "./secrets.js";
+import type { App } from "./spec.js";
 
-/** The passwords stardust can take from Infisical; never the tokens, which stay in ~/.stardust. */
-export const INFISICAL_NAMES = [PASSWORD_ENV, "STARDUST_BACKUP_PASSWORD"] as const;
-/** The Infisical environment to read; prod unless the user says otherwise. */
+/** The Infisical environment of the linked project to read at start; prod unless the user says otherwise. */
 export const INFISICAL_ENV = "STARDUST_INFISICAL_ENV";
 
 type Env = Record<string, string | undefined>;
@@ -23,49 +22,52 @@ export function linkedFolder(start: string): string | undefined {
 
 const runCli: InfisicalRunner = (args, cwd) =>
   new Promise((resolve, reject) => {
-    execFile("infisical", args, { cwd, timeout: 30_000, windowsHide: true }, (err, stdout, stderr) => {
+    execFile("infisical", args, { cwd, timeout: 60_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       const code = (err as NodeJS.ErrnoException).code;
       reject(new Error(code === "ENOENT" ? "the infisical CLI is not installed" : (stderr.trim() || err.message).split("\n").slice(-3).join(" ")));
     });
   });
 
-/** One secret of `infisical secrets get -o json`; older CLI versions name the fields key and value. */
-const CliSecret = z.object({
-  secretKey: z.string().optional(),
-  key: z.string().optional(),
-  secretValue: z.string().optional(),
-  value: z.string().optional(),
-});
+/** One secret of `infisical export --format json`. */
+const Exported = z.array(z.object({ key: z.string(), value: z.string() }));
 
-function parseSecrets(out: string): Map<string, string> {
-  const values = new Map<string, string>();
-  for (const s of z.array(CliSecret).parse(JSON.parse(out))) {
-    const key = s.secretKey ?? s.key;
-    const value = s.secretValue ?? s.value;
-    if (key && value !== undefined && value !== "*not found*") values.set(key, value);
-  }
-  return values;
+async function exportVars(args: string[], cwd: string, run: InfisicalRunner): Promise<Record<string, string>> {
+  const out = await run(["export", ...args, "--format", "json", "--silent"], cwd);
+  return Object.fromEntries(Exported.parse(JSON.parse(out)).map((s) => [s.key, s.value]));
 }
 
 /**
- * Fills the stardust passwords missing from `env` with the ones kept in Infisical, when the folder is linked
- * to an Infisical project. Never throws: without them, stardust asks for the password as it always did.
- * Returns a line for the log, or undefined when Infisical is not used here.
+ * Fills what the environment lacks (tokens and passwords) with the secrets of the Infisical project the
+ * folder is linked to, which should hold only stardust's. What is already set wins. Never throws: without
+ * them, stardust asks for them as it always did. Returns a line for the log, or undefined when Infisical is
+ * not used here.
  */
-export async function passwordsFromInfisical(env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli): Promise<string | undefined> {
-  const missing = INFISICAL_NAMES.filter((n) => !env[n]);
-  const folder = missing.length ? linkedFolder(cwd) : undefined;
+export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli): Promise<string | undefined> {
+  const folder = linkedFolder(cwd);
   if (!folder) return undefined;
   const environment = env[INFISICAL_ENV] || "prod";
   try {
-    const values = parseSecrets(await run(["secrets", "get", ...missing, "--env", environment, "-o", "json", "--silent"], folder));
-    const found = missing.filter((n) => values.has(n));
-    for (const n of found) env[n] = values.get(n);
-    return found.length
-      ? `Took ${found.join(" and ")} from Infisical (environment '${environment}').`
-      : `Infisical (environment '${environment}') has none of ${missing.join(", ")}.`;
+    const vars = await exportVars(["--env", environment], folder, run);
+    const taken = Object.keys(vars).filter((n) => !env[n]).sort();
+    for (const n of taken) env[n] = vars[n];
+    return `Infisical (${path.join(folder, ".infisical.yaml")}, environment '${environment}'): ${taken.length ? `took ${taken.join(", ")}` : "nothing the environment lacked"}.`;
   } catch (err) {
-    return `Could not read the passwords from Infisical: ${(err as Error).message}. Run 'infisical login', or enter the password on the page as before.`;
+    return `Could not read the credentials from Infisical: ${(err as Error).message}. Run 'infisical login', or enter them on the page as before.`;
   }
+}
+
+type Source = NonNullable<App["infisical"]>;
+export const describeSource = (s: Source) => `Infisical ${s.project} (${s.environment}${s.path === "/" ? "" : `, ${s.path}`})`;
+
+/** The variables of an app kept in Infisical, with a digest that changes when they do. */
+export async function infisicalVars(s: Source, run: InfisicalRunner = runCli): Promise<{ vars: Record<string, string>; digest: string }> {
+  let vars: Record<string, string>;
+  try {
+    vars = await exportVars(["--projectId", s.project, "--env", s.environment, "--path", s.path], process.cwd(), run);
+  } catch (err) {
+    throw new Error(`Could not read the variables from ${describeSource(s)}: ${(err as Error).message}. Run 'infisical login' (or set INFISICAL_TOKEN in CI), and check the project gives this account access.`, { cause: err });
+  }
+  const sorted = Object.keys(vars).sort().map((k) => [k, vars[k]]);
+  return { vars, digest: `i${createHash("sha256").update(JSON.stringify(sorted)).digest("hex").slice(0, 16)}` };
 }

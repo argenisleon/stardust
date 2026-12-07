@@ -45,7 +45,7 @@ test("app_secrets gives the names each app holds, what an example asks for, and 
   s = await appSecretsStatus(spec, dir);
   const out = formatAppSecrets(s);
   assert.match(out, /web: secrets\/web\.env holds APP_KEY\. Missing from \.env\.example: DB_PASSWORD\./);
-  assert.match(out, /Without a secrets file: worker/);
+  assert.match(out, /Without secret variables: worker/);
   assert.ok(!out.includes("secret-value"), "never a value");
 });
 

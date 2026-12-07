@@ -151,6 +151,27 @@ En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster
 - Si en el spec hay variables con el mismo nombre en `env`, ganan las de `env`.
 - **En un clúster nuevo**, declare la base en la sección [`platform`](plataforma.md): `apply` la crea antes de desplegar las apps. Si la base no está ahí ni existe, el despliegue de las apps se detiene con un aviso.
 
+### Variables en Infisical
+
+> **Probado en DigitalOcean el 7 de diciembre de 2026** con Goliiive (clúster `gol-inf`, nyc3), todo por el MCP: la app `web` recibió las 156 variables del entorno `dev` de su proyecto en Infisical más `DATABASE_URL` del clúster (157 en `web-env`), con `DB_HOST` y `DB_HOST_WRITE` apuntando al MySQL del clúster. `app_secrets` listó los nombres. Laravel arrancó y respondió 500 por la base vacía, como el 4 de diciembre. Sin probar en la nube: que cambiar un valor en Infisical reinicie la app (cubierto por una prueba unitaria), y un CI con `INFISICAL_TOKEN`.
+
+Si las variables de la app ya viven en [Infisical](https://infisical.com), como las de Goliiive, no hace falta copiarlas a un archivo: la app nombra el proyecto, el entorno y la carpeta, y `apply` (o `apps --yes`) las lee con el CLI de Infisical y las guarda en el secreto `<app>-env`, igual que las del archivo.
+
+```yaml
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/tienda
+    port: 80
+    infisical: { project: dfabd144-51fb-44da-ac61-a415c293ffb8, environment: prod, path: / }   # path: / por defecto
+    database: tienda
+```
+
+- `project` es el id del proyecto (Project Settings en Infisical); `environment`, el slug del entorno (`dev`, `staging`, `prod`).
+- Quien despliega necesita el CLI con sesión (`infisical login`) y acceso de lectura a ese proyecto; en un CI, `INFISICAL_TOKEN` de una identidad de máquina. Vea [tokens.md](tokens.md#credenciales-en-infisical).
+- Si la app también tiene `secrets`, el archivo gana a Infisical; `database`, `redis` y `env` ganan a ambos.
+- Un valor cambiado en Infisical llega al clúster con el siguiente `apps --yes` o `apply`, que reinicia solo las apps afectadas. `app_secrets` lista los nombres que tiene cada app en Infisical, nunca los valores.
+- **Cuidado al probar con las variables de otro entorno:** traen sus credenciales reales (colas, pagos, bases). Lo que el clúster no da, como un `DB_HOST_WRITE`, póngalo en `env` para que no apunte afuera, y no despliegue procesos de cola contra una cola real.
+
 ### Sin archivo cifrado
 
 `apps-env` carga un `.env` en el secreto de apps que no tienen `secrets` ni `database`. No queda en el repositorio: en otro clúster hay que volver a ejecutarlo.

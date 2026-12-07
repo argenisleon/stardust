@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { linkedFolder, passwordsFromInfisical, type InfisicalRunner } from "../src/infisical.js";
+import { credentialsFromInfisical, infisicalVars, linkedFolder, type InfisicalRunner } from "../src/infisical.js";
+import { parseSpec } from "../src/spec.js";
 import { tempDir } from "./tmp.js";
 
 const linked = () => {
   const root = tempDir("stardust-infisical-");
-  writeFileSync(path.join(root, ".infisical.yaml"), "workspaceId: x\n");
+  writeFileSync(path.join(root, ".infisical.yaml"), "version: 1\n");
   const inner = path.join(root, "clusters");
   mkdirSync(inner);
   return { root, inner };
 };
+
+/** What `infisical export --format json` prints, with some of the fields it adds. */
+const exported = (vars: Record<string, string>) => JSON.stringify(Object.entries(vars).map(([key, value]) => ({ key, value, type: "shared", secretPath: "/" })));
 
 test("a folder is linked when it or a parent has the file of infisical init", () => {
   const { root, inner } = linked();
@@ -19,28 +23,24 @@ test("a folder is linked when it or a parent has the file of infisical init", ()
   assert.equal(linkedFolder(tempDir("stardust-plain-")), undefined);
 });
 
-test("fills only the passwords the environment lacks, from the prod environment by default", async () => {
+test("fills what the environment lacks from the linked project, prod by default, and keeps what is set", async () => {
   const { root, inner } = linked();
   const calls: { args: string[]; cwd: string }[] = [];
   const run: InfisicalRunner = async (args, cwd) => {
     calls.push({ args, cwd });
-    return JSON.stringify([{ secretKey: "STARDUST_SECRETS_PASSWORD", secretValue: "a long password from infisical" }, { secretKey: "STARDUST_BACKUP_PASSWORD", secretValue: "*not found*" }]);
+    return exported({ DIGITALOCEAN_TOKEN: "from-infisical", STARDUST_SECRETS_PASSWORD: "a long password from infisical" });
   };
-  const env: Record<string, string | undefined> = {};
-  assert.match((await passwordsFromInfisical(env, inner, run))!, /Took STARDUST_SECRETS_PASSWORD from Infisical \(environment 'prod'\)/);
+  const env: Record<string, string | undefined> = { DIGITALOCEAN_TOKEN: "typed" };
+  assert.match((await credentialsFromInfisical(env, inner, run))!, /environment 'prod'\): took STARDUST_SECRETS_PASSWORD\./);
+  assert.equal(env.DIGITALOCEAN_TOKEN, "typed", "what is set wins");
   assert.equal(env.STARDUST_SECRETS_PASSWORD, "a long password from infisical");
-  assert.equal(env.STARDUST_BACKUP_PASSWORD, undefined);
-  assert.deepEqual(calls, [{ args: ["secrets", "get", "STARDUST_SECRETS_PASSWORD", "STARDUST_BACKUP_PASSWORD", "--env", "prod", "-o", "json", "--silent"], cwd: root }]);
-
-  const given = { STARDUST_SECRETS_PASSWORD: "typed", STARDUST_BACKUP_PASSWORD: "typed too" };
-  assert.equal(await passwordsFromInfisical(given, inner, run), undefined, "nothing to ask when both are set");
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls, [{ args: ["export", "--env", "prod", "--format", "json", "--silent"], cwd: root }]);
 });
 
 test("a failing CLI leaves the environment as it was and says what to do", async () => {
   const { inner } = linked();
   const env: Record<string, string | undefined> = { STARDUST_INFISICAL_ENV: "dev" };
-  const note = await passwordsFromInfisical(env, inner, async () => {
+  const note = await credentialsFromInfisical(env, inner, async () => {
     throw new Error("You must be logged in");
   });
   assert.match(note!, /logged in.*infisical login/);
@@ -48,6 +48,33 @@ test("a failing CLI leaves the environment as it was and says what to do", async
 });
 
 test("an unlinked folder never calls the CLI", async () => {
-  const note = await passwordsFromInfisical({}, tempDir("stardust-plain-"), async () => assert.fail("called"));
-  assert.equal(note, undefined);
+  assert.equal(await credentialsFromInfisical({}, tempDir("stardust-plain-"), async () => assert.fail("called")), undefined);
+});
+
+test("an app's variables come from its project, environment and folder, with a digest that follows them", async () => {
+  const spec = parseSpec(`
+name: shop
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 1 }]
+apps:
+  - { name: web, image: ghcr.io/acme/web:main, port: 80, infisical: { project: dfabd144-51fb-44da-ac61-a415c293ffb8, environment: dev } }
+`);
+  const source = spec.apps![0]!.infisical!;
+  assert.deepEqual(source, { project: "dfabd144-51fb-44da-ac61-a415c293ffb8", environment: "dev", path: "/" });
+  let value = "1";
+  const seen: string[][] = [];
+  const run: InfisicalRunner = async (args) => {
+    seen.push(args);
+    return exported({ APP_KEY: value, DB_HOST: "db" });
+  };
+  const first = await infisicalVars(source, run);
+  assert.deepEqual(first.vars, { APP_KEY: "1", DB_HOST: "db" });
+  assert.deepEqual(seen[0], ["export", "--projectId", source.project, "--env", "dev", "--path", "/", "--format", "json", "--silent"]);
+  value = "2";
+  assert.notEqual((await infisicalVars(source, run)).digest, first.digest, "a changed value restarts the app");
+  await assert.rejects(infisicalVars(source, async () => { throw new Error("Unauthorized"); }), /Could not read the variables from Infisical dfabd144.*\(dev\).*Unauthorized.*infisical login/);
+  assert.throws(() => parseSpec(`name: x\nprovider: digitalocean\nregion: nyc3\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 1 }]\napps: [{ name: web, image: ghcr.io/a/b:c, infisical: { project: goliiive } }]`), /id of the Infisical project/);
 });

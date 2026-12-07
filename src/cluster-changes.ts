@@ -29,7 +29,11 @@ async function deployed(spec: Spec): Promise<{ dir: string; run: Kubectl }> {
 /** What the preview was computed from: the spec and every secrets file it names. */
 async function inputs(t: Target): Promise<unknown> {
   const files = [...new Set((t.spec.apps ?? []).flatMap((a) => (a.secrets ? [a.secrets] : [])))].sort();
-  return [t.specText, ...(await Promise.all(files.map(async (f) => [f, (await readSecretsFile(path.resolve(t.baseDir, f))) ?? null])))];
+  const sources = [...new Set((t.spec.apps ?? []).flatMap((a) => (a.infisical ? [JSON.stringify(a.infisical)] : [])))].sort();
+  const { infisicalVars } = await import("./infisical.js");
+  // A change in Infisical after the preview needs a new one, like a change in a file.
+  const vaults = await Promise.all(sources.map(async (s) => [s, (await infisicalVars(JSON.parse(s))).digest]));
+  return [t.specText, ...(await Promise.all(files.map(async (f) => [f, (await readSecretsFile(path.resolve(t.baseDir, f))) ?? null]))), ...vaults];
 }
 
 const idLine = (id: string, tool: string) => `To do it, call ${tool} with the id ${id}, valid for 15 minutes, after the user approves.`;

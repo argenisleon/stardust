@@ -84,6 +84,15 @@ const App = z.object({
    * secrets/shop.env (see secrets.ts). Several apps may share one.
    */
   secrets: z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p) && !p.split(/[\\/]/).includes(".."), "must be a path inside the folder of the spec, such as secrets/shop.env").optional(),
+  /**
+   * Variables kept in Infisical, read with the infisical CLI at deploy time: a project (its id), an
+   * environment and a folder. The file of `secrets` wins over them, and the cluster's database and Redis over both.
+   */
+  infisical: z.object({
+    project: z.string().regex(/^[0-9a-f-]{36}$/, "the id of the Infisical project (Project Settings), such as dfabd144-51fb-44da-ac61-a415c293ffb8"),
+    environment: z.string().regex(/^[a-z0-9-]{1,64}$/, "the slug of an environment of the project, such as dev or prod").default("prod"),
+    path: z.string().regex(/^\/[A-Za-z0-9_\-/]*$/, "a folder of the project, such as / or /web").default("/"),
+  }).strict().optional(),
   /** A database of the cluster (MySQL or PostgreSQL): the app gets how to reach it as DATABASE_URL and DB_ variables. */
   database: Name.optional(),
   /** A Redis of the platform: the app gets how to reach it as REDIS_URL and REDIS_HOST, REDIS_PORT, REDIS_PASSWORD. */
