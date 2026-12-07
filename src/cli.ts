@@ -664,33 +664,34 @@ main().catch((err: Error) => {
 });
 
 /** check, credentials, credentials-set and credentials-unset: the tokens of the cluster. */
-/** Creates the Cloudflare credentials of the spec that are missing (cloudflare-setup.ts); without --yes, says what. */
-async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
-  const cf = await import("./cloudflare-setup.js");
+/** What a setup command needs: what it would do, and doing it. */
+interface Setup {
+  describe: () => Promise<string[]>;
+  run: () => Promise<{ values: Record<string, string>; lines: string[] }>;
+}
+
+/** Cloudflare and Vultr setup: without --yes says what it would do; with it, does it and keeps the new credentials. */
+async function setupCommand(spec: Spec, file: string, yes: boolean, setup: Setup): Promise<void> {
   const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
   if (!yes) {
-    for (const line of cf.describeSetup(spec, await cf.planSetup(spec))) console.log(line);
-    console.log(`They would be kept in ${keep.where}. Run it again with --yes to do it.`);
+    for (const line of await setup.describe()) console.log(line);
+    console.log(`New credentials would be kept in ${keep.where}. Run it again with --yes to do it.`);
     return;
   }
-  const { values, lines } = await cf.runSetup(spec);
+  const { values, lines } = await setup.run();
   for (const line of lines) console.log(line);
   if (Object.keys(values).length) console.log(await keep.save(values));
 }
 
-/** Creates the Vultr users and keys of the spec that are missing, and keeps their Access Control in step (vultr-setup.ts). */
+async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+  const cf = await import("./cloudflare-setup.js");
+  await setupCommand(spec, file, yes, { describe: async () => cf.describeSetup(spec, await cf.planSetup(spec)), run: () => cf.runSetup(spec) });
+}
+
 async function vultrSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
   const v = await import("./vultr-setup.js");
-  const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
   const nodes = () => v.clusterNodes(spec);
-  if (!yes) {
-    for (const line of v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes))) console.log(line);
-    console.log(`New keys would be kept in ${keep.where}. Run it again with --yes to do it.`);
-    return;
-  }
-  const { values, lines } = await v.runVultrSetup(spec, process.env, fetch, nodes);
-  for (const line of lines) console.log(line);
-  if (Object.keys(values).length) console.log(await keep.save(values));
+  await setupCommand(spec, file, yes, { describe: async () => v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes)), run: () => v.runVultrSetup(spec, process.env, fetch, nodes) });
 }
 
 async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined): Promise<void> {

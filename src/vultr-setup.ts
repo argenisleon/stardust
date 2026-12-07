@@ -186,25 +186,34 @@ async function createUser(call: Call, role: Role): Promise<{ id: string; key?: s
   return key ? { id, key } : { id };
 }
 
+/** One user: created with its policy if missing, a key if its variable is not set, and its Access Control in step. */
+async function applyUser(call: Call, u: UserPlan, lines: string[]): Promise<string | undefined> {
+  let id = u.id;
+  let key: string | undefined;
+  if (!id) {
+    ({ id, key } = await createUser(call, u.role));
+    lines.push(`Created the user ${u.role.user} and its policy.`);
+  }
+  if (u.key && !key) key = keyOf(await call<unknown>("POST", `/users/${id}/apikeys`, { name: "stardust", expire: false }));
+  if (u.key && !key) throw new SpecError(`Vultr created no key for ${u.role.user}: create one in its panel and enter it with credentials.`);
+  for (const c of u.allow) await call("POST", `/users/${id}/ip-whitelist`, subnetOf(c));
+  for (const c of u.disallow) await call("DELETE", `/users/${id}/ip-whitelist`, subnetOf(c));
+  const changes = [...u.allow.map((a) => `+${a}`), ...u.disallow.map((a) => `-${a}`)];
+  if (changes.length) lines.push(`Access Control of ${u.role.user}: ${changes.join(" ")}.`);
+  return key;
+}
+
 /** Creates or changes what planVultrSetup said and returns the keys to keep. The caller saves them; they are never printed. */
 export async function runVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes?: () => Promise<string[] | undefined>, opts: { onlyAccess?: boolean } = {}): Promise<{ values: Record<string, string>; lines: string[] }> {
   const call = setupCall(env, request);
   const plan = await planVultrSetup(spec, env, request, nodes);
   const values: Record<string, string> = {};
   const lines: string[] = [];
-  for (const u of plan.users.filter((x) => !opts.onlyAccess || (x.id && !x.key))) {
-    let id = u.id;
-    let key: string | undefined;
-    if (!id) {
-      ({ id, key } = await createUser(call, u.role));
-      lines.push(`Created the user ${u.role.user} and its policy.`);
-    }
-    if (u.key && !key) key = keyOf(await call<unknown>("POST", `/users/${id}/apikeys`, { name: "stardust", expire: false }));
-    if (u.key && !key) throw new SpecError(`Vultr created no key for ${u.role.user}: create one in its panel and enter it with credentials.`);
+  // Only Access Control: never a user or a key the person did not see in a plan.
+  const users = opts.onlyAccess ? plan.users.filter((u) => u.id && !u.key) : plan.users;
+  for (const u of users) {
+    const key = await applyUser(call, u, lines);
     if (key) values[u.role.env] = key;
-    for (const c of u.allow) await call("POST", `/users/${id}/ip-whitelist`, subnetOf(c));
-    for (const c of u.disallow) await call("DELETE", `/users/${id}/ip-whitelist`, subnetOf(c));
-    if (u.allow.length || u.disallow.length) lines.push(`Access Control of ${u.role.user}: ${[...u.allow.map((a) => `+${a}`), ...u.disallow.map((a) => `-${a}`)].join(" ")}.`);
   }
   return { values, lines };
 }

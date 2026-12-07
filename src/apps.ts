@@ -1,7 +1,7 @@
 import { checkEmail, ingressWarnings, installIngress, type Kubectl } from "./ingress.js";
 import { FOLLOW } from "./deployer.js";
 import * as engine from "./engine.js";
-import { authFromDockerConfig, dockerConfig, parseImage, pinned, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
+import { authFromDockerConfig, dockerConfig, parseImage, pinned, REGISTRY_ENV, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
 import path from "node:path";
 import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
 import { describeSource, infisicalVars } from "./infisical.js";
@@ -29,8 +29,7 @@ export const APPS = {
   drainSeconds: 10,
   /** On the pods of an app whose variables stardust keeps: changes when they change. */
   envAnnotation: "stardust.dev/env",
-  userEnv: "STARDUST_REGISTRY_USER",
-  tokenEnv: "STARDUST_REGISTRY_TOKEN",
+  ...REGISTRY_ENV,
 };
 
 const managed = { "app.kubernetes.io/managed-by": "stardust" };

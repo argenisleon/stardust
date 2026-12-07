@@ -1,8 +1,8 @@
-import { APPS } from "./apps.js";
 import { AUTOSCALER_TOKEN } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { CLOUDFLARE } from "./cloudflare.js";
 import { compile } from "./compile.js";
+import { REGISTRY_ENV } from "./registry.js";
 import { PASSWORD_ENV } from "./secrets.js";
 import type { Spec } from "./spec.js";
 import { STORAGE } from "./storage.js";
@@ -283,9 +283,9 @@ function appCredentials(spec: Spec): Requirement[] {
   const apps = spec.apps ?? [];
   if (!apps.length) return [];
   const out: Requirement[] = [
-    { name: APPS.userEnv, purpose: "GitHub user or organization that owns the images.", kept: "cluster", secret: false, optional: "when every image is public", permissions: [] },
+    { name: REGISTRY_ENV.userEnv, purpose: "GitHub user or organization that owns the images.", kept: "cluster", secret: false, optional: "when every image is public", permissions: [] },
     {
-      name: APPS.tokenEnv,
+      name: REGISTRY_ENV.tokenEnv,
       purpose: "Lets the cluster pull the private images of the apps from ghcr.io.",
       kept: "cluster",
       secret: true,
