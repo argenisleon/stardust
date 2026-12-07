@@ -101,7 +101,8 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
     }
   }
   // Never deleted here: removing a line of the spec must not remove data.
-  const wanted = new Set([...p.mysql, ...p.postgres].map((d) => d.name));
+  // The copies a standby keeps are its standby section's (the old main's own are replaced there).
+  const wanted = new Set([...p.mysql, ...p.postgres].map((d) => d.name).concat(spec.standby?.databases ?? []));
   const kept = [...before.mysql.map((n) => `MySQL '${n}'`), ...before.postgres.map((n) => `PostgreSQL '${n}'`)].filter((d) => !wanted.has(d.split("'")[1]!));
   if (kept.length) lines.push(`Kept, though the spec does not list them: ${kept.join(", ")}. Delete them by hand if they are no longer needed.`);
   return lines;

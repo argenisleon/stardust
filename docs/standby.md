@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL y el [DNS de un testigo](witness.md#prueba-del-dns). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago), un suplente de MySQL y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta) y con el [DNS de un testigo](witness.md#prueba-del-dns). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago) y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -91,7 +91,7 @@ Sin esa marca no borra nada y se detiene. También se detiene si la toma de cont
 
 Otra opción es destruir A y crear un suplente en otra nube con `standby: { of: b.yaml, ... }`. Su `apply` deja a B de principal.
 
-**Probado:** solo con tests. El ciclo completo A → B → A todavía no se probó en la nube, ni con Cloudflare: A quedó desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente.
+**Probado:** el ciclo completo A → B → A con MySQL, por el MCP ([abajo](#mysql-ida-y-vuelta-por-el-mcp)). Sin probar con PostgreSQL ni con Cloudflare: A quedó desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente.
 
 ## Límites
 
@@ -118,3 +118,19 @@ El 6 de diciembre de 2026 en DigitalOcean, todo con las herramientas MCP, como l
 | `failover_plan` y `failover` | 73 s: paró la app de A, promovió `tienda` (las 175 filas, y acepta escrituras) y arrancó la app en B. |
 | B como principal: sin `standby` y con `tienda` en `platform` | `plan` sin cambios; `apply` dejó la base como estaba (`already there`), con sus filas. |
 | `destroy_plan` y `destroy` de los dos | Destruidos con sus discos; no quedó nada en DigitalOcean. |
+
+### MySQL, ida y vuelta, por el MCP
+
+El 6 de diciembre de 2026 en DigitalOcean: A `mcpmy-a` en nyc3 y B `mcpmy-b` en tor1 (1 control plane y 1 nodo pequeños cada uno), MySQL `tienda` de 10 GiB y una app en segundo plano.
+
+| Paso | Resultado |
+|---|---|
+| `plan` y `apply` de A | 6 min 42 s. |
+| `apply` de B | Pidió el `inbound` 30306 en A; con `rollout_plan` y `rollout_run` de A (25 s) y otro `apply`, la copia siguió a A en modo semisíncrono, de solo lectura, con las 130 filas, y las nuevas llegaron. |
+| `failover_plan` y `failover` a B | 18 s: paró la app de A, B aceptó escrituras con las 145 filas y arrancó su app. |
+| B como principal, con `inbound` para A | `apply` dejó la base como estaba. |
+| A como suplente de B | `apply` borró la base de A de antes del failover, con su disco, y la copió de B: las 150 filas, también las escritas en B después del failover. |
+| `failover` de vuelta a A | 19 s, sin perder filas (153). |
+| `destroy` de los dos | Destruidos con sus discos. |
+
+Lo que encontró: el paso de `platform` de A decía que conservaba `tienda` y que se borrara a mano, justo antes de que el paso del suplente la reemplazara. Ya no lo dice para las bases de la sección `standby`.

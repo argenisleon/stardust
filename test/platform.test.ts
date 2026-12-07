@@ -107,6 +107,20 @@ test("apply installs in order what is missing, and keeps the databases the spec 
   assert.ok(!c.calls.some((l) => l.includes("cnpg-1.")), "the operator was there, so it is not downloaded again");
 });
 
+test("the databases of a standby section are not called kept: the standby step handles them", async () => {
+  const s = parseSpec(`
+name: shop
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: { storage: true }
+standby: { of: main.yaml, databases: [tienda] }`);
+  const lines = await applyPlatform(s, cluster({ mysql: ["tienda", "olvidada"] }).run, { dir: tempDir("stardust-platform-"), env });
+  assert.deepEqual(lines.filter((l) => l.startsWith("Kept")), ["Kept, though the spec does not list them: MySQL 'olvidada'. Delete them by hand if they are no longer needed."]);
+});
+
 test("a name taken by the other engine stops before creating anything", async () => {
   const dir = tempDir("stardust-platform-");
   const c = cluster({ postgres: ["tienda"] });
