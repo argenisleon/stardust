@@ -48,6 +48,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-06 | Tokens limitados: despliegue, autoscaler y volúmenes | DigitalOcean | Funcionó; el autoscaler necesitó `tag: create` y `firewall: update` | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | 2026-12-06 | Tokens con balanceador | DigitalOcean | El autoscaler creó `lbtok-do-web-2` en 93 s | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | 2026-12-06 | Redis (`platform.redis`): crear, app que encola, reinicio, memoria por el MCP, memoria llena | DigitalOcean, nyc3 | Creado en 28 s; 14 de 14 trabajos tras el reinicio; `OOM` sin perder trabajos | [redis.md](redis.md#probado) |
+| 2026-12-07 | Redis cambiando de nodo al apagarse el suyo (dos veces); app con imagen de Docker Hub seguida por el agente 0.1.7 | DigitalOcean, nyc3 | 53,5 s y 45,8 s sin cola, 0 trabajos perdidos; nginx fijado a su digest sin errores | [redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026), [apps.md](apps.md#prueba-en-digitalocean) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -73,8 +74,8 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Marca `safe-to-evict` desde el código, con un clúster nuevo | [postgresql.md](postgresql.md#problemas-encontrados) |
 | MySQL: perder el nodo de la base, y recuperar desde otro clúster | [mysql.md](mysql.md) |
 | PostgreSQL por el MCP (`engine: postgres`) | [mysql.md](mysql.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
-| Redis: cambiar de nodo al caer el suyo, un worker de Laravel real, un suplente con su propio Redis | [redis.md](redis.md#probado) |
-| Apps con imagen pública de Docker Hub (`docker.io/...`) en un clúster, y el deployer siguiendo su etiqueta (agente 0.1.7) | [apps.md](apps.md) |
+| Redis: un nodo que se cuelga sin apagarse, un worker de Laravel real, un suplente con su propio Redis | [redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026) |
+| Apps: que el desplegador despliegue una versión nueva publicada en una etiqueta de Docker Hub | [apps.md](apps.md#prueba-en-digitalocean) |
 | Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
 | Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
 | Volúmenes en Hetzner, Vultr y Google Cloud | [volumenes.md](volumenes.md#fases) |

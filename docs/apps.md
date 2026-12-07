@@ -211,6 +211,8 @@ Clúster de 1 nodo de control y 2 a 4 nodos `medium` en `nyc3`, con la imagen de
 
 Sin probar: otros proveedores, renovación del certificado, y una imagen privada: la de la prueba quedó pública porque el repositorio lo es.
 
+**Imagen pública de Docker Hub (2026-12-07).** Clúster `redis2-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.7 y la app `nginx` con `image: docker.io/library/nginx:1.29` y 2 réplicas. `apply` la desplegó fijada al digest que da Docker Hub para esa etiqueta, el mismo que se obtuvo desde fuera del clúster. El desplegador la siguió más de 8 minutos, junto con una app de ghcr.io, sin un solo error, también tras moverse de nodo dos veces.
+
 ### Desde Claude Code, con las herramientas MCP (2026-12-06)
 
 Clúster `mcpapps-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con la app `hello` y su archivo `secrets/hello.env`, todo por el servidor MCP como lo usa el agente:

@@ -1,6 +1,6 @@
 # Redis: colas y cachés dentro del clúster
 
-> **Probado en DigitalOcean el 6 de diciembre de 2026**; ver "Probado" al final.
+> **Probado en DigitalOcean el 6 y el 7 de diciembre de 2026**; ver "Probado" al final.
 
 Para las apps que necesitan una cola (Laravel, Sidekiq, BullMQ, Celery…) o una caché. stardust instala **Valkey**, que habla el mismo protocolo que Redis y tiene licencia BSD: los clientes de Redis funcionan sin cambios.
 
@@ -25,7 +25,7 @@ Cada app con `redis:` recibe `REDIS_URL`, `REDIS_HOST`, `REDIS_PORT` y `REDIS_PA
 
 ## Cómo es
 
-- **Una instancia, con su disco.** Cada escritura va a un archivo en el disco (AOF), que se vuelca cada segundo: un reinicio o un cambio de nodo conserva los trabajos. Si su nodo se cae, puede perderse a lo sumo el último segundo, y espera su disco en otro nodo unos minutos, como [MySQL](mysql.md).
+- **Una instancia, con su disco.** Cada escritura va a un archivo en el disco (AOF), que se vuelca cada segundo: un reinicio o un cambio de nodo conserva los trabajos. Si su nodo se apaga, Redis vuelve en otro nodo con su disco en menos de un minuto, con todos los trabajos escritos (probado). Mientras tanto las apps no pueden encolar: deben reintentar la conexión. Si el nodo se cuelga sin apagarse, Kubernetes no mueve Redis hasta que la máquina vuelve o se borra (sin probar).
 - **Nunca descarta datos para hacer sitio** (`maxmemory-policy noeviction`). Una cola que pierde claves pierde trabajos. Cuando la memoria se llena, rechaza las escrituras nuevas con `OOM command not allowed`, y la app ve el error al encolar.
 - **`memory`** es la memoria del contenedor. Los datos pueden ocupar el 75 %; el resto queda para reescribir su archivo y para las conexiones. Hay que calcularla para los trabajos que pueden acumularse si los workers se paran.
 - **Sin copias de seguridad.** Lo que guarda una cola es para procesarse, no para conservarse. Si la usa para datos que importan, guárdelos en una base de datos.
@@ -58,4 +58,17 @@ En DigitalOcean (nyc3), el 6 de diciembre de 2026, con 1 nodo de control y 1 nod
 - **Llena:** escribiendo hasta pasar los 192 MB de datos, Redis respondió `OOM command not allowed`, tanto al script como al app que encolaba. No borró ningún trabajo y el contenedor no se reinició.
 - **Destruir:** `destroy --delete-volumes` borró las 12 piezas y el disco de Redis.
 
-Sin probar: que Redis cambie de nodo cuando se cae el suyo (con un solo nodo de trabajo no había adónde moverlo), un worker real de Laravel con `predis`, y un clúster suplente con su propio Redis.
+### Cambiar de nodo (7 de diciembre de 2026)
+
+En DigitalOcean (nyc3), con 1 nodo de control y 2 nodos de trabajo `s-2vcpu-4gb`, el agente 0.1.7, y una app que encolaba un trabajo por segundo (cada trabajo, su hora en milisegundos). El clúster se creó en 5 min 18 s.
+
+| Qué | Redis sin aceptar trabajos | Trabajos perdidos |
+|---|---|---|
+| Apagar su nodo desde la API de DigitalOcean (`power_off`) | 53,5 s, hasta volver en el otro nodo con su disco | 0: el último trabajo antes del apagado seguía en la lista |
+| Apagar su nodo nuevo con `talosctl shutdown --force` | 45,8 s | 0 |
+
+- **Los dos apagados fueron ordenados.** Talos recibe el apagado de DigitalOcean y el kubelet para los pods antes de caer, aun con `--force` (que solo se salta el vaciado). Por eso Kubernetes recrea Redis enseguida y el disco se suelta sin esperar. Un nodo que se cuelga sin apagarse, o que se queda sin red, no se pudo provocar: los firewalls de DigitalOcean no filtran la red privada y Talos no deja parar el kubelet. Ese caso sigue sin probar.
+- **La app que encolaba se reinició 3 veces** mientras Redis no respondía, porque salía con el primer error de conexión, y siguió sola al volver. Una app que reintente no se reinicia.
+- **Los nodos encendidos de nuevo** volvieron `Ready` en 25 a 70 s. Los pods que murieron con su nodo quedan listados como `Error`; no cuentan para su app.
+
+Sin probar: un nodo que se cuelga sin apagarse, un worker real de Laravel con `predis`, y un clúster suplente con su propio Redis.
