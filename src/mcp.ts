@@ -219,15 +219,11 @@ const specFileArg = z.string().describe("Path of the spec file on the user's com
 /** Where plan records the folder of the spec, for apply to read the paths of the spec from it. */
 const PLAN_FOLDER = "plan-folder.json";
 
-/** The spec given as text or as a file, and the folder its paths are read from (the server's, for text). */
+/** The spec given as a file, or as text whose paths are read from the server's folder. */
 async function specOrFile(spec: string | undefined, specFile: string | undefined): Promise<{ parsed: Spec; baseDir: string }> {
-  if (spec !== undefined && specFile !== undefined) throw new Error("Pass the spec or specFile, not both.");
-  if (specFile !== undefined) {
-    const { spec: parsed, baseDir } = await specAt(specFile);
-    return { parsed, baseDir };
-  }
-  if (spec === undefined) throw new Error("Pass the spec as YAML text, or specFile with the path of its file.");
-  return { parsed: parseSpec(spec), baseDir: process.cwd() };
+  if (specFile === undefined) return { parsed: parseSpec(spec ?? ""), baseDir: process.cwd() };
+  const { spec: parsed, baseDir } = await specAt(specFile);
+  return { parsed, baseDir };
 }
 
 async function planFolder(dir: string): Promise<string | undefined> {
