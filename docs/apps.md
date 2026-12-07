@@ -80,7 +80,7 @@ apps:
 - **Con `replicas: 1` y sin `port`**, la réplica vieja se apaga antes de que arranque la nueva, así que nunca corren dos a la vez. Es lo que necesita un programador de tareas; durante el cambio no hay ninguno.
 - **Con más réplicas** se cambian de una en una, como las demás apps.
 - Cada app tiene su propio secreto `<app>-env`.
-- **Si un proceso se sale** (el `queue:work` de Laravel lo hace al perder la base, y muchos workers igual), Kubernetes lo vuelve a arrancar con esperas cada vez mayores. Sin límite llegan a 5 minutos; stardust las limita a **30 s** en el kubelet de cada nodo, así que el worker vuelve como mucho medio minuto después que la base. Necesita Kubernetes 1.35 o más nuevo (el que trae stardust); con un `kubernetesVersion` anterior queda el límite de 5 minutos.
+- **Si un proceso se sale** (el `queue:work` de Laravel lo hace al perder la base, y muchos workers igual), Kubernetes lo vuelve a arrancar con esperas cada vez mayores. Sin límite llegan a 5 minutos; stardust las limita a **30 s** en el kubelet de cada nodo, así que el worker vuelve como mucho medio minuto después que la base. Necesita Kubernetes 1.35 o más nuevo (el que trae stardust); con un `kubernetesVersion` anterior queda el límite de 5 minutos. **Probado** el 7 de diciembre de 2026 en DigitalOcean (clúster `crash-do`) con una app que termina en cuanto arranca: el kubelet de los dos nodos tenía `maxContainerRestartPeriod: 30s`, y la app se reinició 9 veces en 5 minutos, cada 32 a 42 s, cuando con las esperas de siempre serían 5. Los clústeres que ya corren lo reciben en su próximo `rollout` o cuando el agente de autoescalado aplica (agente 0.1.9); eso, y la vuelta de un `queue:work` real tras perder la base, están sin probar.
 
 ## Token para imágenes privadas
 

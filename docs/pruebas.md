@@ -58,6 +58,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Vigía de nodos apagados (agente 0.1.8): MySQL perdiendo su nodo | DigitalOcean, nyc3 | Nodo marcado a los 42 s; MySQL de vuelta en unos 80 s (antes 6 min 48 s); 0 trabajos perdidos; marca quitada al volver el nodo | [volumenes.md](volumenes.md#quinta-prueba-vigía-de-nodos-apagados-2026-12-07) |
 | 2026-12-07 | Telemetría por el MCP, con un token del testigo limitado a `requirements`; `apply` cortado a medias | DigitalOcean, sfo3 (testigo) + nyc3 | El token bastó; tras el corte, `plan` terminó de mover el estado y `apply` siguió | [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado) |
 | 2026-12-07 | PostgreSQL perdiendo el nodo del principal, con 2 y con 1 instancia, y el vigía de nodos | DigitalOcean, nyc3 | 2 instancias: 8 s de escrituras fallidas; 1 instancia: 62 s; 0 filas confirmadas perdidas. Encontró y arregló un `platform` que no terminaba una instalación cortada | [postgresql.md](postgresql.md#perder-el-nodo-del-principal-2026-12-07) |
+| 2026-12-07 | Tope de 30 s entre reinicios de un contenedor que termina (agente 0.1.9) | DigitalOcean, nyc3 | 9 reinicios en 5 min, cada 32 a 42 s (antes hasta 5 min) | [apps.md](apps.md#procesos-de-fondo) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -84,6 +85,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | MySQL: recuperar desde otro clúster | [mysql.md](mysql.md) |
 | Redis: un nodo que se cuelga sin apagarse, un suplente con su propio Redis | [redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026) |
 | Apps: que el desplegador despliegue una versión nueva publicada en una etiqueta de Docker Hub | [apps.md](apps.md#prueba-en-digitalocean) |
+| Apps: el tope de 30 s entre reinicios en un clúster que ya corría, y con un `queue:work` real tras perder la base | [apps.md](apps.md#procesos-de-fondo) |
 | Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
 | Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
 | Volúmenes en Hetzner, Vultr y Google Cloud | [volumenes.md](volumenes.md#fases) |
