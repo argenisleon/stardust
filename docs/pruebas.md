@@ -86,7 +86,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
 | Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
 | Volúmenes en Hetzner, Vultr y Google Cloud | [volumenes.md](volumenes.md#fases) |
-| Testigo con un token limitado; token de Cloudflare para el balanceador; llave de backups limitada a un bucket | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| Token de Cloudflare para el balanceador; llave de backups limitada a un bucket | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | Tokens limitados en Hetzner, Vultr y Google Cloud | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | Google Cloud en real (solo pasa `tofu validate`) | [google-cloud.md](google-cloud.md) |
 | Hetzner en real: [primer-despliegue.md](primer-despliegue.md) no anota ningún resultado | [primer-despliegue.md](primer-despliegue.md) |
