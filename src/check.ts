@@ -111,14 +111,17 @@ async function checkVolumesToken(c: Ctx): Promise<CheckResult> {
  * The key of the disk driver of Vultr: it must read the disks, and the file systems too, which the
  * driver lists before creating a disk (without that, claims stay Pending; seen on 2026-12-07).
  */
+/**
+ * A Vultr key kept in the cluster is allowed from its control plane, not from here (vultr-setup leaves it so):
+ * that is not a failure, and it cannot be tried from this computer (seen on 2026-12-07).
+ */
+const refusedHere = (r: CheckResult) => r.status === "failed" && r.detail.startsWith("Vultr refuses requests from");
+const keptInCluster = (name: string) => result(name, "ok", "Vultr accepts this key only from the addresses in its Access Control, and this computer is not one: right for a key kept in the cluster, which its control plane uses. It cannot be tried from here; the control plane must be allowed (vultr-setup, or apply with the setup key, does it).");
+
 async function checkVultrVolumes(token: string, request: Fetch): Promise<CheckResult> {
   const name = "STARDUST_CSI_TOKEN";
   const disks = await checkVultr(name, token, request, "blocks");
-  // A key kept in the cluster is allowed from the nodes, not from here (so vultr-setup leaves it): that is
-  // not a failure, and it cannot be tried from this computer (seen on 2026-12-07).
-  if (disks.status === "failed" && disks.detail.startsWith("Vultr refuses requests from")) {
-    return result(name, "ok", "Vultr accepts this key only from the addresses in its Access Control, and this computer is not one: right for a key kept in the cluster, which the nodes use. It cannot be tried from here; the nodes must be allowed (vultr-setup, or apply with the setup key, does it).");
-  }
+  if (refusedHere(disks)) return keptInCluster(name);
   if (disks.status === "failed") return disks;
   const vfs = await request("https://api.vultr.com/v2/vfs?per_page=1", { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
   if (vfs.status === 401) return result(name, "failed", await vultrRefusal(vfs));
@@ -138,8 +141,10 @@ async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[],
       return checkDigitalOcean(AUTOSCALER_TOKEN, token, permissions, request, true);
     case "hetzner":
       return checkHetzner(AUTOSCALER_TOKEN, token, request);
-    case "vultr":
-      return checkVultr(AUTOSCALER_TOKEN, token, request);
+    case "vultr": {
+      const own = await checkVultr(AUTOSCALER_TOKEN, token, request);
+      return refusedHere(own) ? keptInCluster(AUTOSCALER_TOKEN) : own;
+    }
     case "gcp":
       return checkGoogle(AUTOSCALER_TOKEN, token, spec, env, request, (r) => !AUTOSCALER_CHANGES.includes(r));
   }

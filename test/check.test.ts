@@ -220,3 +220,17 @@ test("Vultr: a key of the volumes allowed only from the nodes is not a failure s
   assert.equal(csi.status, "ok");
   assert.match(csi.detail, /only from the addresses in its Access Control.*cannot be tried from here/);
 });
+
+test("Vultr: the autoscaler's key, allowed only from the control plane, is not a failure seen from this computer", async () => {
+  const auto = parseSpec(`
+name: shop
+provider: vultr
+region: ewr
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
+  const fromNodesOnly = provider(() => ({ status: 401, body: { error: "Unauthorized IP address: 203.0.113.9", status: 401 } }));
+  const own = (await checkCredentials(auto, { VULTR_API_KEY: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, fromNodesOnly.fetchFn)).find((r) => r.name === "STARDUST_AUTOSCALER_TOKEN")!;
+  assert.equal(own.status, "ok");
+  assert.match(own.detail, /its control plane uses/);
+});
