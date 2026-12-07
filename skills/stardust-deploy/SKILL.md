@@ -112,6 +112,17 @@ When a rollout is refused, explain the reason and the way out; never bypass it o
 
 Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.
 
+## Deploying from GitHub (a team)
+
+When more than one person deploys, or the user does not want the deploy token on anyone's computer, offer `deploy_workflow` (docs/ci.md). It needs a cluster already created from this computer, whose spec folder is linked to an Infisical project holding stardust's credentials (`infisical init`); DigitalOcean only.
+
+1. Call `deploy_workflow` with the spec file. It saves the access to the cluster in that Infisical project as `STARDUST_ACCESS_<NAME>`. Tell the user it is administrator access to the cluster: that project must be given only to who deploys, never to every developer.
+2. Save the workflow it returns as `.github/workflows/stardust-<name>.yml` in the spec's repository, with `.infisical.json`, and ask the user to commit and push them.
+3. Tell the user to create a machine identity in Infisical with Universal Auth and the Member role in that project, and to add its Client ID and Client Secret to the repository as the secrets `INFISICAL_CLIENT_ID` and `INFISICAL_CLIENT_SECRET`. Never ask for them in the chat.
+4. Explain the flow: each pull request that changes the spec gets its plan and cost as a comment; each push to the branch is planned; someone with write access applies it with Actions → Run workflow and the id of that run. It applies only if the cluster has not changed since that plan; otherwise it refuses, and the newer plan must be reviewed.
+
+If the run says there is no access to the cluster, `deploy_workflow` was not run, or the workflow reads another Infisical environment (`STARDUST_INFISICAL_ENV`). If a first plan fails with `Project ID is required`, the stardust commit in the workflow is older than the fix: generate it again. A cluster is never created from the workflow: create it from a computer first.
+
 ## Removing a cluster
 
 Only when the user asks to remove, delete or destroy a cluster:

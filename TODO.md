@@ -24,7 +24,7 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 ## Para equipos
 
-- **Desplegar desde GitHub Actions** (`deploy_workflow`, como `apps_workflow`): `plan` en cada PR que cambie el spec, con el costo en un comentario, y `apply` al unir con aprobación. El CI lee de Infisical con una identidad de máquina (`INFISICAL_TOKEN`), así ningún desarrollador tiene el token de despliegue. Falta: el workflow, un `plan`/`apply` que no dependa de los ids de 15 minutos de una sesión, y probarlo en el repositorio de Goliiive con permiso.
+- **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
 ## Goliiive
 

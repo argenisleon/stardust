@@ -167,6 +167,7 @@ bun run mcp
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
 | `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
+| `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |

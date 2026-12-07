@@ -49,15 +49,17 @@ function setupSteps(file: string): string {
 
 const closeStep = (file: string) => `- name: Close the cluster to this runner
   if: always()
-  run: stardust ci-door ${file} --close`;
+  # Nothing was opened when the run stopped before stardust was installed.
+  run: if command -v stardust >/dev/null; then stardust ci-door ${file} --close; fi`;
 
 /** The GitHub Actions workflow that plans each change of the spec and applies the reviewed plans. */
 export function deployWorkflow(spec: Spec, o: DeployWorkflowOptions): string {
   const branch = o.branch ?? "main";
   const dir = path.posix.dirname(o.specPath);
   const file = path.posix.basename(o.specPath);
-  const paths = [o.specPath, dir === "." ? "secrets/**" : `${dir}/secrets/**`].map((p) => JSON.stringify(p)).join(", ");
   const workflowFile = `stardust-${spec.name}.yml`;
+  // The workflow itself too: a change in it (another commit of stardust) changes what is deployed.
+  const paths = [o.specPath, dir === "." ? "secrets/**" : `${dir}/secrets/**`, `.github/workflows/${workflowFile}`].map((p) => JSON.stringify(p)).join(", ");
   const plan = `${setupSteps(file)}
 - name: Plan
   run: |
@@ -66,7 +68,7 @@ export function deployWorkflow(spec: Spec, o: DeployWorkflowOptions): string {
     {
       echo "### stardust plan of ${spec.name}"
       echo '\`\`\`json'; cat plan.json; echo '\`\`\`'
-      grep -v '^warning' plan.log || true
+      grep -v -e '^warning' -e '^Infisical (' -e '^Took the access' plan.log || true
       echo; cat cost.md
     } > comment.md
     cat comment.md >> "$GITHUB_STEP_SUMMARY"

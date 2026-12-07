@@ -75,7 +75,7 @@ test("a run opens the cluster's APIs to its own address only, and closes every o
 test("the workflow plans pull requests and pushes, and applies only a reviewed run of the branch", () => {
   const text = deployWorkflow(spec, { specPath: "infra/stardust.yaml", stardustRef: "abc123", branch: "main" });
   const wf = YAML.parse(text);
-  assert.deepEqual(wf.on.pull_request.paths, ["infra/stardust.yaml", "infra/secrets/**"]);
+  assert.deepEqual(wf.on.pull_request.paths, ["infra/stardust.yaml", "infra/secrets/**", `.github/workflows/stardust-${spec.name}.yml`]);
   assert.deepEqual(wf.on.push.branches, ["main"]);
   assert.equal(wf.env.STARDUST_REF, "abc123");
   assert.equal(wf.concurrency["cancel-in-progress"], false);

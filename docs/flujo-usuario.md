@@ -106,6 +106,10 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 | GHCR (apps privadas) | `read:packages` | Ya es así. |
 | Backups (R2, S3) | Bucket | Llave limitada al bucket de backups. |
 
+## Con un equipo
+
+Cuando despliega más de una persona, el agente ofrece `deploy_workflow`: los cambios del spec se proponen con un pull request, GitHub comenta el plan y el costo, y alguien con permiso de escritura aplica el plan revisado. Nadie tiene el token de despliegue en su ordenador; las credenciales y el acceso al clúster viven en Infisical. El primer despliegue sigue siendo desde un ordenador. Ver [ci.md](ci.md).
+
 ## Lo que no cambia
 
 - Diseñar sigue sin pedir credenciales.
