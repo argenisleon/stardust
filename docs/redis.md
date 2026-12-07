@@ -1,6 +1,6 @@
 # Redis: colas y cachés dentro del clúster
 
-> **Sin probar en una nube todavía.** Solo tiene pruebas unitarias (`test/redis.test.ts`). Ver "Probado" al final.
+> **Probado en DigitalOcean el 6 de diciembre de 2026**; ver "Probado" al final.
 
 Para las apps que necesitan una cola (Laravel, Sidekiq, BullMQ, Celery…) o una caché. stardust instala **Valkey**, que habla el mismo protocolo que Redis y tiene licencia BSD: los clientes de Redis funcionan sin cambios.
 
@@ -49,4 +49,13 @@ Esas variables van en el archivo de secretos de la app ([apps.md](apps.md#contra
 
 ## Probado
 
-Nada en una nube todavía. Falta probar: que se cree en DigitalOcean, que una app encole y un worker procese, que un reinicio del pod conserve los trabajos, que cambiar `memory` lo reinicie sin perderlos y el error cuando la memoria se llena.
+En DigitalOcean (nyc3), el 6 de diciembre de 2026, con 1 nodo de control y 1 nodo de trabajo `s-2vcpu-4gb`:
+
+- **Crear:** `platform --yes` instaló los volúmenes y el Redis `cola` en **28 s**. La primera prueba encontró un fallo: con Redis como única pieza de la plataforma no se creaba el espacio de nombres `databases`; ya está corregido.
+- **Apps:** un app en segundo plano recibió las cuatro variables, se autenticó con `REDIS_URL` y encoló un trabajo cada 5 s.
+- **Reinicio:** al borrar el pod de Redis volvió en **6 s** con los mismos 14 trabajos.
+- **Memoria:** de 128Mi a 256Mi con `platform_plan`/`platform_apply` (las tools MCP) en **10 s**. Conservó la contraseña y los trabajos. Repetir `platform --yes` respondió "already there" sin reiniciarlo.
+- **Llena:** escribiendo hasta pasar los 192 MB de datos, Redis respondió `OOM command not allowed`, tanto al script como al app que encolaba. No borró ningún trabajo y el contenedor no se reinició.
+- **Destruir:** `destroy --delete-volumes` borró las 12 piezas y el disco de Redis.
+
+Sin probar: que Redis cambie de nodo cuando se cae el suyo (con un solo nodo de trabajo no había adónde moverlo), un worker real de Laravel con `predis`, y un clúster suplente con su propio Redis.
