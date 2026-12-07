@@ -239,6 +239,6 @@ test("Vultr: installing says which addresses of the nodes the key of the driver 
   assert.match(said, /^Volumes are ready\./);
   assert.match(said, /Access Control of the Vultr user of STARDUST_CSI_TOKEN, allow 45\.77\.150\.254\/32, 68\.232\.175\.37\/32/);
   assert.ok(asked.some((a) => a.includes("statefulset/csi-vultr-controller")));
-  assert.match(await storageAdvice(vultr(), unreachable), /allow the address of every node/, "a cluster that does not answer still gets the advice");
+  assert.match(await storageAdvice(vultr(), unreachable, {}), /allow the address of every node/, "a cluster that does not answer still gets the advice");
   assert.equal(await storageAdvice(spec, unreachable), "", "DigitalOcean tokens are not tied to addresses");
 });
