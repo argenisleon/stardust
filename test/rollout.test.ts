@@ -98,6 +98,12 @@ test("a load balancer always keeps nodes, and every node returns to it", () => {
   }
 });
 
+test("a rollout that moves no node says what else it changes", () => {
+  const note = (to: Spec) => planRollout(spec(1, 2), to).notes.join(" ");
+  assert.match(note(spec(1, 2, "small", 'inbound: [{ port: 30306, from: ["198.51.100.4/32"] }]')), /only applies the changes to 'inbound'\./);
+  assert.match(note(spec(1, 2)), /nothing differs/);
+});
+
 test("pools without a load balancer need no extra steps", () => {
   const plain = (size: string) => parseSpec(`name: demo\nprovider: hetzner\nregion: nbg1\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 2, size: ${size} }]`);
   assert.ok(!planRollout(plain("small"), plain("medium")).steps.some((s) => s.kind === "settle" || (s.kind === "apply" && s.nodes.some((n) => n.detached))));

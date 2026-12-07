@@ -31,7 +31,3 @@ Pasos cuando llegue el volcado:
 3. Variables desde su `.env` con `app_secrets_edit`, sin pasar por el chat.
 4. `plan` con `specFile`, costo, `apply`; restaurar el volcado; revisar la app en un dominio de prueba.
 5. Para la migración real: suplente en otra nube, monitor, y el cambio de DNS.
-
-## Cosas pequeñas
-
-- `rollout_plan` dice "the rollout only applies the remaining differences" cuando solo cambia el firewall (`inbound`); podría decir qué cambia.

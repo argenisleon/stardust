@@ -216,12 +216,30 @@ export function planRollout(current: Spec, target: Spec, opts: RolloutOptions = 
     }
   }
 
-  if (steps.length === 0) notes.push("No node is added, resized or removed; the rollout only applies the remaining differences.");
+  if (steps.length === 0) {
+    const changed = otherChanges(current, target);
+    notes.push(`No node is added, resized or removed; the rollout only applies ${changed.length ? `the changes to ${changed.join(", ")}` : "the spec as it is (nothing differs)"}.`);
+  }
   steps.push({ kind: "apply", title: "Converge to the target spec", spec: target, nodes: layout(), removes: [] });
 
   if (blockers.length) return { id: "", steps: [], blockers, notes, apiOutage };
   const id = createHash("sha256").update(JSON.stringify(steps)).digest("hex").slice(0, 16);
   return { id, steps, blockers, notes, apiOutage };
+}
+
+/** Parts of the spec that differ, other than the nodes the steps above handle. */
+function otherChanges(current: Spec, target: Spec): string[] {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const keys = [...new Set([...Object.keys(current), ...Object.keys(target)])] as (keyof Spec)[];
+  const changed = keys.filter((k) => k !== "pools" && k !== "controlPlane" && !same(current[k], target[k])).map((k) => `'${k}'`);
+  const rest = (pool: Spec["pools"][number]) => ({ ...pool, count: undefined, size: undefined });
+  for (const pool of target.pools) {
+    const before = current.pools.find((p) => p.name === pool.name);
+    if (before && !same(rest(before), rest(pool))) changed.push(`pool '${pool.name}'`);
+  }
+  const cp = (c: Spec["controlPlane"]) => ({ ...c, count: undefined, size: undefined });
+  if (!same(cp(current.controlPlane), cp(target.controlPlane))) changed.push("'controlPlane'");
+  return changed;
 }
 
 export function formatRollout(plan: RolloutPlan): string {
