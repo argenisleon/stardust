@@ -27,7 +27,6 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 `cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, y `vultr_setup` los usuarios y llaves de Vultr, cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
 
 - **Google Cloud:** crear las cuentas de servicio, darles los roles de `requirements` y sus claves JSON, desde la sesión de `gcloud` de la persona.
-- **Vultr, nodos nuevos sin `apply`:** con la llave de instalación, `apply` permite las direcciones de los nodos en *Access Control*. Falta hacerlo también en `rollout` y cuando el autoscaler crea un nodo (hoy: `vultr_setup_plan` a mano). Visto en la prueba real: el nodo que creó el autoscaler no estaba permitido para la llave de discos hasta correr `vultr-setup`. Desde el clúster pediría la llave de instalación dentro, que puede crear usuarios: mejor desde esta computadora.
 - **Vultr, el testigo:** `vultr_setup` solo cubre los clústeres; el testigo en Vultr sigue pidiendo su llave a mano.
 - **DigitalOcean Spaces:** el bucket de las copias y una llave limitada a él (`/v2/spaces/keys`), para quien no use R2.
 

@@ -125,10 +125,10 @@ Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y 
 | Usuario | Llave | *Access Control* |
 |---|---|---|
 | `stardust-<clúster>` | `VULTR_API_KEY` | Las direcciones de `adminCidrs`; solo agrega, no quita las que usted haya puesto |
-| `stardust-<clúster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | Las direcciones de los nodos |
-| `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos, y las de `adminCidrs`: `destroy` lista y borra los discos desde su computadora |
+| `stardust-<clúster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | Las direcciones de los nodos del plano de control |
+| `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos del plano de control, y las de `adminCidrs`: `destroy` lista y borra los discos desde su computadora |
 
-**Las direcciones de los nodos** solo se conocen con el clúster en marcha. Si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, justo después de crear las máquinas y antes de instalar los discos: no crea usuarios ni llaves, solo cambia *Access Control*, y si falla avisa sin detener el `apply`. En un clúster nuevo espera hasta 3 minutos a que los nodos del spec se registren; si alguno falta, lo avisa y hay que llamar a `vultr_setup_plan` cuando estén en `Ready`. Después de un `rollout`, o cuando el autoscaler agrega nodos, llame a `vultr_setup_plan`: agrega las nuevas y quita las de los nodos que ya no están. Sin eso los discos quedan en `Pending` y el autoscaler falla.
+**Solo el plano de control.** En Vultr, el autoscaler y el controlador de discos, las únicas partes del clúster que llaman a su API, corren en los nodos del plano de control; el plugin de cada nodo solo monta los discos, sin llave. Así los nodos que el autoscaler agrega o quita nunca necesitan estar en *Access Control*. Esas direcciones solo se conocen con el clúster en marcha: si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, cuando los nodos se registran y antes de instalar los discos, y `rollout`, que puede reemplazar un nodo del plano de control, permite la nueva al terminar. Solo cambian *Access Control*, nunca crean usuarios ni llaves, y si fallan avisan sin detenerse; entonces `vultr_setup_plan` lo hace.
 
 **Un usuario de servicio nuevo no permite ninguna dirección.** Por eso el de discos permite también `adminCidrs`: `destroy` lista y borra los discos desde su computadora.
 
@@ -166,7 +166,9 @@ Clúster `vreal` en `ewr` (1 nodo de control y un grupo `web` de 2 a 3 con autoe
 
 Encontró además dos problemas de stardust, ya arreglados: la imagen del agente 0.1.9 rechazaba un spec de Vultr con discos (el autoscaler no arrancaba; ahora 0.1.10), y un `apply` cortado por Vultr (un tamaño agotado un momento) dejaba un grupo con autoescalado por debajo de su mínimo, sin que el siguiente `plan` creara lo que faltaba.
 
-Sin probar: guardar las llaves en Infisical, y un grupo con balanceador (el autoscaler necesitaría también `load balancers`).
+Después, con el controlador de discos en el plano de control (clúster `vcp`, el mismo día): `apply` permitió solo la dirección del nodo del plano de control en los dos usuarios; el autoscaler, creado con los permisos de `requirements`, creció a 3 nodos en 2 min 18 s sin un error; y un disco para un pod fijado al nodo nuevo, cuya dirección Vultr no permitía, se creó y montó en 17 s. Vultr volvió a quedarse un momento sin el tamaño `vc2-2c-4gb` en `ewr` (el primer `apply` creó 1 de 3 servidores): el siguiente `plan` creó los 2 que faltaban.
+
+Sin probar: guardar las llaves en Infisical, un grupo con balanceador (el autoscaler necesitaría también `load balancers`), y `rollout` reemplazando un nodo del plano de control.
 
 ## Google Cloud
 

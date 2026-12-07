@@ -294,10 +294,11 @@ export const storageInstalled = async (dir: string): Promise<boolean> => (await 
 export async function storageAdvice(spec: Spec, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
   // With the setup key, apply allows the nodes itself (vultr-setup.ts).
   if (spec.provider !== "vultr" || env.STARDUST_VULTR_SETUP_KEY?.trim()) return "";
-  const out = await run(["get", "nodes", "-o", "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}", "--request-timeout=20s"]).catch(() => "");
+  // The controller, the only part that calls Vultr, runs on the control plane (controllerOnControlPlane).
+  const out = await run(["get", "nodes", "-l", CONTROL_PLANE, "-o", "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}", "--request-timeout=20s"]).catch(() => "");
   const addresses = out.split(/\s+/).filter(Boolean).sort().map((a) => `${a}/32`);
-  const which = addresses.length ? addresses.join(", ") : "the address of every node";
-  return `The disk driver calls Vultr from the nodes: in Access Control of the Vultr user of ${STORAGE.tokenEnv}, allow ${which}. Until then no disk is created (claims stay Pending), and the list changes when nodes are added or replaced. If stardust made that user (vultr-setup), run vultr-setup again: it allows them.`;
+  const which = addresses.length ? addresses.join(", ") : "the address of every control plane node";
+  return `The disk controller calls Vultr from the control plane: in Access Control of the Vultr user of ${STORAGE.tokenEnv}, allow ${which}. Until then no disk is created (claims stay Pending). Nodes the autoscaler adds need nothing; a control plane node replaced does. If stardust made that user (vultr-setup), run vultr-setup instead: it allows them.`;
 }
 
 export async function installStorage(spec: Spec, dir: string, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
