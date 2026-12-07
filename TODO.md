@@ -34,5 +34,4 @@ Pasos cuando llegue el volcado:
 
 ## Cosas pequeñas
 
-- La etiqueta `stardust-witness` de DigitalOcean quedó de pruebas viejas del testigo; no cuesta nada, se puede borrar.
 - `rollout_plan` dice "the rollout only applies the remaining differences" cuando solo cambia el firewall (`inbound`); podría decir qué cambia.
