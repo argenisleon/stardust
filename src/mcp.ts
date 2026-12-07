@@ -407,7 +407,7 @@ server.registerTool(
     inputSchema: {
       spec: specArg,
       app: z.string().describe("Name of an app of the spec"),
-      branch: z.string().optional().describe("Branch whose pushes build the image. Default: main"),
+      branch: z.string().optional().describe("Branch of the app's repository whose pushes build the image. Default: main. With a branch per environment, call the tool once per environment, with its spec and its branch (develop with the spec of test, main with the one of production): each spec names a different image tag"),
       context: z.string().optional().describe("Folder of the app inside its repository, when the repository holds more than this app. Default: the root"),
       dockerfile: z.string().optional().describe("Dockerfile to build with, from the root of the repository, when it is not <context>/Dockerfile"),
     },
@@ -415,12 +415,12 @@ server.registerTool(
   },
   async ({ spec, app, branch, context, dockerfile }) => {
     try {
-      const { workflowFor } = await import("./apps.js");
+      const { workflowFile, workflowFor } = await import("./apps.js");
       const s = parseSpec(spec);
       const found = (s.apps ?? []).find((a) => a.name === app);
       if (!found) throw new Error(`The spec has no app '${app}'. Its apps: ${(s.apps ?? []).map((a) => a.name).join(", ") || "none"}.`);
       const yaml = workflowFor(found, branch, context, dockerfile);
-      return text(`Save this as .github/workflows/build-${app}.yml in the repository of '${app}', then commit and push it to ${branch ?? "main"}. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
+      return text(`Save this as ${workflowFile(app, branch)} in the repository of '${app}', then commit and push it to ${branch ?? "main"} (GitHub runs it from the branch that is pushed, so the file must be in that branch). It publishes ${found.image}: the environment whose spec names that image follows this branch. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
     } catch (err) {
       return fail(err);
     }

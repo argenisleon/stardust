@@ -81,6 +81,21 @@ El clúster despliega cada versión nueva que llega a la etiqueta que nombra la 
 
 Promover es cambiar esa etiqueta en `prod/stardust.yaml`. Con el workflow de despliegue es un pull request: GitHub comenta el plan, y alguien con permiso lo aplica. Volver atrás es poner la etiqueta anterior.
 
+### Una rama por ambiente
+
+Si prefiere que cada rama del repositorio de la app llegue sola a su ambiente (`develop` a prueba, `main` a producción), cada spec nombra una etiqueta distinta y cada rama tiene su workflow:
+
+| Ambiente | En su spec | Workflow de la app |
+|---|---|---|
+| Prueba | `image: ghcr.io/acme/web:develop` | `apps-workflow test/stardust.yaml --name web --branch develop` |
+| Producción | `image: ghcr.io/acme/web:main` | `apps-workflow prod/stardust.yaml --name web --branch main` |
+
+Con el agente, `apps_workflow` una vez por ambiente, con su spec y su rama. Salen dos archivos, `build-web-develop.yml` y `build-web.yml`, que conviven en el repositorio de la app. GitHub ejecuta cada workflow desde la rama que recibe el push, así que cada archivo debe estar en la rama que construye; lo más simple es tener los dos en ambas.
+
+Así, promover es hacer merge de `develop` a `main`: producción despliega sola lo que llega a `main`. Es más cómodo y tiene menos control: no hay un plan que revisar, y la imagen de producción se construye de nuevo en vez de ser la misma que se probó. Para exigir revisión, proteja la rama `main` en GitHub (pull request obligatorio y revisores).
+
+La rama del **repositorio de despliegue** (el de los specs) es otra cosa: `deploy_workflow` tiene también `branch`, la rama cuyos cambios del spec se planifican y aplican. Con una carpeta por ambiente basta una sola rama, `main`.
+
 Si los dos ambientes nombran la misma etiqueta que se mueve, cada push llega a los dos a la vez; `env-new` y `env-diff` lo avisan.
 
 ## Siempre desde la misma carpeta

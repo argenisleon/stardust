@@ -338,3 +338,11 @@ test("apply deploys the apps when the spec has the section, or the cluster had a
   assert.equal(appsToApply(none, some), true, "removing the section deletes the apps it had");
   assert.equal(appsToApply(undefined, some), false);
 });
+
+test("each branch that is built has a workflow file of its own, so a branch per environment fits in one repository", async () => {
+  const { workflowFile } = await import("../src/apps.js");
+  assert.equal(workflowFile("web"), ".github/workflows/build-web.yml");
+  assert.equal(workflowFile("web", "main"), ".github/workflows/build-web.yml");
+  assert.equal(workflowFile("web", "develop"), ".github/workflows/build-web-develop.yml");
+  assert.equal(workflowFile("web", "release/1.x"), ".github/workflows/build-web-release-1.x.yml");
+});

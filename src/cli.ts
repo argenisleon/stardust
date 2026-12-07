@@ -407,7 +407,8 @@ async function main(): Promise<void> {
       break;
     }
     case "apps-workflow": {
-      const { workflowFor } = await import("./apps.js");
+      const { workflowFile, workflowFor } = await import("./apps.js");
+      console.error(`Save it as ${workflowFile(values.name ?? "", values.branch)} in the repository of the app, in the branch it builds.`);
       const app = (spec.apps ?? []).find((a) => a.name === values.name);
       if (!app) throw new SpecError(`apps-workflow needs --name with one of the apps of the spec: ${(spec.apps ?? []).map((a) => a.name).join(", ") || "it has none"}.`);
       process.stdout.write(workflowFor(app, values.branch, values.context, values.dockerfile));
