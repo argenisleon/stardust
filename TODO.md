@@ -11,7 +11,6 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 | Permisos del equipo en Infisical | Dar a los desarrolladores acceso a `goliiive-laravel` y no a `goliiive-infra`; revisar si el plan gratuito alcanza para 5 personas | Que nadie más que quien despliega tenga el token que borra los servidores |
 | Llevar Goliiive de Sevalla a DigitalOcean | Un volcado de la base de Sevalla: solo el esquema para una copia de prueba (`mysqldump --no-data --routines --triggers <base>`), o esquema y datos para la migración real, acordando cuándo parar el worker y el scheduler de Sevalla | Las migraciones de Goliiive no corren desde cero (`2022_09_01_113611` declara dos veces `AddTipomapaToExperiencias`). Es el primer uso en producción. Ver abajo. |
 | Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
-| Probar un suplente en otra nube | Un token de Hetzner o de Vultr | Un suplente en la misma nube no protege de la caída de esa nube. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
 
 ## Decisiones abiertas
@@ -37,7 +36,7 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
 - **Cambiar las instancias de una base que ya existe:** `platform` solo crea las bases; subir `instances` en el spec no hace nada. Un suplente exige 2 en el principal, y en la prueba entre nubes hubo que subirlas con `kubectl` ([docs/standby.md](docs/standby.md#prueba-entre-dos-nubes)).
-- **Suplente entre dos nubes, lo que falta:** con MySQL, con el monitor y con `traffic: cloudflare`. Con apps, el DNS de un testigo, `failover` y la vuelta ya está probado.
+- **Suplente entre dos nubes, lo que falta:** solo `traffic: cloudflare` (ver arriba). Con PostgreSQL, MySQL, apps, el DNS y los avisos de un testigo, `failover` y la vuelta ya está probado.
 - **`apps` no actualiza el spec aplicado:** tras cambiar un dominio con `apps`, el suplente compara con el spec viejo del principal y se niega hasta un `apply` completo ([docs/standby.md](docs/standby.md#con-apps-visitantes-y-la-vuelta)).
 - **Usuarios de `vultr_setup`:** los tres probados en clústeres reales el 2026-12-07: despliegue y discos (`docs/standby.md`), y el autoscaler creciendo y encogiéndose (`docs/tokens.md`). Queda por borrar a mano en Vultr la llave `csi` y el usuario `stardust-pruebas` con su política `stardust-pruebas-k8s`, si ya no se usan.
 - **Vigía de nodos apagados en Vultr:** hoy solo pregunta a DigitalOcean. Necesita una imagen nueva del agente.
