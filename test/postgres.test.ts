@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
 import { baseManifests as mysqlManifests } from "../src/mysql.js";
-import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, sourcePatch, storeManifest, SYNC } from "../src/postgres.js";
+import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, ensurePostgres, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, sourcePatch, storeManifest, SYNC } from "../src/postgres.js";
 import { listFolders, signedHeaders } from "../src/s3.js";
 import { parseSpec } from "../src/spec.js";
 
@@ -361,4 +361,17 @@ test("the published manifests and ours are accepted by a real API server", { ski
   // Installed again, it keeps the key.
   assert.equal(Buffer.from(kubectl(["get", "secret", "stardust-backups", "-n", "databases", "-o", "jsonpath={.data.sse-key}"]), "base64").toString(), encryptionKey(config.password));
   kubectl(["delete", "namespace", "databases", "--wait=false"]);
+});
+
+test("an install of PostgreSQL cut short after its backups plugin is finished, not taken as done", async () => {
+  const logs: string[] = [];
+  const answers = (secret: string) => async (args: string[]) => {
+    if (args.includes("barman-cloud")) return "deployment.apps/barman-cloud";
+    if (args[1] === "secret") return secret;
+    return ""; // no storage class: installPostgres stops there
+  };
+  await ensurePostgres(spec, config, answers("secret/stardust-backups"), (m) => logs.push(m));
+  assert.deepEqual(logs, [], "plugin and secret: installed");
+  await assert.rejects(ensurePostgres(spec, config, answers(""), (m) => logs.push(m)), /Run storage first/);
+  assert.deepEqual(logs, ["Installing PostgreSQL"], "plugin without the secret: installs again");
 });

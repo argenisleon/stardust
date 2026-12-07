@@ -260,7 +260,9 @@ const apply = (run: Kubectl, items: Obj[]) => run(["apply", "-f", "-"], JSON.str
 
 /** Installs PostgreSQL unless its backup plugin already runs: for the platform and for a standby. */
 export async function ensurePostgres(spec: Spec, config: BackupConfig, run: Kubectl, log: (message: string) => void): Promise<void> {
-  if ((await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) return;
+  // Its secret is applied last: an install cut short after the plugin has no namespace for the databases yet.
+  const plugin = (await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim();
+  if (plugin && (await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) return;
   log("Installing PostgreSQL");
   await installPostgres(spec, config, run, { log });
 }

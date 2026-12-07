@@ -1,6 +1,8 @@
 import { CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
 import { expandLbs, type Provider, type Spec } from "./spec.js";
 
+const instances = (n: number): string => (n === 1 ? "1 instance" : `${n} instances`);
+
 export interface CostLine {
   item: string;
   provider: Provider;
@@ -48,7 +50,7 @@ export function estimate(spec: Spec): Estimate {
   }
   // The disks of the databases of the platform; the storage of their backups is billed apart.
   for (const db of spec.platform?.mysql ?? []) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, DISK_GIB_MONTHLY);
-  for (const db of spec.platform?.postgres ?? []) add(`disks of PostgreSQL '${db.name}' (${db.instances} instances), GiB`, spec.provider, db.size * db.instances, DISK_GIB_MONTHLY);
+  for (const db of spec.platform?.postgres ?? []) add(`disks of PostgreSQL '${db.name}' (${instances(db.instances)}), GiB`, spec.provider, db.size * db.instances, DISK_GIB_MONTHLY);
   for (const r of spec.platform?.redis ?? []) add(`disk of Redis '${r.name}', GiB`, spec.provider, r.size, DISK_GIB_MONTHLY);
 
   const totals: Record<string, number> = {};
