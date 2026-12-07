@@ -47,6 +47,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-06 | Red con dos salidas a internet en `adminCidrs` | DigitalOcean | Con las dos IP, 8 de 8 conexiones | [digitalocean.md](digitalocean.md#alta-disponibilidad) |
 | 2026-12-06 | Tokens limitados: despliegue, autoscaler y volúmenes | DigitalOcean | Funcionó; el autoscaler necesitó `tag: create` y `firewall: update` | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | 2026-12-06 | Tokens con balanceador | DigitalOcean | El autoscaler creó `lbtok-do-web-2` en 93 s | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| 2026-12-06 | Redis (`platform.redis`): crear, app que encola, reinicio, memoria por el MCP, memoria llena | DigitalOcean, nyc3 | Creado en 28 s; 14 de 14 trabajos tras el reinicio; `OOM` sin perder trabajos | [redis.md](redis.md#probado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -72,6 +73,8 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Marca `safe-to-evict` desde el código, con un clúster nuevo | [postgresql.md](postgresql.md#problemas-encontrados) |
 | MySQL: perder el nodo de la base, y recuperar desde otro clúster | [mysql.md](mysql.md) |
 | PostgreSQL por el MCP (`engine: postgres`) | [mysql.md](mysql.md#desde-claude-code-con-las-herramientas-mcp-2026-12-06) |
+| Redis: cambiar de nodo al caer el suyo, un worker de Laravel real, un suplente con su propio Redis | [redis.md](redis.md#probado) |
+| Apps con imagen pública de Docker Hub (`docker.io/...`) en un clúster, y el deployer siguiendo su etiqueta (agente 0.1.7) | [apps.md](apps.md) |
 | Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
 | Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
 | Volúmenes en Hetzner, Vultr y Google Cloud | [volumenes.md](volumenes.md#fases) |
