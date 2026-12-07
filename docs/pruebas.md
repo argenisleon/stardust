@@ -62,6 +62,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Desplegar desde GitHub Actions (`deploy-workflow`): plan en el PR, apply del plan revisado, negativas | DigitalOcean, nyc3 + Infisical + GitHub | Comentario con plan y costo; `web-2` creado desde GitHub; se negó con una ejecución de PR y con un plan ya aplicado. Encontró y arregló el `--projectId` de Infisical | [ci.md](ci.md#probado) |
 | 2026-12-07 | Ambientes: `env-new`, `env-diff` y los tokens de cada spec leídos de su ambiente de Infisical (sin crear servidores) | Infisical Cloud | Cada spec tomó solo lo suyo; un proceso que alterna entre dos no los cruzó | [ambientes.md](ambientes.md#probado) |
 | 2026-12-07 | Primer despliegue en Vultr con una llave limitada, tercer nodo, controlador de discos instalado y `destroy` | Vultr, ewr | 3 nodos en `Ready` en 4 min 41 s; `destroy` de 21 en 37 s; la ISO y la versión de Talos fallaban y se arreglaron | [vultr.md](vultr.md#probado) |
+| 2026-12-07 | Volúmenes en Vultr: crear, mover y ampliar un disco, Redis de la plataforma y `destroy` con discos | Vultr, ewr | Disco listo en 15 s; ampliado en 68 s; Redis cambió de nodo en 19 s; `destroy` borró 3 discos | [vultr.md](vultr.md#probado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -92,8 +93,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Apps: el tope de 30 s entre reinicios en un clúster que ya corría, y con un `queue:work` real tras perder la base | [apps.md](apps.md#procesos-de-fondo) |
 | Apps: otros proveedores, renovación del certificado, imagen privada | [apps.md](apps.md#prueba-en-digitalocean) |
 | Volúmenes: perder un nodo sin apagado ordenado, disco que no se suelta, reconectar un disco conservado, límite de discos por nodo | [volumenes.md](volumenes.md#lo-que-falta-por-probar) |
-| Volúmenes en Vultr: crear, conectar, mover y ampliar un disco (el controlador ya arranca) | [vultr.md](vultr.md#probado) |
-| Vultr: bases de datos, apps, balanceador, `rollout`, autoescalado, 3 nodos de control, regiones con HDD, suplente de un clúster de DigitalOcean | [vultr.md](vultr.md#probado) |
+| Vultr: PostgreSQL y MySQL con copias, apps, balanceador, `rollout`, autoescalado, 3 nodos de control, regiones con HDD, suplente de un clúster de DigitalOcean | [vultr.md](vultr.md#probado) |
 | Volúmenes en Hetzner y Google Cloud | [volumenes.md](volumenes.md#fases) |
 | Token de Cloudflare para el balanceador; llave de backups limitada a un bucket | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | Tokens limitados en Hetzner y Google Cloud; en Vultr, la llave de volúmenes y la del autoescalado | [tokens.md](tokens.md#qué-se-probó-de-verdad) |

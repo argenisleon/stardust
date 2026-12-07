@@ -103,7 +103,9 @@ Una llave de API tiene los permisos de su usuario. Cree un usuario para stardust
 |---|---|
 | `VULTR_API_KEY` | `instances`, `ISOs`, `firewall groups`, y `load balancers` si el spec tiene balanceador |
 | `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos |
-| `STARDUST_CSI_TOKEN` (volúmenes) | La llave de **otro** usuario con `block storage` e `instances`; en *Access Control*, las direcciones de los nodos, que cambian cuando se reemplazan |
+| `STARDUST_CSI_TOKEN` (volúmenes) | La llave de **otro** usuario con `block storage`, `instances` y `VFS: list, read`; en *Access Control*, las direcciones de los nodos, que cambian cuando se reemplazan |
+
+El controlador de discos lista los sistemas de archivos de Vultr (VFS) antes de crear un disco, aunque nunca crea ninguno: sin `VFS: list, read` las reclamaciones quedan en `Pending` con un 403. `check` lo comprueba.
 
 **Una llave limitada no puede leer la cuenta.** Vultr responde 403 a `/v2/account` con un usuario que solo tiene estos permisos (visto el 7 de diciembre de 2026). `check` la da por válida si puede leer lo que le toca (`instances`, o `blocks` la de volúmenes), y avisa de que no puede listar qué más permite.
 
@@ -159,7 +161,8 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
 | Cloudflare, balanceador | Sin probar. |
 | Vultr, despliegue | **Probado** el 2026-12-07 ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
-| Vultr, volúmenes y autoscaler | Sin probar. |
+| Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. No se probó con un usuario aparte limitado a exactamente `block storage`, `instances` y VFS. |
+| Vultr, autoscaler | Sin probar. |
 | Hetzner, Google Cloud | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
 | Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`); no se comprobó aquí que la llave estuviera limitada a un bucket. |

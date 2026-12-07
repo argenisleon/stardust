@@ -103,8 +103,22 @@ async function checkVolumesToken(c: Ctx): Promise<CheckResult> {
   const token = c.env.STARDUST_CSI_TOKEN!.trim();
   const deploy = c.spec.provider === "vultr" ? "VULTR_API_KEY" : "DIGITALOCEAN_TOKEN";
   if (token === c.env[deploy]?.trim()) return result("STARDUST_CSI_TOKEN", "failed", `It is the same as ${deploy}. It is kept in the cluster, so it must be limited to volumes.`);
-  if (c.spec.provider === "vultr") return checkVultr("STARDUST_CSI_TOKEN", token, c.request, "blocks");
+  if (c.spec.provider === "vultr") return checkVultrVolumes(token, c.request);
   return checkDigitalOcean("STARDUST_CSI_TOKEN", token, c.perms("STARDUST_CSI_TOKEN"), c.request, true);
+}
+
+/**
+ * The key of the disk driver of Vultr: it must read the disks, and the file systems too, which the
+ * driver lists before creating a disk (without that, claims stay Pending; seen on 2026-12-07).
+ */
+async function checkVultrVolumes(token: string, request: Fetch): Promise<CheckResult> {
+  const name = "STARDUST_CSI_TOKEN";
+  const disks = await checkVultr(name, token, request, "blocks");
+  if (disks.status === "failed") return disks;
+  const vfs = await request("https://api.vultr.com/v2/vfs?per_page=1", { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
+  if (vfs.status === 401) return result(name, "failed", await vultrRefusal(vfs));
+  if (!vfs.ok) return result(name, "failed", `It cannot list the file systems (VFS) of Vultr (HTTP ${vfs.status}), which the disk driver does before creating a disk: add VFS list and read to the permissions of its user.`);
+  return disks;
 }
 
 const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group"];

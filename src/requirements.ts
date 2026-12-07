@@ -219,9 +219,10 @@ const vultrStorageCredential = (): Requirement => ({
   purpose: "Lets the cluster create, attach and delete its disks (volumes).",
   kept: "cluster",
   secret: true,
-  permissions: ["block storage", "instances"],
+  // Measured on 2026-12-07 (docs/vultr.md): the driver also lists the file systems (VFS) before it creates a disk.
+  permissions: ["block storage", "instances", "VFS: list, read"],
   create: "https://my.vultr.com/settings/#settingsapi",
-  note: "The key of another Vultr user, apart from VULTR_API_KEY, with only these permissions. The driver calls Vultr from the nodes: in Access Control allow their addresses, which change when nodes are replaced. It reaches every disk of the account.",
+  note: "The key of another Vultr user, apart from VULTR_API_KEY, with only these permissions. Without VFS list and read no disk is created, though the driver never makes a file system. The driver calls Vultr from the nodes: in Access Control allow their addresses, which change when nodes are replaced. It reaches every disk of the account.",
 });
 
 /** Volumes: a separate token, kept in the cluster by the disk driver. */

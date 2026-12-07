@@ -1,6 +1,6 @@
 # Vultr
 
-> **Probado el 7 de diciembre de 2026** en `ewr` (Nueva Jersey): primer despliegue, `destroy` y el controlador de discos instalado. **Los discos todavía no se han probado de principio a fin**; ver "Probado" al final.
+> **Probado el 7 de diciembre de 2026** en `ewr` (Nueva Jersey): primer despliegue, discos, un Redis y `destroy`. Lo que falta está en "Probado", al final.
 
 Un clúster en Vultr se describe como cualquier otro, con `provider: vultr`:
 
@@ -50,12 +50,18 @@ El 7 de diciembre de 2026, en `ewr`, con una llave limitada a instancias, ISOs, 
 | Paso | Resultado |
 |---|---|
 | `plan` y `apply` de 1 nodo de control y 2 de trabajo (27 recursos) | 4 min 41 s, con las llamadas a Vultr en serie; los 3 nodos en `Ready` |
-| Subir la ISO de Talos (366 MB) | 21 s |
+| Subir la ISO de Talos (366 MB) | Entre 21 s y 3 min 50 s, según el día; con la ISO lenta, el `apply` completo tardó 7 min 32 s |
 | Crear cada servidor | 22 a 23 s |
 | Añadir un tercer nodo de trabajo (`count: 3`) | `apply` en 1 min 35 s; el nodo en `Ready` 2 min después de empezar, con la misma ISO y Talos v1.14.7 |
 | Segundo `plan` sin cambios en el spec | Ningún cambio: la ISO no se reemplaza |
 | Controlador de discos (`vultr-csi` v0.19.1) en Talos | Arrancó en los 3 nodos y se registró; leyó la región del servicio de metadatos |
-| `destroy` | 21 recursos en 37 s, y 32 en 43 s con el cuarto nodo; la cuenta quedó sin servidores, ISOs, firewalls ni discos |
+| Un disco de 1 GiB (NVMe) para un pod | Creado, conectado y escrito en 15 s |
+| Mover el pod a otro nodo | El disco lo siguió con sus datos; 47 s contando el cierre del pod |
+| Ampliar el disco de 1 a 2 GiB en caliente | 68 s, sin perder los datos |
+| Redis de la plataforma (`redis: [{ name: cache }]`) | Creado en 20 s; al cambiar de nodo volvió en 19 s con la clave escrita |
+| `destroy` con discos, sin decir qué hacer con ellos | Se negó y listó los 3 discos del clúster por su nombre, con su costo |
+| `destroy --delete-volumes` | 27 recursos y 3 discos en 22 s; la cuenta quedó sin servidores, ISOs, firewalls ni discos |
+| `destroy` sin discos | 21 recursos en 37 s, y 32 en 43 s con el cuarto nodo |
 | `check` con la llave limitada | `ok`: puede leer las instancias |
 
 Lo que encontró la prueba, ya arreglado:
@@ -63,7 +69,10 @@ Lo que encontró la prueba, ya arreglado:
 - **La ISO desaparecía a los 30 s** y `apply` se quedaba esperándola sin fin (más de 8 minutos): Vultr no sigue la redirección de la fábrica. Ahora `plan` la resuelve.
 - **Los nodos quedaban en Talos v1.14.0** con el catálogo en v1.14.7: al instalar desde la ISO se usaba el instalador por defecto. Ahora se instala el de la versión del spec.
 - **`check` daba por inválida una llave limitada**, porque no puede leer la cuenta.
+- **Ningún disco se creaba** con una llave que sí podía crear discos: el controlador lista antes los sistemas de archivos (VFS) y Vultr respondía 403. Ahora `requirements` pide `VFS: list, read` y `check` lo comprueba.
 
-La prueba se hizo desde una conexión que sale por dos direcciones, con solo una permitida en Vultr: una de cada cuatro conexiones era rechazada. Con las llamadas en paralelo de OpenTofu, casi todo `plan` fallaba; hubo que ejecutarlo en serie (`TF_CLI_ARGS_plan=-parallelism=1`, y lo mismo para `apply` y `destroy`) y repetir los que salían por la dirección rechazada. Con todas las direcciones permitidas no hace falta.
+La llave del controlador de discos fue otra llave del mismo usuario del despliegue, no la de un usuario aparte como pide `requirements`; las direcciones de los 3 nodos se añadieron a mano en *Access Control* después del `apply`, que las lista.
 
-**Sin probar todavía:** crear, conectar, mover y ampliar un disco (falta la llave del controlador con las direcciones de los nodos permitidas), las bases de datos, las apps, el balanceador, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control, las demás regiones (y sus discos HDD), y un suplente en Vultr de un clúster de DigitalOcean.
+La primera parte de la prueba se hizo desde una conexión que sale por dos direcciones, con solo una permitida en Vultr: una de cada cuatro conexiones era rechazada. Con las llamadas en paralelo de OpenTofu, casi todo `plan` fallaba; hubo que ejecutarlo en serie (`TF_CLI_ARGS_plan=-parallelism=1`, y lo mismo para `apply` y `destroy`) y repetir los que salían por la dirección rechazada. Con todas las direcciones permitidas no hace falta.
+
+**Sin probar todavía:** PostgreSQL y MySQL con sus copias, las apps, el balanceador, `rollout`, el autoescalado, alta disponibilidad con 3 nodos de control, las demás regiones (y sus discos HDD), y un suplente en Vultr de un clúster de DigitalOcean.

@@ -195,3 +195,12 @@ test("a witness's DigitalOcean token must read reserved addresses", async () => 
   const missing = await checkWitnessCredentials(w, {}, digitalocean(reads).fetchFn);
   assert.deepEqual(missing.map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
 });
+
+test("Vultr: a key of the volumes that cannot list the file systems fails, since no disk would be created", async () => {
+  const withStorage = spec("vultr", "platform: { storage: true }");
+  const noVfs = provider((url) => (url.includes("/account") || url.includes("/vfs") ? { status: 403 } : { status: 200, body: { blocks: [] } }));
+  const results = await checkCredentials(withStorage, { VULTR_API_KEY: "deploy", STARDUST_CSI_TOKEN: "volumes" }, noVfs.fetchFn);
+  const csi = results.find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(csi.status, "failed");
+  assert.match(csi.detail, /cannot list the file systems \(VFS\).*add VFS list and read/);
+});
