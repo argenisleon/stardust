@@ -134,7 +134,7 @@ Clúster `lq-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con MySQL `ti
 | Reintentos | 6 trabajos necesitaron 2 o 3 intentos |
 
 - **Casi todo el tiempo fue el disco.** MySQL tarda más que Redis en pararse, el nodo se apagó antes de que soltara su disco, y Kubernetes solo lo fuerza a soltarse a los 6 minutos. Redis, que se para en un instante, volvió en menos de un minuto en la misma situación ([redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026)).
-- **El worker de Laravel se sale al perder la base** (sale con código 0, a propósito) y Kubernetes lo reinicia con esperas cada vez mayores: 6 salidas en 6 minutos, y la última espera fue de 5 minutos. Por eso la cola no se movió hasta 4 minutos y medio después de que MySQL volviera. Los trabajos esperan en Redis y no se pierden, pero se retrasan.
+- **El worker de Laravel se sale al perder la base** (sale con código 0, a propósito) y Kubernetes lo reinicia con esperas cada vez mayores: 6 salidas en 6 minutos, y la última espera fue de 5 minutos. Por eso la cola no se movió hasta 4 minutos y medio después de que MySQL volviera. Los trabajos esperan en Redis y no se pierden, pero se retrasan. Desde entonces stardust limita esas esperas a 30 s en el kubelet ([apps.md](apps.md#procesos-de-fondo)).
 - **El productor no notó nada**: solo escribe en Redis.
 
 **Con el vigía de nodos (agente 0.1.8), el mismo día:** la misma prueba en el clúster `lq2-do`. El vigía marcó el nodo apagado a los 42 s y MySQL volvió en unos 80 s, sin perder ninguno de 171 trabajos; el más retrasado esperó 80 s. Detalle en [volumenes.md](volumenes.md#quinta-prueba-vigía-de-nodos-apagados-2026-12-07).

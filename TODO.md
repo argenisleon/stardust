@@ -22,10 +22,6 @@ Hoy funcionan con un valor por defecto; cambiar si hace falta.
 
 Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y stardust los toma al arrancar (`docs/tokens.md`, "Credenciales en Infisical"), en vez del llavero del sistema. Goliiive: organización `goliiive`; sus variables de Laravel ya estaban en el proyecto `goliiive-laravel`, y `goliiive-infra` (vacío) es para los tokens de stardust.
 
-## Mejoras propuestas
-
-- **Que el worker de Laravel vuelva en cuanto vuelve la base.** `queue:work` se sale al perder la conexión, y las esperas de reinicio de Kubernetes llegan a 5 minutos. Ver si Kubernetes 1.37 permite acortarlas en el kubelet desde la configuración de Talos.
-
 ## Para equipos
 
 - **Desplegar desde GitHub Actions** (`deploy_workflow`, como `apps_workflow`): `plan` en cada PR que cambie el spec, con el costo en un comentario, y `apply` al unir con aprobación. El CI lee de Infisical con una identidad de máquina (`INFISICAL_TOKEN`), así ningún desarrollador tiene el token de despliegue. Falta: el workflow, un `plan`/`apply` que no dependa de los ids de 15 minutos de una sesión, y probarlo en el repositorio de Goliiive con permiso.
