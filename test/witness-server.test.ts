@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { pingKey } from "../src/monitor/check.js";
 import { serverSource } from "../src/witness/server.js";
-import { adminKey } from "../src/witness/spec.js";
+import { adminKey, telemetryKeys } from "../src/witness/spec.js";
 import { tempDir } from "./tmp.js";
 
 const KEY = pingKey("pw");
@@ -78,6 +78,16 @@ const pdns = Bun.serve({
     return new Response(null, { status: 204 });
   },
 });
+/** VictoriaMetrics and Grafana of the machine: they answer with what reached them. */
+const upstream: { path: string; auth: string | null; user: string | null }[] = [];
+const local = Bun.serve({
+  port: 0,
+  fetch: (req) => {
+    const url = new URL(req.url);
+    upstream.push({ path: url.pathname + url.search, auth: req.headers.get("authorization"), user: req.headers.get("x-stardust-user") });
+    return new Response("ok", { headers: { "set-cookie": "grafana_session=x" } });
+  },
+});
 const dir = tempDir("witness-server-");
 writeFileSync(path.join(dir, "server.js"), serverSource());
 const port = 20_000 + Math.floor(Math.random() * 20_000);
@@ -91,12 +101,14 @@ const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
     SMTP_URL: `smtps://user%40x:p%3Ass@127.0.0.1:${smtp.port}`,
     NTFY_URL: `http://127.0.0.1:${ntfy.port}/stardust-alerts`,
     PDNS_URL: `http://127.0.0.1:${pdns.port}`, PDNS_API_KEY: "pdns-key", ADMIN_KEY: adminKey("pw"),
+    INGEST_KEY: telemetryKeys("pw").ingest, VIEW_KEY: telemetryKeys("pw").view,
+    VM_URL: `http://127.0.0.1:${local.port}`, GRAFANA_URL: `http://127.0.0.1:${local.port}`,
   },
   stdout: "pipe", stderr: "pipe",
 });
 let log = "";
 for (const stream of [child.stdout, child.stderr]) void (async () => { for await (const chunk of stream) log += new TextDecoder().decode(chunk); })();
-after(() => { child.kill(); smtp.close(); ntfy.stop(true); pdns.stop(true); });
+after(() => { child.kill(); smtp.close(); ntfy.stop(true); pdns.stop(true); local.stop(true); });
 
 const base = `https://127.0.0.1:${port}`;
 const call = (method: string, p: string, body?: unknown, auth = KEY) =>
@@ -196,4 +208,24 @@ test("witness server: a witness that missed a zone takes the newer one from anot
   } finally {
     peer.stop(true);
   }
+});
+
+test("witness server: the clusters only write metrics, and only the key that reads opens queries and Grafana", async () => {
+  const { ingest, view } = telemetryKeys("pw");
+  assert.equal((await call("POST", "/api/v1/write", "x", view)).status, 403);
+  assert.equal((await call("GET", "/api/v1/write", undefined, ingest)).status, 405);
+  assert.equal((await call("POST", "/api/v1/write", "x", ingest)).status, 200);
+  assert.equal((await call("GET", "/api/v1/query?query=up", undefined, ingest)).status, 403);
+  assert.equal((await call("GET", "/api/v1/query?query=up", undefined, KEY)).status, 403);
+  assert.equal((await call("GET", "/api/v1/query?query=up", undefined, view)).status, 200);
+  // The admin API of VictoriaMetrics is not passed on, whatever the key.
+  assert.equal((await call("POST", "/api/v1/admin/tsdb/delete_series", undefined, view)).status, 403);
+  const grafana = await call("GET", "/grafana/d/stardust", undefined, view);
+  assert.equal(grafana.status, 200);
+  assert.equal(grafana.headers.get("set-cookie"), null);
+  assert.deepEqual(upstream.map((u) => [u.path, u.auth, u.user]), [
+    ["/api/v1/write", null, null],
+    ["/api/v1/query?query=up", null, null],
+    ["/grafana/d/stardust", null, "admin"],
+  ]);
 });

@@ -32,17 +32,29 @@ const WitnessSchema = z.object({
      * `nameserver` is the host name, outside the zone, that points to the witness.
      */
     dns: z.object({ zone: HostName, nameserver: HostName }).strict().optional(),
-  }).strict(),
+    /**
+     * Keeps the metrics of the clusters that send them (platform.telemetry of
+     * their specs) and shows them in Grafana (telemetry.ts): `disk` GiB of a
+     * volume of their own, kept `retention` days.
+     */
+    telemetry: z.object({
+      disk: z.number().int().min(10).max(1000).default(20),
+      retention: z.number().int().min(7).max(3650).default(30),
+    }).strict().optional(),
+  }).strict().refine((w) => !w.telemetry || w.provider === "digitalocean", { message: "telemetry is only available on DigitalOcean for now", path: ["telemetry"] }),
 }).strict();
 
 export type Witness = z.infer<typeof WitnessSchema>["witness"];
 
-/** The smallest machine of each provider, and what keeps its address when it is replaced. */
+/** The smallest machine of each provider, and what keeps its address when it is replaced. With telemetry, the machine of TELEMETRY_MACHINE. */
 export const WITNESS_MACHINES: Record<WitnessProvider, { type: string; monthly: number; ipMonthly: number; ipNote: string }> = {
   hetzner: { type: "cx23", monthly: CATALOG.providers.hetzner.sizes.small.monthly, ipMonthly: 0.5, ipNote: "primary IPv4" },
   vultr: { type: "vc2-1c-1gb", monthly: 5, ipMonthly: 3, ipNote: "reserved IPv4" },
   digitalocean: { type: "s-1vcpu-1gb", monthly: 6, ipMonthly: 0, ipNote: "reserved IPv4, free while assigned" },
 };
+
+/** VictoriaMetrics and Grafana need 2 GB of memory; their disk is a volume, per GiB. */
+export const TELEMETRY_MACHINE = { type: "s-1vcpu-2gb", monthly: 12, volumeGiB: 0.1 };
 
 export function parseWitness(text: string): Witness {
   let raw: unknown;
@@ -69,6 +81,16 @@ export const WITNESS_ENV = {
 
 /** The key of the witness's own PowerDNS API: from the backup password, so a plan again does not change it. */
 const pdnsKey = (password: string): string => createHash("sha256").update(`stardust-pdns:${password}`).digest("hex");
+
+/**
+ * The keys of telemetry, from the backup password as the others: `ingest`
+ * lets a cluster send its metrics and nothing else; `view` reads them and
+ * opens Grafana, and only stardust has it.
+ */
+export const telemetryKeys = (password: string): { ingest: string; view: string } => ({
+  ingest: createHash("sha256").update(`stardust-telemetry-ingest:${password}`).digest("hex"),
+  view: createHash("sha256").update(`stardust-telemetry-view:${password}`).digest("hex"),
+});
 
 /** The key that changes the witness's zone: stardust has it, the clusters (which have only pingKey's) do not. */
 export const adminKey = (password: string): string => createHash("sha256").update(`stardust-admin:${password}`).digest("hex");
@@ -115,7 +137,12 @@ export function witnessSettings(env: Record<string, string | undefined> = proces
   if (!password) throw new SpecError(`The witness needs ${WITNESS_ENV.password}: the clusters report with a key made from it.`);
   const given = [smtpChannel(get), ntfyChannel(get)].filter((c) => c !== undefined);
   if (!given.length) throw new SpecError(`The witness needs somewhere to send the alerts: ${WITNESS_ENV.smtp} (with ${WITNESS_ENV.from} and ${WITNESS_ENV.to}), ${WITNESS_ENV.ntfy}, or both.`);
-  const values: Record<string, string> = { PING_KEY: pingKey(password), PORT: "443", ...(w?.dns ? { PDNS_API_KEY: pdnsKey(password), ADMIN_KEY: adminKey(password) } : {}) };
+  const keys = telemetryKeys(password);
+  const values: Record<string, string> = {
+    PING_KEY: pingKey(password), PORT: "443",
+    ...(w?.dns ? { PDNS_API_KEY: pdnsKey(password), ADMIN_KEY: adminKey(password) } : {}),
+    ...(w?.telemetry ? { INGEST_KEY: keys.ingest, VIEW_KEY: keys.view } : {}),
+  };
   for (const c of given) Object.assign(values, c.values);
   const channels = given.map((c) => c.channel);
   for (const [k, v] of Object.entries(values)) {

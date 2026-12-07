@@ -54,6 +54,7 @@ apps:
 - **A queue does not always need Redis.** Most frameworks can keep jobs in the database (Laravel's `database` queue driver): suggest that for a few jobs a minute, and Redis when there are many, when the app already uses Redis (Horizon, caches, locks), or when the user asks.
 - Redis here is Valkey (same protocol, BSD license), one instance, written to its disk every second so a restart keeps the jobs, and it never evicts keys: when `memory` is full it refuses new jobs. Size `memory` for the jobs that can pile up; its disk is small.
 - A Redis is not copied to a standby cluster: give the standby its own Redis in its `platform`; jobs waiting when it takes over are lost.
+- **Metrics and dashboards** (CPU, memory, disks, restarts, databases) are `telemetry: { witness: <witness spec> }` in `platform`. They are kept on a witness (a DigitalOcean machine outside the clusters, with `telemetry: { disk: 20, retention: 30 }` in its spec), so a cluster that falls does not take its metrics with it, and one witness serves several clusters. With telemetry the witness costs about 12 USD a month plus 0.10 USD per GiB of its volume, instead of 6; each cluster spends about 100m of CPU and 300 MiB of memory on it. Suggest it for production clusters; see docs/telemetria.md.
 - A worker is an app without `port`, with the same image and a `command`.
 
 ## Spec format

@@ -36,6 +36,7 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 | `mysql` | `storage`, `STARDUST_BACKUP_*` | Una instancia y un volcado diario cifrado; [mysql.md](mysql.md) |
 | `postgres` | `storage`, `STARDUST_BACKUP_*` | Réplicas en otros nodos y copia continua; [postgresql.md](postgresql.md) |
 | `redis` | `storage` | Una instancia de Valkey guardada en su disco, sin copias; [redis.md](redis.md) |
+| `telemetry` | Un testigo con `telemetry`, `STARDUST_BACKUP_PASSWORD` | Envía las métricas de nodos, pods y bases al testigo, que las guarda y las muestra en Grafana; [telemetria.md](telemetria.md). Se instala después de las bases, para darle un exporter a cada MySQL y Redis |
 
 ## Reglas
 

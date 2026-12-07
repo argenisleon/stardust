@@ -1,0 +1,222 @@
+import type { Witness } from "./spec.js";
+
+/**
+ * Telemetry on the witness (docs/telemetria.md): VictoriaMetrics keeps the
+ * metrics the clusters send, Grafana shows them. Both listen on the machine
+ * alone; the witness's server (server.ts) is the only way in, on port 443,
+ * with one key to send metrics and another to read them. Their data lives on
+ * a volume of its own, so replacing the machine keeps it.
+ */
+
+/** Releases, checked against their published digests. */
+export const TELEMETRY_RELEASES = {
+  victoriaMetrics: {
+    version: "1.157.0",
+    url: "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.157.0/victoria-metrics-linux-amd64-v1.157.0.tar.gz",
+    sha256: "7b31192da6cf805b8b9244a904b022948e8022a067a822c30cb9f94600d0c387",
+  },
+  grafana: {
+    version: "13.3.2",
+    url: "https://dl.grafana.com/oss/release/grafana_13.3.2_amd64.deb",
+    sha256: "ab62d8122404cc7510778d4f1c8cd7e8414b95f781a7a3d13f89f07ebb9382a6",
+  },
+};
+
+/** Where the volume is mounted, and the folders in it. */
+export const TELEMETRY_DATA = "/var/lib/stardust-telemetry";
+
+/** The volume's name in DigitalOcean, which also names its device. */
+export const volumeName = (w: Witness): string => `stardust-telemetry-${w.name}`;
+
+/** The data source every panel reads, by a fixed id. */
+const DATASOURCE = { type: "prometheus", uid: "stardust" };
+
+const vmUnit = (retention: number) => `[Unit]
+Description=VictoriaMetrics for stardust telemetry
+After=network-online.target
+RequiresMountsFor=${TELEMETRY_DATA}
+
+[Service]
+ExecStart=/usr/local/bin/victoria-metrics-prod -storageDataPath=${TELEMETRY_DATA}/vm -retentionPeriod=${retention}d -httpListenAddr=127.0.0.1:8428 -memory.allowedPercent=40
+User=victoriametrics
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=${TELEMETRY_DATA}/vm
+ProtectHome=yes
+PrivateTmp=yes
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+`;
+
+/**
+ * Grafana from its package, set up by environment (% is doubled for systemd):
+ * it listens on the machine alone under /grafana, and takes as its admin
+ * whoever the witness's server lets through (auth proxy), so it has no login
+ * page and no password to keep.
+ */
+const GRAFANA_DROPIN = `[Unit]
+RequiresMountsFor=${TELEMETRY_DATA}
+
+[Service]
+Environment=GF_SERVER_HTTP_ADDR=127.0.0.1
+Environment=GF_SERVER_HTTP_PORT=3000
+Environment=GF_SERVER_ROOT_URL=%%(protocol)s://%%(domain)s/grafana/
+Environment=GF_SERVER_SERVE_FROM_SUB_PATH=true
+Environment=GF_PATHS_DATA=${TELEMETRY_DATA}/grafana
+Environment=GF_PATHS_PROVISIONING=/etc/stardust-witness/grafana
+Environment=GF_AUTH_PROXY_ENABLED=true
+Environment=GF_AUTH_PROXY_HEADER_NAME=X-Stardust-User
+Environment=GF_AUTH_PROXY_WHITELIST=127.0.0.1
+Environment=GF_AUTH_PROXY_AUTO_SIGN_UP=false
+Environment=GF_AUTH_DISABLE_LOGIN_FORM=true
+Environment=GF_AUTH_ANONYMOUS_ENABLED=false
+Environment=GF_ANALYTICS_REPORTING_ENABLED=false
+Environment=GF_ANALYTICS_CHECK_FOR_UPDATES=false
+Environment=GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+Environment=GF_NEWS_NEWS_FEED_ENABLED=false
+Environment=GF_LIVE_MAX_CONNECTIONS=0
+Environment=GF_PLUGINS_PREINSTALL_DISABLED=true
+`;
+
+const GRAFANA_DATASOURCE = `apiVersion: 1
+datasources:
+  - name: stardust
+    uid: ${DATASOURCE.uid}
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:8428
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 30s
+`;
+
+const GRAFANA_DASHBOARDS = `apiVersion: 1
+providers:
+  - name: stardust
+    folder: stardust
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/stardust-witness/grafana/dashboards
+`;
+
+interface PanelSpec {
+  title: string;
+  unit: string;
+  queries: [expr: string, legend: string][];
+}
+
+/** What a cluster sends, as rows of panels: the queries match the scrape jobs of telemetry.ts. */
+const ROWS: [string, PanelSpec[]][] = [
+  ["Nodes", [
+    { title: "CPU", unit: "percent", queries: [['100 * (1 - avg by (cluster, instance) (rate(node_cpu_seconds_total{mode="idle", cluster=~"$cluster"}[5m])))', "{{cluster}} {{instance}}"]] },
+    { title: "Memory", unit: "percent", queries: [['100 * (1 - node_memory_MemAvailable_bytes{cluster=~"$cluster"} / node_memory_MemTotal_bytes{cluster=~"$cluster"})', "{{cluster}} {{instance}}"]] },
+    { title: "Disk", unit: "percent", queries: [['100 * (1 - node_filesystem_avail_bytes{cluster=~"$cluster", fstype=~"ext4|xfs"} / node_filesystem_size_bytes{cluster=~"$cluster", fstype=~"ext4|xfs"})', "{{cluster}} {{instance}} {{mountpoint}}"]] },
+    { title: "Network", unit: "Bps", queries: [
+      ['sum by (cluster, instance) (rate(node_network_receive_bytes_total{cluster=~"$cluster", device!~"lo|veth.*|cni.*|flannel.*|kubespan"}[5m]))', "{{cluster}} {{instance}} in"],
+      ['-sum by (cluster, instance) (rate(node_network_transmit_bytes_total{cluster=~"$cluster", device!~"lo|veth.*|cni.*|flannel.*|kubespan"}[5m]))', "{{cluster}} {{instance}} out"],
+    ] },
+  ]],
+  ["Pods", [
+    { title: "CPU of the 10 busiest pods", unit: "cores", queries: [['topk(10, sum by (cluster, namespace, pod) (rate(container_cpu_usage_seconds_total{cluster=~"$cluster", container!=""}[5m])))', "{{namespace}}/{{pod}}"]] },
+    { title: "Memory of the 10 largest pods", unit: "bytes", queries: [['topk(10, sum by (cluster, namespace, pod) (container_memory_working_set_bytes{cluster=~"$cluster", container!=""}))', "{{namespace}}/{{pod}}"]] },
+    { title: "Restarts in the last hour", unit: "short", queries: [['sum by (cluster, namespace, pod) (increase(kube_pod_container_status_restarts_total{cluster=~"$cluster"}[1h])) > 0', "{{namespace}}/{{pod}}"]] },
+    { title: "Disks of the volumes", unit: "percent", queries: [['100 * kubelet_volume_stats_used_bytes{cluster=~"$cluster"} / kubelet_volume_stats_capacity_bytes{cluster=~"$cluster"}', "{{namespace}}/{{persistentvolumeclaim}}"]] },
+  ]],
+  ["PostgreSQL", [
+    { title: "Connections", unit: "short", queries: [['sum by (cluster, database, pod) (cnpg_backends_total{cluster=~"$cluster"})', "{{database}} {{pod}}"]] },
+    { title: "Commits per second", unit: "ops", queries: [['sum by (cluster, database) (rate(cnpg_pg_stat_database_xact_commit{cluster=~"$cluster"}[5m]))', "{{database}}"]] },
+    { title: "Replication lag", unit: "s", queries: [['max by (cluster, database, pod) (cnpg_pg_replication_lag{cluster=~"$cluster"})', "{{database}} {{pod}}"]] },
+  ]],
+  ["MySQL", [
+    { title: "Connections", unit: "short", queries: [['mysql_global_status_threads_connected{cluster=~"$cluster"}', "{{database}}"]] },
+    { title: "Queries per second", unit: "ops", queries: [['rate(mysql_global_status_queries{cluster=~"$cluster"}[5m])', "{{database}}"]] },
+    { title: "Slow queries per second", unit: "ops", queries: [['rate(mysql_global_status_slow_queries{cluster=~"$cluster"}[5m])', "{{database}}"]] },
+  ]],
+  ["Redis", [
+    { title: "Memory used of its limit", unit: "percent", queries: [['100 * redis_memory_used_bytes{cluster=~"$cluster"} / redis_memory_max_bytes{cluster=~"$cluster"}', "{{database}}"]] },
+    { title: "Keys", unit: "short", queries: [['sum by (cluster, database) (redis_db_keys{cluster=~"$cluster"})', "{{database}}"]] },
+    { title: "Clients", unit: "short", queries: [['redis_connected_clients{cluster=~"$cluster"}', "{{database}}"]] },
+  ]],
+];
+
+/** The dashboard of stardust: one per witness, with a choice of cluster. */
+export function dashboard(): Record<string, unknown> {
+  const panels: Record<string, unknown>[] = [];
+  let y = 0;
+  let id = 1;
+  for (const [title, specs] of ROWS) {
+    panels.push({ id: id++, type: "row", title, collapsed: false, gridPos: { h: 1, w: 24, x: 0, y: y++ } });
+    specs.forEach((p, i) => {
+      panels.push({
+        id: id++, type: "timeseries", title: p.title, datasource: DATASOURCE,
+        gridPos: { h: 8, w: 12, x: (i % 2) * 12, y: y + Math.floor(i / 2) * 8 },
+        fieldConfig: { defaults: { unit: p.unit }, overrides: [] },
+        options: { legend: { displayMode: "list", placement: "bottom" }, tooltip: { mode: "multi" } },
+        targets: p.queries.map(([expr, legendFormat], j) => ({ refId: String.fromCharCode(65 + j), datasource: DATASOURCE, expr, legendFormat })),
+      });
+    });
+    y += Math.ceil(specs.length / 2) * 8;
+  }
+  return {
+    uid: "stardust", title: "stardust", schemaVersion: 39, version: 1, editable: false,
+    time: { from: "now-6h", to: "now" }, refresh: "1m",
+    templating: {
+      list: [{
+        name: "cluster", label: "Cluster", type: "query", datasource: DATASOURCE,
+        query: { query: "label_values(up, cluster)", refId: "cluster" }, definition: "label_values(up, cluster)",
+        includeAll: true, multi: true, allValue: ".*", current: { text: "All", value: "$__all" }, refresh: 2,
+      }],
+    },
+    panels,
+  };
+}
+
+/**
+ * The script that sets telemetry up on the first boot, after Bun: mounts the
+ * volume (formatted by DigitalOcean), installs VictoriaMetrics and Grafana
+ * checked against their digests, and starts them. It can run again.
+ */
+export function telemetrySetup(w: Witness): string {
+  const { victoriaMetrics: vm, grafana } = TELEMETRY_RELEASES;
+  const device = `/dev/disk/by-id/scsi-0DO_Volume_${volumeName(w)}`;
+  return `#!/bin/sh
+set -eu
+for i in $(seq 1 60); do [ -e ${device} ] && break; sleep 5; done
+mkdir -p ${TELEMETRY_DATA}
+grep -q ' ${TELEMETRY_DATA} ' /etc/fstab || echo '${device} ${TELEMETRY_DATA} ext4 defaults,nofail,discard,noatime 0 2' >> /etc/fstab
+mountpoint -q ${TELEMETRY_DATA} || mount ${TELEMETRY_DATA}
+id victoriametrics >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin victoriametrics
+curl -fsSL --retry 5 -o /tmp/vm.tar.gz ${vm.url}
+echo '${vm.sha256}  /tmp/vm.tar.gz' | sha256sum -c -
+tar -xzf /tmp/vm.tar.gz -C /usr/local/bin victoria-metrics-prod
+curl -fsSL --retry 5 -o /tmp/grafana.deb ${grafana.url}
+echo '${grafana.sha256}  /tmp/grafana.deb' | sha256sum -c -
+DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/grafana.deb
+rm -f /tmp/vm.tar.gz /tmp/grafana.deb
+mkdir -p ${TELEMETRY_DATA}/vm ${TELEMETRY_DATA}/grafana
+chown -R victoriametrics: ${TELEMETRY_DATA}/vm
+chown -R grafana: ${TELEMETRY_DATA}/grafana
+systemctl daemon-reload
+systemctl enable --now victoria-metrics
+systemctl enable grafana-server
+systemctl restart grafana-server
+`;
+}
+
+/** The files telemetry adds to the witness: path, content and mode. */
+export function telemetryFiles(w: Witness): [path: string, content: string, mode: string][] {
+  return [
+    ["/etc/systemd/system/victoria-metrics.service", vmUnit(w.telemetry!.retention), "0644"],
+    ["/etc/systemd/system/grafana-server.service.d/stardust.conf", GRAFANA_DROPIN, "0644"],
+    ["/etc/stardust-witness/grafana/datasources/stardust.yaml", GRAFANA_DATASOURCE, "0644"],
+    ["/etc/stardust-witness/grafana/dashboards/stardust.yaml", GRAFANA_DASHBOARDS, "0644"],
+    ["/etc/stardust-witness/grafana/dashboards/stardust.json", JSON.stringify(dashboard()), "0644"],
+    ["/opt/stardust-witness/telemetry-setup.sh", telemetrySetup(w), "0700"],
+  ];
+}

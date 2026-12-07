@@ -264,7 +264,7 @@ function afterMachines(dir: string, run: Kubectl, opts: DeployOptions): Step[] {
       // The apps may need its disks and databases, so it goes first.
       when: (s) => !!s.platform,
       log: "Installing the platform",
-      run: async (s) => indented("Platform:", await (await import("./platform.js")).applyPlatform(s, run, { dir, log: opts.log })),
+      run: async (s) => indented("Platform:", await (await import("./platform.js")).applyPlatform(s, run, { dir, log: opts.log, baseDir: opts.baseDir })),
       warning: (r) => `Warning: the cluster was changed, but its platform was not installed, nor its apps: ${r}\nFix that and run the platform command with --yes, then apps --yes.`,
     },
     {

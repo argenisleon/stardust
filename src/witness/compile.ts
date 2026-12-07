@@ -1,6 +1,7 @@
 import { CATALOG } from "../catalog.js";
 import { serverSource } from "./server.js";
-import { WITNESS_MACHINES, type Witness } from "./spec.js";
+import { TELEMETRY_MACHINE, WITNESS_MACHINES, type Witness } from "./spec.js";
+import { telemetryFiles, volumeName } from "./telemetry.js";
 
 type Obj = Record<string, unknown>;
 
@@ -86,11 +87,13 @@ systemctl restart pdns
 /**
  * What the machine does on its first boot (cloud-init): security updates on
  * their own, Bun, the server, its settings and certificate, and the service;
- * and PowerDNS when the witness answers a zone. The settings and the key come
- * from OpenTofu (the variable and the tls provider), so they are not in the
- * generated file.
+ * PowerDNS when the witness answers a zone; VictoriaMetrics and Grafana when it
+ * keeps telemetry. The settings and the key come from OpenTofu (the variable
+ * and the tls provider), so they are not in the generated file.
  */
-export function cloudInit(dns?: Witness["dns"]): string {
+export function cloudInit(w?: Witness): string {
+  const dns = w?.dns;
+  const telemetry = w?.telemetry ? telemetryFiles(w) : [];
   const file = (path: string, content: string, mode = "0644") =>
     `- path: ${path}\n  permissions: "${mode}"\n  encoding: b64\n  content: ${content}`;
   const install = [
@@ -111,9 +114,11 @@ export function cloudInit(dns?: Witness["dns"]): string {
     file("/etc/stardust-witness/tls.key", "${base64encode(tls_private_key.this.private_key_pem)}", "0600"),
     file("/etc/systemd/system/stardust-witness.service", b64(UNIT)),
     ...(dns ? [file("/opt/stardust-witness/dns-setup.sh", b64(dnsSetup(dns)), "0700")] : []),
+    ...telemetry.map(([p, content, mode]) => file(p, b64(content), mode)),
     "runcmd:",
     `- [sh, -c, "${install}"]`,
     ...(dns ? ["- [sh, /opt/stardust-witness/dns-setup.sh]"] : []),
+    ...(telemetry.length ? ["- [sh, /opt/stardust-witness/telemetry-setup.sh]"] : []),
     "- [systemctl, daemon-reload]",
     "- [systemctl, enable, --now, stardust-witness]",
     "",
@@ -139,10 +144,10 @@ const EVERYWHERE = ["0.0.0.0/0", "::/0"];
 export function compileWitness(w: Witness): Obj {
   const resource: Record<string, Record<string, Obj>> = {};
   const res = (type: string, name: string, body: Obj) => ((resource[type] ??= {})[name] = body);
-  const machine = WITNESS_MACHINES[w.provider];
+  const machine = w.telemetry ? TELEMETRY_MACHINE : WITNESS_MACHINES[w.provider];
   const name = `stardust-witness-${w.name}`;
   const address = ADDRESS[w.provider];
-  const userData = cloudInit(w.dns);
+  const userData = cloudInit(w);
   /** Port 443 for the clusters; 53 too, over UDP and TCP, when it answers a zone. */
   const ports: { proto: "tcp" | "udp"; port: string; note: string }[] = [
     { proto: "tcp", port: "443", note: "Reports of the clusters" },
@@ -186,9 +191,17 @@ export function compileWitness(w: Witness): Obj {
     });
   } else {
     res("digitalocean_reserved_ip", "this", { region: w.region });
+    if (w.telemetry) {
+      // The metrics and Grafana's data: kept when the machine is replaced. It grows in place; it cannot shrink.
+      res("digitalocean_volume", "telemetry", {
+        name: volumeName(w), region: w.region, size: w.telemetry.disk, initial_filesystem_type: "ext4",
+        description: `Metrics of the clusters, kept by witness ${w.name}`,
+      });
+    }
     // No tags: the firewall finds the machine by its id, and a tag would need tag: create and outlive the witness.
     res("digitalocean_droplet", "this", {
       name, image: "debian-13-x64", size: machine.type, region: w.region, user_data: userData, ipv6: false,
+      ...(w.telemetry ? { volume_ids: ["${digitalocean_volume.telemetry.id}"] } : {}),
     });
     res("digitalocean_reserved_ip_assignment", "this", { ip_address: "${digitalocean_reserved_ip.this.ip_address}", droplet_id: "${digitalocean_droplet.this.id}" });
     res("digitalocean_firewall", "this", {
@@ -226,13 +239,19 @@ export function compileWitness(w: Witness): Obj {
   };
 }
 
-/** Machine and address per month, in the provider's currency. */
+/** Machine, address and the volume of telemetry per month, in the provider's currency. */
 export function witnessCost(w: Witness): { monthly: number; currency: string; lines: string[] } {
   const m = WITNESS_MACHINES[w.provider];
   const { currency, label } = CATALOG.providers[w.provider];
+  const machine = w.telemetry ? TELEMETRY_MACHINE : m;
+  const volume = w.telemetry ? w.telemetry.disk * TELEMETRY_MACHINE.volumeGiB : 0;
   return {
-    monthly: m.monthly + m.ipMonthly,
+    monthly: machine.monthly + m.ipMonthly + volume,
     currency,
-    lines: [`${label} ${m.type}: ${m.monthly.toFixed(2)} ${currency}`, `${m.ipNote}: ${m.ipMonthly.toFixed(2)} ${currency}`],
+    lines: [
+      `${label} ${machine.type}: ${machine.monthly.toFixed(2)} ${currency}`,
+      `${m.ipNote}: ${m.ipMonthly.toFixed(2)} ${currency}`,
+      ...(w.telemetry ? [`volume of ${w.telemetry.disk} GiB for the metrics: ${volume.toFixed(2)} ${currency}`] : []),
+    ],
   };
 }

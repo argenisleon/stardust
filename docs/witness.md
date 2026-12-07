@@ -119,6 +119,7 @@ Con un solo testigo funciona, pero si se cae ese testigo, los dominios dejan de 
 
 - **El testigo es una sola máquina.** Si se cae, el tráfico y las bases de datos siguen igual, pero nadie avisa. Por ahora no hay nada que vigile al testigo.
 - **Al reemplazar la máquina se pierde la lista de clústeres.** Se rellena con el siguiente informe de cada uno, pero un clúster que ya estuviera caído en ese momento no aparece hasta que vuelva.
+- **Las métricas son aparte.** Con `telemetry` en su spec, el testigo guarda también las métricas de los clústeres y las muestra en Grafana: [telemetria.md](telemetria.md).
 - **Solo vigila lo que los clústeres informan.** Todavía no revisa desde fuera que las apps respondan.
 - **No decide nada.** Avisa, pero no hace el failover. Eso sigue siendo `stardust failover`.
 

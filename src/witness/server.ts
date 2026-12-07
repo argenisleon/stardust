@@ -12,6 +12,10 @@ import { zoneChanges } from "./dns.js";
  * PING_KEY, FROM and TO with SMTP_URL (smtps://user:password@host:465), NTFY_URL
  * (https://ntfy.sh/<topic>), PORT (443). The certificate and its key are read
  * from TLS_CERT and TLS_KEY, or from systemd's credentials directory.
+ *
+ * With telemetry (telemetry.ts), INGEST_KEY lets the clusters write metrics
+ * to VictoriaMetrics, and VIEW_KEY reads them and opens Grafana: both listen
+ * on the machine alone, at VM_URL and GRAFANA_URL.
  */
 export function serverSource(): string {
   return `import { Database } from "bun:sqlite";
@@ -181,6 +185,39 @@ async function tick() {
 setInterval(tick, Number(env.TICK_MS ?? 60000));
 
 const authorized = (req) => req.headers.get("authorization") === "Bearer " + env.PING_KEY;
+const VM_URL = env.VM_URL ?? "http://127.0.0.1:8428";
+const GRAFANA_URL = env.GRAFANA_URL ?? "http://127.0.0.1:3000";
+const keyed = (req, key) => !!key && req.headers.get("authorization") === "Bearer " + key;
+
+/** Passes a request on to a service of this machine, without the key; Grafana's user is set here only. */
+async function forward(req, url, base, user) {
+  const headers = new Headers(req.headers);
+  for (const h of ["authorization", "host", "x-stardust-user", "origin", "cookie"]) headers.delete(h);
+  if (user) headers.set("x-stardust-user", user);
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+  try {
+    const res = await fetch(base + url.pathname + url.search, { method: req.method, headers, body, redirect: "manual", decompress: false });
+    const out = new Headers(res.headers);
+    out.delete("set-cookie");
+    return new Response(res.body, { status: res.status, headers: out });
+  } catch (err) {
+    return new Response("telemetry is not running: " + err.message, { status: 502 });
+  }
+}
+
+/** The routes of telemetry, or null for the others. */
+function telemetry(req, url) {
+  if (!env.INGEST_KEY) return null;
+  if (url.pathname === "/api/v1/write") {
+    if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+    return keyed(req, env.INGEST_KEY) ? forward(req, url, VM_URL) : new Response("forbidden", { status: 403 });
+  }
+  const read = /^\\/api\\/v1\\/(query|query_range|series|labels|label\\/[^/]+\\/values|status\\/tsdb)$/.test(url.pathname);
+  const grafana = url.pathname === "/grafana" || url.pathname.startsWith("/grafana/");
+  if (!read && !grafana) return null;
+  if (!keyed(req, env.VIEW_KEY)) return new Response("forbidden", { status: 403 });
+  return grafana ? forward(req, url, GRAFANA_URL, "admin") : forward(req, url, VM_URL);
+}
 const server = Bun.serve({
   port: Number(env.PORT ?? 443),
   tls: { cert, key },
@@ -206,6 +243,8 @@ const server = Bun.serve({
       const z = storedZone();
       return z ? Response.json(z) : new Response("no zone", { status: 404 });
     }
+    const metrics = telemetry(req, url);
+    if (metrics) return metrics;
     if (!authorized(req)) return new Response("forbidden", { status: 403 });
     if (req.method === "GET" && url.pathname === "/status") {
       return Response.json({ now: Date.now(), checks: db.query("SELECT * FROM checks ORDER BY name").all() });

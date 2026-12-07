@@ -108,6 +108,9 @@ const DbSize = z.number().int().min(1).max(16384).default(10);
  * What `apply` installs in the cluster after the machines, in this order, and
  * before the apps. Databases are created once; one that leaves the list is kept.
  */
+/** Another spec, from the folder of this one: both are deployed from the same place. */
+const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
+
 const Platform = z.object({
   /** Volumes on DigitalOcean disks; databases need them. */
   storage: z.boolean().default(false),
@@ -117,10 +120,12 @@ const Platform = z.object({
   postgres: z.array(z.object({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) }).strict()).default([]),
   /** For queues and caches, one instance each, kept on its disk and never evicting (redis.ts). GiB of disk; memory of the instance. */
   redis: z.array(z.object({ name: DbName, size: DbSize.default(1), memory: Memory.default("256Mi") }).strict()).default([]),
+  /**
+   * Sends the metrics of the nodes, pods and databases to a witness that keeps
+   * them (telemetry.ts), by the path to its spec, from the folder of this one.
+   */
+  telemetry: z.object({ witness: SpecPath }).strict().optional(),
 }).strict();
-
-/** Another spec, from the folder of this one: both are deployed from the same place. */
-const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
 
 const SpecObject = z
   .object({

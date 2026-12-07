@@ -83,7 +83,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              With --remove --yes, stop watching it
   witness    For a witness spec (docs/witness.md): a small machine on a third provider that the
              clusters report to. Without options, save a plan and print its cost; --plan-id <id>
-             creates or changes it; --test sends a test alert; --remove --yes deletes it
+             creates or changes it; --test sends a test alert; --remove --yes deletes it.
+             With telemetry (docs/telemetria.md): --query <PromQL> reads the metrics; --open
+             serves its Grafana on this computer
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -97,7 +99,7 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean };
+type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean };
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
@@ -109,6 +111,29 @@ const testWitness: WitnessAction = async (w, _file, _values, witness) => {
   const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
   if (!password) throw new SpecError("The test needs STARDUST_BACKUP_PASSWORD: the witness's key comes from it.");
   console.log(await witness.testWitness(w, password));
+};
+
+const backupPassword = (): string => {
+  const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
+  if (!password) throw new SpecError("Reading the telemetry needs STARDUST_BACKUP_PASSWORD: the key that reads it comes from it.");
+  return password;
+};
+
+const queryWitness: WitnessAction = async (w, _file, values) => {
+  const { queryTelemetry } = await import("./witness/telemetry-client.js");
+  console.log(await queryTelemetry(w, backupPassword(), values.query!));
+};
+
+const openWitness: WitnessAction = async (w) => {
+  const { openTelemetry } = await import("./witness/telemetry-client.js");
+  const page = await openTelemetry(w, backupPassword());
+  console.log(`Grafana of witness '${w.name}': ${page.url}
+Open it in the browser; it stays open for 2 hours, or until Ctrl+C.`);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 2 * 60 * 60_000);
+    process.once("SIGINT", () => { clearTimeout(timer); resolve(); });
+  });
+  page.close();
 };
 
 const applyWitness: WitnessAction = async (w, file, values, witness) => {
@@ -128,7 +153,7 @@ async function witnessCommand(file: string, values: WitnessValues): Promise<void
   const w = parseWitness(await readFile(file, "utf8"));
   // Its token may be kept with credentials-set, like a cluster's.
   await (await import("./credentials.js")).loadCredentials(w);
-  const action = values.remove ? removeWitness : values.test ? testWitness : values["plan-id"] ? applyWitness : planWitness;
+  const action = values.remove ? removeWitness : values.test ? testWitness : values.query ? queryWitness : values.open ? openWitness : values["plan-id"] ? applyWitness : planWitness;
   await action(w, file, values, await import("./witness/index.js"));
 }
 
@@ -161,6 +186,8 @@ async function main(): Promise<void> {
       sync: { type: "boolean", default: false },
       remove: { type: "boolean", default: false },
       test: { type: "boolean", default: false },
+      query: { type: "string" },
+      open: { type: "boolean", default: false },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
@@ -284,7 +311,7 @@ async function main(): Promise<void> {
       const dir = engine.workdir(spec);
       const applied = await engine.loadApplied(dir);
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m) });
+      const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
       console.log(lines.join("\n"));
       break;
     }

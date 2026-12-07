@@ -74,5 +74,5 @@ export async function applyPlatformChange(t: Target, id: string): Promise<string
   const { dir, run } = await deployed(t.spec);
   await takeReview(dir, "platform", id, await inputs(t));
   const { applyPlatform } = await import("./platform.js");
-  return (await applyPlatform(t.spec, run, { dir })).join("\n");
+  return (await applyPlatform(t.spec, run, { dir, baseDir: t.baseDir })).join("\n");
 }

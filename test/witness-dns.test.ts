@@ -119,7 +119,7 @@ test("copyCertificates: the apps' certificates, from the main cluster, keeping w
 
 test("witness with dns: PowerDNS installed, port 53 open over UDP and TCP, and its keys in the settings", () => {
   const w = parseWitness(`witness: { name: t, provider: hetzner, region: fsn1, dns: { zone: ${dns.zone}, nameserver: ${dns.nameserver} } }`);
-  const doc = YAML.parse(cloudInit(w.dns)) as { packages: string[]; runcmd: unknown[] };
+  const doc = YAML.parse(cloudInit(w)) as { packages: string[]; runcmd: unknown[] };
   assert.ok(doc.packages.includes("pdns-backend-lmdb"));
   assert.match(JSON.stringify(doc.runcmd), /dns-setup.sh/);
   const setup = dnsSetup(dns);

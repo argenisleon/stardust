@@ -5,7 +5,7 @@ import { installStorage, storageToken } from "./storage.js";
 
 /**
  * The `platform` section of the spec: what `apply` installs after the machines
- * and before the apps, in this order: volumes, MySQL, PostgreSQL, Redis. Each step can
+ * and before the apps, in this order: volumes, MySQL, PostgreSQL, Redis, telemetry. Each step can
  * run again. Databases are created once; one that leaves the spec is kept, and
  * `apply` says so: deleting data is never a side effect of editing the file.
  */
@@ -16,6 +16,8 @@ export interface PlatformOptions {
   dir: string;
   log?: (message: string) => void;
   env?: Record<string, string | undefined>;
+  /** The folder of the spec, which the path to the witness of telemetry starts from. */
+  baseDir?: string;
 }
 
 const ofKind = async (run: Kubectl, kind: string, namespace: string, label?: string): Promise<string[]> => {
@@ -70,6 +72,7 @@ export function platformNeeds(spec: Spec, env: Record<string, string | undefined
   if (!p) return undefined;
   // The same check as the storage command.
   if (p.storage) storageToken(spec, env);
+  if (p.telemetry && !env.STARDUST_BACKUP_PASSWORD?.trim()) throw new SpecError("Telemetry needs STARDUST_BACKUP_PASSWORD: the key the cluster sends its metrics with comes from it, as the witness's.");
   if (!p.mysql.length && !p.postgres.length) return undefined;
   const config = backupConfig(env);
   if (!config) throw new SpecError("The databases of platform need the STARDUST_BACKUP_ variables for their backups; see docs/postgresql.md.");
@@ -85,7 +88,19 @@ export function describePlatform(spec: Spec): string[] {
     ...p.mysql.map((d) => `MySQL '${d.name}' (${d.size} GiB)`),
     ...p.postgres.map((d) => `PostgreSQL '${d.name}' (${d.instances} x ${d.size} GiB)`),
     ...p.redis.map((r) => `Redis '${r.name}' (${r.memory} of memory, ${r.size} GiB of disk)`),
+    ...(p.telemetry ? [`telemetry: metrics of the nodes, pods and databases sent to the witness of ${p.telemetry.witness}`] : []),
   ];
+}
+
+/** Telemetry as the spec says: installed and kept up to date, or taken out. */
+async function telemetryStep(spec: Spec, run: Kubectl, opts: PlatformOptions, env: Record<string, string | undefined>): Promise<string[]> {
+  const t = await import("./telemetry.js");
+  if (!spec.platform?.telemetry) return t.removeTelemetry(run);
+  if (!opts.baseDir) throw new SpecError("Telemetry reads the witness's spec from the folder of the cluster's: give the spec file (specFile), not its text.");
+  const w = await t.telemetryWitness(spec, opts.baseDir);
+  const { witnessEndpoint } = await import("./witness/index.js");
+  const endpoint = await witnessEndpoint(w);
+  return t.installTelemetry(spec, w, run, { endpoint, password: env.STARDUST_BACKUP_PASSWORD!.trim(), log: opts.log });
 }
 
 /** Installs what the spec asks for and is missing. Returns one line per piece. */
@@ -131,6 +146,8 @@ export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOpti
     }
   }
   if (p.redis.length) lines.push(...(await applyRedis(spec, before, run, log)));
+  // After the databases, so each gets its exporter.
+  lines.push(...(await telemetryStep(spec, run, opts, env)));
   // Never deleted here: removing a line of the spec must not remove data.
   // The copies a standby keeps are its standby section's (the old main's own are replaced there).
   const wanted = new Set([...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name).concat(spec.standby?.databases ?? []));

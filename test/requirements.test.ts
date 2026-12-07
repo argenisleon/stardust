@@ -101,7 +101,10 @@ adminCidrs: ["203.0.113.7/32"]
 controlPlane: { count: 3 }
 pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   const { witnessRequirements } = await import("../src/requirements.js");
-  const witness = (["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!);
+  const witness = [
+    ...(["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!),
+    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30 } })[0]!,
+  ];
   for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...witness]) {
     for (const p of r.permissions) assert.ok(doc.includes(`\`${p}\``), `${r.name}: ${p} is not in docs/tokens.md`);
   }

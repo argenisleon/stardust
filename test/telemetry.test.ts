@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import YAML from "yaml";
+import { platformNeeds } from "../src/platform.js";
+import { witnessRequirements } from "../src/requirements.js";
+import { parseSpec } from "../src/spec.js";
+import { exporter, installTelemetry, removeTelemetry, scrapeConfig, TELEMETRY, telemetryManifests, telemetryWitness } from "../src/telemetry.js";
+import { cloudInit, compileWitness, witnessCost } from "../src/witness/compile.js";
+import { parseWitness, telemetryKeys, witnessSettings } from "../src/witness/spec.js";
+import { formatSamples, openTelemetry, queryTelemetry } from "../src/witness/telemetry-client.js";
+import { dashboard, telemetryFiles, TELEMETRY_RELEASES } from "../src/witness/telemetry.js";
+import { tempDir } from "./tmp.js";
+
+type Obj = Record<string, any>;
+
+const witness = (extra = "telemetry: {}", provider = "digitalocean") => parseWitness(`witness:\n  name: w\n  provider: ${provider}\n  region: nyc3\n  ${extra}\n`);
+const cluster = (platform = "{ telemetry: { witness: w.yaml } }") => parseSpec(`
+name: shop
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: ${platform}`);
+const endpoint = { url: "https://203.0.113.9", ca: "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n" };
+
+test("witness spec: telemetry has a disk and a retention, and only on DigitalOcean", () => {
+  assert.deepEqual(witness().telemetry, { disk: 20, retention: 30 });
+  assert.deepEqual(witness("telemetry: { disk: 50, retention: 90 }").telemetry, { disk: 50, retention: 90 });
+  assert.throws(() => witness("telemetry: { disk: 5 }"));
+  assert.throws(() => witness("telemetry: { retention: 1 }"));
+  assert.throws(() => witness("telemetry: {}", "hetzner"), /only available on DigitalOcean/);
+  assert.equal(witness("").telemetry, undefined);
+});
+
+test("cluster spec: platform.telemetry names a witness spec next to it, and needs the backup password", () => {
+  assert.equal(cluster().platform?.telemetry?.witness, "w.yaml");
+  assert.throws(() => cluster("{ telemetry: { witness: /etc/w.yaml } }"), /from the folder of this spec/);
+  assert.throws(() => platformNeeds(cluster(), {}), /STARDUST_BACKUP_PASSWORD/);
+  assert.equal(platformNeeds(cluster(), { STARDUST_BACKUP_PASSWORD: "pw" }), undefined);
+});
+
+test("telemetryWitness: reads the witness from the folder of the cluster's spec, and wants telemetry on it", async () => {
+  const dir = tempDir("telemetry-");
+  writeFileSync(path.join(dir, "w.yaml"), "witness: { name: w, provider: digitalocean, region: nyc3, telemetry: {} }\n");
+  writeFileSync(path.join(dir, "plain.yaml"), "witness: { name: p, provider: digitalocean, region: nyc3 }\n");
+  assert.equal((await telemetryWitness(cluster(), dir)).name, "w");
+  await assert.rejects(telemetryWitness(cluster("{ telemetry: { witness: plain.yaml } }"), dir), /keeps no telemetry/);
+  await assert.rejects(telemetryWitness(cluster("{ telemetry: { witness: gone.yaml } }"), dir), /not there next to the spec/);
+});
+
+test("telemetry keys: one writes, the other reads, both from the backup password and apart from the others", () => {
+  const { ingest, view } = telemetryKeys("pw");
+  assert.notEqual(ingest, view);
+  assert.notEqual(ingest, telemetryKeys("other").ingest);
+  const env = { STARDUST_BACKUP_PASSWORD: "pw", STARDUST_NTFY_URL: "https://ntfy.sh/x" };
+  const { file } = witnessSettings(env, witness());
+  assert.ok(file.includes(`INGEST_KEY='${ingest}'`) || file.includes(`INGEST_KEY=${ingest}`), file);
+  assert.ok(file.includes(view));
+  assert.ok(!/='?pw'?$/m.test(file));
+  assert.ok(!witnessSettings(env, witness("")).file.includes("INGEST_KEY"));
+});
+
+test("compileWitness: with telemetry, a bigger machine and a volume of its own that outlives it", () => {
+  const w = witness("telemetry: { disk: 40 }");
+  const tf = compileWitness(w) as Obj;
+  const volume = tf.resource.digitalocean_volume.telemetry;
+  assert.deepEqual([volume.name, volume.size, volume.initial_filesystem_type], ["stardust-telemetry-w", 40, "ext4"]);
+  const droplet = tf.resource.digitalocean_droplet.this;
+  assert.equal(droplet.size, "s-1vcpu-2gb");
+  assert.deepEqual(droplet.volume_ids, ["${digitalocean_volume.telemetry.id}"]);
+  // Only 443 is open: VictoriaMetrics and Grafana listen on the machine alone.
+  const ports = tf.resource.digitalocean_firewall.this.inbound_rule.map((r: Obj) => r.port_range);
+  assert.ok(!ports.includes("8428") && !ports.includes("3000"));
+
+  const plain = compileWitness(witness("")) as Obj;
+  assert.equal(plain.resource.digitalocean_volume, undefined);
+  assert.equal(plain.resource.digitalocean_droplet.this.size, "s-1vcpu-1gb");
+  assert.equal(plain.resource.digitalocean_droplet.this.volume_ids, undefined);
+});
+
+test("witnessCost: the bigger machine and the volume", () => {
+  const cost = witnessCost(witness("telemetry: { disk: 40 }"));
+  assert.equal(cost.monthly, 12 + 4);
+  assert.match(cost.lines.join("\n"), /volume of 40 GiB for the metrics: 4\.00/);
+  assert.equal(witnessCost(witness("")).monthly, 6);
+});
+
+test("cloudInit: VictoriaMetrics and Grafana checked against their digests, listening on the machine alone", () => {
+  const w = witness("telemetry: { retention: 90 }");
+  const files = new Map(telemetryFiles(w).map(([p, content]) => [p, content]));
+  const setup = files.get("/opt/stardust-witness/telemetry-setup.sh")!;
+  for (const r of Object.values(TELEMETRY_RELEASES)) {
+    assert.match(r.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(setup.includes(r.url) && setup.includes(`echo '${r.sha256}`), r.url);
+  }
+  assert.match(setup, /scsi-0DO_Volume_stardust-telemetry-w/);
+  const vm = files.get("/etc/systemd/system/victoria-metrics.service")!;
+  assert.match(vm, /-retentionPeriod=90d/);
+  assert.match(vm, /-httpListenAddr=127\.0\.0\.1:8428/);
+  assert.match(files.get("/etc/systemd/system/grafana-server.service.d/stardust.conf")!, /GF_SERVER_HTTP_ADDR=127\.0\.0\.1/);
+  const doc = YAML.parse(cloudInit(w)) as { runcmd: string[][] };
+  assert.deepEqual(doc.runcmd.find((c) => c.includes("/opt/stardust-witness/telemetry-setup.sh")), ["sh", "/opt/stardust-witness/telemetry-setup.sh"]);
+  assert.ok(!cloudInit(witness("")).includes("telemetry"));
+});
+
+test("dashboard: every panel reads the chosen clusters, and the grid does not overlap", () => {
+  const d = dashboard() as Obj;
+  const panels = d.panels.filter((p: Obj) => p.type === "timeseries");
+  assert.ok(panels.length >= 15);
+  for (const p of panels) for (const t of p.targets) assert.match(t.expr, /cluster=~"\$cluster"/, p.title);
+  const cells = new Set<string>();
+  for (const p of d.panels as Obj[]) {
+    for (let x = p.gridPos.x; x < p.gridPos.x + p.gridPos.w; x++) {
+      for (let y = p.gridPos.y; y < p.gridPos.y + p.gridPos.h; y++) {
+        assert.ok(!cells.has(`${x},${y}`), `${p.title} overlaps`);
+        cells.add(`${x},${y}`);
+      }
+    }
+  }
+});
+
+test("telemetryManifests: vmagent writes with the key that only writes, trusting the witness's certificate", () => {
+  const items = telemetryManifests("shop", endpoint, "ingest-key") as Obj[];
+  const ns = items.find((i) => i.kind === "Namespace")!;
+  assert.equal(ns.metadata.name, TELEMETRY.namespace);
+  assert.equal(items.find((i) => i.kind === "Secret")!.stringData.ingest, "ingest-key");
+  const config = items.find((i) => i.kind === "ConfigMap" && i.metadata.name === "vmagent")!;
+  assert.equal(config.data["ca.crt"], endpoint.ca);
+  const vmagent = items.find((i) => i.kind === "Deployment" && i.metadata.name === "vmagent")!;
+  const args: string[] = vmagent.spec.template.spec.containers[0].args;
+  assert.ok(args.includes("-remoteWrite.url=https://203.0.113.9/api/v1/write"));
+  assert.ok(args.includes("-remoteWrite.label=cluster=shop"));
+  assert.ok(args.includes("-remoteWrite.bearerTokenFile=/key/ingest"));
+  assert.ok(!JSON.stringify(vmagent).includes("ingest-key"));
+  // Every image is pinned by digest.
+  for (const image of JSON.stringify(items).match(/"image":"[^"]+"/g)!) assert.match(image, /@sha256:[0-9a-f]{64}"$/);
+  // kube-state-metrics never lists secrets.
+  const ksm = items.find((i) => i.kind === "ClusterRole" && i.metadata.name === "stardust-kube-state-metrics")!;
+  assert.ok(!JSON.stringify(ksm.rules).includes("secrets"));
+  const jobs = (scrapeConfig().scrape_configs as Obj[]).map((j) => j.job_name);
+  assert.deepEqual(jobs, ["node", "kubelet", "cadvisor", "kube-state-metrics", "databases", "apps"]);
+});
+
+test("exporter: reads each database with the password of its own secret, on a port named metrics", () => {
+  const mysql = exporter({ engine: "mysql", name: "shop" }) as Obj;
+  const c = mysql.spec.template.spec.containers[0];
+  assert.equal(mysql.metadata.namespace, TELEMETRY.databases);
+  assert.deepEqual(c.env[0].valueFrom.secretKeyRef, { name: "shop-app", key: "root-password" });
+  assert.equal(c.ports[0].name, "metrics");
+  assert.equal(mysql.spec.template.metadata.labels["stardust.dev/database"], "shop");
+  const redis = exporter({ engine: "redis", name: "queue" }) as Obj;
+  const r = redis.spec.template.spec.containers[0];
+  assert.deepEqual(r.env.find((e: Obj) => e.name === "REDIS_PASSWORD").valueFrom.secretKeyRef, { name: "queue-redis", key: "password" });
+  assert.equal(redis.metadata.labels[TELEMETRY.exporterLabel], "redis");
+});
+
+/** A cluster with these statefulsets and exporters, keeping what kubectl is asked. */
+function kube(sets: Obj[], exporters: string[] = [], hasNamespace = true) {
+  const calls: string[][] = [];
+  const applied: Obj[] = [];
+  const list = (items: Obj[]) => JSON.stringify({ items });
+  const run = async (args: string[], stdin?: string) => {
+    calls.push(args);
+    if (args[0] === "apply") applied.push(...(JSON.parse(stdin!) as { items: Obj[] }).items);
+    if (args[0] === "get" && args[1] === "statefulsets") return list(sets);
+    if (args[0] === "get" && args[1] === "deployments") return list(exporters.map((name) => ({ metadata: { name } })));
+    if (args[0] === "get" && args[1] === "namespace") return hasNamespace ? `namespace/${TELEMETRY.namespace}` : "";
+    return "";
+  };
+  return { run, calls, applied };
+}
+
+test("installTelemetry: an exporter per MySQL and Redis, and the ones of databases that are gone are deleted", async () => {
+  const k = kube([
+    { metadata: { name: "shop", labels: { "stardust.dev/mysql": "shop" } } },
+    { metadata: { name: "queue", labels: { "stardust.dev/redis": "queue" } } },
+    { metadata: { name: "other" } },
+  ], ["shop-exporter", "old-exporter"]);
+  const lines = await installTelemetry(cluster(), witness(), k.run, { endpoint, password: "pw" });
+  const exporters = k.applied.filter((i) => i.metadata.namespace === TELEMETRY.databases).map((i) => i.metadata.name);
+  assert.deepEqual(exporters, ["shop-exporter", "queue-exporter"]);
+  assert.equal(k.applied.find((i) => i.kind === "Secret")!.stringData.ingest, telemetryKeys("pw").ingest);
+  assert.deepEqual(k.calls.find((c) => c[0] === "delete"), ["delete", "deployment", "old-exporter", "-n", TELEMETRY.databases, "--ignore-not-found"]);
+  assert.match(lines[0]!, /with exporters for shop, queue/);
+});
+
+test("removeTelemetry: takes it out once, and says the metrics stay on the witness", async () => {
+  const k = kube([]);
+  assert.match((await removeTelemetry(k.run)).join(), /stay on the witness/);
+  assert.ok(k.calls.some((c) => c.join(" ").startsWith(`delete namespace ${TELEMETRY.namespace}`)));
+  const none = kube([], [], false);
+  assert.deepEqual(await removeTelemetry(none.run), []);
+  assert.equal(none.calls.length, 1);
+});
+
+test("formatSamples: one line per series, with its labels and its last value", () => {
+  assert.match(formatSamples([]), /No data/);
+  assert.equal(formatSamples([{ metric: { __name__: "up", cluster: "shop" }, value: [1, "1"] }]), 'up{cluster="shop"} 1');
+  assert.equal(formatSamples([{ metric: { cluster: "shop" }, values: [[1, "2"], [2, "3"]] }]), '{cluster="shop"} 3');
+});
+
+test("queryTelemetry: asks with the key that reads, and says why it fails", async () => {
+  const seen: { url: string; auth: string | null }[] = [];
+  const request = (async (url: string, init: RequestInit) => {
+    seen.push({ url, auth: new Headers(init.headers).get("authorization") });
+    if (url.includes("bad")) return Response.json({ status: "error", error: "parse error" }, { status: 422 });
+    return Response.json({ status: "success", data: { result: [{ metric: { __name__: "up", cluster: "shop" }, value: [1, "1"] }] } });
+  }) as unknown as typeof fetch;
+  const find = async () => endpoint;
+  assert.equal(await queryTelemetry(witness(), "pw", "up", { find, request }), 'up{cluster="shop"} 1');
+  assert.deepEqual(seen[0], { url: "https://203.0.113.9/api/v1/query?query=up", auth: `Bearer ${telemetryKeys("pw").view}` });
+  await assert.rejects(queryTelemetry(witness(), "pw", "bad(", { find, request }), /parse error/);
+  await assert.rejects(queryTelemetry(witness(""), "pw", "up", { find, request }), /keeps no telemetry/);
+  const forbidden = (async () => new Response("forbidden", { status: 403 })) as unknown as typeof fetch;
+  await assert.rejects(queryTelemetry(witness(), "pw", "up", { find, request: forbidden }), /another STARDUST_BACKUP_PASSWORD/);
+});
+
+test("openTelemetry: only the address it gives opens Grafana, which gets the key; the browser never sees it", async () => {
+  const seen: { url: string; auth: string | null; cookie: string | null }[] = [];
+  const request = (async (url: string, init: RequestInit) => {
+    const h = new Headers(init.headers);
+    seen.push({ url, auth: h.get("authorization"), cookie: h.get("cookie") });
+    return new Response("grafana", { status: 302, headers: { location: "https://203.0.113.9/grafana/login" } });
+  }) as unknown as typeof fetch;
+  const page = await openTelemetry(witness(), "pw", { find: async () => endpoint, request });
+  try {
+    const base = new URL(page.url).origin;
+    assert.equal((await fetch(`${base}/grafana/`)).status, 403);
+    assert.equal((await fetch(`${base}/open/wrong`, { redirect: "manual" })).status, 403);
+    const open = await fetch(page.url, { redirect: "manual" });
+    assert.equal(open.status, 302);
+    const cookie = open.headers.get("set-cookie")!.split(";")[0]!;
+    assert.ok(!cookie.includes(telemetryKeys("pw").view));
+    const res = await fetch(`${base}/grafana/d/stardust/stardust?orgId=1`, { headers: { cookie }, redirect: "manual" });
+    assert.equal(res.headers.get("location"), "/grafana/login");
+    assert.deepEqual(seen, [{ url: "https://203.0.113.9/grafana/d/stardust/stardust?orgId=1", auth: `Bearer ${telemetryKeys("pw").view}`, cookie: null }]);
+    assert.equal((await fetch(`${base}/api/v1/query`, { headers: { cookie } })).status, 404);
+  } finally {
+    page.close();
+  }
+});
+
+test("witnessRequirements: telemetry needs the token to make and attach volumes", () => {
+  const perms = witnessRequirements(witness())[0]!.permissions;
+  assert.ok(perms.includes("block_storage: create, read, update, delete"));
+  assert.ok(!witnessRequirements(witness(""))[0]!.permissions.some((p) => p.startsWith("block_storage")));
+});

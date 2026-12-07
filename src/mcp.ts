@@ -730,6 +730,57 @@ server.registerTool(
   },
 );
 
+/** The Grafana pages served from this process, one per witness. */
+const telemetryPages = new Map<string, import("./witness/telemetry-client.js").TelemetryPage>();
+
+const telemetryPassword = (): string => {
+  const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
+  if (!password) throw new Error("Reading the telemetry needs STARDUST_BACKUP_PASSWORD, the witness's key: save it with credentials for the witness spec.");
+  return password;
+};
+
+server.registerTool(
+  "telemetry_query",
+  {
+    title: "Telemetry query",
+    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetria.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Changes nothing.",
+    inputSchema: { specFile: witnessFileArg, query: z.string().min(1).describe("A PromQL (MetricsQL) expression") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, query }) => {
+    try {
+      const { w } = await witnessAt(specFile);
+      const { queryTelemetry } = await import("./witness/telemetry-client.js");
+      return text(await queryTelemetry(w, telemetryPassword(), query));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "telemetry_open",
+  {
+    title: "Open telemetry dashboards",
+    description: "Serves the Grafana of a witness with telemetry on this computer and returns an address for the user to open in their browser: no password, the key stays here. It stays up 2 hours or until this server stops; calling it again gives a new address. Call it when the user wants to see the dashboards; to answer a question yourself, use telemetry_query.",
+    inputSchema: { specFile: witnessFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { w } = await witnessAt(specFile);
+      const { openTelemetry } = await import("./witness/telemetry-client.js");
+      telemetryPages.get(w.name)?.close();
+      const page = await openTelemetry(w, telemetryPassword());
+      telemetryPages.set(w.name, page);
+      return text(`Grafana of witness '${w.name}': ${page.url}
+Give the user this address to open in their browser; it works only on this computer, for 2 hours.`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
 server.registerTool(
   "restore_state_plan",
   {
