@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta) y con el [DNS de un testigo](witness.md#prueba-del-dns). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago) y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago) y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -107,7 +107,22 @@ En DigitalOcean, el 6 de diciembre de 2026: `rj-a` en nyc3 (principal), `rj-b` e
 | Parar la app de B | El testigo respondió con A en 3 s, y A sirvió HTTPS con certificado válido. Al volver la app de B, el DNS volvió a B. |
 | Borrar | A y B, 15 recursos y 2 discos cada uno; el testigo, 6. Sin máquinas, discos, balanceadores, IP ni etiquetas de discos en la cuenta, y los registros de prueba de Cloudflare borrados. |
 
-Sin probar: con `traffic: cloudflare` (A queda desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente), y con A sin responder durante el failover.
+### Prueba con A sin responder
+
+En DigitalOcean, el 6 de diciembre de 2026: `dn-a` en nyc3 (principal), `dn-b` en tor1 (suplente) y el testigo en sfo3, como en la prueba anterior. Esta vez A se apagó de golpe, sin avisar a nadie: las 3 máquinas, desde la API de DigitalOcean.
+
+| Paso | Resultado |
+|---|---|
+| Crear A, y B como suplente | A en 7 min 50 s. El primer `apply` de B se detuvo, como debe: el firewall de A no dejaba a los nodos de B llegar al 30432, y dijo qué poner en `inbound`. Con eso en A (solo el firewall), B quedó en sincronía con A. |
+| 100 filas en A; apagar las 3 máquinas de A | El testigo dio la IP de B a los 28 s. |
+| `failover b.yaml --yes` con A apagado | 2 min 50 s. Dijo «'dn-a' does not answer. If it comes back, its apps will run against its old databases». B tenía las 100 filas, quedó marcada `took-over-from=dn-a`, aceptó 50 filas más y sirvió HTTPS con certificado válido. |
+| Encender A | Volvió solo, con su app sirviendo (200) sobre su base vieja, que acepta escrituras: se le escribieron 10 filas. El DNS **siguió en B**, aunque A respondía otra vez. |
+| A como suplente de B | El `plan` de A no cambió máquinas. El `apply` tardó 2 min 38 s: borró la base vieja con sus discos y copió las 150 filas de B. Las 10 filas escritas en A después del failover se perdieron, como se avisa. A sigue a B en sincronía (una fila nueva en B llegó a A) y el DNS va a B, con A de respaldo. En DigitalOcean, 4 discos y ninguno suelto. |
+| Borrar | A, B, el testigo y los registros de Cloudflare. |
+
+Lo que se cambió: el `plan` de un suplente ahora dice que lo escrito en él después del failover se pierde (antes solo decía que borraba la base).
+
+Sin probar: con `traffic: cloudflare` (A queda desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente).
 
 ## Límites
 

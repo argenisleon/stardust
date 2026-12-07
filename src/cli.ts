@@ -251,7 +251,7 @@ async function main(): Promise<void> {
       }
       if (spec.standby) {
         console.error(`apply then follows, in sync, ${spec.standby.databases.join(", ")} of the cluster of ${spec.standby.of}${spec.standby.traffic ? `, and puts ${spec.standby.traffic === "cloudflare" ? "Cloudflare" : "the DNS of the witnesses"} in front of both clusters` : ""}.`);
-        console.error(`If that cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there.`);
+        console.error(`If that cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost.`);
       }
       if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
       break;

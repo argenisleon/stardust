@@ -33,6 +33,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-05 y 06 | Testigo: crear, `--test`, «no responde», «resuelto», reemplazo | DigitalOcean, sfo3 (testigo) + nyc3 | Creado en 2 min 7 s; «no responde» en 3 min 51 s | [witness.md](witness.md#prueba) |
 | 2026-12-06 | DNS en el testigo (PowerDNS) y `failover` | DigitalOcean nyc3 / tor1 / sfo3 + Cloudflare | DNS en B en unos 6 s (30 s en resolvers); `failover` en 72 s | [witness.md](witness.md#prueba-del-dns) |
 | 2026-12-06 | Vuelta: el principal viejo como suplente del nuevo (A → B → A) | DigitalOcean nyc3 / tor1 / sfo3 + Cloudflare | A borró su base vieja y sus 2 discos y copió las 150 filas de B en 2 min 31 s; DNS a A en 3 s al parar B | [standby.md](standby.md#prueba-de-la-vuelta) |
+| 2026-12-06 | `failover` con el principal apagado, y su vuelta como suplente | DigitalOcean nyc3 / tor1 / sfo3 + Cloudflare | DNS en B a los 28 s; `failover` en 2 min 50 s; al volver A, el DNS siguió en B; A se reincorporó en 2 min 38 s | [standby.md](standby.md#prueba-con-a-sin-responder) |
 | 2026-12-06 | Vuelta (A → B → A) con MySQL, por el MCP | DigitalOcean | Vea la sección | [standby.md](standby.md#mysql-ida-y-vuelta-por-el-mcp) |
 | 2026-12-06 | `destroy --delete-volumes` borra también la etiqueta de los discos | DigitalOcean | Sin etiquetas `stardust-<nombre>-volumes` tras borrar 2 clústeres | [volumenes.md](volumenes.md#2-destroy) |
 | 2026-12-06 | Suplente y `failover` por el MCP | DigitalOcean, nyc3 → tor1 | `failover` en 73 s; 175 filas | [standby.md](standby.md#probado-por-el-mcp) |
@@ -56,7 +57,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
-| La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) y con A sin responder durante el failover | [standby.md](standby.md#prueba-de-la-vuelta) |
+| La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
