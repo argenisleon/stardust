@@ -43,6 +43,8 @@ test("the page lists what the spec needs and saves what is pasted, encrypted", a
   assert.match(get.body, /name="STARDUST_CSI_TOKEN"/);
   assert.match(get.body, /name="STARDUST_SECRETS_PASSWORD"/, "asks for the password when the environment lacks it");
   assert.match(get.body, /block_storage: create, read, delete/, "shows the permissions to give");
+  // With "no-referrer" Chromium sends "Origin: null" with the form, which the page refuses: nothing could be saved.
+  assert.match(get.body, /<meta name="referrer" content="same-origin">/, "the form must send its own origin");
 
   const post = await send(page.url, { method: "POST", body: form({ DIGITALOCEAN_TOKEN: "dop_v1_deploy", STARDUST_CSI_TOKEN: "", STARDUST_SECRETS_PASSWORD: PW }), headers: { origin: new URL(page.url).origin } });
   assert.equal(post.status, 200);

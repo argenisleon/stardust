@@ -25,8 +25,12 @@ label.inline{display:flex;gap:.5rem;align-items:center;margin-top:.3rem}label.in
 .state{font-weight:400;color:#6e6e73}.err{background:#fde8e8;border-radius:8px;padding:.75rem 1rem}.ok{background:#e6f4ea;border-radius:8px;padding:.75rem 1rem}
 button{padding:.6rem 1.4rem;font-size:1rem;border-radius:8px;border:0;background:#0071e3;color:#fff;cursor:pointer}`;
 
+/**
+ * The referrer holds the secret path, so it is sent to this page only. Not "no-referrer": with it a browser
+ * sends "Origin: null" with the form, which addressedHere refuses, and nothing is saved.
+ */
 export function page(title: string, body: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${esc(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="same-origin"><title>${esc(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
 }
 
 /** The field of the password that opens the encrypted files, when the process does not have it yet. */
