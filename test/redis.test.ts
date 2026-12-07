@@ -64,7 +64,7 @@ test("it is created once, and only with disks", async () => {
   await assert.rejects(createRedis(r, make({ storage: true, taken: true })), /already something called 'cola'/);
   assert.deepEqual(created, []);
   await createRedis(r, make({ storage: true }), { password: () => "pw" });
-  assert.deepEqual(created, ["Secret/cola-redis", "Service/cola", "StatefulSet/cola"]);
+  assert.deepEqual(created, ["Namespace/databases", "Secret/cola-redis", "Service/cola", "StatefulSet/cola"], "the namespace too: Redis may be the only thing in it");
   assert.ok(calls.some((l) => l.startsWith("rollout status statefulset/cola")));
 });
 

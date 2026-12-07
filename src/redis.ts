@@ -122,7 +122,9 @@ export async function createRedis(r: Redis, run: Kubectl, opts: Options = {}): P
     throw new SpecError(`There is already something called '${r.name}' among the databases of this cluster. Nothing was changed.`);
   }
   log(`Creating Redis '${r.name}'`);
-  await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: redisManifests(r, password()) }));
+  // The namespace of the databases, which may hold only Redis: as MySQL and PostgreSQL make it.
+  const ns = { apiVersion: "v1", kind: "Namespace", metadata: { name: namespace, labels: { ...labels, "pod-security.kubernetes.io/enforce": "baseline" } } };
+  await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: [ns, ...redisManifests(r, password())] }));
   await run(["rollout", "status", `statefulset/${r.name}`, ...inDb, "--timeout=10m"]);
 }
 
