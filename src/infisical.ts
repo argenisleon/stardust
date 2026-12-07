@@ -57,6 +57,18 @@ export async function credentialsFromInfisical(env: Env, cwd = process.cwd(), ru
   }
 }
 
+/**
+ * Saves one secret in the project and environment the folder is linked to, the same ones the
+ * credentials are read from. Throws when the folder is not linked.
+ */
+export async function setLinkedSecret(name: string, value: string, env: Env, cwd = process.cwd(), run: InfisicalRunner = runCli): Promise<string> {
+  const folder = linkedFolder(cwd);
+  if (!folder) throw new Error("this folder is not linked to an Infisical project: run 'infisical init' in it first");
+  const environment = env[INFISICAL_ENV] || "prod";
+  await run(["secrets", "set", `${name}=${value}`, "--env", environment, "--type", "shared", "--silent"], folder);
+  return environment;
+}
+
 /** At the start of the CLI and the MCP server: the credentials, and a line on stderr when Infisical is used. */
 export async function takeInfisicalCredentials(): Promise<void> {
   const note = await credentialsFromInfisical(process.env);

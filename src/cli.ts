@@ -14,7 +14,7 @@ import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from
 
 /** Commands that only read the spec or local files: they never need the credentials. */
 const CREDENTIALS = new Set(["check", "credentials", "credentials-set", "credentials-unset"]);
-const READ_ONLY = new Set(["validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
+const READ_ONLY = new Set(["deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
@@ -36,9 +36,14 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
 Commands that run OpenTofu (provider tokens in the environment or kept with credentials-set):
-  plan       Save a plan and print its id and changes (first deployment)
+  plan       Save a plan and print its id and changes; --save-review <file> also writes what a workflow reviews
   apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
-             --plan-id <id>, optionally --email <address>
+             --plan-id <id>, optionally --email <address>; or --reviewed <file of plan --save-review>
+             to apply the saved plan only if it is the one reviewed
+  deploy-workflow  Print the GitHub Actions workflow that plans each change of the spec in its pull request
+                 and applies the reviewed plans, and save the access to the cluster in Infisical for it:
+                 [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
+  ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   platform   Only the platform section: volumes and databases that are missing: --yes
   storage    Install volumes on DigitalOcean disks: --yes
@@ -204,6 +209,13 @@ async function main(): Promise<void> {
       "no-surge": { type: "boolean", default: false },
       "allow-control-plane-outage": { type: "boolean", default: false },
       "allow-disruption": { type: "boolean", default: false },
+      "save-review": { type: "string" },
+      reviewed: { type: "string" },
+      ip: { type: "string" },
+      close: { type: "boolean", default: false },
+      "spec-path": { type: "string" },
+      "stardust-ref": { type: "string" },
+      environment: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -232,6 +244,9 @@ async function main(): Promise<void> {
   const spec = parseSpec(text);
   // Every command that reaches a provider or the cluster may need them.
   if (!READ_ONLY.has(command)) await (await import("./credentials.js")).loadCredentials(spec);
+  const ci = await import("./ci-commands.js");
+  if (ci.CI_COMMANDS.has(command)) return ci.runCiCommand(command, file, spec, values);
+  const reviewedPlanId = await ci.beforeDeploy(command, spec, values);
 
   switch (command) {
     case "validate":
@@ -280,6 +295,7 @@ async function main(): Promise<void> {
       check(spec);
       const summary = await engine.plan(spec, engine.workdir(spec));
       console.log(JSON.stringify(summary, null, 2));
+      await ci.afterPlan(spec, values);
       const { describePlatform, platformNeeds } = await import("./platform.js");
       const pieces = describePlatform(spec);
       if (pieces.length) {
@@ -295,10 +311,12 @@ async function main(): Promise<void> {
       break;
     }
     case "apply": {
-      if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
+      const planId = values["plan-id"] ?? reviewedPlanId;
+      if (!planId) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
       const { applyWithApps, registryAuthFor } = await import("./apps.js");
-      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      const result = await applyWithApps(engine.workdir(spec), planId, { email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
       console.log(result.text);
+      await ci.afterApply(spec);
       if (result.appsFailed) process.exitCode = 1;
       break;
     }

@@ -256,6 +256,8 @@ server.registerTool(
       if (f.hasErrors) return fail(new Error(f.report));
       await loadCredentials(parsed);
       const dir = engine.workdir(parsed);
+      // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
+      await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
       // What the platform needs is checked before any machine is created, as the CLI does.
       const platform = await platformNote(parsed);
       const summary = await engine.plan(parsed, dir);
@@ -285,7 +287,9 @@ server.registerTool(
       const planned = await plannedSpec(dir);
       if (planned) await loadCredentials(planned);
       const baseDir = await planFolder(dir);
-      return text((await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}) })).text);
+      const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}) });
+      if (planned) await (await import("./ci-commands.js")).afterApply(planned);
+      return text(result.text);
     } catch (err) {
       return fail(err);
     }
@@ -362,6 +366,33 @@ server.registerTool(
       if (!found) throw new Error(`The spec has no app '${app}'. Its apps: ${(s.apps ?? []).map((a) => a.name).join(", ") || "none"}.`);
       const yaml = workflowFor(found, branch, context, dockerfile);
       return text(`Save this as .github/workflows/build-${app}.yml in the repository of '${app}', then commit and push it to ${branch ?? "main"}. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "deploy_workflow",
+  {
+    title: "Workflow that deploys the cluster from GitHub",
+    description: "For a team: returns the GitHub Actions workflow that plans every change of the spec in its pull request (the plan and the cost as a comment) and applies a plan someone with write access chose, only if the cluster has not changed since it was reviewed. So nobody needs the deploy token on their computer. Call it only for a cluster already created from this computer, with its folder linked to an Infisical project (infisical init) that holds stardust's credentials: it also saves the access to the cluster there (STARDUST_ACCESS_<NAME>, administrator access: that project must be given only to who deploys). Writes no file: save the workflow in the repository of the spec and tell the user to push it and to add the secrets INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET of a machine identity of that project (docs/ci.md). DigitalOcean only.",
+    inputSchema: {
+      specFile: specFileArg,
+      branch: z.string().optional().describe("Branch whose pushes are planned for applying. Default: main"),
+      environment: z.string().optional().describe("A GitHub environment with required reviewers that must approve each apply. Only on plans of GitHub that allow it (public repositories, or Team and above)"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, branch, environment }) => {
+    try {
+      const { spec } = await specAt(specFile);
+      const { deployWorkflowCommand } = await import("./ci-commands.js");
+      const { workflow, shared, target } = await deployWorkflowCommand(specFile, spec, { branch, environment });
+      return text(`${shared}
+Save this as ${target} in the repository of the spec, then commit and push it. Its secrets INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET come from a machine identity of the Infisical project (docs/ci.md).
+
+${workflow}`);
     } catch (err) {
       return fail(err);
     }
