@@ -39,3 +39,24 @@ export async function vultrIsoArgs(talosVersion: string, request: typeof fetch =
   const url = await vultrIsoUrl(talosVersion, request);
   return url ? ["-var", `${VULTR_ISO_VAR}=${url}`] : [];
 }
+
+/** What `tofu plan` needs for the Talos image of a provider: only Vultr downloads it from an address resolved now. */
+export const imageArgs = async (provider: string, talosVersion: string): Promise<string[]> => (provider === "vultr" ? vultrIsoArgs(talosVersion) : []);
+
+/** What to tell who reads a plan that creates the image from an address that expires. */
+export const imageWarnings = (creates: string[], args: string[]): string[] =>
+  creates.includes("vultr_iso_private.talos") && args.length
+    ? ["Apply this plan within an hour: Vultr downloads the Talos image from an address that expires then. After that, plan again."]
+    : [];
+
+/** The OpenTofu variable of the image, for the configurations that have a Vultr node. */
+export const imageVariables = (providers: string[]): Record<string, unknown> =>
+  providers.includes("vultr") ? { variable: { [VULTR_ISO_VAR]: { type: "string", default: "" } } } : {};
+
+/**
+ * What a node installs to its disk. Vultr boots the ISO and installs Talos from it: without the installer
+ * of the same version, the provider's default one is used (seen on 2026-12-07: nodes on v1.14.0 with the
+ * catalog at v1.14.7).
+ */
+export const installerOf = (provider: string): Record<string, string> =>
+  provider === "vultr" ? { image: "${data.talos_image_factory_urls.vultr.urls.installer}" } : {};

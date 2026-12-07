@@ -1,6 +1,6 @@
 import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
-import { SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
+import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
 type Obj = Record<string, unknown>;
 
@@ -438,9 +438,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       node: ipOf(n),
       config_patches: [JSON.stringify({
         machine: {
-          // Vultr boots the ISO and installs Talos to disk: without the installer of the same version, the
-          // provider's default one is used (seen on 2026-12-07: nodes on v1.14.0 with the catalog at v1.14.7).
-          install: { disk: CATALOG.providers[n.provider].installDisk, ...(n.provider === "vultr" ? { image: "${data.talos_image_factory_urls.vultr.urls.installer}" } : {}) },
+          install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },
           // On a private network the public address is not on the machine, so Talos must be told it answers there.
           ...(mesh ? {} : { certSANs: [ipOf(n)] }),
           network: { hostname: n.name },
@@ -482,7 +480,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     },
     // Credentials and project come from the environment; the location comes from the spec.
     ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
-    ...(used.includes("vultr") ? { variable: { [VULTR_ISO_VAR]: { type: "string", default: "" } } } : {}),
+    ...imageVariables(used),
     ...(Object.keys(data).length ? { data } : {}),
     resource,
     output: {

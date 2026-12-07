@@ -87,7 +87,7 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
 };
 
 /** The disk driver of the provider of a spec; refuses the providers that have none yet. */
-export function storageFlavor(spec: Spec): Flavor {
+function storageFlavor(spec: Spec): Flavor {
   const flavor = FLAVORS[spec.provider];
   if (!flavor) throw new SpecError("Volumes are only available on DigitalOcean and Vultr for now.");
   return flavor;
@@ -387,9 +387,10 @@ export async function guardVolumes(
   const nothing = async () => "";
   const marked = await markedCluster(dir);
   const provider = await storageProvider(dir, spec);
-  const flavor = flavorOf(provider);
+  // A folder marked before Vultr had volumes is DigitalOcean's.
+  const flavor = flavorOf(provider) ?? FLAVORS.digitalocean!;
   const cluster = marked ?? (spec && flavorOf(spec.provider) ? spec.name : undefined);
-  if (!cluster || !flavor) return nothing;
+  if (!cluster) return nothing;
   if (!marked) {
     // Volumes may have been installed from another computer.
     // A raw request: "get csidriver" first asks the API what kinds it has, which
