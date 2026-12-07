@@ -242,3 +242,11 @@ test("Vultr: installing says which addresses of the nodes the key of the driver 
   assert.match(await storageAdvice(vultr(), unreachable, {}), /allow the address of every node/, "a cluster that does not answer still gets the advice");
   assert.equal(await storageAdvice(spec, unreachable), "", "DigitalOcean tokens are not tied to addresses");
 });
+
+test("the Vultr disk controller runs on the control plane, whose addresses do not change with the autoscaler", () => {
+  const controller = (s: Parameters<typeof storageManifests>[0]) => (storageManifests(s, "t") as any[]).find((i) => i.kind === "StatefulSet").spec.template.spec;
+  const v = controller(vultr());
+  assert.deepEqual(v.nodeSelector, { "node-role.kubernetes.io/control-plane": "" });
+  assert.ok(v.tolerations.some((t: { key?: string }) => t.key === "node-role.kubernetes.io/control-plane"));
+  assert.equal(controller(spec).nodeSelector, undefined, "DigitalOcean keys work from any address");
+});

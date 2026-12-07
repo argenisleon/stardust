@@ -517,6 +517,9 @@ export async function executeRollout(target: Spec, dir: string, expectedId: stri
   }
   const firewalls = await checkFirewalls(target);
   if (firewalls) log(firewalls);
+  // A control plane node replaced has a new address, which the Vultr keys kept in the cluster must allow.
+  const { allowNodes } = await import("./vultr-setup.js");
+  for (const line of await allowNodes(target, (args) => engine.kubectl(dir, args))) log(line);
 }
 
 /** Runner that uses the real OpenTofu and kubectl binaries against the cluster's working directory. */

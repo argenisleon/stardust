@@ -95,14 +95,17 @@ test("a key the person made is left alone, and an unknown cluster says the nodes
   await assert.rejects(planVultrSetup(spec, {}, v.request), /STARDUST_VULTR_SETUP_KEY/);
 });
 
-test("apply allows the new nodes, and never creates a user or a key on its own", async () => {
+test("apply allows the control plane nodes, and never creates a user or a key on its own", async () => {
   const v = fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]);
-  const kubectl = async () => "198.51.100.5 198.51.100.4 198.51.100.6";
+  const asked: string[][] = [];
+  const kubectl = async (args: string[]) => (asked.push(args), "198.51.100.5");
   const env = { STARDUST_VULTR_SETUP_KEY: "s", VULTR_API_KEY: "x", STARDUST_AUTOSCALER_TOKEN: "y" };
   const lines = await allowNodes(spec, kubectl, env, v.request);
+  // The autoscaler and the disk controller run on the control plane: the nodes the autoscaler adds never matter.
+  assert.ok(asked[0]!.includes("node-role.kubernetes.io/control-plane"), "only the control plane is read");
   assert.ok(!v.calls.some((c) => c.method === "POST" && (c.path === "/users" || c.path.endsWith("/apikeys"))), "the disks user is missing, but only a plan may create it");
-  assert.deepEqual(v.calls.filter((c) => c.method === "POST").map((c) => `${c.path} ${c.body!.subnet}`), ["/users/b/ip-whitelist 198.51.100.4", "/users/b/ip-whitelist 198.51.100.5", "/users/b/ip-whitelist 198.51.100.6"]);
-  assert.match(lines.join("\n"), /stardust-shop-autoscaler: \+198.51.100.4\/32/);
+  assert.deepEqual(v.calls.filter((c) => c.method === "POST").map((c) => `${c.path} ${c.body!.subnet}`), ["/users/b/ip-whitelist 198.51.100.5"]);
+  assert.match(lines.join("\n"), /stardust-shop-autoscaler: \+198.51.100.5\/32/);
   assert.deepEqual(await allowNodes(spec, kubectl, {}, v.request), [], "without the setup key it does nothing");
   const failing = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
   assert.match((await allowNodes(spec, kubectl, env, failing)).join(), /^Warning: .*vultr-setup/, "a failure warns and never stops apply");
@@ -111,11 +114,19 @@ test("apply allows the new nodes, and never creates a user or a key on its own",
   const fast = { tries: 3, ms: 1 };
   const none = await allowNodes(spec, async () => "", env, fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]).request, fast);
   assert.match(none.join(), /^Warning: the nodes have not joined/, "no node read is not 'every node allowed'");
-  let asked = 0;
+  const ha = parseSpec(`
+name: shop
+provider: vultr
+region: ewr
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { count: 3 }
+pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]
+platform: { storage: true }`);
+  let tries = 0;
   const late = fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]);
-  const joining = async () => (++asked < 3 ? "198.51.100.4" : "198.51.100.4 198.51.100.5 198.51.100.6");
-  assert.doesNotMatch((await allowNodes(spec, joining, env, late.request, fast)).join("\n"), /Warning/);
-  assert.equal(late.calls.filter((c) => c.method === "POST").length, 3, "it waits for the 3 nodes of the spec");
-  const some = await allowNodes(spec, async () => "198.51.100.4", env, fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]).request, fast);
-  assert.match(some.join("\n"), /\+198.51.100.4\/32[\s\S]*Warning: 2 of the 3 nodes/);
+  const joining = async () => (++tries < 3 ? "198.51.100.4" : "198.51.100.4 198.51.100.5 198.51.100.6");
+  assert.doesNotMatch((await allowNodes(ha, joining, env, late.request, fast)).join("\n"), /Warning/);
+  assert.equal(late.calls.filter((c) => c.method === "POST").length, 3, "it waits for the 3 control plane nodes");
+  const some = await allowNodes(ha, async () => "198.51.100.4", env, fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]).request, fast);
+  assert.match(some.join("\n"), /\+198.51.100.4\/32[\s\S]*Warning: 2 of the 3 control plane nodes/);
 });

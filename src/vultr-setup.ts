@@ -232,7 +232,9 @@ export async function runVultrSetup(spec: Spec, env: Env = process.env, request:
 /** The addresses the nodes call Vultr from, or undefined when the cluster does not answer. */
 export async function nodeAddresses(run: (args: string[]) => Promise<string>): Promise<string[] | undefined> {
   const jsonpath = 'jsonpath={.items[*].status.addresses[?(@.type=="InternalIP")].address}';
-  const out = await run(["get", "nodes", "-o", jsonpath, "--request-timeout=20s"]).catch(() => undefined);
+  // Only the control plane: the autoscaler and the disk controller, the parts that call Vultr, run there
+  // (autoscaler.ts, storage.ts), so the nodes the autoscaler adds and removes never need to be allowed.
+  const out = await run(["get", "nodes", "-l", "node-role.kubernetes.io/control-plane", "-o", jsonpath, "--request-timeout=20s"]).catch(() => undefined);
   const list = out?.split(/\s+/).filter(Boolean).sort();
   return list?.length ? list : undefined;
 }
@@ -240,8 +242,8 @@ export async function nodeAddresses(run: (args: string[]) => Promise<string>): P
 /** The nodes of the cluster deployed from this folder. */
 export const clusterNodes = (spec: Spec) => nodeAddresses((args) => kubectl(workdir(spec), args));
 
-/** The nodes the spec asks for at least: a new node takes a while to register after its machine is there. */
-const expectedNodes = (spec: Spec) => spec.controlPlane.count + spec.pools.reduce((n, p) => n + (p.autoscale?.min ?? p.count), 0);
+/** The control plane nodes the spec asks for: a new node takes a while to register after its machine is there. */
+const expectedNodes = (spec: Spec) => spec.controlPlane.count;
 
 /** Asks for the nodes until all the spec's are there, or the tries run out; then answers with the ones there are. */
 async function awaitedNodes(spec: Spec, run: (args: string[]) => Promise<string>, wait: { tries: number; ms: number }): Promise<string[] | undefined> {
@@ -269,7 +271,7 @@ export async function allowNodes(spec: Spec, run: (args: string[]) => Promise<st
     const { lines } = await runVultrSetup(spec, env, request, async () => nodes, { onlyAccess: true });
     const said = lines.length ? lines : ["Vultr: Access Control already allows every node."];
     const missing = expectedNodes(spec) - nodes.length;
-    return missing > 0 ? [...said, `Warning: ${missing} of the ${expectedNodes(spec)} nodes had not joined the cluster and are not allowed yet. ${RUN_SETUP}`] : said;
+    return missing > 0 ? [...said, `Warning: ${missing} of the ${expectedNodes(spec)} control plane nodes had not joined the cluster and are not allowed yet. ${RUN_SETUP}`] : said;
   } catch (err) {
     return [`Warning: could not allow the nodes in Vultr's Access Control (${(err as Error).message.split("\n")[0]}). Run vultr-setup (vultr_setup_plan) to do it.`];
   }

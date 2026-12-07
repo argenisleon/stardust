@@ -57,6 +57,11 @@ interface Flavor {
   nodeArgs: string[];
   /** The plugin asks the metadata service of the provider where it runs, which only answers the machine. */
   controllerOnHostNetwork: boolean;
+  /**
+   * The controller, the only part that calls the provider's API, runs on the control plane. On Vultr a key only
+   * works from the addresses its user allows: there they do not change when the autoscaler adds or removes nodes.
+   */
+  controllerOnControlPlane: boolean;
   /** The guard of powered off machines (node-guard.ts) only knows DigitalOcean. */
   guard: boolean;
 }
@@ -70,6 +75,7 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     controllerArgs: (cluster) => ["--token=$(DIGITALOCEAN_ACCESS_TOKEN)", DO_URL, "--default-volumes-page-size=200", `--do-tag=${volumeTag(cluster)}`],
     nodeArgs: [DO_URL],
     controllerOnHostNetwork: false,
+    controllerOnControlPlane: false,
     guard: true,
   },
   vultr: {
@@ -82,9 +88,13 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     controllerArgs: () => ["--token=$(VULTR_API_KEY)"],
     nodeArgs: [],
     controllerOnHostNetwork: true,
+    controllerOnControlPlane: true,
     guard: false,
   },
 };
+
+const CONTROL_PLANE = "node-role.kubernetes.io/control-plane";
+const onControlPlane = { nodeSelector: { [CONTROL_PLANE]: "" }, tolerations: [{ key: CONTROL_PLANE, operator: "Exists", effect: "NoSchedule" }] };
 
 /** The disk driver of the provider of a spec; refuses the providers that have none yet. */
 function storageFlavor(spec: Spec): Flavor {
@@ -176,6 +186,7 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
           spec: {
             priorityClassName: "system-cluster-critical", serviceAccountName: csiName("controller"),
             ...(f.controllerOnHostNetwork ? { hostNetwork: true, dnsPolicy: "ClusterFirstWithHostNet" } : {}),
+            ...(f.controllerOnControlPlane ? onControlPlane : {}),
             containers: [
               sidecar("csi-provisioner", STORAGE.provisioner, ["--default-fstype=ext4", ...f.provisionerArgs(spec.name)]),
               sidecar("csi-attacher", STORAGE.attacher, ["--reconcile-sync=30m", "--timeout=2m"]),
