@@ -81,6 +81,8 @@ No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.
 | `tag: create, read` |
 | `droplet: read`, `actions: read`, `account: read` |
 
+`droplet: read` también lo usa el [vigía de nodos](volumenes.md#vigía-de-nodos-apagados) para saber si la máquina de un nodo que no responde está apagada.
+
 Alcanza los volúmenes de **toda la cuenta**. Para aislarlo de verdad, un equipo de DigitalOcean solo para el clúster.
 
 ### Lo que hace el panel por su cuenta

@@ -68,7 +68,7 @@ Con los discos conservados, el clúster se puede recrear, pero **reconectarlos e
 - Al vaciar un nodo, el pod espera a que el disco se desconecte y se conecte en otro. Medido: de 13 a 20 s sin la app.
 - Antes de **borrar** una máquina, `rollout` y el agente esperan a que no tenga discos conectados ([probado](#segunda-prueba-rollout-autoescalado-y-nodo-caído)). `rollout` se detiene si en 5 minutos no se sueltan, sin tocar la máquina. El agente sigue tras 5 minutos, porque un nodo muerto nunca los suelta; la imagen 0.1.0 no espera y la 0.1.1 sí.
 - `rollout` ya se niega a vaciar nodos con apps de 1 réplica sin permiso explícito. Toda app con un disco cae en ese caso.
-- Si se apaga un nodo, la app tardó unos 6 minutos en recuperarse sola en otro.
+- Si se apaga un nodo antes de que sus pods suelten el disco, Kubernetes espera 6 minutos para forzarlo. Desde el agente 0.1.8, el [vigía de nodos](#vigía-de-nodos-apagados) lo suelta en cuanto DigitalOcean dice que la máquina está apagada: unos 80 s en total ([probado](#quinta-prueba-vigía-de-nodos-apagados-2026-12-07)).
 - La imagen publicada del agente tendría que actualizarse antes.
 
 ### 4. Canine (retirado)
@@ -169,6 +169,30 @@ El mismo día, imagen del agente 0.1.3. Una app `web` con 2 réplicas, un servic
 | Tarea programada | Fallaba al escribir; con el arreglo, 2 de 2 ejecuciones correctas |
 | Vaciar el nodo, dos veces, sin ayuda | La app volvió sola: 75 y 78 s desde la orden de vaciar (30 de parada, unos 12-15 de disco y arranque, y 30 de la espera de Canine). Archivo idéntico y `worker` siguió escribiendo |
 
+### Quinta prueba: vigía de nodos apagados (2026-12-07)
+
+Clúster `lq2-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.8, MySQL, Redis y la app de [`examples/apps/laravel-queue`](../examples/apps/laravel-queue). Es la misma prueba de [mysql.md](mysql.md#perder-el-nodo-de-la-base-2026-12-07), que sin el vigía tardó 6 min 48 s. Se apagó por la API el nodo de MySQL, con Redis y las apps en el otro.
+
+| Qué | Sin el vigía | Con el vigía |
+|---|---|---|
+| El vigía marca el nodo | — | 42 s después del apagado |
+| MySQL de vuelta en el otro nodo | 6 min 48 s | unos 80 s |
+| Trabajos perdidos | 0 de 753 | 0 de 171 |
+| Trabajo más retrasado | 11 min 16 s | 80 s |
+| La marca se quita al encender el nodo | — | 8 s después de que respondiera |
+
+De los 80 s, 42 son la espera del vigía (40 s sin respuesta antes de preguntar); el resto, conectar el disco, bajar la imagen de MySQL en el otro nodo (16 s) y arrancar. El vigía arrancó primero en un nodo de trabajo y no en el de control: la preferencia es una puntuación, no una regla. Al borrar su pod volvió al de control.
+
+## Vigía de nodos apagados
+
+Desde el agente 0.1.8, con `platform.storage`, corre `stardust-node-guard` en el espacio `stardust-storage`, con el token de los discos (que ya podía leer droplets). Cada 15 s mira los nodos de trabajo que llevan 40 s sin responder y pregunta a DigitalOcean por su máquina:
+
+- **Apagada o borrada:** pone en el nodo la marca `node.kubernetes.io/out-of-service`, y Kubernetes borra sus pods y suelta sus discos en ese momento.
+- **Encendida, o cualquier duda:** no hace nada. Una máquina colgada puede seguir escribiendo en su disco; Kubernetes lo suelta a los 6 minutos, como antes. Lo escribe una vez en su registro (`kubectl logs -n stardust-storage deploy/stardust-node-guard`).
+- Cuando el nodo vuelve a responder, quita la marca (solo la suya).
+
+Solo puede leer y cambiar las marcas de los nodos. Un clúster creado antes lo recibe con `platform --yes` (o `platform_plan` y `platform_apply`).
+
 ## Problemas encontrados
 
 - **El balanceador cortaba conexiones HTTPS (sin explicar, y no se ha repetido).** En otra prueba, con Traefik y una app pero sin Canine, no hubo cortes: 5 250 de 5 250 conexiones en tandas, durante 1 hora, con dos vaciados, un reinicio de Traefik y un certificado inexistente. Durante cada vaciado sí hubo fallos sueltos (502, 404 y conexiones cortadas): en el primero, unos 5 s, y en el segundo, unos 6 s. **Los del segundo no fueron de Traefik**, que tenía sus dos copias en el otro nodo: la app de prueba tenía las suyas en el nodo vaciado, sin presupuesto de interrupción, y se apagaba al instante. En el primero coincidieron Traefik y la app, y no se puede separar cuánto fue de cada uno. En la primera: Empezó unos 35 s después de que la app volviera del primer vaciado y creció de un 11 % a entre un 20 y un 35 %. "Connection reset" antes del cifrado, desde dos clientes, con cualquiera de los nodos como único destino, con otro puerto de entrada (8443) y tras reiniciar Traefik. Por HTTP, 750 de 750 correctas. Desde dentro del clúster, al puerto 30443 de ambos nodos, 800 de 800 sin cortes (528 respondieron 503 porque coincidió con un despliegue). Los firewalls estaban aplicados. El destino cerraba o el balanceador fallaba; no se capturó el tráfico. El balanceador solo comprueba la salud del puerto 30080.
@@ -186,7 +210,8 @@ El mismo día, imagen del agente 0.1.3. Una app `web` con 2 réplicas, un servic
 
 ## Lo que falta por probar
 
-- Perder un nodo sin que se apague ordenadamente (fallo de la máquina o de la red).
+- Perder un nodo sin que se apague ordenadamente (fallo de la máquina o de la red). El vigía no actúa si la máquina sigue encendida.
+- Que el vigía marque un nodo borrado desde el panel (lo trata como apagado; probado solo en los tests).
 - Que el agente borre un nodo muerto cuyo disco no se suelta.
 - Reconectar un disco conservado a un clúster nuevo.
 - Por qué el balanceador cortaba conexiones HTTPS.

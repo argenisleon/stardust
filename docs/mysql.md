@@ -15,7 +15,7 @@ Una instancia de MySQL 8.4 con su disco (`storage`), y un volcado diario a Space
 
 | Qué | Cómo es |
 |---|---|
-| Se cae su nodo | La base espera a que su disco pase a otro nodo: unos 7 minutos sin base de datos ([probado](#perder-el-nodo-de-la-base-2026-12-07)) |
+| Se cae su nodo | La base vuelve en otro nodo con su disco: unos 80 s si la máquina se apagó, gracias al [vigía de nodos](volumenes.md#vigía-de-nodos-apagados) (agente 0.1.8); unos 7 minutos si sigue encendida pero no responde ([probado](#perder-el-nodo-de-la-base-2026-12-07)) |
 | Se pierde el clúster | Se recupera el último volcado: se pierde lo que cambió después, **hasta 24 horas** (o desde el último `mysql-backup`) |
 | Cifrado | rclone cifra cada volcado con una clave derivada de `STARDUST_BACKUP_PASSWORD`. Con la clave del bucket sola no se leen. Sin la contraseña no se recupera nada |
 | Retención | 30 días; los volcados viejos se borran después de guardar uno nuevo |
@@ -136,3 +136,5 @@ Clúster `lq-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con MySQL `ti
 - **Casi todo el tiempo fue el disco.** MySQL tarda más que Redis en pararse, el nodo se apagó antes de que soltara su disco, y Kubernetes solo lo fuerza a soltarse a los 6 minutos. Redis, que se para en un instante, volvió en menos de un minuto en la misma situación ([redis.md](redis.md#cambiar-de-nodo-7-de-diciembre-de-2026)).
 - **El worker de Laravel se sale al perder la base** (sale con código 0, a propósito) y Kubernetes lo reinicia con esperas cada vez mayores: 6 salidas en 6 minutos, y la última espera fue de 5 minutos. Por eso la cola no se movió hasta 4 minutos y medio después de que MySQL volviera. Los trabajos esperan en Redis y no se pierden, pero se retrasan.
 - **El productor no notó nada**: solo escribe en Redis.
+
+**Con el vigía de nodos (agente 0.1.8), el mismo día:** la misma prueba en el clúster `lq2-do`. El vigía marcó el nodo apagado a los 42 s y MySQL volvió en unos 80 s, sin perder ninguno de 171 trabajos; el más retrasado esperó 80 s. Detalle en [volumenes.md](volumenes.md#quinta-prueba-vigía-de-nodos-apagados-2026-12-07).

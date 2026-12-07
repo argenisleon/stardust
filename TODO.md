@@ -24,7 +24,6 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 ## Mejoras propuestas
 
-- **Soltar antes el disco de un nodo caído.** Cuando un nodo se apaga sin que su base suelte el disco, Kubernetes espera 6 minutos para forzarlo ([mysql.md](docs/mysql.md#perder-el-nodo-de-la-base-2026-12-07)). El agente del clúster podría ver en la API del proveedor que la máquina está apagada y marcar el nodo con `node.kubernetes.io/out-of-service`, que suelta el disco enseguida. Bajaría de unos 7 minutos a 1 o 2. Hay que probar que no suelta un disco de una máquina que sigue escribiendo.
 - **Que el worker de Laravel vuelva en cuanto vuelve la base.** `queue:work` se sale al perder la conexión, y las esperas de reinicio de Kubernetes llegan a 5 minutos. Ver si Kubernetes 1.37 permite acortarlas en el kubelet desde la configuración de Talos.
 
 ## Para equipos

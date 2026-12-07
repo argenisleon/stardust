@@ -54,6 +54,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | MySQL perdiendo su nodo, con un worker de Laravel real (`queue:work`, `predis`) | DigitalOcean, nyc3 | MySQL de vuelta en 6 min 48 s; 0 de 753 trabajos perdidos; el worker se retrasó 4 min y medio más por las esperas de reinicio | [mysql.md](mysql.md#perder-el-nodo-de-la-base-2026-12-07), [redis.md](redis.md#un-worker-de-laravel-real-7-de-diciembre-de-2026) |
 | 2026-12-07 | Credenciales y variables de la app desde Infisical: Goliiive con sus variables de `dev`, por el MCP | DigitalOcean, nyc3 | El MCP tomó los 9 tokens de Infisical; `web` arrancó con 157 variables y la base del clúster; `apply` 10 min | [apps.md](apps.md#variables-en-infisical), [tokens.md](tokens.md#credenciales-en-infisical) |
 | 2026-12-07 | Telemetría: métricas de nodos, pods y 3 bases en el testigo, Grafana, reemplazo del testigo | DigitalOcean, sfo3 (testigo) + nyc3 | 8 107 series; el reemplazo (3 min 56 s) no perdió ninguna muestra | [telemetria.md](telemetria.md#probado) |
+| 2026-12-07 | Vigía de nodos apagados (agente 0.1.8): MySQL perdiendo su nodo | DigitalOcean, nyc3 | Nodo marcado a los 42 s; MySQL de vuelta en unos 80 s (antes 6 min 48 s); 0 trabajos perdidos; marca quitada al volver el nodo | [volumenes.md](volumenes.md#quinta-prueba-vigía-de-nodos-apagados-2026-12-07) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
