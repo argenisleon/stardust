@@ -175,7 +175,7 @@ El mismo día: `xm-a` en DigitalOcean (`nyc3`) con MySQL `ventas`, `xm-b` en Vul
 |---|---|
 | Crear el testigo | 2 min 34 s |
 | `apply` del principal con MySQL, y abrir su puerto 30306 a los 3 nodos de Vultr (`inbound`) | 4 min 18 s y 41 s |
-| `apply` del suplente: MySQL `ventas` como copia en sincronía | La copia quedó con las 10 filas y rechaza escrituras. Antes se detuvo 5 minutos con el disco en `Pending`: ver abajo |
+| `apply` del suplente: MySQL `ventas` como copia en sincronía | La copia quedó con las 10 filas. Antes se detuvo 5 minutos con el disco en `Pending`: ver abajo |
 | `monitor` en los dos | 4 s cada uno |
 | Apagar el MySQL del suplente | Aviso "xm-b: sin sincronía" a los 17 s: `MySQL ventas: no recibe de xm-a/ventas` |
 | Encenderlo de nuevo | "xm-b: resuelto" a los 54 s |
@@ -190,6 +190,20 @@ Lo que enseñó:
 - **`destroy` no podía listar los discos** con la llave que creó `vultr_setup`: su usuario solo permitía los nodos, y `destroy` llama a Vultr desde la computadora. Ahora ese usuario permite también las direcciones de `adminCidrs`.
 - **El principal no avisó** de que se quedó sin réplica durante los 23 s que el MySQL del suplente estuvo apagado: su revisión de cada minuto no cayó en ese intervalo. Avisó el suplente.
 - **Un principal apagado no se puede destruir sin `restore-state`**: `destroy` lo dice.
+
+Repetido después con dos clústeres nuevos (`xn-a` y `xn-b`), ya con los arreglos, para lo que la primera vez no se llegó a comprobar:
+
+| Paso | Resultado |
+|---|---|
+| `vultr-setup --yes` antes del primer `apply` | El usuario de discos nació permitiendo las direcciones de `adminCidrs` |
+| Primer `apply` en Vultr | Permitió solo las 3 direcciones de los nodos (`Access Control of stardust-xn-b-disks: +…`); el disco de MySQL quedó `Bound` sin ningún paso a mano |
+| Escribir en la copia de Vultr | Rechazada 5 veces de 5 (`mysql` terminó con error; su texto no quedó anotado) y la copia siguió con sus 5 filas; `read_only` y `super_read_only` en 1 |
+| Apagar la copia y escribir en el principal | El primer commit tardó 6,1 s (la espera a la réplica) y el siguiente menos de 1 s: el principal no se detiene |
+| Encender la copia | A los 18 s tenía las mismas 8 filas y el principal volvía a contar una réplica semisíncrona |
+| Destruir el suplente y crearlo de nuevo con el mismo nombre | El `apply` permitió las 3 direcciones nuevas y quitó las 3 de los nodos anteriores |
+| `destroy` del suplente y del principal | A la primera: 27 recursos y 1 disco en Vultr, 14 y 1 en DigitalOcean |
+
+Los tiempos de commit incluyen la llamada por `kubectl exec` (2,4 s con la réplica conectada), así que solo sirven para comparar entre sí.
 
 Sin probar entre dos nubes: `traffic: cloudflare`.
 
