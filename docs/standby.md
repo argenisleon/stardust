@@ -73,11 +73,25 @@ npm run cli -- failover b.yaml --yes
 2. **Promueve** a la vez todas las bases de `standby.databases`. Primero aplican todo lo que ya recibieron y después aceptan escrituras, con las mismas contraseñas.
 3. **Arranca las apps** de B, también las que estaban paradas.
 4. **Con `traffic`**: todos los dominios van solo a B. Con Cloudflare, A queda **desactivado** en el balanceador; con los testigos, los dominios pasan a apuntar solo a B. Si A vuelve, no recibe visitantes.
-5. Dice qué cambiar en el spec de B: quitar `standby` y poner sus bases en `platform`.
+5. **Marca cada base promovida** con el clúster del que tomó el control (A) y la hora (`stardust.dev/took-over-from`, `stardust.dev/took-over-at`).
+6. Dice qué cambiar en el spec de B (quitar `standby` y poner sus bases en `platform`) y cómo volver a proteger B con A.
 
 Si una promoción falla, no arranca las apps ni mueve a los visitantes. Se puede repetir y sigue con lo que falta.
 
-Para volver a estar protegido, se crea otro clúster con `standby: { of: b.yaml, ... }`. Su `apply` deja el balanceador con B de principal.
+## Volver a estar protegido: A como suplente de B
+
+Cuando A vuelve a responder, puede quedar como suplente de B en lugar de destruirlo:
+
+1. En `b.yaml`: quitar `standby`, poner sus bases en `platform` y abrir el puerto de cada base a los nodos de A (`inbound`, 30432 para PostgreSQL y 30306 para MySQL). Si falta, el `apply` de A dice exactamente qué poner. `plan` y `apply` de B.
+2. En `a.yaml`: quitar esas bases de `platform` y agregar `standby: { of: b.yaml, databases: [...], traffic: ... }`. `plan` y `apply` de A.
+
+El `apply` de A encuentra sus bases de antes del failover, que aceptan escrituras y no pueden seguir a B. Si la base de B tiene la marca de que tomó el control de A, **las borra junto con sus discos** y las copia otra vez desde B. Lo que A haya escrito después del failover se pierde. Solo pasa si A no respondía durante el failover y sus apps volvieron a escribir; el `plan` de A lo avisa antes.
+
+Sin esa marca no borra nada y se detiene. También se detiene si la toma de control de A es más reciente que la de B: así una marca vieja, de un failover anterior en el otro sentido, no puede borrar la base que hoy es la principal.
+
+Otra opción es destruir A y crear un suplente en otra nube con `standby: { of: b.yaml, ... }`. Su `apply` deja a B de principal.
+
+**Probado:** solo con tests. El ciclo completo A → B → A todavía no se probó en la nube, ni con Cloudflare: A quedó desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente.
 
 ## Límites
 

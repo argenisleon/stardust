@@ -566,7 +566,7 @@ server.registerTool(
   "failover",
   {
     title: "Failover",
-    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, the standby section must come out of this cluster's spec and its databases go in its platform section.",
+    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, the standby section must come out of this cluster's spec and its databases go in its platform section; the old main cluster can then stand by for this one (its apply replaces its old databases with copies), or be destroyed.",
     inputSchema: { specFile: z.string().describe("Path of the spec of the standby cluster"), planId: reviewId },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },

@@ -87,9 +87,9 @@ test("applyStandby: leaves alone copies that follow, with a certificate far from
 
 test("applyStandby: refuses a cluster whose copy was promoted, because it is the main one now", async () => {
   const { main: m } = mainSide();
-  await assert.rejects(applyStandby(standby, config, cluster({ pg: "promoted" }).run, m, [], { now: () => now }), /was promoted: this cluster is the main one now/);
+  await assert.rejects(applyStandby(standby, config, cluster({ pg: "promoted" }).run, m, [], { now: () => now }), /'tienda' of cluster 'b' accepts writes[\s\S]*made this cluster the main one[\s\S]*Nothing was changed/);
   const my = cluster({ pg: "replica", expires: now.getTime() / 1000 + 90 * day, mysql: { "stardust.dev/cloned": "true", "stardust.dev/promoted": "true" } });
-  await assert.rejects(applyStandby(standby, config, my.run, m, [], { now: () => now }), /'ventas' of cluster 'b' was promoted/);
+  await assert.rejects(applyStandby(standby, config, my.run, m, [], { now: () => now }), /'ventas' of cluster 'b' accepts writes/);
 });
 
 test("failover: changes nothing when a copy is missing", async () => {
@@ -107,7 +107,7 @@ test("failover: stops the main cluster's apps when it answers, then promotes, st
   const b = cluster({ mysql: { "stardust.dev/cloned": "true" } });
   const a = mainSide();
   const text = await failover(onlyMysql, async (args) => {
-    if (args[0] === "annotate") order.push("promoted");
+    if (args[0] === "annotate") order.push(args.some((x) => x.startsWith("stardust.dev/took-over-from=")) ? `marked ${args.find((x) => x.startsWith("stardust.dev/took-over-from="))}` : "promoted");
     return b.run(args);
   }, a.main, {
     reachable: async () => true,
@@ -115,9 +115,10 @@ test("failover: stops the main cluster's apps when it answers, then promotes, st
     switchTraffic: async () => (order.push("traffic"), ["shop.example.com: only to 'b'."]),
   });
   assert.deepEqual(a.calls, ["delete horizontalpodautoscalers --all -n stardust-apps --ignore-not-found", "scale deployment -n stardust-apps -l stardust.dev/app --replicas=0"]);
-  assert.deepEqual(order, ["promoted", "apps", "traffic"]);
+  assert.deepEqual(order, ["promoted", "marked stardust.dev/took-over-from=a", "apps", "traffic"]);
   assert.match(text, /its apps were stopped/);
   assert.match(text, /mysql: \[\{ name: ventas, size: 3 \}\]/);
+  assert.match(text, /make 'a' stand by for this one[\s\S]*standby: \{ of: <this spec>, databases: \[ventas\], traffic: "cloudflare" \}/);
 });
 
 test("failover: when a promotion fails, the apps and the visitors are left as they were", async () => {

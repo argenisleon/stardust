@@ -133,7 +133,10 @@ export async function applyStandby(spec: Spec, config: BackupConfig, run: Kubect
   };
   const pg = dbs.filter((d) => d.engine === "postgres");
   const my = dbs.filter((d) => d.engine === "mysql");
-  return [...(pg.length ? await postgresCopies(c, pg) : []), ...(my.length ? await mysqlCopies(c, my) : [])];
+  // The old main cluster coming back: what it had before the failover goes.
+  const { replaceRetired } = await import("./rejoin.js");
+  const replaced = await replaceRetired(spec.name, run, { name: main.spec.name, run: main.run }, dbs, c.log);
+  return [...replaced, ...(pg.length ? await postgresCopies(c, pg) : []), ...(my.length ? await mysqlCopies(c, my) : [])];
 }
 
 /** What every database copy of a standby needs. */
@@ -192,9 +195,13 @@ async function mysqlCopies(c: Copy, dbs: Database[]): Promise<string[]> {
   return lines;
 }
 
-const promoted = (spec: Spec, name: string) => new SpecError(
-  `'${name}' of cluster '${spec.name}' was promoted: this cluster is the main one now. Take standby out of its spec and put its databases in its platform (failover printed how).`,
-);
+const promoted = (spec: Spec, name: string) => new SpecError([
+  `'${name}' of cluster '${spec.name}' accepts writes, so it cannot follow another. Either:`,
+  `  - a failover made this cluster the main one: take standby out of its spec and put its databases in its platform (failover printed how); or`,
+  `  - this was the main cluster, and the one in standby.of took over in a failover that did not mark it (from before this was done).`,
+  `    Then delete '${name}' here, and its disks, and apply again: it is copied from the main cluster.`,
+  "Nothing was changed.",
+].join("\n"));
 
 export interface FailoverSteps {
   /** Whether the main cluster answers. */
@@ -253,6 +260,8 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
   if (failed.length) {
     throw new SpecError(`Not every database was promoted, so the apps and the visitors were left as they were:\n${failed.join("\n")}\nFix that and run failover again: it goes on with the ones left.`);
   }
+  // So that the old main cluster, standing by for this one, knows its databases are old.
+  await (await import("./rejoin.js")).markTakeover(run, dbs, main.spec.name);
   lines.push(`Promoted, they accept writes: ${dbs.map((d) => d.name).join(", ")}.`);
 
   log("Starting the apps");
@@ -270,7 +279,9 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
     `Cluster '${spec.name}' is the main one. In its spec, take out the standby section and add to platform:`,
     ...(pgs.length ? [`  postgres: [${pgs.join(", ")}]`] : []),
     ...(mys.length ? [`  mysql: [${mys.join(", ")}]`] : []),
-    `To be protected again, create a cluster in another cloud with standby: { of: <this spec>, databases: [...] }.`,
+    `To be protected again, make '${main.spec.name}' stand by for this one, once it answers: in its spec, take ${dbs.map((d) => d.name).join(", ")} out of its platform and add`,
+    `  standby: { of: <this spec>, databases: [${dbs.map((d) => d.name).join(", ")}]${spec.standby?.traffic ? `, traffic: ${JSON.stringify(spec.standby.traffic)}` : ""} }`,
+    `and apply it: its databases from before the failover are deleted and copied again from this cluster. Or destroy it, and create a standby in another cloud.`,
   );
   return lines.join("\n");
 }
