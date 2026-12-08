@@ -114,7 +114,7 @@ Lo que encontró, **sin arreglar todavía** (está en `TODO.md`):
 - **Un nodo detenido en el instalador no se rescata con `apply`**: la ISO solo se desconecta de un nodo que ya se unió, y ese no se une. Hay que desconectarla en el panel de Vultr (*Settings → Custom ISO → Remove ISO*).
 - **Las ISO se desconectan de todos los nodos a la vez**, con un reinicio de cada uno: en un clúster con datos es un corte breve de todo.
 - **Vultr limita cuántos usuarios se crean en un periodo** ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)): la prueba reutilizó los usuarios de un clúster ya destruido.
-- Después del `rollout`, `plan` propone actualizar la configuración de Talos de los 5 nodos, sin crear ni borrar nada. No se investigó.
+- Después del `rollout`, `plan` propone actualizar la configuración de Talos de los 5 nodos, sin crear ni borrar nada. No era el `rollout`: pasaba en todo clúster con balanceador, ya justo después del primer `apply`. Vultr devuelve los servidores del balanceador ordenados por su id y stardust los daba en el orden de los nodos, así que cada `plan` veía un cambio en el balanceador; y como su dirección queda desconocida durante ese cambio, también en la configuración de Talos de cada nodo. Arreglado el 8 de diciembre de 2026: stardust los da ordenados. Comprobado en `ewr` con 3 nodos de control, 1 de trabajo y el balanceador del API: el `plan` justo tras el `apply` proponía esos 5 cambios; con el arreglo, ninguno, sin aplicar nada. No se repitió el `rollout` con el arreglo.
 
 No se comprobó desde otra dirección que el balanceador del API rechace a quien no está en `adminCidrs`.
 

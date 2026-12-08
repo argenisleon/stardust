@@ -128,6 +128,12 @@ test("a detached node leaves the load balancer of every provider but keeps its m
   }
 });
 
+test("a Vultr load balancer lists its servers sorted, as Vultr answers them, so a plan after apply is clean", () => {
+  const s = { ...spec(3, 2), provider: "vultr" as const, region: "ewr" };
+  const lb = (compile(s) as any).resource.vultr_load_balancer.lb_web.attached_instances;
+  assert.match(lb, /^\$\{sort\(\[vultr_instance\.web_1\.id, vultr_instance\.web_2\.id\]\)\}$/);
+});
+
 test("growing and resizing together needs no temporary node", () => {
   const plan = planRollout(spec(3, 2), spec(3, 3, "medium"));
   assert.deepEqual(brief(plan.steps).slice(0, 3), ["apply[ssm]", "waitReady:web-3", "drain:web-1"]);

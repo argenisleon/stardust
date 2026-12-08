@@ -98,6 +98,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Cuánto tardan los nodos en bajar las imágenes de contenedores en un `apply` completo | DigitalOcean, nyc3 | 23 imágenes, 1.36 GB, de 4 registros; cerca de 100 s de los 5 min 22 s de los pasos | [cache.md](cache.md#cuánto-tardan-las-descargas-de-contenedores) |
 | 2026-12-07 | Registro de la cache: una máquina que guarda copia de las imágenes de contenedores; el clúster desplegado con el registro vacío y lleno, y el registro sin salida a internet | DigitalOcean, nyc3 | No acelera (8 min 34 s y 8 min 28 s contra 8 min 6 s); sin internet sirvió las 23 imágenes guardadas | [cache.md](cache.md#prueba-del-registro) |
 | 2026-12-08 | Vultr: la ISO de Talos desconectada de un servidor a la vez, y un nodo detenido en el instalador rescatado por `apply` | Vultr, ewr | 3 ISO desconectadas en el primer `apply` (7 min 37 s); el nodo en el instalador volvió `Ready` en cuanto cumplió 10 min; `plan` sin cambios | [vultr.md](vultr.md#la-iso-de-un-servidor-a-la-vez) |
+| 2026-12-08 | Vultr: `plan` con cambios justo tras el `apply` de un clúster con balanceador | Vultr, ewr | Causa: el orden de los servidores del balanceador. Con el arreglo, `plan` sin cambios en el mismo clúster | [vultr.md](vultr.md#alta-disponibilidad-discos-hdd-y-rollout) |
 
 ## Sin probar todavía
 
