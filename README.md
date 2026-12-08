@@ -192,7 +192,7 @@ bun run mcp
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
 | `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador. Con `pair`, se niega si ya es el principal | No |
-| `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace. Con `pair` no cambia ningún spec | **Sí** |
+| `failover` | Lo hace con ese identificador: promueve las copias (si hay bases en la pareja), arranca las apps, manda las visitas; no se deshace. Con `pair` no cambia ningún spec | **Sí** |
 | `monitor_plan` / `monitor_apply` | Vigilar desde fuera que las réplicas sigan al día (o dejar de vigilar), en dos pasos | **Sí** |
 | `cache_plan` / `cache_apply` | Crear o cambiar la cache: la imagen de Talos guardada en la cuenta del proveedor, de la que arrancan los clústeres que la nombran (`cache: <archivo>`) sin subir una cada uno y, con `registry`, una máquina que guarda copia de las imágenes de contenedores que bajan los nodos. Con plan y costo; solo DigitalOcean por ahora | **Sí** |
 | `cache_fill` | Con una cache con registro y un clúster en marcha: hace que el registro baje y guarde todas las imágenes que tienen los nodos de ese clúster, para que redesplegarlo no dependa de los registros de origen | No |

@@ -84,7 +84,7 @@ export function estimate(spec: Spec): Estimate {
 
 /** What the estimate leaves out: a standby's copies, described in the main cluster's spec, and the witness telemetry is kept on. */
 function standbyNote(spec: Spec): string | undefined {
-  if (!spec.standby) return undefined;
+  if (!spec.standby?.databases.length) return undefined;
   return `Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${diskGibMonthly(spec).toFixed(3).replace(/0$/, "")} per GiB a month.`;
 }
 

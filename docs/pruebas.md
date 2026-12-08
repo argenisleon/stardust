@@ -131,6 +131,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | El gateway con una identidad de máquina de Infisical en su servidor; `database_restore` y `monitor_apply` por el gateway; con un clúster real, los ids de plan tras reiniciar, el límite de intentos detrás de Caddy, la opción de dos personas y `env changes` en `apps_plan` (solo tests) | [acceso-remoto.md](acceso-remoto.md#en-otra-máquina-detrás-de-caddy-y-con-el-acceso-de-infisical) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | `pair` entre dos nubes, con `traffic`, con el principal apagado durante el `failover`, un `failover` a medias que se repite, y pasar de `standby` a `pair` en clústeres que ya corren | [standby.md](standby.md#pareja-los-dos-specs-iguales-sin-editar-nada-tras-un-failover) |
+| `pair` sin bases (la base fuera de los dos clústeres, como AWS RDS): el papel en la marca `stardust-pair`, el `failover` y la vuelta sin borrar nada | [standby.md](standby.md#pareja-sin-bases-la-base-fuera-de-los-dos-clústeres) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
 | Telemetría: el disco del testigo durante semanas, avisos por correo | [telemetria.md](telemetria.md#sin-probar-todavía) |

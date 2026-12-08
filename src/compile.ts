@@ -114,6 +114,9 @@ function kubeletPatch(spec: Spec): Obj {
  * intermediate states where nodes of one group differ in size. `backend` is
  * the state backend block; without it the state stays on disk.
  */
+/** Whether node ports answer on the public addresses too: for inbound rules, and the database ports of a pair. */
+export const nodePortsPublic = (spec: Spec): boolean => !!spec.inbound?.length || !!spec.pair?.databases.length;
+
 export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?: Obj): Obj {
   const lbs = expandLbs(spec);
   const talosVersion = spec.talosVersion ?? CATALOG.talosVersion;
@@ -489,8 +492,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       // kube-proxy in nftables mode serves node ports only on the primary address, the private one
       // where there is a private network. An inbound port must answer on the public one too; the
       // provider firewall still lets in only the ports and addresses the spec lists.
-      // A cluster of a pair has it from the start: the port of its databases opens to the other later (pair.ts).
-      ...(spec.inbound?.length || spec.pair ? { proxy: { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } } } : {}),
+      // A cluster of a pair with databases has it from the start: their port opens to the other later (pair.ts).
+      ...(nodePortsPublic(spec) ? { proxy: { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } } } : {}),
     },
   };
 

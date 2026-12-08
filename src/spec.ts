@@ -206,24 +206,34 @@ const SpecObject = z
     standby: z.object({
       /** The spec of the main cluster, from the folder of this one. Deployed from the same place. */
       of: SpecPath,
-      /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
-      databases: z.array(DbName).min(1),
+      /**
+       * Databases of the `platform` of the main cluster, PostgreSQL or MySQL.
+       * None when the apps use a database outside both clusters (such as AWS
+       * RDS): the standby then only keeps the apps ready.
+       */
+      databases: z.array(DbName).default([]),
       /**
        * Who sends the visitors of the domains of the apps to the cluster that works.
        */
       traffic: Traffic.optional(),
     }).strict().optional(),
     /**
-     * This cluster and another, in another cloud, hold the same databases: one
-     * is the main cluster and the other stands by for it (pair.ts). Both specs
-     * carry the section, each naming the other, and neither says which is the
-     * main one: that is read from the clusters, so a failover changes no file.
+     * This cluster and another, in another cloud, run the same apps and hold
+     * the same databases: one is the main cluster and the other stands by for
+     * it (pair.ts). Both specs carry the section, each naming the other, and
+     * neither says which is the main one: that is read from the clusters, so a
+     * failover changes no file.
      */
     pair: z.object({
       /** The spec of the other cluster, from the folder of this one. Deployed from the same place. */
       with: SpecPath,
-      /** Databases of the `platform` of both clusters, PostgreSQL or MySQL. */
-      databases: z.array(DbName).min(1),
+      /**
+       * Databases of the `platform` of both clusters, PostgreSQL or MySQL.
+       * None when the apps use a database outside both clusters (such as AWS
+       * RDS): the pair then holds only the apps, and the role of each cluster
+       * is kept on a mark in it (pair.ts).
+       */
+      databases: z.array(DbName).default([]),
       /** As standby.traffic. */
       traffic: Traffic.optional(),
     }).strict().optional(),
@@ -328,7 +338,7 @@ function checkStandby(spec: Raw, ctx: Ctx): void {
     if (own.has(name)) issue(ctx, ["standby", "databases", i], `'${name}' is also in platform: a copy of the main cluster's cannot be created empty too`);
     if (standby.databases.indexOf(name) !== i) issue(ctx, ["standby", "databases", i], `'${name}' is listed twice`);
   });
-  if (!platform?.storage) issue(ctx, ["standby"], "the copies of the databases need platform.storage: true for their disks");
+  if (standby.databases.length && !platform?.storage) issue(ctx, ["standby"], "the copies of the databases need platform.storage: true for their disks");
   if (standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
 }
 

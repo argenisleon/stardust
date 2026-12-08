@@ -233,6 +233,21 @@ const promoted = (spec: Spec, name: string) => new SpecError(spec.pair ? [
   "Nothing was changed.",
 ].join("\n"));
 
+/** Promotes the copies still following, at once (the apps are down until the last one is), and marks them all as taken over. */
+async function promote(run: Kubectl, pending: Database[], dbs: Database[], from: string, log: (message: string) => void): Promise<string> {
+  const pg = await import("./postgres.js");
+  const sync = await import("./mysql-sync.js");
+  log(`Promoting ${pending.map((d) => d.name).join(", ") || "nothing: every database already was"}`);
+  const results = await Promise.allSettled(pending.map((db) => (db.engine === "postgres" ? pg.promoteDatabase(db.name, run, { log }) : sync.mysqlPromote(db.name, run))));
+  const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${pending[i]!.name}: ${(r.reason as Error).message.split("\n")[0]}`] : []));
+  if (failed.length) {
+    throw new SpecError(`Not every database was promoted, so the apps and the visitors were left as they were:\n${failed.join("\n")}\nFix that and run failover again: it goes on with the ones left.`);
+  }
+  // So that the old main cluster, standing by for this one, knows its databases are old.
+  await (await import("./rejoin.js")).markTakeover(run, dbs, from);
+  return `Promoted, they accept writes: ${dbs.map((d) => d.name).join(", ")}.`;
+}
+
 export interface FailoverSteps {
   /** Whether the main cluster answers. */
   reachable: () => Promise<boolean>;
@@ -255,7 +270,6 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
   const lines: string[] = [];
 
   // Before any change. Promoted ones are from a failover that stopped half way: it goes on with the rest.
-  const pg = await import("./postgres.js");
   const sync = await import("./mysql-sync.js");
   const state = async (db: (typeof dbs)[number]): Promise<"replica" | "promoted" | "missing"> => {
     if (db.engine === "postgres") {
@@ -278,21 +292,16 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
     await main.run(["delete", "horizontalpodautoscalers", "--all", "-n", FOLLOW.namespace, "--ignore-not-found"]);
     // Only the apps: the deployer that follows their images would start nothing new.
     await main.run(["scale", "deployment", "-n", FOLLOW.namespace, "-l", FOLLOW.label, "--replicas=0"]);
-    lines.push(`'${main.spec.name}' answered: its apps were stopped. Its databases are still there; do not use them again.`);
+    lines.push(`'${main.spec.name}' answered: its apps were stopped.${dbs.length ? " Its databases are still there; do not use them again." : ""}`);
   } else {
-    lines.push(`'${main.spec.name}' does not answer. If it comes back, its apps will run against its old databases: stop them, or destroy it.`);
+    lines.push(dbs.length
+      ? `'${main.spec.name}' does not answer. If it comes back, its apps will run against its old databases: stop them, or destroy it.`
+      : `'${main.spec.name}' does not answer. If it comes back, its apps will run too, against the same database as these: stop them at once, or destroy it.`);
   }
 
-  log(`Promoting ${pending.map((d) => d.name).join(", ") || "nothing: every database already was"}`);
-  // At once: the apps are down until the last one is.
-  const results = await Promise.allSettled(pending.map((db) => (db.engine === "postgres" ? pg.promoteDatabase(db.name, run, { log }) : sync.mysqlPromote(db.name, run))));
-  const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${pending[i]!.name}: ${(r.reason as Error).message.split("\n")[0]}`] : []));
-  if (failed.length) {
-    throw new SpecError(`Not every database was promoted, so the apps and the visitors were left as they were:\n${failed.join("\n")}\nFix that and run failover again: it goes on with the ones left.`);
-  }
-  // So that the old main cluster, standing by for this one, knows its databases are old.
-  await (await import("./rejoin.js")).markTakeover(run, dbs, main.spec.name);
-  lines.push(`Promoted, they accept writes: ${dbs.map((d) => d.name).join(", ")}.`);
+  if (dbs.length) lines.push(await promote(run, pending, dbs, main.spec.name, log));
+  // Of a pair without databases, its mark says it is the main one now, and the old main one's is older (pair.ts).
+  else if (spec.pair) await (await import("./pair.js")).markRole(run, "main", main.spec.name);
 
   log("Starting the apps");
   lines.push(await steps.startApps());
@@ -301,25 +310,41 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
     lines.push(...(await steps.switchTraffic()));
   }
   if (steps.after) lines.push(...(await steps.after()));
+  return [...lines, "", ...nextSteps(spec, main.spec.name, dbs)].join("\n");
+}
 
+/** What to do after a failover, to be protected again. */
+function nextSteps(spec: Spec, oldMain: string, dbs: Database[]): string[] {
+  const names = dbs.map((d) => d.name).join(", ");
+  if (spec.pair) {
+    return [
+      `Cluster '${spec.name}' is the main one of the pair. No spec needs a change.`,
+      dbs.length
+        ? `To be protected again, run plan and apply of '${oldMain}' once it answers: it becomes the standby. Its ${names} from before the failover are deleted, disks included, and copied again from this cluster. Or destroy it, and pair this cluster with a new one in another cloud.`
+        : `To be protected again, run plan and apply of '${oldMain}' once it answers: it becomes the standby, and its apps without a port stay stopped. Or destroy it, and pair this cluster with a new one in another cloud.`,
+    ];
+  }
+  return standbyNextSteps(spec, oldMain, dbs);
+}
+
+/** After a failover with a standby section: the specs to edit. */
+function standbyNextSteps(spec: Spec, oldMain: string, dbs: Database[]): string[] {
+  const names = dbs.map((d) => d.name).join(", ");
+  const traffic = spec.standby?.traffic ? `, traffic: ${JSON.stringify(spec.standby.traffic)}` : "";
+  if (!dbs.length) {
+    return [
+      `Cluster '${spec.name}' is the main one. In its spec, take out the standby section.`,
+      `To be protected again, make '${oldMain}' stand by for this one, once it answers: add to its spec standby: { of: <this spec>${traffic} } and apply it. Or destroy it, and create a standby in another cloud.`,
+    ];
+  }
   const pgs = dbs.filter((d) => d.engine === "postgres").map((d) => `{ name: ${d.name}, size: ${d.size}, instances: ${d.instances} }`);
   const mys = dbs.filter((d) => d.engine === "mysql").map((d) => `{ name: ${d.name}, size: ${d.size} }`);
-  if (spec.pair) {
-    lines.push(
-      "",
-      `Cluster '${spec.name}' is the main one of the pair. No spec needs a change.`,
-      `To be protected again, run plan and apply of '${main.spec.name}' once it answers: it becomes the standby. Its ${dbs.map((d) => d.name).join(", ")} from before the failover are deleted, disks included, and copied again from this cluster. Or destroy it, and pair this cluster with a new one in another cloud.`,
-    );
-    return lines.join("\n");
-  }
-  lines.push(
-    "",
+  return [
     `Cluster '${spec.name}' is the main one. In its spec, take out the standby section and add to platform:`,
     ...(pgs.length ? [`  postgres: [${pgs.join(", ")}]`] : []),
     ...(mys.length ? [`  mysql: [${mys.join(", ")}]`] : []),
-    `To be protected again, make '${main.spec.name}' stand by for this one, once it answers: in its spec, take ${dbs.map((d) => d.name).join(", ")} out of its platform and add`,
-    `  standby: { of: <this spec>, databases: [${dbs.map((d) => d.name).join(", ")}]${spec.standby?.traffic ? `, traffic: ${JSON.stringify(spec.standby.traffic)}` : ""} }`,
+    `To be protected again, make '${oldMain}' stand by for this one, once it answers: in its spec, take ${names} out of its platform and add`,
+    `  standby: { of: <this spec>, databases: [${names}]${traffic} }`,
     `and apply it: its databases from before the failover are deleted and copied again from this cluster. Or destroy it, and create a standby in another cloud.`,
-  );
-  return lines.join("\n");
+  ];
 }

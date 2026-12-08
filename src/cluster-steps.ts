@@ -25,7 +25,7 @@ import { AT_ONCE, formatDuration, numbered, planSteps, runPlan, stepTimes, type 
 
 
 /** What a step belongs to: how its lines are shown, and what to say when it fails. */
-type Group = "access" | "platform" | "standby" | "apps" | "traffic";
+type Group = "access" | "pair" | "platform" | "standby" | "apps" | "traffic";
 
 export interface ClusterStep extends Step {
   group: Group;
@@ -40,6 +40,10 @@ export interface ClusterContext {
 
 const GROUPS: Record<Group, { title?: string; warning: (reason: string) => string; whole?: boolean }> = {
   access: { warning: (r) => `Warning: ${r}` },
+  pair: {
+    title: "Pair:",
+    warning: (r) => `Warning: the cluster was changed, but its role in the pair was not written: ${r}\nFix that and run apply again.`,
+  },
   platform: {
     title: "Platform:",
     warning: (r) => `Warning: the cluster was changed, but its platform was not installed, nor its apps: ${r}\nFix that and run the platform command with --yes, then apps --yes.`,
@@ -84,8 +88,19 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
     }]);
   }
   // After the access: the driver of the disks calls Vultr from the nodes, which must be allowed first.
+  if (spec.pair && !spec.pair.databases.length) {
+    // A pair without databases keeps the role on a mark, which the databases would otherwise say (pair.ts).
+    const role = spec.standby ? "standby" : "main";
+    add("pair", [], [{
+      id: "pair-role", title: `Mark this cluster as the ${role === "main" ? "main one" : "one that stands by"} of its pair`, needs: [],
+      run: async () => {
+        await (await import("./pair.js")).markRole(run, role);
+        return [`Marked as the ${role === "main" ? "main cluster" : "standby"} of the pair with the cluster of ${spec.pair!.with}.`];
+      },
+    }]);
+  }
   if (spec.platform) add("platform", of("access"), platformSteps(spec, run, { dir, log: opts.log, baseDir: opts.baseDir }));
-  if (spec.standby) {
+  if (spec.standby?.databases.length) {
     // After the platform: it installs PostgreSQL too, on the same disks.
     add("standby", of("platform"), [{
       id: "standby", title: standbyTitle(spec.standby), needs: [],
@@ -127,7 +142,7 @@ export function describeClusterSteps(spec: Spec, previous: Spec | undefined): st
     "After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:",
     ...numbered(steps).map((line, i) => line + after(steps[i]!)),
     // Of a pair, the line of its role says so only when it applies (pair.ts).
-    ...(spec.standby && !spec.pair ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost. apply refuses to, unless it is given --replace-databases (replaceDatabases: true in the MCP tool)."] : []),
+    ...(spec.standby?.databases.length && !spec.pair ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost. apply refuses to, unless it is given --replace-databases (replaceDatabases: true in the MCP tool)."] : []),
   ];
 }
 
@@ -178,7 +193,7 @@ async function refuseReplacing(dir: string, baseDir: string | undefined): Promis
   try {
     const planned = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
     const role = (await inRole(planned, baseDir)).spec;
-    if (!role?.standby) return;
+    if (!role?.standby?.databases.length) return;
     const { retiredDatabases } = await import("./standby.js");
     found = { cluster: planned.name, ...(await retiredDatabases(role, (args, stdin) => engine.kubectl(dir, args, stdin), baseDir)) };
   } catch {

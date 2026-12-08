@@ -87,6 +87,31 @@ Si el otro no responde pero este ya es el principal, sigue y lo avisa. En `plan`
 - Sin probar: pasar de `standby` a `pair` en clústeres que ya corren.
 - Para pasar de `standby` a `pair`: en el spec del suplente, ponga las bases en `platform` y cambie `standby: { of: ... }` por `pair: { with: ... }`; en el del principal, agregue `pair`. No cambia nada en los clústeres.
 
+### Pareja sin bases: la base fuera de los dos clústeres
+
+> **Sin probar en una nube todavía** (8 de diciembre de 2026): solo pruebas automáticas (`test/pair-apps.test.ts`).
+
+Cuando las apps usan una base que no está en ningún clúster (AWS RDS, por ejemplo), `pair` va sin `databases`:
+
+```yaml
+# a.yaml (DigitalOcean)                   # b.yaml (Google Cloud)
+pair:                                     pair:
+  with: b.yaml                              with: a.yaml
+  traffic: { witness: [testigo.yaml] }      traffic: { witness: [testigo.yaml] }
+```
+
+Los dos clústeres corren las mismas apps contra la misma base. El suplente tiene sus apps con puerto (la web) en marcha y las que no tienen puerto (colas, tareas programadas) paradas, para que no corran dos veces. `failover` para las apps del principal si responde, arranca las del suplente y manda a los visitantes; no hay nada que promover.
+
+**El papel se guarda en una marca.** Sin bases, cada clúster guarda su papel en el ConfigMap `stardust-pair` de `kube-system`, que `apply` escribe y `failover` mueve, con la misma lógica de la tabla de arriba: "main" cuenta como bases que aceptan escrituras y "standby" como copias. Al volver de un `failover`, el antiguo principal pasa a suplente con su `apply` sin borrar nada, así que no hace falta `--replace-databases`. Si los dos quedaran marcados como principal sin un `failover` entre ellos, `plan` se niega y dice qué marca borrar.
+
+**Lo que protege y lo que no:** protege de la caída de una de las dos nubes de los clústeres, no de la de la base. Si la base cae, caen los dos.
+
+**Cuidado:** si el principal no responde durante el `failover` y vuelve después, sus colas y tareas vuelven a correr contra la misma base que las del nuevo principal. Párelas, o destruya ese clúster, en cuanto vuelva; `plan` y `apply` de ese clúster lo dejan de suplente y las paran.
+
+Los dos clústeres salen a internet por las direcciones de sus nodos: si la base solo deja entrar a ciertas direcciones, tienen que estar las de los dos.
+
+La sección `standby` también puede ir sin `databases` (`standby: { of: a.yaml }`) y no necesita entonces `platform.storage`; después de un `failover` se editan los specs como siempre con `standby`.
+
 ### Prueba de la pareja
 
 En DigitalOcean, el 8 de diciembre de 2026: `pr-a` en nyc3 y `pr-b` en tor1, cada uno con 1 nodo de control y 2 de trabajo, PostgreSQL `tienda` (2 instancias) y MySQL `ventas`, una app web y una de fondo. Los dos specs con `pair` y sin ninguna línea de `inbound`. Ningún archivo se editó en toda la prueba.

@@ -34,13 +34,19 @@ export async function describeFailover(given: Spec, baseDir: string): Promise<st
   const { readMain } = await import("./standby.js");
   const { spec, resumed } = await standingBy(given, baseDir);
   const main = await readMain(spec, baseDir);
+  const dbs = spec.standby!.databases.join(", ");
+  const again = dbs
+    ? `A failover already promoted the databases of '${spec.name}', and '${main.name}' does not follow them yet.`
+    : `A failover already made '${spec.name}' the main one, and '${main.name}' was not applied as the standby yet.`;
   return [
-    ...(resumed ? [`A failover already promoted the databases of '${spec.name}', and '${main.name}' does not follow them yet. This would run it again, to finish what was left:`] : []),
+    ...(resumed ? [`${again} This would run it again, to finish what was left:`] : []),
     `Would make cluster '${spec.name}' the main one instead of '${main.name}':`,
     `  - if '${main.name}' still answers, stop its apps first, so that nothing writes in two places;`,
-    `  - promote ${spec.standby!.databases.join(", ")}: they accept writes and stop following '${main.name}', which must not be used again;`,
+    dbs
+      ? `  - promote ${dbs}: they accept writes and stop following '${main.name}', which must not be used again;`
+      : `  - the database is outside both clusters, so there is nothing to promote${spec.pair ? `: mark '${spec.name}' as the main one of the pair` : ""};`,
     `  - start the apps of '${spec.name}' that were stopped while it stood by${spec.standby!.traffic ? `;\n  - send every visitor of its domains here, and none to '${main.name}' even if it comes back` : ""}.`,
-    ...(spec.pair ? [`No spec changes. '${main.name}' becomes the standby when it is applied again: its databases from before are then deleted, disks included, and copied from '${spec.name}'.`] : []),
+    ...(spec.pair ? [`No spec changes. '${main.name}' becomes the standby when it is applied again${dbs ? `: its databases from before are then deleted, disks included, and copied from '${spec.name}'` : ", and its apps without a port stay stopped"}.`] : []),
     "There is no undo.",
   ];
 }

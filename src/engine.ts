@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { reachApi, restoreBalancer, type Endpoint, type Outputs } from "./api-endpoint.js";
 import { AUTOSCALER, autoscalerCredentials, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
-import { compile } from "./compile.js";
+import { compile, nodePortsPublic } from "./compile.js";
 import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
@@ -412,7 +412,7 @@ async function openNodePorts(dir: string): Promise<string> {
 
 export async function settle(spec: Spec, dir: string, previous?: Spec): Promise<string> {
   const messages = [await settleState(spec, dir)];
-  if (spec.inbound?.length || spec.pair) {
+  if (nodePortsPublic(spec)) {
     try {
       messages.push(await openNodePorts(dir));
     } catch (err) {

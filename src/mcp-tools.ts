@@ -921,7 +921,7 @@ server.registerTool(
   "failover_plan",
   {
     title: "Failover plan",
-    description: "For the cluster that stands by for another (a pair section, or a standby section): says what making it the main cluster would do (stop the apps of the main one if it answers, promote the database copies, start its apps, send the visitors to it) and returns an id. Changes nothing. Use it when the main cluster is lost, or to move on purpose; show it whole to the user before failover. With a pair, which cluster stands by is read from the clusters: it refuses the one that is already the main one, unless a failover to it stopped half way, which it would finish.",
+    description: "For the cluster that stands by for another (a pair section, or a standby section): says what making it the main cluster would do (stop the apps of the main one if it answers, promote the database copies, start its apps, send the visitors to it; with a pair or standby without databases, whose apps use one outside both clusters, there is nothing to promote) and returns an id. Changes nothing. Use it when the main cluster is lost, or to move on purpose; show it whole to the user before failover. With a pair, which cluster stands by is read from the clusters: it refuses the one that is already the main one, unless a failover to it stopped half way, which it would finish.",
     inputSchema: { specFile: z.string().describe("Path of the spec of the cluster that stands by: of a pair, the one that is not the main cluster now (plan of either says which)") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -940,7 +940,7 @@ server.registerTool(
   "failover",
   {
     title: "Failover",
-    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, with a pair section no spec changes: the old main cluster becomes the standby when its plan and apply are run again, which deletes its databases from before and copies them from this one (its plan says so). With a standby section instead, it must come out of this cluster's spec and its databases go in its platform section; the old main cluster can then stand by for this one, or be destroyed.",
+    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, with a pair section no spec changes: the old main cluster becomes the standby when its plan and apply are run again, which deletes its databases from before and copies them from this one (its plan says so; a pair without databases deletes nothing). With a standby section instead, it must come out of this cluster's spec and its databases go in its platform section; the old main cluster can then stand by for this one, or be destroyed.",
     inputSchema: { specFile: z.string().describe("Path of the spec of the cluster that stands by"), planId: reviewId },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
