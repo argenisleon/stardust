@@ -485,6 +485,10 @@ export async function apply(dir: string, planId: string): Promise<string> {
 async function detachVultrIsos(spec: Spec, dir: string): Promise<string> {
   if (spec.provider !== "vultr") return "";
   const { detachIsosNote, nodeState } = await import("./vultr-iso.js");
+  // On a first apply the kubeconfig is not on the disk yet (settle writes it later): without it no node
+  // could be read, none counted as joined, and every ISO stayed after a 5 minute wait (seen 2026-12-08).
+  const there = await readFile(path.join(dir, "kubeconfig"), "utf8").then((t) => t.trim() !== "", () => false);
+  if (!there) await writeKubeconfig(dir).catch(() => undefined);
   // Only nodes that joined: one still installing Talos would be left with an empty disk.
   const nodes = async () => nodeState(await kubectl(dir, ["get", "nodes", "-o", "json", "--request-timeout=15s"]));
   const note = await detachIsosNote(spec.name, process.env.VULTR_API_KEY, nodes);

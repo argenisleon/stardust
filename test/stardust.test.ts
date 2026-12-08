@@ -305,12 +305,11 @@ test("kube-proxy of a cluster that exists gets the node port addresses once, and
   assert.deepEqual(engine.kubeProxyPatch([...base, "--nodeport-addresses=primary"]), [{ op: "replace", path: "/spec/template/spec/containers/0/command/3", value: engine.NODEPORT_ADDRESSES }]);
 });
 
-test("every node flushes an image to the disk when its pull ends, and a change that needs a reboot waits for one", () => {
+test("every node flushes an image to the disk when its pull ends", () => {
   const tf = compile(example("digitalocean-small")) as any;
   for (const cfg of Object.values<any>(tf.data.talos_machine_configuration)) {
     const files = JSON.parse(cfg.config_patches[0]).machine.files;
     assert.deepEqual(files.map((f: { path: string; op: string }) => [f.path, f.op]), [["/etc/cri/conf.d/20-customization.part", "create"]]);
     assert.match(files[0].content, /^\[plugins\.'io\.containerd\.cri\.v1\.images'\]\n  image_pull_with_sync_fs = true\n$/);
   }
-  for (const node of Object.values<any>(tf.resource.talos_machine_configuration_apply)) assert.equal(node.apply_mode, "staged_if_needing_reboot");
 });

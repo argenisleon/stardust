@@ -490,9 +490,6 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
-      // A change that needs a reboot (as machine.files) waits for the next one, instead of rebooting
-      // every node of a running cluster at once in the middle of an apply. A new node takes it as it installs.
-      apply_mode: "staged_if_needing_reboot",
       config_patches: withMirrors(JSON.stringify({
         machine: {
           install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },
