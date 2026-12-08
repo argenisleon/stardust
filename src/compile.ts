@@ -404,6 +404,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         allow_stopping_for_update: true,
         boot_disk: [{ initialize_params: [{ image, size: instanceFor("gcp", n.size).diskGb, type: "pd-balanced" }] }],
         network_interface: [{ network, access_config: [{ nat_ip: ipOf(n) }] }],
+        // The disk driver attaches the volumes; without this every apply detached them from under the databases
+        // (seen on 2026-12-08: a rollout that only opened a port left PostgreSQL with I/O errors).
+        lifecycle: { ignore_changes: ["attached_disk"] },
       });
     }
     for (const lb of lbs) {
