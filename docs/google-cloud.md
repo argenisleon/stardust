@@ -99,7 +99,17 @@ Lo que encontró, además de los permisos:
 - **PostgreSQL** (`blog`, 2 instancias de 10 GiB y copias en Cloudflare R2): `platform` tardó 4 min 9 s, con la primera copia completa. Con 500 filas, al borrar el pod principal la réplica aceptó escrituras a los 10 s, y el viejo principal volvió como réplica en su disco con las 501 filas. `postgres-backups` listó la copia.
 - **`destroy`:** sin `--delete-volumes` se negó y listó los 3 discos (32 GiB, unos 3,20 USD al mes); con él, borró 28 recursos y los 3 discos en 2 min 55 s. No quedó nada.
 
-Sin probar en Google: el autoscaler con el agente 0.1.16 (la salida corta del balanceador), restaurar PostgreSQL desde una copia, MySQL y Redis, el vigía de nodos apagados (no pregunta a Google), otras regiones y precios fuera de Estados Unidos.
+Sin probar en Google: restaurar PostgreSQL desde una copia, MySQL y Redis, el vigía de nodos apagados (no pregunta a Google), otras regiones y precios fuera de Estados Unidos.
+
+### Autoscaler con el agente 0.1.16
+
+**2026-12-07**, clúster `gt3` en us-central1: 1 nodo de control y un grupo `web` de 1 a 2 nodos detrás de un balanceador, con las cuentas de servicio de `requirements`, y 10 clientes pidiendo una app sin pausa.
+
+- **Hacia arriba:** con un pod pendiente, el agente pidió un nodo a las 02:08:31 y `gt3-web-2` estaba en `Ready` y en el balanceador a los 95 s, al primer intento. Cluster Autoscaler ya no registró `Nodegroup is nil`.
+- **Hacia abajo:** sin carga, el autoscaler decidió quitarlo a los 10 minutos; salió del balanceador a los 2 min 17 s y la máquina y su nodo de Kubernetes se borraron a los 3 min 21 s, al primer intento (antes, 8 minutos y un fallo).
+- **Peticiones:** 0 fallos de 134 997 mientras el grupo crecía y se encogía.
+- Un balanceador recién creado tardó unos 6 minutos en empezar a responder: Google lo propaga despacio. No es un fallo de stardust, pero una app nueva puede no responder en esos minutos.
+- `destroy`: 20 recursos en 2 min 2 s; no quedó nada.
 
 ## Lo más incierto
 
