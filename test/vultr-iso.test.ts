@@ -55,7 +55,7 @@ function cluster(v: ReturnType<typeof fakeVultr>, names: string[], opts: { never
     }
     return { ready, halted: [] };
   };
-  return { nodes, now: () => clock };
+  return { nodes };
 }
 
 test("a NodeList says which nodes are Ready, and which joined long ago and stopped answering", () => {
@@ -70,7 +70,7 @@ test("the Talos ISO is detached only from servers whose node joined, one at a ti
   // Servers are named by their id here, so the fake cluster can tell which was detached.
   const v = fakeVultr([{ id: "shop-cp-1", label: "shop-cp-1", mounted: true }, { id: "shop-web-1", label: "shop-web-1", mounted: false }, { id: "shop-web-2", label: "shop-web-2", mounted: true }]);
   const c = cluster(v, ["shop-cp-1", "shop-web-1", "shop-web-2"], { joinsLater: "shop-web-2" });
-  const r = await detachWhenJoined("shop", "k", c.nodes, { tries: 3, ms: 1, request: v.request, now: c.now });
+  const r = await detachWhenJoined("shop", "k", c.nodes, { tries: 3, ms: 1, request: v.request });
   assert.deepEqual(r, { detached: ["shop-cp-1", "shop-web-2"], left: [] });
   const posts = v.calls.filter((x) => x.startsWith("POST"));
   assert.deepEqual(posts, ["POST /instances/shop-cp-1/iso/detach", "POST /instances/shop-web-2/iso/detach"]);
@@ -81,7 +81,7 @@ test("the Talos ISO is detached only from servers whose node joined, one at a ti
 test("a node that does not come back stops the rest, and one halted in the installer is rescued", async () => {
   const v = fakeVultr([{ id: "shop-cp-1", label: "shop-cp-1", mounted: true }, { id: "shop-cp-2", label: "shop-cp-2", mounted: true }]);
   const c = cluster(v, ["shop-cp-1", "shop-cp-2"], { neverBack: "shop-cp-1" });
-  const r = await detachWhenJoined("shop", "k", c.nodes, { tries: 3, backTries: 3, ms: 1, request: v.request, now: c.now });
+  const r = await detachWhenJoined("shop", "k", c.nodes, { tries: 3, backTries: 3, ms: 1, request: v.request });
   assert.deepEqual(r, { detached: ["shop-cp-1"], left: ["shop-cp-2"], stuck: "shop-cp-1" }, "the second control plane node keeps running");
 
   // shop-web-1 rebooted into the installer: it joined long ago and does not answer.
@@ -92,13 +92,13 @@ test("a node that does not come back stops the rest, and one halted in the insta
     const out = h.calls.some((x) => x.startsWith("POST"));
     return out ? { ready: { "shop-web-1": clock }, halted: [] } : { ready: {}, halted: ["shop-web-1"] };
   };
-  assert.deepEqual(await detachWhenJoined("shop", "k", nodes, { tries: 2, ms: 1, request: h.request, now: () => clock }), { detached: ["shop-web-1"], left: [] });
+  assert.deepEqual(await detachWhenJoined("shop", "k", nodes, { tries: 2, ms: 1, request: h.request }), { detached: ["shop-web-1"], left: [] });
 });
 
 test("apply says what it detached and what it left, and only warns on a failure", async () => {
   const one = fakeVultr([{ id: "shop-cp-1", label: "shop-cp-1", mounted: true }, { id: "shop-web-2", label: "shop-web-2", mounted: true }]);
   const c = cluster(one, ["shop-cp-1"]);
-  const said = await detachIsosNote("shop", "k", c.nodes, { tries: 1, ms: 1, request: one.request, now: c.now });
+  const said = await detachIsosNote("shop", "k", c.nodes, { tries: 1, ms: 1, request: one.request });
   assert.match(said, /detached the Talos ISO from shop-cp-1, one at a time/);
   assert.match(said, /Warning: shop-web-2 had not joined the cluster/);
   const none = async () => ({ ready: {}, halted: [] });
@@ -111,7 +111,7 @@ test("apply says what it detached and what it left, and only warns on a failure"
   assert.match(await detachIsosNote("shop", "k", blind, { tries: 1, ms: 1, request: unreadable.request }), /had not joined the cluster \(the nodes could not be read: dial tcp: i\/o timeout\)/);
   const stuck = fakeVultr([{ id: "shop-cp-1", label: "shop-cp-1", mounted: true }]);
   const gone = cluster(stuck, ["shop-cp-1"], { neverBack: "shop-cp-1" });
-  assert.match(await detachIsosNote("shop", "k", gone.nodes, { tries: 1, backTries: 2, ms: 1, request: stuck.request, now: gone.now }), /shop-cp-1 did not come back[\s\S]*Look at shop-cp-1 in the Vultr panel/);
+  assert.match(await detachIsosNote("shop", "k", gone.nodes, { tries: 1, backTries: 2, ms: 1, request: stuck.request }), /shop-cp-1 did not come back[\s\S]*Look at shop-cp-1 in the Vultr panel/);
 });
 
 test("OpenTofu ignores the ISO detached from a Vultr server, instead of making it again", () => {

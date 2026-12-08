@@ -86,7 +86,6 @@ export interface DetachOptions {
   /** How many times to look for a node to come back after its ISO was detached. */
   backTries?: number;
   request?: Request;
-  now?: () => number;
 }
 
 export interface DetachResult {
@@ -99,9 +98,6 @@ export interface DetachResult {
   unread?: string;
 }
 
-/** A heartbeat this long after the detach is from the node booted again, not from before its reset. */
-const BOOTED_AFTER_MS = 20_000;
-
 /**
  * Detaches the ISO of each server once its node has joined the cluster: before that Talos may still be
  * installing to the disk, and the reboot that detaching makes leaves a disk with nothing to boot (seen on
@@ -113,7 +109,6 @@ const BOOTED_AFTER_MS = 20_000;
  */
 export async function detachWhenJoined(cluster: string, key: string, nodes: () => Promise<NodeState>, opts: DetachOptions = {}): Promise<DetachResult> {
   const request = opts.request ?? fetch;
-  const now = opts.now ?? Date.now;
   const pause = () => new Promise((r) => setTimeout(r, opts.ms ?? 10_000));
   const detached: string[] = [];
   let unread: string | undefined;
@@ -127,10 +122,13 @@ export async function detachWhenJoined(cluster: string, key: string, nodes: () =
       return { ready: {}, halted: [] };
     }
   };
-  const back = async (label: string, since: number): Promise<boolean> => {
+  // Back: Ready with a heartbeat newer than the one it had (a kubelet says so as it starts; otherwise
+  // only every 5 minutes, so the old one is not mistaken for it). A node that was halted had none.
+  const back = async (label: string, before: number | undefined): Promise<boolean> => {
     for (let i = 0; i < (opts.backTries ?? 40); i++) {
       await pause();
-      if (((await look()).ready[label] ?? 0) > since + BOOTED_AFTER_MS) return true;
+      const beat = (await look()).ready[label];
+      if (beat !== undefined && (before === undefined || beat > before)) return true;
     }
     return false;
   };
@@ -144,11 +142,10 @@ export async function detachWhenJoined(cluster: string, key: string, nodes: () =
       if (++i < (opts.tries ?? 30)) await pause();
       continue;
     }
-    const since = now();
     await call(key, request, "POST", `/instances/${next.id}/iso/detach`);
     detached.push(next.label);
     left = left.filter((x) => x.id !== next.id);
-    if (!(await back(next.label, since))) return { detached: detached.sort(), left: left.map((x) => x.label).sort(), stuck: next.label };
+    if (!(await back(next.label, state.ready[next.label]))) return { detached: detached.sort(), left: left.map((x) => x.label).sort(), stuck: next.label };
   }
   return { detached: detached.sort(), left: left.map((x) => x.label).sort(), ...(unread && !detached.length ? { unread } : {}) };
 }
