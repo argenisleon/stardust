@@ -159,6 +159,14 @@ function policyGap(role: Role, policies: Policy[]): UserPlan["policy"] {
   return gains.length ? { id: policy.id, actions: [...new Set([...has, ...actionsFor(role.permissions)])], gains } : undefined;
 }
 
+const listPolicies = async (call: Call): Promise<Policy[]> => (await call<{ policies?: Policy[] } | undefined>("GET", "/policies?per_page=500"))?.policies ?? [];
+
+/** A user that exists, with what its policy lacks; a new one gets its whole policy when created. */
+function withPolicy(planned: UserPlan, policies: Policy[]): UserPlan {
+  const gap = planned.id ? policyGap(planned.role, policies) : undefined;
+  return gap ? { ...planned, policy: gap } : planned;
+}
+
 /** Says what setup would create or change, reading only. `nodes` lists the addresses of the cluster's nodes, when it answers. */
 export async function planVultrSetup(spec: Holder, env: Env = process.env, request: Request = fetch, nodes: () => Promise<string[] | undefined> = async () => undefined): Promise<VultrSetupPlan> {
   const list = roles(spec);
@@ -167,13 +175,11 @@ export async function planVultrSetup(spec: Holder, env: Env = process.env, reque
   const call = setupCall(env, request);
   const users = (await call<{ users?: { id: string; name: string }[] }>("GET", "/users?per_page=500")).users ?? [];
   const addresses = list.some((r) => r.from === "nodes") ? await nodes() : [];
-  const policies = (await call<{ policies?: Policy[] } | undefined>("GET", "/policies?per_page=500"))?.policies ?? [];
+  const policies = await listPolicies(call);
   const plans: UserPlan[] = [];
   const notes: string[] = [];
   for (const role of list) {
-    const planned = await planRole(call, spec, role, env, users, addresses);
-    const gap = planned.id ? policyGap(role, policies) : undefined;
-    const p: UserPlan = gap ? { ...planned, policy: gap } : planned;
+    const p = withPolicy(await planRole(call, spec, role, env, users, addresses), policies);
     if (set(env, role.env) && !p.id) {
       notes.push(`${role.env} is already set, and its user is not one stardust made (${role.user}): it is left as it is.`);
       continue;
@@ -244,15 +250,24 @@ async function applyUser(call: Call, u: UserPlan, lines: string[]): Promise<stri
   }
   if (u.key && !key) key = keyOf(await call<unknown>("POST", `/users/${id}/apikeys`, { name: "stardust", expire: false }));
   if (u.key && !key) throw new SpecError(`Vultr created no key for ${u.role.user}: create one in its panel and enter it with credentials.`);
-  if (u.policy) {
-    await call("PUT", `/policies/${u.policy.id}`, { name: u.role.user, description: `Made by stardust for ${u.role.env} of this cluster.`, policy_document: { Version: POLICY_VERSION, Statement: [{ Effect: "Allow", Action: u.policy.actions, Resource: "*" }] } });
-    lines.push(`Policy of ${u.role.user}: now also ${u.policy.gains.join(", ")}.`);
-  }
+  await growPolicy(call, u, lines);
+  await setAccess(call, id, u, lines);
+  return key;
+}
+
+/** Adds to the policy of a user what the plan said it lacks. */
+async function growPolicy(call: Call, u: UserPlan, lines: string[]): Promise<void> {
+  if (!u.policy) return;
+  await call("PUT", `/policies/${u.policy.id}`, { name: u.role.user, description: `Made by stardust for ${u.role.env} of this cluster.`, policy_document: { Version: POLICY_VERSION, Statement: [{ Effect: "Allow", Action: u.policy.actions, Resource: "*" }] } });
+  lines.push(`Policy of ${u.role.user}: now also ${u.policy.gains.join(", ")}.`);
+}
+
+/** Leaves the Access Control of a user as the plan said. */
+async function setAccess(call: Call, id: string, u: UserPlan, lines: string[]): Promise<void> {
   for (const c of u.allow) await call("POST", `/users/${id}/ip-whitelist`, subnetOf(c));
   for (const c of u.disallow) await call("DELETE", `/users/${id}/ip-whitelist`, subnetOf(c));
   const changes = [...u.allow.map((a) => `+${a}`), ...u.disallow.map((a) => `-${a}`)];
   if (changes.length) lines.push(`Access Control of ${u.role.user}: ${changes.join(" ")}.`);
-  return key;
 }
 
 /** Creates or changes what planVultrSetup said and returns the keys to keep. The caller saves them; they are never printed. */
