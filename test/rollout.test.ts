@@ -194,6 +194,8 @@ interface FakeOptions {
   attached?: number;
   /** etcd stops answering on this node once a control plane node has been drained, for this many checks. */
   etcdDown?: { ip: string; checks: number };
+  /** The machines already have the size asked for (a rollout run again after one cut short): nothing changes or reboots. */
+  alreadySized?: boolean;
 }
 
 function fakeRunner(opts: FakeOptions = {}) {
@@ -205,14 +207,20 @@ function fakeRunner(opts: FakeOptions = {}) {
       calls.push(`tofu ${args[0]}`);
       if (args[0] === "show") {
         const d = opts.destroys;
-        return JSON.stringify({ resource_changes: d ? [{ address: `${d.type}.${d.name}`, type: d.type, name: d.name, change: { actions: ["delete", "create"] } }] : [] });
+        const changes = d ? [{ address: `${d.type}.${d.name}`, type: d.type, name: d.name, change: { actions: ["delete", "create"] } }] : [];
+        // The resize of the drained node, as OpenTofu shows it.
+        if (drained && !opts.alreadySized) {
+          const key = drained.replace(/^demo-/, "").replace(/-(\d+)$/, "_$1");
+          changes.push({ address: `hcloud_server.${key}`, type: "hcloud_server", name: key, change: { actions: ["update"] } });
+        }
+        return JSON.stringify({ resource_changes: changes });
       }
       // Applying right after a drain is the resize: the node reboots.
       if (args[0] === "output") {
         const nodes = Object.fromEntries([1, 2, 3].map((i) => [`demo-cp-${i}`, `192.0.2.${i}`]));
         return JSON.stringify({ nodes: { value: nodes }, api_endpoint: { value: "https://198.51.100.1:6443" } });
       }
-      if (args[0] === "apply" && drained) boots.set(drained, (boots.get(drained) ?? 0) + 1);
+      if (args[0] === "apply" && drained && !opts.alreadySized) boots.set(drained, (boots.get(drained) ?? 0) + 1);
       return "";
     },
     async kubectl(args) {
@@ -262,6 +270,19 @@ test("runs the steps in order and records the new spec", async () => {
   assert.deepEqual(order.slice(0, 7), ["tofu apply", "kubectl drain demo-web-1 --ignore-daemonsets", "tofu apply", "tofu apply", "kubectl uncordon demo-web-1", "tofu apply", "kubectl drain demo-web-2 --ignore-daemonsets"]);
   assert.ok(calls.indexOf("kubectl delete node demo-web-3") > calls.lastIndexOf("kubectl drain demo-web-3 --ignore-daemonsets"));
   assert.equal((await engine.loadApplied(dir))?.pools[0]?.size, "medium");
+});
+
+test("a machine that already has the size is not waited on to reboot (a rollout run again after one cut short)", async () => {
+  const target = spec(3, 2, "medium");
+  const { runner, calls } = fakeRunner({ alreadySized: true });
+  await runRollout(planRollout(spec(3, 2), target), target, tmp(), runner, { readyTimeoutMs: 20 });
+  assert.ok(calls.includes("kubectl uncordon demo-web-1"), "it went on instead of waiting for a reboot that never comes");
+});
+
+test("a resized machine is still waited on until it comes back from its reboot", async () => {
+  const target = spec(3, 2, "medium");
+  const { runner } = fakeRunner({ neverReady: "demo-web-1" });
+  await assert.rejects(runRollout(planRollout(spec(3, 2), target), target, tmp(), runner, { readyTimeoutMs: 20 }), /demo-web-1 did not become Ready in time/);
 });
 
 const bigControlPlane = () => {

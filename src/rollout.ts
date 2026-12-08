@@ -295,7 +295,8 @@ const LOCK = "-lock-timeout=10m";
  * provider decides whether a change is in place or a replacement, so this is
  * what stops an unexpected replacement before it happens.
  */
-export async function applyGuarded(tofu: (args: string[]) => Promise<string>, removes: string[], title: string): Promise<void> {
+/** Applies a step's plan, refusing one that would destroy machines it does not expect; returns the machines it changed. */
+export async function applyGuarded(tofu: (args: string[]) => Promise<string>, removes: string[], title: string): Promise<string[]> {
   await tofu(["plan", "-input=false", "-no-color", LOCK, "-out=rollout.bin"]);
   const shown = JSON.parse(await tofu(["show", "-json", "rollout.bin"])) as {
     resource_changes?: { address: string; type: string; name: string; change: { actions: string[] } }[];
@@ -307,6 +308,7 @@ export async function applyGuarded(tofu: (args: string[]) => Promise<string>, re
     throw new RolloutError(`Stopped before '${title}': OpenTofu would destroy ${unexpected.map((u) => u.address).join(", ")}, which this step does not expect. Nothing was applied in this step.`);
   }
   await tofu(["apply", "-input=false", "-no-color", LOCK, "rollout.bin"]);
+  return (shown.resource_changes ?? []).filter((rc) => MACHINE.test(rc.type) && rc.change.actions.some((a) => a !== "no-op" && a !== "read")).map((rc) => rc.name);
 }
 
 interface NodeStatus {
@@ -397,6 +399,17 @@ async function waitDetached(runner: Runner, node: string, timeout: number): Prom
   }
 }
 
+/**
+ * One apply of a rollout. A machine that already had the size (a rollout run again after one cut short)
+ * is not rebooted: waiting for it to come back from a reboot would wait until the time runs out (seen on
+ * 2026-12-07), so it is no longer waited on as rebooting.
+ */
+async function applyStep(step: Extract<Step, { kind: "apply" }>, dir: string, runner: Runner, bootIds: Map<string, string>): Promise<void> {
+  await engine.write(step.spec, dir, step.nodes);
+  const changed = await applyGuarded(runner.tofu, step.removes, step.title);
+  for (const n of step.nodes.filter((x) => bootIds.has(x.name) && !changed.includes(x.key))) bootIds.delete(n.name);
+}
+
 export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, runner: Runner, opts: RunOptions = {}): Promise<void> {
   if (plan.blockers.length) throw new RolloutError(`Rollout refused:\n${plan.blockers.map((b) => `- ${b}`).join("\n")}`);
   const timeout = opts.readyTimeoutMs ?? 15 * 60_000;
@@ -416,8 +429,7 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
     switch (step.kind) {
       case "apply": {
         runner.log(`${prefix} ${step.title}`);
-        await engine.write(step.spec, dir, step.nodes);
-        await applyGuarded(runner.tofu, step.removes, step.title);
+        await applyStep(step, dir, runner, bootIds);
         break;
       }
       case "drain": {

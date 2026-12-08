@@ -140,7 +140,9 @@ export class Autoscaler {
     this.pool(id);
     const desired = this.desired.get(id)!;
     const indices = names.map((name) => {
-      const index = this.all(id).find((i) => this.nodeName(id, i) === name);
+      // A node that never registered has no Node object: Cluster Autoscaler names it by its provider id,
+      // and without this match the machine stayed forever (seen on Vultr on 2026-12-07).
+      const index = this.all(id).find((i) => this.nodeName(id, i) === name || providerId(this.spec.name, this.nodeName(id, i)) === name);
       if (index === undefined) throw new AgentError("NOT_FOUND", `Node '${name}' does not belong to pool '${id}'.`);
       return index;
     });
@@ -289,7 +291,7 @@ export function createServer(agent: Autoscaler): grpc.Server {
     NodeGroupForNode: handle((r) => ({ nodeGroup: group(agent.groupForNode(r.node?.name ?? "")) ?? { id: "" } })),
     NodeGroupTargetSize: handle((r) => ({ targetSize: agent.targetSize(r.id) })),
     NodeGroupIncreaseSize: handle((r) => agent.increase(r.id, r.delta)),
-    NodeGroupDeleteNodes: handle((r) => agent.deleteNodes(r.id, (r.nodes ?? []).map((n: { name: string }) => n.name))),
+    NodeGroupDeleteNodes: handle((r) => agent.deleteNodes(r.id, (r.nodes ?? []).map((n: { name?: string; providerID?: string }) => n.name || n.providerID || ""))),
     NodeGroupDecreaseTargetSize: handle((r) => agent.decreaseTarget(r.id, r.delta)),
     NodeGroupNodes: handle((r) => ({
       instances: agent.instances(r.id).map((i) => ({ id: i.id, status: { instanceState: i.state } })),

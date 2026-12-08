@@ -188,6 +188,8 @@ Spec con `credentials: { infisical: staging }` en una carpeta enlazada a un proy
 | `apply` con un nodo nuevo, con el arreglo | Creó `vlb-web-4`, esperó a que se uniera, desconectó su ISO y volvió `Ready` desde su disco. |
 | Agente 0.1.13 con un nodo que creó el autoscaler | Creó `vlb-web-5`, esperó a que se uniera y desconectó su ISO 2 min 23 s después de crearlo; volvió `Ready` desde su disco y los 3 pods de carga corrieron. |
 
+Después, sin nube: el nodo con el disco vacío no se reemplazaba porque Cluster Autoscaler pide borrar un nodo que nunca se registró por su *provider id*, y el agente solo lo buscaba por nombre; ahora acepta los dos (agente 0.1.14, cubierto por los tests, sin probar en real). Y un `rollout` repetido tras uno cortado ya no espera el reinicio de una máquina que ya tenía el tamaño.
+
 Al terminar: `destroy` borró los 34 recursos, se borraron los 3 usuarios con sus políticas y las 3 llaves de Infisical, y la cuenta de Vultr quedó sin servidores, ISOs, firewalls, discos ni balanceadores de la prueba.
 
 ## Google Cloud

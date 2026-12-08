@@ -51,6 +51,9 @@ function cluster(state: { pg?: "replica" | "promoted"; expires?: number; mysql?:
     const line = args.join(" ");
     calls.push(line);
     if (line.startsWith("get deployment barman-cloud")) return "deployment.apps/barman-cloud\n";
+    // PostgreSQL is installed: without its secret, ensurePostgres installs it again, downloading the
+    // operator from the internet, and the test took 5 s or more now and then.
+    if (line.startsWith("get secret stardust-backups") && line.includes("-o name")) return "secret/stardust-backups\n";
     if (line.startsWith("get storageclass stardust")) return "storageclass.storage.k8s.io/stardust\n";
     if (line.startsWith("get clusters.postgresql.cnpg.io tienda")) {
       if (!state.pg) return "";

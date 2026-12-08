@@ -279,3 +279,13 @@ test("a failed apply is logged by the line that says why, not by its empty first
   assert.match(failureLine(tofu), /^Error: Error creating droplet: .*tag:create/);
   assert.equal(failureLine("connection refused"), "connection refused");
 });
+
+test("a node that never registered is deleted by its provider id, the only name Cluster Autoscaler has for it", async () => {
+  const f = fake({ web: [1, 2, 3] });
+  const agent = new Autoscaler(f.deps);
+  await agent.start();
+  agent.deleteNodes("web", ["stardust://demo/demo-web-3"]);
+  await agent.idle();
+  assert.deepEqual(f.applies.at(-1)!.nodes, ["demo-web-1", "demo-web-2"]);
+  assert.throws(() => agent.deleteNodes("web", ["stardust://other/demo-web-1"]), /does not belong/);
+});
