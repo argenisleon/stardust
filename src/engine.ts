@@ -484,10 +484,10 @@ export async function apply(dir: string, planId: string): Promise<string> {
 /** On Vultr, the Talos ISO off the servers that have it; they reboot, so it waits for the API again. */
 async function detachVultrIsos(spec: Spec, dir: string): Promise<string> {
   if (spec.provider !== "vultr") return "";
-  const { detachIsosNote, readyNodes } = await import("./vultr-iso.js");
+  const { detachIsosNote, nodeState } = await import("./vultr-iso.js");
   // Only nodes that joined: one still installing Talos would be left with an empty disk.
-  const ready = async () => readyNodes(await kubectl(dir, ["get", "nodes", "-o", "json", "--request-timeout=15s"]));
-  const note = await detachIsosNote(spec.name, process.env.VULTR_API_KEY, ready);
+  const nodes = async () => nodeState(await kubectl(dir, ["get", "nodes", "-o", "json", "--request-timeout=15s"]));
+  const note = await detachIsosNote(spec.name, process.env.VULTR_API_KEY, nodes);
   if (note.startsWith("Vultr: detached")) await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
   return note;
 }

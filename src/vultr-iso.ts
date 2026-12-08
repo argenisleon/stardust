@@ -45,46 +45,128 @@ async function mounted(cluster: string, key: string, request: Request): Promise<
   return out;
 }
 
-/** The nodes that are Ready, from a NodeList (`kubectl get nodes -o json`, or the API). */
-export function readyNodes(nodeList: string): string[] {
-  const list = JSON.parse(nodeList) as { items?: { metadata?: { name?: string }; status?: { conditions?: { type: string; status: string }[] } }[] };
-  return (list.items ?? []).filter((n) => n.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True")).map((n) => n.metadata?.name ?? "").filter(Boolean);
+/** What the cluster says of its nodes, for deciding whose ISO can go. */
+export interface NodeState {
+  /** The nodes that are Ready, with the moment of their last heartbeat (ms). */
+  ready: Record<string, number>;
+  /**
+   * Nodes that joined long ago and do not answer: with the ISO still attached, one of them rebooted
+   * into the installer and halted there. Detaching its ISO is what brings it back.
+   */
+  halted: string[];
 }
+
+const HALTED_AFTER_MS = 10 * 60_000;
+
+interface K8sNode {
+  metadata?: { name?: string; creationTimestamp?: string };
+  status?: { conditions?: { type: string; status: string; lastHeartbeatTime?: string }[] };
+}
+
+/** Reads a NodeList (`kubectl get nodes -o json`, or the API). */
+export function nodeState(nodeList: string, now = Date.now()): NodeState {
+  // SAFETY: the body of a Kubernetes NodeList.
+  const items = (JSON.parse(nodeList) as { items?: K8sNode[] }).items ?? [];
+  const state: NodeState = { ready: {}, halted: [] };
+  for (const n of items) {
+    const name = n.metadata?.name;
+    if (!name) continue;
+    const condition = n.status?.conditions?.find((c) => c.type === "Ready");
+    if (condition?.status === "True") state.ready[name] = Date.parse(condition.lastHeartbeatTime ?? "") || 0;
+    // A node that just registered is not Ready for a moment: only one that has been there a while counts.
+    else if (now - (Date.parse(n.metadata?.creationTimestamp ?? "") || now) > HALTED_AFTER_MS) state.halted.push(name);
+  }
+  return state;
+}
+
+export interface DetachOptions {
+  /** How many times to look for nodes that have not joined yet, and how long between looks. */
+  tries?: number;
+  ms?: number;
+  /** How many times to look for a node to come back after its ISO was detached. */
+  backTries?: number;
+  request?: Request;
+  now?: () => number;
+}
+
+export interface DetachResult {
+  detached: string[];
+  /** Servers that keep their ISO: their node never joined. */
+  left: string[];
+  /** A node that did not come back after its ISO was detached; the rest were not touched. */
+  stuck?: string;
+  /** Why the nodes could not be read, when they never could. */
+  unread?: string;
+}
+
+/** A heartbeat this long after the detach is from the node booted again, not from before its reset. */
+const BOOTED_AFTER_MS = 20_000;
 
 /**
  * Detaches the ISO of each server once its node has joined the cluster: before that Talos may still be
  * installing to the disk, and the reboot that detaching makes leaves a disk with nothing to boot (seen on
  * 2026-12-07: "Custom OS selected. Please mount an ISO"). A node Ready runs Talos from its disk already.
- * Waits for the ones not Ready yet, up to `tries`; returns what it detached and what it left.
+ *
+ * One server at a time, waiting for its node to be Ready again before the next: all at once reboots
+ * the whole cluster (seen the same day: two control plane nodes and both workers together). If one
+ * does not come back it stops there, with the others untouched.
  */
-export async function detachWhenJoined(cluster: string, key: string, ready: () => Promise<string[]>, opts: { tries?: number; ms?: number; request?: Request } = {}): Promise<{ detached: string[]; left: string[] }> {
+export async function detachWhenJoined(cluster: string, key: string, nodes: () => Promise<NodeState>, opts: DetachOptions = {}): Promise<DetachResult> {
   const request = opts.request ?? fetch;
-  const tries = opts.tries ?? 30;
+  const now = opts.now ?? Date.now;
+  const pause = () => new Promise((r) => setTimeout(r, opts.ms ?? 10_000));
   const detached: string[] = [];
-  let left: Instance[] = [];
-  for (let i = 0; i < tries; i++) {
-    left = await mounted(cluster, key, request);
-    const joined = new Set(await ready().catch(() => [] as string[]));
-    for (const inst of left.filter((x) => joined.has(x.label))) {
-      await call(key, request, "POST", `/instances/${inst.id}/iso/detach`);
-      detached.push(inst.label);
+  let unread: string | undefined;
+  const look = async (): Promise<NodeState> => {
+    try {
+      const state = await nodes();
+      unread = undefined;
+      return state;
+    } catch (err) {
+      unread = (err as Error).message.split("\n")[0];
+      return { ready: {}, halted: [] };
     }
-    left = left.filter((x) => !joined.has(x.label));
+  };
+  const back = async (label: string, since: number): Promise<boolean> => {
+    for (let i = 0; i < (opts.backTries ?? 40); i++) {
+      await pause();
+      if (((await look()).ready[label] ?? 0) > since + BOOTED_AFTER_MS) return true;
+    }
+    return false;
+  };
+  let left: Instance[] = [];
+  for (let i = 0; i < (opts.tries ?? 30); ) {
+    left = await mounted(cluster, key, request);
     if (!left.length) break;
-    if (i < tries - 1) await new Promise((r) => setTimeout(r, opts.ms ?? 10_000));
+    const state = await look();
+    const next = left.find((x) => x.label in state.ready || state.halted.includes(x.label));
+    if (!next) {
+      if (++i < (opts.tries ?? 30)) await pause();
+      continue;
+    }
+    const since = now();
+    await call(key, request, "POST", `/instances/${next.id}/iso/detach`);
+    detached.push(next.label);
+    left = left.filter((x) => x.id !== next.id);
+    if (!(await back(next.label, since))) return { detached: detached.sort(), left: left.map((x) => x.label).sort(), stuck: next.label };
   }
-  return { detached: detached.sort(), left: left.map((x) => x.label).sort() };
+  return { detached: detached.sort(), left: left.map((x) => x.label).sort(), ...(unread && !detached.length ? { unread } : {}) };
+}
+
+/** What apply says of a run of detachWhenJoined. */
+function describeDetach({ detached, left, stuck, unread }: DetachResult): string {
+  return [
+    detached.length ? `Vultr: detached the Talos ISO from ${detached.join(", ")}, one at a time; each rebooted from its disk, so a later reboot or resize does not boot the installer again.` : "",
+    stuck ? `Warning: ${stuck} did not come back within the wait after its Talos ISO was detached, so the others keep theirs${left.length ? ` (${left.join(", ")})` : ""}. Look at ${stuck} in the Vultr panel, and run apply again once it is Ready.` : "",
+    !stuck && left.length ? `Warning: ${left.join(", ")} had not joined the cluster${unread ? ` (the nodes could not be read: ${unread})` : ""}, so their Talos ISO stays attached: run apply again once they are Ready, or a reboot or resize leaves them halted in the installer.` : "",
+  ].filter(Boolean).join("\n");
 }
 
 /** For the output of apply: never throws, so a failure only warns. */
-export async function detachIsosNote(cluster: string, key: string | undefined, ready: () => Promise<string[]>, opts: { tries?: number; ms?: number; request?: Request } = {}): Promise<string> {
+export async function detachIsosNote(cluster: string, key: string | undefined, nodes: () => Promise<NodeState>, opts: DetachOptions = {}): Promise<string> {
   if (!key) return "";
   try {
-    const { detached, left } = await detachWhenJoined(cluster, key, ready, opts);
-    return [
-      detached.length ? `Vultr: detached the Talos ISO from ${detached.join(", ")}; each reboots from its disk (about a minute), so a later reboot or resize does not boot the installer again.` : "",
-      left.length ? `Warning: ${left.join(", ")} had not joined the cluster, so their Talos ISO stays attached: run apply again once they are Ready, or a reboot or resize leaves them halted in the installer.` : "",
-    ].filter(Boolean).join("\n");
+    return describeDetach(await detachWhenJoined(cluster, key, nodes, opts));
   } catch (err) {
     return `Warning: could not detach the Talos ISO from the servers (${(err as Error).message.split("\n")[0]}). Until it is detached, a node that reboots or is resized halts in the installer. Run apply again.`;
   }
