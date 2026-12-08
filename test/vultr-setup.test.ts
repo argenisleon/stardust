@@ -130,3 +130,20 @@ platform: { storage: true }`);
   const some = await allowNodes(ha, async () => "198.51.100.4", env, fakeVultr([{ id: "b", name: "stardust-shop-autoscaler" }]).request, fast);
   assert.match(some.join("\n"), /\+198.51.100.4\/32[\s\S]*Warning: 2 of the 3 control plane nodes/);
 });
+
+test("a witness on Vultr gets one user with its permissions, allowing the adminCidrs of its spec", async () => {
+  const { parseWitness } = await import("../src/witness/spec.js");
+  const { witnessRequirements } = await import("../src/requirements.js");
+  const w = parseWitness("witness: { name: testigo, provider: vultr, region: ewr, adminCidrs: [\"203.0.113.7/32\"] }");
+  assert.deepEqual(roles(w).map((r) => [r.env, r.user, r.from]), [["VULTR_API_KEY", "stardust-witness-testigo", "admin"]]);
+  assert.deepEqual(actionsFor(roles(w)[0]!.permissions).filter((a) => a.endsWith(".Create")), ["compute.instance.Create", "network.reservedip.Create", "network.firewall.Create"]);
+  assert.ok(witnessRequirements(w).some((r) => r.name === "STARDUST_VULTR_SETUP_KEY" && r.optional));
+  const v = fakeVultr([]);
+  const env = { STARDUST_VULTR_SETUP_KEY: "setup" };
+  const { values } = await runVultrSetup(w, env, v.request);
+  assert.ok(values.VULTR_API_KEY?.startsWith("KEY-"));
+  assert.deepEqual(v.calls.filter((c) => c.path.endsWith("/ip-whitelist") && c.method === "POST").map((c) => c.body), [{ subnet: "203.0.113.7", subnet_size: 32 }]);
+  const bare = parseWitness("witness: { name: testigo, provider: vultr, region: ewr }");
+  await assert.rejects(planVultrSetup(bare, env, v.request), /Add adminCidrs to the witness spec/);
+  assert.deepEqual(roles(parseWitness("witness: { name: t, provider: hetzner, region: fsn1 }")), []);
+});

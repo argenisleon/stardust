@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { AUTOSCALER_TOKEN } from "./autoscaler.js";
+import { isWitness, type Holder } from "./credentials.js";
 import { kubectl, workdir } from "./engine.js";
-import { requirements, VULTR_SETUP } from "./requirements.js";
+import { requirements, VULTR_SETUP, witnessRequirements } from "./requirements.js";
 import { SpecError, type Spec } from "./spec.js";
 import { STORAGE } from "./storage.js";
 
@@ -47,8 +48,10 @@ interface Role {
   from: "admin" | "nodes";
 }
 
-export function roles(spec: Spec): Role[] {
+export function roles(spec: Holder): Role[] {
   if (spec.provider !== "vultr") return [];
+  // The witness's key is used only from where it is managed: one user, allowing adminCidrs.
+  if (isWitness(spec)) return [{ env: "VULTR_API_KEY", user: `stardust-witness-${spec.name}`, from: "admin", permissions: witnessRequirements(spec)[0]!.permissions }];
   const list = requirements(spec);
   const suffix: Record<string, { user: string; from: Role["from"] }> = {
     VULTR_API_KEY: { user: `stardust-${spec.name}`, from: "admin" },
@@ -124,13 +127,13 @@ const asCidr = (n: string) => (n.includes("/") ? n : `${n}/${n.includes(":") ? 1
  * What a user should allow. The keys used from inside the cluster allow its nodes, and the disks one the
  * person's addresses too: destroy lists and deletes the disks from there, with the cluster already gone.
  */
-const wantedFrom = (spec: Spec, role: Role, nodes: string[] | undefined): string[] => [
-  ...(role.from === "admin" || role.env === STORAGE.tokenEnv ? spec.adminCidrs : []),
+const wantedFrom = (spec: Holder, role: Role, nodes: string[] | undefined): string[] => [
+  ...(role.from === "admin" || role.env === STORAGE.tokenEnv ? (spec.adminCidrs ?? []) : []),
   ...(role.from === "nodes" ? (nodes ?? []).map(asCidr) : []),
 ];
 
 /** One role: is the user there, is its key set, and what its Access Control lacks or has too much of. */
-async function planRole(call: Call, spec: Spec, role: Role, env: Env, users: { id: string; name: string }[], nodes: string[] | undefined): Promise<UserPlan> {
+async function planRole(call: Call, spec: Holder, role: Role, env: Env, users: { id: string; name: string }[], nodes: string[] | undefined): Promise<UserPlan> {
   const id = users.find((u) => u.name === role.user)?.id;
   const wanted = wantedFrom(spec, role, nodes);
   const current = id ? ((await call<{ ip_whitelist?: Subnet[] }>("GET", `/users/${id}/ip-whitelist`)).ip_whitelist ?? []).map(cidr) : [];
@@ -141,9 +144,10 @@ async function planRole(call: Call, spec: Spec, role: Role, env: Env, users: { i
 }
 
 /** Says what setup would create or change, reading only. `nodes` lists the addresses of the cluster's nodes, when it answers. */
-export async function planVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes: () => Promise<string[] | undefined> = async () => undefined): Promise<VultrSetupPlan> {
+export async function planVultrSetup(spec: Holder, env: Env = process.env, request: Request = fetch, nodes: () => Promise<string[] | undefined> = async () => undefined): Promise<VultrSetupPlan> {
   const list = roles(spec);
   if (!list.length) return { users: [], notes: [`'${spec.name}' is not on Vultr: nothing to create.`] };
+  if (isWitness(spec) && !spec.adminCidrs) throw new SpecError(`Add adminCidrs to the witness spec: the addresses this computer calls Vultr from (all of them if its connection leaves by several). A new Vultr user allows no address, so without them its key would be refused.`);
   const call = setupCall(env, request);
   const users = (await call<{ users?: { id: string; name: string }[] }>("GET", "/users?per_page=500")).users ?? [];
   const addresses = list.some((r) => r.from === "nodes") ? await nodes() : [];
@@ -161,7 +165,7 @@ export async function planVultrSetup(spec: Spec, env: Env = process.env, request
   return { users: plans, notes };
 }
 
-export function describeVultrSetup(spec: Spec, plan: VultrSetupPlan): string[] {
+export function describeVultrSetup(spec: Holder, plan: VultrSetupPlan): string[] {
   const lines = [`Vultr users of '${spec.name}':`];
   for (const u of plan.users) {
     const what = !u.id ? `Creates the service user ${u.role.user}, with a policy of only ${u.role.permissions.join(", ")}, and its key (${u.role.env})` : u.key ? `Creates a key (${u.role.env}) for the existing user ${u.role.user}` : `User ${u.role.user}: kept`;
@@ -228,7 +232,7 @@ async function applyUser(call: Call, u: UserPlan, lines: string[]): Promise<stri
 }
 
 /** Creates or changes what planVultrSetup said and returns the keys to keep. The caller saves them; they are never printed. */
-export async function runVultrSetup(spec: Spec, env: Env = process.env, request: Request = fetch, nodes?: () => Promise<string[] | undefined>, opts: { onlyAccess?: boolean } = {}): Promise<{ values: Record<string, string>; lines: string[] }> {
+export async function runVultrSetup(spec: Holder, env: Env = process.env, request: Request = fetch, nodes?: () => Promise<string[] | undefined>, opts: { onlyAccess?: boolean } = {}): Promise<{ values: Record<string, string>; lines: string[] }> {
   const call = setupCall(env, request);
   const plan = await planVultrSetup(spec, env, request, nodes);
   const values: Record<string, string> = {};
@@ -254,6 +258,9 @@ export async function nodeAddresses(run: (args: string[]) => Promise<string>): P
 
 /** The nodes of the cluster deployed from this folder. */
 export const clusterNodes = (spec: Spec) => nodeAddresses((args) => kubectl(workdir(spec), args));
+
+/** The nodes' addresses of a cluster; a witness has none that call Vultr. */
+export const holderNodes = (h: Holder): (() => Promise<string[] | undefined>) => (isWitness(h) ? async () => undefined : () => clusterNodes(h));
 
 /** The control plane nodes the spec asks for: a new node takes a while to register after its machine is there. */
 const expectedNodes = (spec: Spec) => spec.controlPlane.count;

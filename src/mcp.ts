@@ -629,16 +629,19 @@ server.registerTool(
   },
 );
 
+/** Where the reviews of a target are kept: the folder given (a witness's), or the cluster's. */
+const reviewDir = (t: { spec: Holder; dir?: string }): string => t.dir ?? engine.workdir(t.spec as Spec);
+
 /** A description shown before a change, with the id that lets the change go ahead (reviewed.ts). */
-async function reviewed(t: { spec: Spec; specText: string }, kind: string, lines: string[], extra: unknown = null): Promise<string> {
+async function reviewed(t: { spec: Holder; specText: string; dir?: string }, kind: string, lines: string[], extra: unknown = null): Promise<string> {
   const { saveReview } = await import("./reviewed.js");
-  const id = await saveReview(engine.workdir(t.spec), kind, [t.specText, extra]);
+  const id = await saveReview(reviewDir(t), kind, [t.specText, extra]);
   return [...lines, `To do it, call ${kind === "failover" ? "failover" : `${kind}_apply`} with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n");
 }
 
-async function approved(t: { spec: Spec; specText: string }, kind: string, id: string, extra: unknown = null): Promise<void> {
+async function approved(t: { spec: Holder; specText: string; dir?: string }, kind: string, id: string, extra: unknown = null): Promise<void> {
   const { takeReview } = await import("./reviewed.js");
-  await takeReview(engine.workdir(t.spec), kind, id, [t.specText, extra]);
+  await takeReview(reviewDir(t), kind, id, [t.specText, extra]);
 }
 
 server.registerTool(
@@ -731,22 +734,34 @@ server.registerTool(
   },
 );
 
+/** A cluster spec, or a witness spec, with its credentials loaded and the folder of its reviews. */
+async function holderAt(specFile: string): Promise<{ spec: Holder; specText: string; baseDir: string; dir: string }> {
+  const full = path.resolve(specFile);
+  const specText = await readFile(full, "utf8");
+  if (!/^witness:/m.test(specText)) {
+    const t = await targetAt(specFile);
+    return { ...t, dir: engine.workdir(t.spec) };
+  }
+  const { w } = await witnessAt(specFile);
+  return { spec: w, specText, baseDir: path.dirname(full), dir: (await import("./witness/index.js")).witnessDir(w) };
+}
+
 server.registerTool(
   "vultr_setup_plan",
   {
     title: "Vultr users plan",
-    description: "For a spec on Vultr: says which Vultr users stardust would create from STARDUST_VULTR_SETUP_KEY instead of the user making them in the panel (the deploy user, and those kept in the cluster: autoscaler and disks), each a service user with a policy of only the permissions requirements lists and its API key, and what it would change in their Access Control (the deploy user allows adminCidrs; the others, the addresses of the nodes). Only keys not set yet; returns an id, changes nothing. Call it when requirements lists Vultr keys as missing and the user has, or agrees to create, the setup key; and again after apply or after nodes are replaced, to allow the new addresses of the nodes (until then disks stay Pending and the autoscaler fails).",
+    description: "For a spec on Vultr: says which Vultr users stardust would create from STARDUST_VULTR_SETUP_KEY instead of the user making them in the panel (the deploy user, and those kept in the cluster: autoscaler and disks), each a service user with a policy of only the permissions requirements lists and its API key, and what it would change in their Access Control (the deploy user allows adminCidrs; the others, the addresses of the nodes). Only keys not set yet; returns an id, changes nothing. Call it when requirements lists Vultr keys as missing and the user has, or agrees to create, the setup key; and again after apply or after nodes are replaced, to allow the new addresses of the nodes (until then disks stay Pending and the autoscaler fails). It takes a witness spec on Vultr too: one user with the witness's permissions, allowing the adminCidrs of the witness spec (required).",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
     try {
       const v = await import("./vultr-setup.js");
-      const t = await targetAt(specFile);
-      const plan = await v.planVultrSetup(t.spec, process.env, fetch, () => v.clusterNodes(t.spec));
+      const t = await holderAt(specFile);
+      const plan = await v.planVultrSetup(t.spec, process.env, fetch, v.holderNodes(t.spec));
       const lines = v.describeVultrSetup(t.spec, plan);
       if (!plan.users.some((u) => !u.id || u.key || u.allow.length || u.disallow.length)) return text(lines.join("\n"));
-      await mkdir(engine.workdir(t.spec), { recursive: true });
+      await mkdir(t.dir, { recursive: true });
       return text(await reviewed(t, "vultr_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
     } catch (err) {
       return fail(err);
@@ -765,10 +780,10 @@ server.registerTool(
   async ({ specFile, planId }) => {
     try {
       const v = await import("./vultr-setup.js");
-      const t = await targetAt(specFile);
+      const t = await holderAt(specFile);
       const keep = newCredentialsKeeper(t.spec, t.baseDir);
       await approved(t, "vultr_setup", planId);
-      const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, () => v.clusterNodes(t.spec));
+      const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, v.holderNodes(t.spec));
       const saved = Object.keys(values).length ? [await keep.save(values)] : [];
       return text([...lines, ...saved, "Next: check, to try them."].join("\n"));
     } catch (err) {

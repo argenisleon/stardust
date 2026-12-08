@@ -12,7 +12,7 @@ export const Name = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "lowercase letters, digits and hyphens; must start with a letter");
 
-const Ipv4Cidr = z
+export const Ipv4Cidr = z
   .string()
   .regex(/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/, "must be an IPv4 CIDR such as 203.0.113.7/32");
 

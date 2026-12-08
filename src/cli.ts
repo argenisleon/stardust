@@ -41,7 +41,8 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
   spaces-setup       Create the Spaces bucket of the backups and a key limited to it, with
                      STARDUST_DO_SPACES_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
   vultr-setup        Create the Vultr users and keys that are not set, with STARDUST_VULTR_SETUP_KEY, and allow
-                     the addresses of the nodes in their Access Control (again after apply): --yes
+                     the addresses of the nodes in their Access Control (again after apply): --yes.
+                     With a witness spec, its one user and key, allowing its adminCidrs
   compile    Print the OpenTofu configuration (JSON)
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
@@ -244,10 +245,14 @@ async function main(): Promise<void> {
   const environments = await import("./environments.js");
   if (environments.ENVIRONMENT_COMMANDS.has(command)) return environments.runEnvironmentCommand(command, file, positionals.slice(2), values);
   const text = await readFile(file, "utf8");
-  if (/^witness:/m.test(text) && (command === "requirements" || CREDENTIALS.has(command))) {
+  if (/^witness:/m.test(text) && (command === "requirements" || command === "vultr-setup" || CREDENTIALS.has(command))) {
     const { parseWitness } = await import("./witness/spec.js");
     const w = parseWitness(text);
     await takeInfisicalCredentials();
+    if (command === "vultr-setup") {
+      await (await import("./credentials.js")).loadCredentials(w);
+      return vultrSetupCommand(w, file, Boolean(values.yes));
+    }
     if (command === "requirements") {
       const { formatRequirements, witnessRequirements } = await import("./requirements.js");
       const { savedNames } = await import("./credentials.js");
@@ -678,7 +683,7 @@ interface Setup {
 }
 
 /** Cloudflare, Spaces and Vultr setup: without --yes says what it would do; with it, does it and keeps the new credentials. */
-async function setupCommand(spec: Spec, file: string, yes: boolean, setup: Setup): Promise<void> {
+async function setupCommand(spec: Holder, file: string, yes: boolean, setup: Setup): Promise<void> {
   const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
   if (!yes) {
     for (const line of await setup.describe()) console.log(line);
@@ -701,9 +706,9 @@ async function spacesSetupCommand(spec: Spec, file: string, yes: boolean): Promi
   await setupCommand(spec, file, yes, { describe: async () => sp.describeSpacesSetup(spec, await sp.planSpacesSetup(spec, dir)), run: () => sp.runSpacesSetup(spec, dir) });
 }
 
-async function vultrSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+async function vultrSetupCommand(spec: Holder, file: string, yes: boolean): Promise<void> {
   const v = await import("./vultr-setup.js");
-  const nodes = () => v.clusterNodes(spec);
+  const nodes = v.holderNodes(spec);
   await setupCommand(spec, file, yes, { describe: async () => v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes)), run: () => v.runVultrSetup(spec, process.env, fetch, nodes) });
 }
 

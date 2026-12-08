@@ -53,6 +53,8 @@ stardust witness testigo.yaml --plan-id <id>       # lo crea y espera a que resp
 stardust witness testigo.yaml --test               # envía un aviso de prueba por cada canal
 ```
 
+En Vultr, `stardust vultr-setup testigo.yaml` crea el usuario y la llave del testigo, con solo sus permisos, en vez de hacerlo a mano en el panel. Para eso el spec lleva `adminCidrs: ["<su dirección>/32"]`: un usuario nuevo de Vultr no permite ninguna dirección ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)).
+
 Y en el spec de cada clúster:
 
 ```yaml

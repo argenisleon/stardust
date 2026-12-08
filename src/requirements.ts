@@ -383,7 +383,7 @@ const cloudflareSetupCredential = (): Requirement => ({
 /** Optional: the key that creates the Vultr users of the cluster for the person. */
 const vultrSetupCredential = (): Requirement => ({
   name: VULTR_SETUP.env,
-  purpose: "Lets stardust create for you the Vultr users above, each with a policy of only its permissions, their keys, and their Access Control (vultr_setup).",
+  purpose: "Lets stardust create for you the Vultr users above (for a witness, its one user), each with a policy of only its permissions, their keys, and their Access Control (vultr_setup).",
   kept: "local",
   secret: true,
   optional: "when you create the Vultr users and keys yourself",
@@ -439,6 +439,7 @@ export function witnessRequirements(w: Witness): Requirement[] {
     vultr: {
       name: "VULTR_API_KEY", purpose: `Creates the witness '${w.name}': an instance, its reserved address and firewall group.`, kept: "local", secret: true,
       permissions: ["instances", "reserved IPs", "firewall groups"], create: "https://my.vultr.com/settings/#settingsapi",
+      note: "Or let vultr_setup make its user and key with STARDUST_VULTR_SETUP_KEY: set adminCidrs in the witness spec first, the addresses this computer calls Vultr from.",
     },
   };
   const smtpOnly = "unless the alerts go only by ntfy";
@@ -449,6 +450,7 @@ export function witnessRequirements(w: Witness): Requirement[] {
     { name: WITNESS_ENV.from, purpose: "Sender of the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },
     { name: WITNESS_ENV.to, purpose: "Who receives the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },
     { name: WITNESS_ENV.ntfy, purpose: "ntfy topic of the alerts, such as https://ntfy.sh/a-hard-to-guess-name.", kept: "local", secret: false, optional: "unless the alerts go only by email", permissions: [] },
+    ...(w.provider === "vultr" ? [vultrSetupCredential()] : []),
   ];
 }
 

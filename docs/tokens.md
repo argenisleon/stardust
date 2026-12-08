@@ -138,6 +138,8 @@ Las llaves se guardan como las de Cloudflare: cifradas, o en el proyecto de Infi
 
 La llave de instalación también necesita *Access Control*: permita en su usuario la dirección de esta computadora, todas si su conexión sale por varias.
 
+**El testigo en Vultr.** `vultr_setup` también toma el spec de un testigo (`vultr-setup testigo.yaml`): crea un solo usuario, `stardust-witness-<nombre>`, con los permisos del testigo (`instances`, `reserved IPs`, `firewall groups`) y su `VULTR_API_KEY`, guardada con las credenciales del testigo. Como un usuario nuevo no permite ninguna dirección, el spec del testigo necesita `adminCidrs`, las direcciones desde las que esta computadora llama a Vultr; sin ellas, `vultr_setup` no hace nada y lo dice. La llave de instalación se guarda con las del testigo (`credentials testigo.yaml`), aparte de las del clúster.
+
 #### Probado el 7 de diciembre de 2026
 
 Con la llave de un usuario de servicio cuya política tenía solo esas acciones, y un spec de prueba en Vultr con autoscaler y discos:

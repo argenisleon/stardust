@@ -23,10 +23,9 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 ## Menos pasos en los paneles
 
-`cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, `spaces_setup` el bucket de Spaces y su llave, y `vultr_setup` los usuarios y llaves de Vultr, cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
+`cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, `spaces_setup` el bucket de Spaces y su llave, y `vultr_setup` los usuarios y llaves de Vultr (también el del testigo), cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
 
 - **Google Cloud:** crear las cuentas de servicio, darles los roles de `requirements` y sus claves JSON, desde la sesión de `gcloud` de la persona. En la prueba del 2026-12-07 se hizo a mano con `gcloud` (proyecto, facturación, APIs, imagen de Talos, cuentas y claves): son los pasos a automatizar.
-- **Vultr, el testigo:** `vultr_setup` solo cubre los clústeres; el testigo en Vultr sigue pidiendo su llave a mano.
 
 Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
 
