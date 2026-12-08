@@ -427,26 +427,10 @@ async function main(): Promise<void> {
       if (result.appsFailed) process.exitCode = 1;
       break;
     }
-    case "power-on": {
-      const { previewPowerOn, powerOn } = await import("./power-on.js");
-      const dir = engine.workdir(spec);
-      const preview = await previewPowerOn(spec, dir);
-      console.log(preview);
-      const id = /Power-on id: (\w+)/.exec(preview)?.[1];
-      if (id && values.yes) console.log(await powerOn(spec, dir, id));
-      else if (id) console.log("Run it again with --yes to turn them on.");
+    case "power-on":
+    case "backups-remove":
+      await (await import("./two-step-commands.js")).twoStepCommand(command, spec, Boolean(values.yes));
       break;
-    }
-    case "backups-remove": {
-      const { previewBackupsRemove, removeBackups } = await import("./spaces-remove.js");
-      const dir = engine.workdir(spec);
-      const preview = await previewBackupsRemove(spec, dir);
-      console.log(preview);
-      const id = /Removal id: (\w+)/.exec(preview)?.[1];
-      if (id && values.yes) console.log(await removeBackups(spec, dir, id));
-      else if (id) console.log("Run it again with --yes to delete them.");
-      break;
-    }
     case "status":
       console.log(await (await import("./status.js")).clusterStatus(spec));
       break;

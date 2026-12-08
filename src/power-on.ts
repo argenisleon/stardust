@@ -10,7 +10,7 @@ import { SpecError, type Spec } from "./spec.js";
 type Fetch = typeof fetch;
 type Env = Record<string, string | undefined>;
 
-export interface Machine { id: string; name: string; off: boolean; zone?: string }
+interface Machine { id: string; name: string; off: boolean; zone?: string }
 
 interface Cloud {
   list: (spec: Spec) => Promise<Machine[]>;

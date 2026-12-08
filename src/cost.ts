@@ -71,16 +71,26 @@ export function estimate(spec: Spec): Estimate {
 }
 
 /** What the estimate leaves out: a standby's copies, described in the main cluster's spec, and the witness telemetry is kept on. */
-function withNotes(e: Estimate, spec: Spec): Estimate {
-  const notes: string[] = [];
-  if (spec.standby) notes.push(`Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${diskGibMonthly(spec).toFixed(3).replace(/0$/, "")} per GiB a month.`);
+function standbyNote(spec: Spec): string | undefined {
+  if (!spec.standby) return undefined;
+  return `Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${diskGibMonthly(spec).toFixed(3).replace(/0$/, "")} per GiB a month.`;
+}
+
+/** The bucket is chosen with the credentials, not in the spec: both prices, as spaces_setup and cloudflare_setup say them. */
+function backupsNote(spec: Spec): string | undefined {
   const backedUp = [...(spec.platform?.mysql ?? []), ...(spec.platform?.postgres ?? [])].map((d) => d.name);
-  // The bucket is chosen with the credentials, not in the spec: both prices, as spaces_setup and cloudflare_setup say them.
-  if (backedUp.length && !spec.standby) notes.push(`Not included: the bucket of the backups of ${backedUp.join(", ")}. DigitalOcean Spaces: 5 USD a month per account, 250 GiB included (nothing more if the account already pays for Spaces). Cloudflare R2: free up to 10 GB, then 0.015 USD per GB a month.`);
-  if (spec.platform?.telemetry) {
-    const { monthly, volumeGiB } = TELEMETRY_MACHINE;
-    notes.push(`Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory.`);
-  }
+  if (!backedUp.length || spec.standby) return undefined;
+  return `Not included: the bucket of the backups of ${backedUp.join(", ")}. DigitalOcean Spaces: 5 USD a month per account, 250 GiB included (nothing more if the account already pays for Spaces). Cloudflare R2: free up to 10 GB, then 0.015 USD per GB a month.`;
+}
+
+function telemetryNote(spec: Spec): string | undefined {
+  if (!spec.platform?.telemetry) return undefined;
+  const { monthly, volumeGiB } = TELEMETRY_MACHINE;
+  return `Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory.`;
+}
+
+function withNotes(e: Estimate, spec: Spec): Estimate {
+  const notes = [standbyNote(spec), backupsNote(spec), telemetryNote(spec)].filter((n): n is string => Boolean(n));
   if (notes.length) e.notes = notes;
   return e;
 }
