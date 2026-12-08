@@ -6,7 +6,7 @@ import { EngineError, plannedChanges, tofu } from "../engine.js";
 import { parseSpec, SpecError, type Spec } from "../spec.js";
 import { SCHEMATIC } from "../talos-image.js";
 import { MIRRORS, mirrorPatch, REGISTRY_MACHINE, registryResources, type Mirror } from "./registry.js";
-import { CACHE_IMAGE, cacheImageName, MIRROR_VAR, parseCache, type Cache } from "./spec.js";
+import { CACHE_IMAGE, cacheImageName, MIRROR_VAR, MIRROR_VARS, parseCache, type Cache } from "./spec.js";
 
 /**
  * Creating, changing and deleting the cache, as plan and apply do for a
@@ -158,9 +158,6 @@ export async function useCache(spec: Spec, baseDir: string, clusterDir: string):
   if (!c) return undefined;
   return `The machines boot from the Talos image that cache '${c.name}' keeps in the account: none is uploaded for this cluster.${mirrored ? " They pull the container images through its registry, and from the registries themselves when it does not answer." : ""}`;
 }
-
-/** Where the cluster's plan reads the mirrors from: a file OpenTofu loads by itself, next to its configuration. */
-const MIRROR_VARS = "cache.auto.tfvars.json";
 
 /**
  * Before the plan of a cluster: gives OpenTofu the machine configuration that

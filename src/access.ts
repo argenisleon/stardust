@@ -77,6 +77,7 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   cache_apply: "local",
   cache_remove_plan: "local",
   cache_remove: "local",
+  cache_fill: "local",
   witness_plan: "local",
   witness_apply: "local",
   witness_test: "local",

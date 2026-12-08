@@ -9,6 +9,7 @@ import { compile } from "./compile.js";
 import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
+import { mirrorEnv } from "./cache/spec.js";
 import { imageArgs, imageWarnings } from "./talos-image.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
 
@@ -297,7 +298,8 @@ export async function deployAutoscaler(spec: Spec, dir: string): Promise<string>
     await kubectl(dir, ["delete", "deployment", name, "-n", namespace, "--ignore-not-found"]);
     return "";
   }
-  const credentials = autoscalerCredentials(spec, CATALOG.providers[spec.provider].credentialEnv);
+  // With its token, the mirrors of the cache's registry: the agent plans the same configuration, and would take them off the nodes without.
+  const credentials = { ...autoscalerCredentials(spec, CATALOG.providers[spec.provider].credentialEnv), ...(await mirrorEnv(dir)) };
   await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, credentials) }));
   const pools = spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ");
   return autoscalerStatus(pools, (args) => kubectl(dir, args));

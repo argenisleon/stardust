@@ -1017,6 +1017,28 @@ server.registerTool(
 );
 
 server.registerTool(
+  "cache_fill",
+  {
+    title: "Fill the cache's registry",
+    description: "For a cache with a registry and a cluster that is already running: makes the registry fetch and keep every image the nodes of that cluster hold, so creating the cluster again finds them in the cache even when the registries of origin do not answer. The registry only keeps what a node pulled through it, so use this for a cluster that existed before the registry, or after adding registry to a cache; a cluster created with the registry already filled it as it deployed. It runs a job in the cluster for a few minutes and deletes nothing. Private images are not kept (the registry mirrors without credentials): it lists them, and that is expected.",
+    inputSchema: { specFile: cacheFileArg, clusterFile: z.string().describe("Path of the spec file of the running cluster whose images to keep") },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, clusterFile }) => {
+    try {
+      const { c, cache } = await cacheAt(specFile);
+      const t = await targetAt(clusterFile);
+      const dir = engine.workdir(t.spec);
+      if (!(await engine.loadApplied(dir))) throw new Error(`Cluster '${t.spec.name}' is not deployed from here. Deploy it first with plan and apply.`);
+      const { fillCache } = await import("./cache/fill.js");
+      return text((await fillCache(await cache.mirrorOf(c), (args, stdin) => engine.kubectl(dir, args, stdin))).join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
   "cache_remove_plan",
   {
     title: "Cache remove plan",

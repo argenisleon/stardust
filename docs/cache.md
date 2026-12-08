@@ -61,6 +61,18 @@ cache:
 - **Qué es:** una máquina `s-1vcpu-1gb` en la primera región de la cache, con una dirección fija y un disco propio. Corre el registro libre de Distribution, un proceso por cada registro de origen (puertos 5001 a 5004). Si la máquina se reemplaza, la dirección, el certificado, la contraseña y el disco se conservan, y los clústeres no cambian.
 - **Costo:** unos 8 USD al mes: 6 la máquina y 0.10 por GiB de disco.
 
+### Llenarlo sin redesplegar
+
+El registro solo guarda lo que algún nodo le pidió. Los nodos de un clúster que ya existía antes del registro ya tienen sus imágenes y no las vuelven a pedir, así que el registro quedaría vacío justo para ese clúster. Para eso:
+
+```bash
+bun run cli -- cache cache.yaml --fill stardust.yaml
+```
+
+Lanza un trabajo dentro del clúster que le pide al registro cada imagen que tienen sus nodos, capa por capa. Los datos van de los registros de origen a la cache, sin pasar por su computadora. Al terminar dice cuántas guardó y cuáles no: las privadas nunca se guardan, y eso es lo esperado. Por el MCP: `cache_fill`.
+
+Un clúster creado con el registro ya lo llenó al desplegarse; no hace falta.
+
 Dos cosas a tener en cuenta:
 
 - **La cache con registro se aplica desde la carpeta donde se despliegan sus clústeres.** El `plan` de un clúster lee de ahí la dirección y la contraseña; si no las encuentra, se detiene y lo dice.
@@ -71,7 +83,7 @@ Dos cosas a tener en cuenta:
 - **Una cache por cuenta.** La imagen se llama `stardust-talos-<versión>`, sin el nombre de la cache, para que un clúster la encuentre sabiendo solo su versión. Dos caches con la misma versión en la misma cuenta dejan dos imágenes con el mismo nombre, y `plan` falla.
 - **`destroy` de un clúster no la toca.** La imagen es de la cache, no del clúster.
 - **El token de la cache es aparte.** Es el único que crea y borra imágenes; con `cache`, los tokens del clúster solo necesitan `image: read` ([tokens.md](tokens.md#digitalocean_token-de-una-cache)).
-- **Todavía no con autoescalado.** El agente que añade nodos dentro del clúster no lee la línea `cache` hasta su próxima imagen; `plan` rechaza un spec con `cache` y grupos con `autoscale`.
+- **Con autoescalado, desde el agente 0.1.19.** El agente que añade nodos dentro del clúster arranca los nuevos de la imagen de la cache y les da los mismos espejos: `apply` le deja la configuración del registro en su secreto. Su token necesita `image: read`.
 - **Cambiar de versión de Talos:** primero se agrega la versión nueva a `talosVersions` y se aplica la cache; después se cambia en los clústeres. La versión vieja se quita de la cache cuando ningún clúster la usa.
 
 ## Costo

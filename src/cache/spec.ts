@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import { CATALOG } from "../catalog.js";
@@ -71,6 +73,22 @@ export const cacheImageName = (talosVersion: string): string => `stardust-talos-
 
 /** The OpenTofu variable of a cluster that carries the machine configuration of the mirrors (registry.ts), or nothing. */
 export const MIRROR_VAR = "registry_mirrors";
+
+/** Where the plan of a cluster reads the mirrors from: a file OpenTofu loads by itself, next to its configuration. */
+export const MIRROR_VARS = "cache.auto.tfvars.json";
+
+/**
+ * The mirrors of a cluster for the agent of its autoscaler, which plans inside
+ * the cluster and has no such file: as the environment variable OpenTofu reads.
+ * Empty when the cluster has no mirrors.
+ */
+export async function mirrorEnv(clusterDir: string): Promise<Record<string, string>> {
+  const text = await readFile(path.join(clusterDir, MIRROR_VARS), "utf8").catch(() => undefined);
+  if (text === undefined) return {};
+  // SAFETY: stardust writes this file (cache/index.ts) with this one key.
+  const value = (JSON.parse(text) as Record<string, string>)[MIRROR_VAR];
+  return value ? { [`TF_VAR_${MIRROR_VAR}`]: value } : {};
+}
 
 /** What DigitalOcean charges to keep a custom image, per GiB a month, and about what a Talos image takes (0.23 GiB, measured on 2026-12-07). */
 export const CACHE_IMAGE = { monthlyPerGiB: 0.06, gib: 0.25 };

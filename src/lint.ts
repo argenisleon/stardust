@@ -23,10 +23,6 @@ export function lint(spec: Spec): Finding[] {
   if (spec.provider === "digitalocean" && !(spec.providers.digitalocean?.sshKeys.length)) {
     findings.push({ level: "error", message: "DigitalOcean nodes need providers.digitalocean.sshKeys (key IDs or fingerprints); DigitalOcean requires one for custom images even though Talos has no SSH." });
   }
-  if (spec.cache && spec.pools.some((p) => p.autoscale)) {
-    // The agent in the cluster plans with the image of the spec it was given: its released image does not read `cache` yet.
-    findings.push({ level: "error", message: "A cluster with autoscaled pools cannot take its Talos image from a cache yet: the autoscaler's agent does not read the cache line until its next image. Take out cache, or autoscale." });
-  }
   if (spec.controlPlane.count === 1) {
     findings.push({ level: "warning", message: "Single control plane node: the cluster stops being manageable if that machine fails. Use 3 for production." });
   }

@@ -109,7 +109,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
              the clusters that name it (cache: <file>) do not upload one each. Without options,
              save a plan and print its cost; --plan-id <id> creates or changes it; --remove says
-             what deleting it means, and --remove --yes deletes it
+             what deleting it means, and --remove --yes deletes it. With registry in its spec,
+             --fill <cluster spec> makes the registry fetch and keep every image the nodes of that
+             running cluster hold, so a redeploy finds them there
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -131,7 +133,7 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean };
+type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean; fill?: string };
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
@@ -197,7 +199,7 @@ async function cacheCommand(file: string, values: WitnessValues): Promise<void> 
   const c = parseCache(await readFile(file, "utf8"));
   // Its token may be kept with credentials-set, like a cluster's.
   await (await import("./credentials.js")).loadCredentials(c);
-  const action = values.remove ? removeCache : values["plan-id"] ? applyCache : planCache;
+  const action = values.remove ? removeCache : values.fill ? fillFromCluster : values["plan-id"] ? applyCache : planCache;
   await action(c, file, values, cache);
 }
 
@@ -208,6 +210,17 @@ const removeCache: CacheAction = async (c, _file, values, cache) => {
   console.log(`This deletes cache '${c.name}': the Talos images it keeps in ${c.provider}.`);
   for (const line of await cache.removalWarnings(c)) console.log(line);
   console.log("Run it again with --yes to confirm.");
+};
+
+/** `--fill <cluster spec>`: the registry fetches and keeps every image the nodes of that cluster hold. */
+const fillFromCluster: CacheAction = async (c, _file, values, cache) => {
+  const spec = parseSpec(await readFile(values.fill!, "utf8"));
+  await (await import("./credentials.js")).loadCredentials(spec);
+  const dir = engine.workdir(spec);
+  if (!(await engine.loadApplied(dir))) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+  const { fillCache } = await import("./cache/fill.js");
+  const lines = await fillCache(await cache.mirrorOf(c), (args, stdin) => engine.kubectl(dir, args, stdin), (m) => console.error(m));
+  console.log(lines.join("\n"));
 };
 
 const applyCache: CacheAction = async (c, file, values, cache) => {
@@ -262,6 +275,7 @@ async function main(): Promise<void> {
       test: { type: "boolean", default: false },
       query: { type: "string" },
       open: { type: "boolean", default: false },
+      fill: { type: "string" },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },

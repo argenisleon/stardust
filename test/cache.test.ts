@@ -113,11 +113,17 @@ test("removing a cache names the clusters deployed from here that take their ima
   assert.match((await removalWarnings(c, path.join(stardust, "none"))).join("\n"), /No cluster deployed from here names a cache/);
 });
 
-test("a cache is refused with autoscaled pools until the agent in the cluster reads it", async () => {
-  const { lint } = await import("../src/lint.js");
-  const errors = (rest: string) => lint(cluster(rest)).filter((f) => f.level === "error").map((f) => f.message).join("\n");
-  assert.match(errors("cache: cache.yaml"), /autoscaled pools cannot take its Talos image from a cache yet/);
-  assert.doesNotMatch(errors(""), /cache/);
+test("the agent of the autoscaler gets the mirrors of the cluster, so it does not take them off the nodes", async () => {
+  const { mirrorEnv } = await import("../src/cache/spec.js");
+  const dir = tempDir("stardust-cache-");
+  assert.deepEqual(await mirrorEnv(dir), {}, "a cluster without mirrors");
+  writeFileSync(path.join(dir, "cache.auto.tfvars.json"), JSON.stringify({ registry_mirrors: '{"machine":{}}' }));
+  assert.deepEqual(await mirrorEnv(dir), { TF_VAR_registry_mirrors: '{"machine":{}}' });
+  // The spec the agent reads keeps the cache line: it boots new nodes from the image of the cache.
+  const { autoscalerManifests } = await import("../src/autoscaler.js");
+  const manifests = autoscalerManifests(cluster("cache: cache.yaml"), { STARDUST_AUTOSCALER_TOKEN: "t", ...(await mirrorEnv(dir)) }) as any[];
+  assert.match(manifests.find((m) => m.kind === "ConfigMap").data["spec.yaml"], /cache: cache\.yaml/);
+  assert.equal(manifests.find((m) => m.kind === "Secret").stringData.TF_VAR_registry_mirrors, '{"machine":{}}');
 });
 
 test("a cache with a registry is a machine with one mirror per registry, a fixed address and a volume", async () => {
