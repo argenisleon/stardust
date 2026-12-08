@@ -37,6 +37,18 @@ Los clústeres con nodos en varios proveedores quedan fuera: un disco de Digital
 
 **Probado el 7 de diciembre de 2026** en `ewr` ([vultr.md](vultr.md#probado)): un disco se creó, se conectó y se escribió en 15 s; pasó a otro nodo con sus datos; se amplió en caliente de 1 a 2 GiB en 68 s; un Redis de la plataforma cambió de nodo con su disco en 19 s; y `destroy` encontró los 3 discos por su nombre y los borró. Falta lo de las fases 2 y 4 (`rollout`, un nodo apagado, bases de datos con copias) y las regiones con HDD.
 
+## Google Cloud
+
+[`gcp-compute-persistent-disk-csi-driver`](https://github.com/kubernetes-sigs/gcp-compute-persistent-disk-csi-driver) v1.29.1 (la última que publica imagen en `registry.k8s.io`), fijada por digest y con los mismos contenedores auxiliares. Lo que cambia:
+
+- **Discos *pd-balanced*, de 10 GiB como mínimo**, a 0,10 USD por GiB al mes en us-central1; `validate` rechaza una base o un Redis más pequeño.
+- **La llave** (`STARDUST_CSI_TOKEN`) es la clave JSON de otra cuenta de servicio, con `roles/compute.storageAdmin` y `roles/compute.instanceAdmin.v1` (sin el segundo no puede conectar un disco a una máquina). El controlador la lee como archivo, no como variable. Llega a todos los discos del proyecto: un proyecto por clúster lo aísla.
+- **Etiqueta en cada disco:** el controlador pone `stardust-volumes=<clúster>` en los discos que crea, y `destroy` los busca por ella en todas las zonas.
+- **El controlador y el plugin de cada nodo preguntan al servidor de metadatos** el proyecto, la zona y la máquina, así que usan la red del nodo.
+- **Sin vigía de nodos apagados:** todavía no pregunta a Google.
+
+**Probado el 7 de diciembre de 2026** en us-central1 ([google-cloud.md](google-cloud.md#apps-cambio-de-tamaño-volúmenes-y-postgresql)): un disco se creó y se conectó en 17 s; pasó a otro nodo con sus datos en 55 s; se amplió montado de 10 a 12 GiB en 66 s; un PostgreSQL de 2 instancias corrió sobre ellos y sobrevivió a perder su principal; `destroy` encontró los 3 discos por su etiqueta y los borró.
+
 ## DigitalOcean
 
 [`csi-digitalocean`](https://github.com/digitalocean/csi-digitalocean) v4.22.0. Su tabla pide v4.19 o más para Kubernetes 1.37.
@@ -113,7 +125,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso la primera versión sería 
 | 2 | `rollout` y agente esperan a los discos; imagen nueva | Vaciar y borrar un nodo con un disco |
 | 3 | Canine (retirado) | Un *add-on* de PostgreSQL y un servicio con volumen |
 | 4 | [CloudNativePG y copias](postgresql.md) | Perder el clúster y recuperar |
-| 5 | Hetzner, Vultr y Google Cloud | Lo mismo en cada uno |
+| 5 | Hetzner, Vultr y Google Cloud (hechos Vultr y Google Cloud) | Lo mismo en cada uno |
 
 ## Decisiones tomadas
 

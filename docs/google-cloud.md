@@ -2,7 +2,7 @@
 
 Stardust usa Google Cloud como máquinas planas: instancias de Compute Engine, reglas de firewall, direcciones IP y un balanceador. No usa GKE ni grupos de instancias gestionados.
 
-> **Probado en real el 2026-12-07** (ver [Probado](#probado)): despliegue con 3 nodos de plano de control detrás del balanceador, balanceador de un grupo, autoescalado de ida y vuelta, y `destroy`.
+> **Probado en real el 2026-12-07** (ver [Probado](#probado)): despliegue con 3 nodos de plano de control detrás del balanceador, balanceador de un grupo, autoescalado de ida y vuelta, apps con HTTPS, cambio de tamaño con `rollout`, volúmenes, PostgreSQL y `destroy` con discos.
 
 ## En qué se diferencia de Hetzner, Vultr y DigitalOcean
 
@@ -78,15 +78,28 @@ El resto (comprobar, escalar con `rollout`, borrar con `destroy`) es igual que e
 - **Disco de instalación:** `/dev/sda`, como se suponía. La red `default` del proyecto funcionó tal cual.
 - **Balanceador del grupo:** una app en el NodePort 30443 respondió en la IP del balanceador, puerto 443, al segundo intento (unos 15 s); los 2 nodos `HEALTHY`.
 - **Autoescalado hacia arriba:** con un pod pendiente, el autoscaler pidió un tercer nodo. **Falló dos veces por permisos**, que no tenía su cuenta: crear la dirección reservada del nodo (`compute.addresses.create`) y actualizar las reglas de firewall, que listan la IP de cada nodo (`compute.firewalls.update`). `check` no lo vio porque daba esos recursos por solo lectura para el autoscaler. Arreglado en `requirements` y `check` (`roles/compute.publicIpAdmin` y `roles/compute.securityAdmin`). Con ellos, `gt1-web-3` quedó en `Ready` a los 2 min y el pod pendiente arrancó.
-- **Autoescalado hacia abajo:** sin carga, el autoscaler quitó `gt1-web-3` a los 10 minutos; la máquina, su dirección y su nodo de Kubernetes se borraron unos 8 minutos después. El primer intento falló porque Google espera 300 s (`connectionDraining` del backend) antes de sacar la máquina del grupo y OpenTofu se rindió a los 6 minutos; el siguiente intento terminó. El balanceador siguió respondiendo durante todo el proceso.
+- **Autoescalado hacia abajo:** sin carga, el autoscaler quitó `gt1-web-3` a los 10 minutos; la máquina, su dirección y su nodo de Kubernetes se borraron unos 8 minutos después. El primer intento falló porque Google espera 300 s (`connectionDraining` del backend) antes de sacar la máquina del grupo y OpenTofu se rindió a los 6 minutos; el siguiente intento terminó (arreglado después: ver abajo). El balanceador siguió respondiendo durante todo el proceso.
 - **`destroy`:** 35 de 35 recursos en 2 min 43 s; no quedó ninguna máquina, dirección, disco, firewall ni pieza de balanceador. Queda la imagen de Talos del proyecto (unos centavos al mes), para la próxima prueba.
 
 Lo que encontró, además de los permisos:
 
-- Si el autoscaler no puede crear un nodo, Cluster Autoscaler deshace el aumento a los 15 minutos y lo intenta de nuevo pasados 5. Mientras tanto registra `Nodegroup is nil for node "stardust://..."`: el agente no reconoce un nodo que aún no existe por su id de proveedor (sí al borrarlo). No impidió nada.
+- Si el autoscaler no puede crear un nodo, Cluster Autoscaler deshace el aumento a los 15 minutos y lo intenta de nuevo pasados 5. Mientras tanto registraba `Nodegroup is nil for node "stardust://..."`: el agente no reconocía por su id de proveedor un nodo que aún no existía. No impidió nada; arreglado en el agente 0.1.16.
 - El agente llega a la API de Talos de los nodos nuevos: el autoscaler funcionó sin cambios.
 
-Sin probar en Google: volúmenes (`platform.storage`), apps, bases de datos, `rollout`, cambio de tamaño, otras regiones y precios fuera de Estados Unidos.
+### Apps, cambio de tamaño, volúmenes y PostgreSQL
+
+**2026-12-07**, clúster `gt2` en us-central1: 1 nodo de control y 2 nodos `web` `small` detrás de un balanceador en los puertos 80 y 443.
+
+- **`apply`:** 28 recursos en 3 min 52 s.
+- **App con HTTPS:** `apps` instaló el controlador de entrada, cert-manager y la app `hello` (3 réplicas) en 53 s. A los 2 min 12 s respondía en `https://hello.<ip>.sslip.io` con un certificado de Let's Encrypt, y `http` redirigía a `https`.
+- **Cambio de tamaño con `rollout`** (`web` de `small` a `medium`, un nodo a la vez, con un nodo temporal) mientras 10 clientes pedían la app sin pausa: **29 de 317 768 peticiones fallaron** (conexiones cortadas al vaciar cada nodo y esperas de más de 10 s al cambiar uno de tamaño). Tardó 21 min 25 s. Las máquinas quedaron en `e2-custom-4-8192`.
+  - El primer intento **no arrancó**: `rollout` se negaba porque el desplegador de las apps tiene una sola réplica. Arreglado: es parte de stardust y una pausa en él solo retrasa la próxima versión.
+  - El segundo **falló al sacar el primer nodo del balanceador**: Google espera 300 s por puerto antes de soltar una máquina (aquí 2 puertos) y OpenTofu se rinde a los 6 minutos. Arreglado: el balanceador espera 30 s (`connection_draining_timeout_sec`), lo mismo que `rollout` ya espera después; el agente lo usa desde la versión 0.1.16. Con eso, cada salida del balanceador tardó menos de un minuto.
+- **Volúmenes** (`platform`, con su propia cuenta de servicio): el controlador de discos de Google (`pd.csi.storage.gke.io` v1.29.1) arrancó en Talos sin cambios. Un disco nuevo estuvo listo en 17 s; pasó a otro nodo con sus datos en 55 s; se amplió de 10 a 12 GiB montado (el sistema de archivos creció en 66 s).
+- **PostgreSQL** (`blog`, 2 instancias de 10 GiB y copias en Cloudflare R2): `platform` tardó 4 min 9 s, con la primera copia completa. Con 500 filas, al borrar el pod principal la réplica aceptó escrituras a los 10 s, y el viejo principal volvió como réplica en su disco con las 501 filas. `postgres-backups` listó la copia.
+- **`destroy`:** sin `--delete-volumes` se negó y listó los 3 discos (32 GiB, unos 3,20 USD al mes); con él, borró 28 recursos y los 3 discos en 2 min 55 s. No quedó nada.
+
+Sin probar en Google: el autoscaler con el agente 0.1.16 (la salida corta del balanceador), restaurar PostgreSQL desde una copia, MySQL y Redis, el vigía de nodos apagados (no pregunta a Google), otras regiones y precios fuera de Estados Unidos.
 
 ## Lo más incierto
 

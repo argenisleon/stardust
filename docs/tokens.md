@@ -203,6 +203,7 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 | Token | Roles en el proyecto |
 |---|---|
 | `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin`, y `roles/compute.loadBalancerAdmin` si el spec tiene balanceador |
+| `STARDUST_CSI_TOKEN` | Otra cuenta de servicio con `roles/compute.storageAdmin` (crea, amplía y borra discos) y `roles/compute.instanceAdmin.v1` (los conecta a las máquinas; sin él, `check` dice que faltan `compute.instances.attachDisk` y `detachDisk`) |
 | `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.securityAdmin` (las reglas de firewall listan la dirección de cada nodo) y `roles/compute.viewer` |
 
 `GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
@@ -334,6 +335,7 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. El mismo día, con el usuario aparte que crea `vultr_setup`, limitado a exactamente `block storage`, `instances` y VFS: crear, conectar y borrar un disco funcionó. |
 | Vultr, autoscaler | Creada por `vultr_setup` el 2026-12-07 con solo `instances`, y leyó las instancias; sin probar en un clúster que crezca. |
 | Google Cloud, despliegue | **Probado con exactamente la lista** el 2026-12-07 (clúster `gt1`, con balanceadores): `apply` y `destroy`. |
+| Google Cloud, volúmenes | **Probado** el 2026-12-07 (clúster `gt2`): con exactamente esos dos roles, crear, conectar, mover, ampliar y borrar discos, y PostgreSQL sobre ellos. |
 | Google Cloud, autoscaler | **Probado** el 2026-12-07 (clúster `gt1`): creó y borró un nodo. Con solo `instanceAdmin.v1` y `viewer` no pudo crecer: le faltaban `compute.addresses.create` y `compute.firewalls.update`. |
 | Hetzner | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
