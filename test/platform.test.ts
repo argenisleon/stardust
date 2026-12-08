@@ -179,3 +179,26 @@ test("apps and platform on their own leave their section, and only it, in the ap
   assert.equal((await loadApplied(dir))!.platform, undefined, "a section taken out of the spec leaves the applied one too");
   await saveAppliedSection(after, await mkdtemp(nodePath.join(os.tmpdir(), "stardust-applied-")), "apps");
 });
+
+test("a database that exists without a full copy gets one; one that has it is left alone", async () => {
+  const { ensureBackedUp } = await import("../src/postgres.js");
+  const fake = (backups: { cluster: string; phase: string }[]) => {
+    const calls: string[] = [];
+    const run = async (args: string[], stdin?: string) => {
+      calls.push(stdin ? `apply ${JSON.parse(stdin).items[0].kind}` : args.join(" "));
+      if (args.join(" ") === "get backups.postgresql.cnpg.io -n databases -o json") return JSON.stringify({ items: backups.map((b) => ({ spec: { cluster: { name: b.cluster } }, status: { phase: b.phase } })) });
+      if (args[0] === "get" && args[1] === "backups.postgresql.cnpg.io") return JSON.stringify({ status: { phase: "completed" } });
+      if (args[0] === "get" && args[1] === "deployment") return "deployment.apps/barman-cloud";
+      if (args[0] === "get") return "cluster/blog";
+      return "";
+    };
+    return { run, calls };
+  };
+  // A copy of another database, and one of its own that failed, do not count.
+  const none = fake([{ cluster: "otra", phase: "completed" }, { cluster: "blog", phase: "failed" }]);
+  assert.deepEqual(await ensureBackedUp("blog", none.run, { sleep: async () => {} }), ["PostgreSQL 'blog': it had no full copy to recover from; saved one now."]);
+  assert.ok(none.calls.includes("apply Backup"));
+  const has = fake([{ cluster: "blog", phase: "completed" }]);
+  assert.deepEqual(await ensureBackedUp("blog", has.run), []);
+  assert.ok(!has.calls.includes("apply Backup"));
+});

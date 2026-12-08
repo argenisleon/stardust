@@ -55,7 +55,7 @@ cache:
 
 - **Para qué sirve:** para poder redesplegar sin depender de que esos cuatro registros respondan, ni del límite de descargas anónimas de `docker.io`. **No acelera el despliegue** ([medido](#prueba-del-registro)).
 - **Cómo funciona:** los nodos le piden cada imagen a ella primero. La primera vez, la máquina la baja del registro de origen y la guarda en su disco; después la sirve ella. Solo tiene lo que algún nodo ya pidió.
-- **Si no responde, el despliegue sigue:** los nodos van al registro de origen, como sin cache.
+- **Si no tiene una imagen, el nodo va al origen.** Pero **si la máquina no responde, cada descarga tarda minutos**: el nodo espera a que el registro dé por perdida la conexión antes de ir al origen (2 min 31 s para una imagen de 2 MB, [medido](#prueba-del-registro-con-fallos)). Por eso `plan` comprueba antes que el registro responda: a un clúster nuevo no se lo da si está caído, y lo avisa; a uno que ya corre se lo deja y avisa que sus descargas van lentas hasta que vuelva.
 - **Las imágenes privadas no se guardan:** copia sin credenciales, así que una imagen privada (sus apps en GHCR) no está en ella y los nodos la bajan de GHCR con el token del clúster, como siempre.
 - **Nadie más la usa:** responde solo con su contraseña y su certificado, que stardust genera y pone en la configuración de los nodos.
 - **Qué es:** una máquina `s-1vcpu-1gb` en la primera región de la cache, con una dirección fija y un disco propio. Corre el registro libre de Distribution, un proceso por cada registro de origen (puertos 5001 a 5004). Si la máquina se reemplaza, la dirección, el certificado, la contraseña y el disco se conservan, y los clústeres no cambian.
@@ -76,14 +76,14 @@ Un clúster creado con el registro ya lo llenó al desplegarse; no hace falta.
 Dos cosas a tener en cuenta:
 
 - **La cache con registro se aplica desde la carpeta donde se despliegan sus clústeres.** El `plan` de un clúster lee de ahí la dirección y la contraseña; si no las encuentra, se detiene y lo dice.
-- **Agregar o quitar `registry` cambia la configuración de los nodos** de los clústeres que ya corren: hágalo con `rollout`. Sin probar todavía.
+- **Agregar o quitar `registry` cambia la configuración de los nodos** de los clústeres que ya corren: hágalo con `rollout`, que no reinicia nodos (31 y 46 s en la prueba). Al quitarlo, aplique la cache y enseguida el `rollout` de cada clúster: mientras tanto sus nodos esperan a un registro que ya no existe.
 
 ## Reglas
 
 - **Una cache por cuenta.** La imagen se llama `stardust-talos-<versión>`, sin el nombre de la cache, para que un clúster la encuentre sabiendo solo su versión. Dos caches con la misma versión en la misma cuenta dejan dos imágenes con el mismo nombre, y `plan` falla.
 - **`destroy` de un clúster no la toca.** La imagen es de la cache, no del clúster.
 - **El token de la cache es aparte.** Es el único que crea y borra imágenes; con `cache`, los tokens del clúster solo necesitan `image: read` ([tokens.md](tokens.md#digitalocean_token-de-una-cache)).
-- **Con autoescalado, desde el agente 0.1.19.** El agente que añade nodos dentro del clúster arranca los nuevos de la imagen de la cache y les da los mismos espejos: `apply` le deja la configuración del registro en su secreto. Su token necesita `image: read`.
+- **Con autoescalado, desde el agente 0.1.19.** El agente que añade nodos dentro del clúster arranca los nuevos de la imagen de la cache y les da los mismos espejos: `apply` le deja la configuración del registro en su secreto. Su token necesita `image: read`. Probado: 2 nodos nuevos listos en poco más de un minuto, con un token de autoescalado limitado.
 - **Cambiar de versión de Talos:** primero se agrega la versión nueva a `talosVersions` y se aplica la cache; después se cambia en los clústeres. La versión vieja se quita de la cache cuando ningún clúster la usa.
 
 ## Costo
@@ -147,18 +147,34 @@ El mismo día y con el mismo spec, una cache con `registry: {}` y el clúster de
 - **Sin salida a internet sirvió todo lo guardado.** Con el firewall de la máquina cerrando su salida, se le pidieron las 23 imágenes del despliegue como las piden los nodos: las 13 pedidas por su huella (`@sha256:...`) respondieron en menos de medio segundo, y las 10 pedidas por etiqueta respondieron tras 10 s, lo que tarda en dar por caído el origen. Una imagen nunca pedida dio 404.
 - Al borrar la cache se fueron sus 10 recursos; no quedó nada.
 
+### Prueba del registro con fallos
+
+El 8 de diciembre de 2026, con la cache creada por el MCP y un clúster con autoescalado (agente 0.1.19), desplegado con un token de despliegue limitado y uno de autoescalado limitado.
+
+- **Un despliegue entero solo desde la cache.** Con el registro lleno, se le cerró la salida a internet y se les quitó a los nodos la vuelta al origen (`skipFallback`, solo para la prueba). Un clúster nuevo se levantó completo en 9 min 17 s, con todos sus pods corriendo y ninguna descarga fallida. Lo que sí salió a internet fue stardust desde la computadora: los manifiestos de cert-manager y CloudNativePG, y la comprobación de las imágenes de las apps.
+- **Autoescalado.** El agente añadió 2 nodos, listos en 66 y 90 s, arrancados de la imagen de la cache y con los mismos espejos. Un `plan` posterior no mostró ningún cambio: el agente no les quitó el registro a los nodos que ya estaban.
+- **Imagen privada.** Una imagen privada de GHCR (4.2 GB) se bajó en 1 min 34 s con el secreto del clúster, y no quedó guardada en el registro. Sin credenciales, falla, como debe.
+- **La máquina del registro apagada.** Un nodo que ya lo tenía tardó **2 min 31 s** en bajar una imagen de 2 MB. Con el clúster corriendo, `plan` avisó y no cambió nada. Un clúster nuevo desplegado así recibió el aviso, quedó sin registro y avanzó a ritmo normal.
+- **La máquina reiniciada.** Al encenderla volvió con todo lo guardado y los cuatro espejos respondiendo, sin tocar nada.
+- **Agregar el registro a un clúster en marcha.** `rollout` en 31 s, sin reiniciar nodos; una imagen nueva pedida después ya quedó guardada en el registro.
+- **Llenarlo.** `cache_fill` por el MCP: 28 de 28 imágenes de los nodos en 65 s.
+- **Quitar el registro.** El plan de la cache avisó que se borraba el disco; `rollout` del clúster en 46 s; una imagen nueva se bajó directo del origen en menos de un segundo.
+
+Lo que encontró, ya corregido:
+
+- Con el registro caído, cada descarga tardaba minutos: ahora `plan` lo comprueba y avisa.
+- Un `apply` cortado después de crear un PostgreSQL y antes de su primera copia lo dejaba corriendo sin copia, y repetir `platform` solo decía que ya existía. Ahora, al repetir, hace la copia que falta y lo dice ([plataforma.md](plataforma.md)).
+
 Sin probar del registro:
 
-- Un despliegue completo con los registros de origen caídos de verdad: se probó pidiendo los manifiestos de cada imagen, no bajando cada capa ni levantando un clúster así.
-- Una app con imagen privada en GHCR en un clúster con registro.
-- La máquina del registro apagada durante un `apply` (los nodos deberían ir al origen).
-- Reemplazar la máquina conservando el disco, y agregar o quitar `registry` en un clúster que ya corre.
+- Reemplazar la máquina (un cambio de su instalación) conservando el disco: se probó apagarla y encenderla.
 - El disco lleno.
+- Una app de stardust con imagen privada desplegada por `apply` en un clúster con registro: se probó con un pod y su secreto.
+- La vista previa de `rollout` dice que nada cambia cuando lo único que cambia es el registro de los nodos; al ejecutarlo sí lo aplica.
 
 Sin probar de la cache:
 
-- Un token limitado para la cache: la prueba usó uno más amplio, así que sus permisos no están medidos.
-- Un clúster con `cache` usando un token de despliegue que solo tenga `image: read`.
+- Un token limitado para la cache: las pruebas usaron uno más amplio, así que sus permisos no están medidos.
+- Un clúster con `cache` usando un token de despliegue que solo tenga `image: read` (se probó con el de despliegue limitado de 22 permisos, que también puede crear imágenes).
 - Dos clústeres a la vez de la misma cache, y una cache con varias regiones o versiones.
-- Un `rollout` de un clúster con `cache`.
-- Por el MCP (`cache_plan`, `cache_apply`, `cache_remove_plan`, `cache_remove`): se probó la CLI.
+- Por el MCP, `cache_remove_plan` y `cache_remove`: se probaron `cache_plan`, `cache_apply` y `cache_fill`; el borrado, por la CLI.

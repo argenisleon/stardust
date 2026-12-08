@@ -182,7 +182,7 @@ function postgresSteps({ spec, run, log, start, disks }: Shared): Step[] {
         const pg = await import("./postgres.js");
         const wanted = { name: db.name, size: db.size, instances: db.instances };
         // Its instances follow the spec; its disk does not.
-        if (before.postgres.includes(db.name)) return [await pg.scaleDatabase(spec, wanted, run, { log })];
+        if (before.postgres.includes(db.name)) return [await pg.scaleDatabase(spec, wanted, run, { log }), ...(await pg.ensureBackedUp(db.name, run, { log }))];
         log(`Creating PostgreSQL '${db.name}'`);
         await pg.createDatabase(spec, wanted, run, { log });
         return [`PostgreSQL '${db.name}': created, ${db.instances} x ${db.size} GiB.`];

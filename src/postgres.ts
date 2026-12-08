@@ -366,6 +366,22 @@ async function requireInstalled(run: Kubectl, other?: string): Promise<void> {
 
 const exists = async (run: Kubectl, name: string) => (await run(["get", CLUSTERS, name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
 
+/**
+ * Saves the first full copy of a database that has none, and says so. Seen on
+ * 2026-12-08: an apply cut off after the database was created and before its
+ * copy left it running with nothing to recover from, and the next run only said
+ * it was already there.
+ */
+export async function ensureBackedUp(name: string, run: Kubectl, opts: Options = {}): Promise<string[]> {
+  const raw = await run(["get", BACKUPS, ...inDb, "-o", "json"]);
+  // SAFETY: the JSON of `kubectl get` of a list; anything else counts as no copies.
+  const items = (raw.trim() ? (JSON.parse(raw) as { items?: { spec?: { cluster?: { name?: string } }; status?: { phase?: string } }[] }).items : undefined) ?? [];
+  if (items.some((b) => b.spec?.cluster?.name === name && b.status?.phase === "completed")) return [];
+  opts.log?.(`Saving the first full copy of '${name}', which had none`);
+  await backupDatabase(name, run, opts);
+  return [`PostgreSQL '${name}': it had no full copy to recover from; saved one now.`];
+}
+
 /** A full copy now. The changes after it are saved continuously. */
 export async function backupDatabase(name: string, run: Kubectl, opts: Options = {}): Promise<string> {
   const { sleep = realSleep, now = () => new Date() } = opts;

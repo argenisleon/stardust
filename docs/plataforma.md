@@ -86,7 +86,9 @@ Lo que mostró:
 - **Un paso que falla.** Un segundo `apply` con una imagen que no existe (`plan` sin cambios en las máquinas) repitió los pasos de la plataforma en 31 s sin cambiar nada, y paró en la comprobación de las apps: dijo la causa (`... does not exist yet. Push it first.`), el paso que falló y los dos que no se hicieron (Traefik y las apps). Las apps que ya corrían siguieron igual.
 - `destroy --delete-volumes` borró los 15 recursos y los 4 discos; no quedó nada en la cuenta.
 
-Sin probar: un fallo en un paso de la plataforma (se probó en el de las apps), los pasos en Vultr y Google Cloud, un suplente y el tráfico, y la telemetría como paso.
+**Un fallo en un paso de la plataforma, el 8 de diciembre de 2026.** Un `apply` perdió la conexión con el clúster mientras creaba el PostgreSQL: dijo el paso que falló y los cinco que no se hicieron. `platform --yes` repitió en 29 s, saltó lo ya hecho y creó el Redis; `apps --yes` desplegó las apps en 34 s. Encontró que la base había quedado sin su primera copia y que repetir no la hacía: ahora `platform` la hace cuando una base existente no tiene ninguna copia completa, y lo dice (51 s en la prueba).
+
+Sin probar: los pasos en Vultr y Google Cloud, un suplente y el tráfico, y la telemetría como paso.
 
 En el código son dos capas: `src/steps.ts` ordena y ejecuta pasos sin saber nada de clústeres, y `src/cluster-steps.ts` convierte un spec en los pasos de dentro del clúster. Esa segunda capa es la que otra herramienta (Pulumi, por ejemplo) podría reemplazar algún día; lo que se hace a pedido (`rollout`, copias, restauraciones, `failover`, el autoescalado, el testigo, `destroy`) queda fuera de ella.
 

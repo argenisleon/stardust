@@ -96,14 +96,15 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Cache: la imagen de Talos guardada en la cuenta, un clúster que arranca de ella, `destroy` del clúster y borrado de la cache | DigitalOcean, nyc3 | `apply` en 7 min 45 s contra 16 min 31 s sin cache; máquinas en 2 min 36 s contra 8 min 11 s; la imagen sobrevivió al `destroy` | [cache.md](cache.md#prueba) |
 | 2026-12-07 | Cuánto tardan los nodos en bajar las imágenes de contenedores en un `apply` completo | DigitalOcean, nyc3 | 23 imágenes, 1.36 GB, de 4 registros; cerca de 100 s de los 5 min 22 s de los pasos | [cache.md](cache.md#cuánto-tardan-las-descargas-de-contenedores) |
 | 2026-12-07 | Registro de la cache: una máquina que guarda copia de las imágenes de contenedores; el clúster desplegado con el registro vacío y lleno, y el registro sin salida a internet | DigitalOcean, nyc3 | No acelera (8 min 34 s y 8 min 28 s contra 8 min 6 s); sin internet sirvió las 23 imágenes guardadas | [cache.md](cache.md#prueba-del-registro) |
+| 2026-12-08 | Cache con fallos y autoescalado (agente 0.1.19, tokens limitados, cache por el MCP): despliegue solo desde la cache, autoescalado, imagen privada, registro apagado, agregarlo y quitarlo con `rollout`, `cache_fill`, y un `apply` cortado en PostgreSQL | DigitalOcean, nyc3 | Clúster completo desde la cache sola en 9 min 17 s; 2 nodos nuevos en 66 y 90 s; con el registro apagado, 2 min 31 s por una imagen de 2 MB (ahora `plan` avisa); `platform` repetido hizo la copia que faltaba | [cache.md](cache.md#prueba-del-registro-con-fallos) |
 
 ## Sin probar todavía
 
 | Qué | Dónde |
 |---|---|
-| Registro de la cache: un despliegue con los registros de origen caídos, una imagen privada, la máquina apagada, reemplazarla, y el disco lleno | [cache.md](cache.md#prueba-del-registro) |
-| Cache: token limitado, clúster con solo `image: read`, dos clústeres a la vez, `rollout`, y por el MCP | [cache.md](cache.md#prueba) |
-| Los pasos de `apply`: un fallo en un paso de la plataforma, y los pasos en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
+| Registro de la cache: reemplazar su máquina conservando el disco, y el disco lleno | [cache.md](cache.md#prueba-del-registro-con-fallos) |
+| Cache: su token limitado, un clúster con solo `image: read`, y dos clústeres a la vez | [cache.md](cache.md#prueba) |
+| Los pasos de `apply` en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | El gateway con una identidad de máquina de Infisical en su servidor; `database_restore` y `monitor_apply` por el gateway | [acceso-remoto.md](acceso-remoto.md#en-otra-máquina-detrás-de-caddy-y-con-el-acceso-de-infisical) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |

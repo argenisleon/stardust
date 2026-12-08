@@ -40,8 +40,11 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026)): 16 min 31 s, de los que 8 min 11 s son las máquinas y 8 min 20 s lo de dentro. Por lo que ahorra cada cosa:
 
 - **Hecho en DigitalOcean: la cache** ([cache.md](docs/cache.md)) guarda la imagen de Talos en la cuenta; con ella el mismo `apply` tardó 7 min 45 s. Falta de la cache:
-  - **Medir los permisos** del token de la cache con un token limitado (`image: create, read, update, delete`, `actions: read`, `regions: read`), y un clúster con `cache` y solo `image: read`.
-  - **Hecho: el registro** de las imágenes de contenedores ([cache.md](docs/cache.md#el-registro)), en una máquina propia con un disco. No acelera; sin internet sirvió todo lo guardado. Falta: probar un despliegue con los registros de origen caídos de verdad, una imagen privada de GHCR, y agregar `registry` a un clúster que ya corre. Los datos van en un disco de DigitalOcean y no en el bucket de las copias: el disco sobrevive igual al reemplazo de la máquina y no depende de cómo cada proveedor de buckets trata al registro.
+  - **Medir los permisos** del token de la cache con un token limitado (hace falta crear uno en DigitalOcean con los permisos de `requirements`), y un clúster con `cache` y solo `image: read`. El de autoescalado limitado (15 permisos) sí se probó.
+  - **Hecho: el registro** de las imágenes de contenedores ([cache.md](docs/cache.md#el-registro)), con autoescalado, llenado (`cache --fill`) y la comprobación de que responde antes de cada plan. Falta probar: reemplazar su máquina conservando el disco, y el disco lleno.
+  - **La vista previa de `rollout`** dice que nada cambia cuando lo único que cambia es el registro de los nodos: debería decirlo.
+  - **Los nodos esperan minutos a un registro caído.** `plan` ya lo avisa; ver si Talos deja acortar esa espera en la configuración de los espejos.
+  - **`Warning: staged_if_needing_reboot is not supported on Talos 1.14+`** aparece en cada `apply` desde que la rama principal lo añadió a la configuración de los nodos: revisar si sigue haciendo lo que se esperaba.
   - **Llenar el registro antes del primer despliegue:** `cache --fill` lo llena con lo que tienen los nodos de un clúster que ya corre; para uno que aún no existe haría falta la lista de imágenes de un spec, que hoy stardust no tiene en un solo sitio.
   - **El agente de stardust pesa 157 MB** y se baja en 2 nodos (11 s cada uno): ver si la imagen puede ser más pequeña.
   - **Los manifiestos** de cert-manager, CloudNativePG y el plugin, guardados en la cache en vez de leerlos de GitHub en cada `apply`.

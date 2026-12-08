@@ -88,7 +88,9 @@ export async function planCache(c: Cache, dir = cacheDir(c)): Promise<CachePlan>
 function registryNotes(c: Cache, plan: CachePlan): string[] {
   const notes: string[] = [];
   const gone = [...plan.replace, ...plan.delete];
-  if (gone.includes("digitalocean_volume.registry")) notes.push("WARNING: the volume of the registry is deleted, with every container image it keeps. They are fetched again when a node asks for them. A volume can grow but not shrink: give registry.disk back its size to keep it.");
+  // Seen on 2026-12-08: a node waits minutes for a registry that is gone before it pulls from the registry itself.
+  if (!c.registry && gone.includes("digitalocean_droplet.registry")) notes.push("WARNING: the registry is deleted, with every container image it keeps. The nodes of the clusters that use it keep asking it first and wait for it on every pull: right after applying this, roll out each of those clusters (rollout_plan, or stardust rollout), which takes it out of their nodes without restarting them.");
+  else if (gone.includes("digitalocean_volume.registry")) notes.push("WARNING: the volume of the registry is deleted, with every container image it keeps. They are fetched again when a node asks for them. A volume can grow but not shrink: give registry.disk back its size to keep it.");
   else if (gone.includes("digitalocean_droplet.registry")) notes.push("The machine of the registry is replaced: for a few minutes the nodes pull from the registries themselves. Its address, certificate, password and volume stay, so the clusters need no change.");
   if (c.registry) notes.push(`Registry: a machine in ${c.regions[0]} that keeps on ${c.registry.disk} GiB the images of ${MIRRORS.map((m) => m.host).join(", ")} the clusters pull. Private images are not kept in it.`);
   return notes;
@@ -126,21 +128,20 @@ export async function mirrorOf(c: Cache, dir = cacheDir(c)): Promise<Mirror> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The ports of the mirrors that do not answer with the password of the registry, asked at once. */
+async function portsDown(m: Mirror, request: typeof fetch, timeoutMs: number): Promise<number[]> {
+  const authorization = `Basic ${Buffer.from(`${m.username}:${m.password}`).toString("base64")}`;
+  const answers = (port: number) =>
+    request(`https://${m.address}:${port}/v2/`, { headers: { authorization }, tls: { ca: m.ca }, signal: AbortSignal.timeout(timeoutMs) }).then((res) => res.ok, () => false);
+  const up = await Promise.all(MIRRORS.map((r) => answers(r.port)));
+  return MIRRORS.filter((_, i) => !up[i]).map((r) => r.port);
+}
+
 /** Waits until every mirror of the registry answers with its password: the machine installs it on its first boot. */
 export async function awaitRegistry(m: Mirror, wait = { tries: 60, ms: 10_000 }, request: typeof fetch = fetch): Promise<string> {
-  const authorization = `Basic ${Buffer.from(`${m.username}:${m.password}`).toString("base64")}`;
-  const answers = async (port: number) => {
-    try {
-      const res = await request(`https://${m.address}:${port}/v2/`, { headers: { authorization }, tls: { ca: m.ca }, signal: AbortSignal.timeout(10_000) });
-      return res.ok;
-    } catch {
-      // Still booting: cloud-init installs updates and the registry first.
-      return false;
-    }
-  };
   for (let i = 0; ; i++) {
-    const down: number[] = [];
-    for (const r of MIRRORS) if (!(await answers(r.port))) down.push(r.port);
+    // Not answering yet is expected at first: cloud-init installs updates and the registry.
+    const down = await portsDown(m, request, 10_000);
     if (!down.length) return `Its registry answers at ${m.address}, ports ${MIRRORS[0]!.port} to ${MIRRORS.at(-1)!.port}.`;
     if (i >= wait.tries) throw new EngineError(`The registry was created at ${m.address} but does not answer on port ${down.join(", ")} after ${Math.round((wait.tries * wait.ms) / 60_000)} minutes. Its console shows cloud-init's log. The clusters still deploy: their nodes pull from the registries themselves.`);
     await sleep(wait.ms);
@@ -152,28 +153,47 @@ export async function awaitRegistry(m: Mirror, wait = { tries: 60, ms: 10_000 },
  * has a registry, its mirrors handed to OpenTofu. Returns what to tell who
  * reads the plan, or nothing without a cache.
  */
-export async function useCache(spec: Spec, baseDir: string, clusterDir: string): Promise<string | undefined> {
+export async function useCache(spec: Spec, baseDir: string, clusterDir: string, request: typeof fetch = fetch): Promise<string | undefined> {
   const c = await cacheOf(spec, baseDir);
-  const mirrored = await writeMirrorVars(c, clusterDir);
+  const mirrors = await writeMirrorVars(c, clusterDir, request);
   if (!c) return undefined;
-  return `The machines boot from the Talos image that cache '${c.name}' keeps in the account: none is uploaded for this cluster.${mirrored ? " They pull the container images through its registry, and from the registries themselves when it does not answer." : ""}`;
+  return `The machines boot from the Talos image that cache '${c.name}' keeps in the account: none is uploaded for this cluster.${MIRRORS_SAY[mirrors]}`;
 }
+
+/** How the nodes of the plan stand with the registry of the cache. */
+type Mirrors = "none" | "used" | "kept" | "left";
+
+const MIRRORS_SAY: Record<Mirrors, string> = {
+  none: "",
+  used: " They pull the container images through its registry, and from the registries themselves when it does not have one.",
+  // Seen on 2026-12-08: with the machine of the registry off, a node took 2 min 31 s to pull a 2 MB image, waiting for it before going to the registry itself.
+  kept: " WARNING: its registry does not answer. The nodes keep it, and until it answers again each image they pull takes minutes longer: they wait for it before going to the registry itself. Apply the cache again (cache_plan, cache_apply) or see its machine.",
+  left: " WARNING: its registry does not answer, so this plan leaves the nodes without it: they pull from the registries themselves, as without a registry. Waiting for a registry that is down makes every pull take minutes. Plan again once it answers to give it to them.",
+};
 
 /**
  * Before the plan of a cluster: gives OpenTofu the machine configuration that
  * makes its nodes pull through the registry of its cache, or takes it away
- * when the cluster has no cache or its cache has no registry.
+ * when the cluster has no cache or its cache has no registry. A registry that
+ * does not answer is not given to nodes that do not have it yet.
  */
-async function writeMirrorVars(c: Cache | undefined, clusterDir: string, stardust = path.dirname(clusterDir)): Promise<boolean> {
+async function writeMirrorVars(c: Cache | undefined, clusterDir: string, request: typeof fetch, stardust = path.dirname(clusterDir)): Promise<Mirrors> {
   const file = path.join(clusterDir, MIRROR_VARS);
   if (!c?.registry) {
     await rm(file, { force: true });
-    return false;
+    return "none";
   }
   const m = await mirrorOf(c, path.join(stardust, `cache-${c.name}`));
+  if ((await portsDown(m, request, 8_000)).length) {
+    // Only the nodes of a cluster that runs keep it: one created now, or again after a destroy, starts without.
+    const exists = (f: string) => readFile(path.join(clusterDir, f), "utf8").then(() => true, () => false);
+    if ((await exists(MIRROR_VARS)) && (await exists("applied.yaml"))) return "kept";
+    await rm(file, { force: true });
+    return "left";
+  }
   await mkdir(clusterDir, { recursive: true });
   await writeFile(file, JSON.stringify({ [MIRROR_VAR]: JSON.stringify(mirrorPatch(m)) }));
-  return true;
+  return "used";
 }
 
 /** Deletes the cache: its images. */
