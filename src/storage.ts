@@ -112,6 +112,7 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     // Both ask the metadata server of the machine for the project, the zone and the machine.
     controllerOnHostNetwork: true,
     controllerOnControlPlane: false,
+    guard: "gcp",
   },
 };
 

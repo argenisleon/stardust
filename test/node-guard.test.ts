@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, dropletMachine, GUARD, GUARD_PROVIDERS, guardManifests, instanceMachine, guardPatch, parseNodes, suspects } from "../src/node-guard.js";
+import { decide, dropletMachine, googleMachine, GUARD, GUARD_PROVIDERS, guardManifests, instanceMachine, guardPatch, parseNodes, suspects } from "../src/node-guard.js";
 
 const now = Date.parse("2026-12-07T05:00:00Z");
 const ago = (s: number) => new Date(now - s * 1000).toISOString();
@@ -91,4 +91,17 @@ test("on Vultr the guard runs only on the control plane, whose addresses its key
   const affinity = (provider: "digitalocean" | "vultr") => (guardManifests("t", provider) as any[]).find((o) => o.kind === "Deployment").spec.template.spec.affinity.nodeAffinity;
   assert.ok(affinity("vultr").requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key.endsWith("control-plane"));
   assert.ok(affinity("digitalocean").preferredDuringSchedulingIgnoredDuringExecution, "elsewhere a worker will do when the control plane has no room");
+});
+
+test("on Google Cloud only a stopped or suspended machine is off, and the guard asks with the key of the disks", () => {
+  const of = (status?: string) => googleMachine(JSON.stringify({ items: { "zones/us-central1-a": { instances: [{ status }] }, "zones/us-east1-b": {} } }));
+  assert.equal(of("TERMINATED"), "off");
+  assert.equal(of("SUSPENDED"), "off");
+  assert.equal(of("RUNNING"), "on");
+  assert.equal(of("STOPPING"), "unknown", "it may still be writing");
+  assert.equal(googleMachine(JSON.stringify({ items: { "zones/us-central1-a": {} } })), "gone");
+  assert.equal(googleMachine("{}"), "unknown");
+  assert.equal(GUARD_PROVIDERS.gcp.url("shop-web-1", "p"), "https://compute.googleapis.com/compute/v1/projects/p/aggregated/instances?filter=name%3Dshop-web-1");
+  const guard = (guardManifests("csi-gcp-token", "gcp") as any[]).find((o) => o.kind === "Deployment").spec.template.spec.containers[0];
+  assert.deepEqual(guard.env[1], { name: "GOOGLE_CREDENTIALS_JSON", valueFrom: { secretKeyRef: { name: "csi-gcp-token", key: "access-token" } } });
 });

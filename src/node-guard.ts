@@ -114,11 +114,33 @@ export function instanceMachine(json: string): Machine {
   return instances[0]!.power_status === "stopped" ? "off" : instances[0]!.power_status === "running" ? "on" : "unknown";
 }
 
-/** Where the guard asks about a machine, by provider: the address for a node, how to read the answer, and the variable of its token. */
+/** The state of a Google Cloud instance, from instances.aggregatedList filtered by its name. */
+export function googleMachine(json: string): Machine {
+  // SAFETY: the body of instances.aggregatedList of the Compute Engine API v1.
+  const { items } = JSON.parse(json) as { items?: Record<string, { instances?: { status?: string }[] }> };
+  if (!items) return "unknown";
+  const found = Object.values(items).flatMap((scope) => scope.instances ?? []);
+  if (found.length === 0) return "gone";
+  if (found.length > 1) return "unknown";
+  // A stopped or suspended machine cannot write; STOPPING or SUSPENDING still might.
+  const status = found[0]!.status;
+  return status === "TERMINATED" || status === "STOPPED" || status === "SUSPENDED" ? "off" : status === "RUNNING" ? "on" : "unknown";
+}
+
+/**
+ * Where the guard asks about a machine, by provider: the address for a node, how to read the answer, and the
+ * variable of its token. `serviceAccount`: the variable holds the JSON key of a Google service account, whose
+ * project goes in the address, and the guard trades it for an access token.
+ */
 export const GUARD_PROVIDERS = {
-  digitalocean: { label: "DigitalOcean", tokenVar: "DIGITALOCEAN_ACCESS_TOKEN", url: (node: string) => `https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(node)}`, read: dropletMachine, onlyControlPlane: false },
+  digitalocean: { label: "DigitalOcean", tokenVar: "DIGITALOCEAN_ACCESS_TOKEN", url: (node: string) => `https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(node)}`, read: dropletMachine, onlyControlPlane: false, serviceAccount: false },
   // Vultr takes the key only from the addresses its user allows, and those are the control plane's (vultr-setup.ts).
-  vultr: { label: "Vultr", tokenVar: "VULTR_API_KEY", url: (node: string) => `https://api.vultr.com/v2/instances?label=${encodeURIComponent(node)}`, read: instanceMachine, onlyControlPlane: true },
+  vultr: { label: "Vultr", tokenVar: "VULTR_API_KEY", url: (node: string) => `https://api.vultr.com/v2/instances?label=${encodeURIComponent(node)}`, read: instanceMachine, onlyControlPlane: true, serviceAccount: false },
+  gcp: {
+    label: "Google Cloud", tokenVar: "GOOGLE_CREDENTIALS_JSON",
+    url: (node: string, project = "") => `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(project)}/aggregated/instances?filter=${encodeURIComponent(`name=${node}`)}`,
+    read: googleMachine, onlyControlPlane: false, serviceAccount: true,
+  },
 } as const;
 export type GuardProvider = keyof typeof GUARD_PROVIDERS;
 

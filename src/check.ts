@@ -216,7 +216,7 @@ function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, reques
 /** What the disk driver of Google Cloud calls: create, attach, grow and delete disks, and wait for each change. */
 const GCP_DISK_PERMISSIONS = [
   "compute.disks.create", "compute.disks.get", "compute.disks.list", "compute.disks.delete", "compute.disks.resize", "compute.disks.use",
-  "compute.instances.get", "compute.instances.attachDisk", "compute.instances.detachDisk",
+  "compute.instances.get", "compute.instances.list", "compute.instances.attachDisk", "compute.instances.detachDisk",
   "compute.zoneOperations.get",
 ];
 

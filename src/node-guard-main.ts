@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { googleToken, parseServiceAccount, type ServiceAccount } from "./google.js";
 import { kubernetesApi, runRounds } from "./in-cluster.js";
 import { decide, GUARD, GUARD_PROVIDERS, guardPatch, parseNodes, suspects, type GuardAction, type GuardProvider, type Machine, type NodeView } from "./node-guard.js";
 
@@ -15,11 +16,24 @@ if (!(named in GUARD_PROVIDERS)) {
 // SAFETY: checked just above to be one of the keys.
 const provider = GUARD_PROVIDERS[named as GuardProvider];
 
+const secret = process.env[provider.tokenVar] ?? "";
+// Google: the variable holds the key of a service account, traded for an access token that lasts 10 minutes.
+const key: ServiceAccount | string | undefined = provider.serviceAccount ? parseServiceAccount(secret) : undefined;
+let google: { token: string; until: number } | undefined;
+
+async function bearer(): Promise<string> {
+  if (key === undefined) return secret;
+  if (typeof key === "string") throw new Error(key);
+  if (!google || Date.now() > google.until) google = { token: await googleToken(key, fetch), until: Date.now() + 8 * 60_000 };
+  return google.token;
+}
+
 /** Whether the machine of a node is on, off or gone. Any doubt is "unknown", which never marks. */
 async function machine(name: string): Promise<Machine> {
   try {
-    const res = await fetch(provider.url(name), {
-      headers: { authorization: `Bearer ${process.env[provider.tokenVar] ?? ""}` },
+    const project = typeof key === "object" ? (process.env.GOOGLE_PROJECT || key.project_id) : undefined;
+    const res = await fetch(provider.url(name, project), {
+      headers: { authorization: `Bearer ${await bearer()}` },
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
