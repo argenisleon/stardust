@@ -99,7 +99,7 @@ Lo que encontró, además de los permisos:
 - **PostgreSQL** (`blog`, 2 instancias de 10 GiB y copias en Cloudflare R2): `platform` tardó 4 min 9 s, con la primera copia completa. Con 500 filas, al borrar el pod principal la réplica aceptó escrituras a los 10 s, y el viejo principal volvió como réplica en su disco con las 501 filas. `postgres-backups` listó la copia.
 - **`destroy`:** sin `--delete-volumes` se negó y listó los 3 discos (32 GiB, unos 3,20 USD al mes); con él, borró 28 recursos y los 3 discos en 2 min 55 s. No quedó nada.
 
-Sin probar en Google: restaurar PostgreSQL desde una copia, MySQL y Redis, el vigía de nodos apagados (no pregunta a Google), otras regiones y precios fuera de Estados Unidos.
+Sin probar en Google: una réplica o un suplente entre clústeres, otras regiones y precios fuera de Estados Unidos.
 
 ### Autoscaler con el agente 0.1.16
 
@@ -110,6 +110,18 @@ Sin probar en Google: restaurar PostgreSQL desde una copia, MySQL y Redis, el vi
 - **Peticiones:** 0 fallos de 134 997 mientras el grupo crecía y se encogía.
 - Un balanceador recién creado tardó unos 6 minutos en empezar a responder: Google lo propaga despacio. No es un fallo de stardust, pero una app nueva puede no responder en esos minutos.
 - `destroy`: 20 recursos en 2 min 2 s; no quedó nada.
+
+### Restaurar bases, MySQL, Redis y el vigía de nodos apagados
+
+**2026-12-07**, clúster `gt4` en us-central1 (1 nodo de control y 2 `web` `small`) con PostgreSQL, MySQL y Redis en la plataforma, copias en Cloudflare R2 y el agente 0.1.17.
+
+- **`apply` con la plataforma:** clúster, discos y las tres bases en 7 min 26 s.
+- **PostgreSQL:** 300 filas; `postgres-backup` en 32 s y `postgres-restore` en otra base (`blog2`) en 2 min 13 s, con la misma suma de comprobación.
+- **MySQL:** 250 filas; `mysql-backup` en 22 s y `mysql-restore` en `tienda2` en 38 s, con la misma suma.
+- **Redis** (Valkey): una clave guardada en su disco.
+- **Apagar un nodo** (`gcloud compute instances stop` del que tenía MySQL y Redis): Google apaga en orden, así que Talos vació el nodo y los discos se soltaron solos. MySQL y Redis volvieron en el otro nodo a los 1 min 40 s, con sus datos.
+- **El vigía de nodos apagados** preguntó a Google con la clave de los discos: Google dio la máquina por `TERMINATED` y el vigía marcó el nodo a los 49 s de dejar de responder. Al encenderla, el nodo volvió en 28 s y el vigía le quitó la marca. Aquí no hizo falta, porque los discos ya se habían soltado; sirve cuando una máquina se cae sin apagarse en orden, algo que Google no permite provocar.
+- **`destroy --delete-volumes`:** 16 recursos y 6 discos en 2 min 20 s; no quedó nada.
 
 ## Lo más incierto
 
