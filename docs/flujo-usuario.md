@@ -220,7 +220,7 @@ Encontró, además:
 
 - **Las variables de la base con otro nombre.** WordPress pide `WORDPRESS_DB_*` y `database:` da `DB_*`; `env` solo tenía valores fijos, así que la contraseña no podía llegar. Se resuelve con `$(DB_PASSWORD)` en `env`, que Kubernetes llena: probado el mismo día en DigitalOcean con `wordpress:6.8-apache` y una MySQL; las cuatro variables llegaron con su valor y la página de instalación respondió 200 (conectó con la base). Ahora está en el skill de diseño y en [apps.md](apps.md).
 - **Un cliente que no contesta la petición de abrir la página** dejaba al agente esperando hasta el error. Ahora, a los 3 minutos sin respuesta, `credentials` y `app_secrets_edit` dan el enlace.
-- **Una cuenta de token sin `ssh_key: create`** (los creados antes de la llave SSH propia del clúster) hace fallar el `apply` con el 403 de DigitalOcean, sin decir qué permiso falta. Avisado a la sesión que hizo ese cambio.
+- **Una cuenta de token sin `ssh_key: create`** (los creados antes de la llave SSH propia del clúster) hace fallar el `apply` con el 403 de DigitalOcean, sin decir qué permiso falta. Arreglado el mismo día: el error de `apply` dice qué permiso añadir, o que se nombre una llave de la cuenta en `providers.digitalocean.sshKeys`, y el skill de despliegue lo explica.
 
 No se probó: el despliegue en Vultr (por el límite de usuarios), ni WordPress con sus imágenes en R2.
 
