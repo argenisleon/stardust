@@ -77,6 +77,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Suplente en otra nube con apps, balanceadores, DNS de un testigo, `failover` y la vuelta | DigitalOcean nyc3 / sfo3 + Vultr ewr + Cloudflare | DNS en Vultr a los 26 s; `failover` en 139 s; el viejo principal volvió como suplente en 2 min 39 s | [standby.md](standby.md#con-apps-visitantes-y-la-vuelta) |
 | 2026-12-07 | Suplente en otra nube con MySQL, avisos del testigo por ntfy y un clúster de Vultr con los usuarios de `vultr_setup` | DigitalOcean nyc3 / sfo3 + Vultr ewr | "Sin sincronía" a los 17 s, "resuelto" a los 54 s, "no responde" a los 2 min 46 s; `failover` en 113 s sin perder filas. Encontró y arregló dos fallos de *Access Control* en `vultr_setup`, comprobados después con dos clústeres nuevos | [standby.md](standby.md#con-mysql-y-los-avisos-del-testigo) |
 | 2026-12-07 | Primer despliegue en Google Cloud con cuentas de servicio limitadas: 3 nodos de control tras el balanceador, balanceador del grupo, autoescalado de ida y vuelta, `destroy` | Google Cloud, us-central1 | 35 recursos en 5 min 32 s; nodo nuevo en `Ready` en 2 min. Encontró que al autoscaler le faltaban los permisos de direcciones y de firewall, y que `check` no lo veía | [google-cloud.md](google-cloud.md#probado) |
+| 2026-12-08 | Telemetría automática (agente 0.1.15): campo `metrics` de las apps, puertos llamados `metrics`, vigilante de exporters con una Redis creada y borrada fuera de `platform_apply` | DigitalOcean, sfo3 (testigo) + nyc3 | `gw` leída y `quiet` no; un pod con puerto `metrics` leído sin anotaciones; exporter puesto a los 8 s y quitado a 1 s; quitar `telemetry` no dejó nada | [telemetria.md](telemetria.md#medición-automática) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -87,7 +88,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría: varios clústeres en un testigo, volumen lleno, el vigilante de exporters, los puertos `metrics` y el campo `metrics` de las apps | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: varios clústeres en un testigo, volumen lleno | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

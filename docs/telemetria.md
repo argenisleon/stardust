@@ -1,6 +1,6 @@
 # Telemetría
 
-> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. Sin probar: varios clústeres en el mismo testigo, y lo que se agregó después (el vigilante de exporters, los puertos llamados `metrics` y el campo `metrics` de las apps), que solo tiene pruebas sin nube.
+> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. El 8 de diciembre se [probó](#medición-automática) la medición automática: el campo `metrics` de las apps, los puertos llamados `metrics` y el vigilante que pone y quita los exporters. Sin probar: varios clústeres en el mismo testigo.
 
 Las métricas de los clústeres (CPU, memoria, disco y red de cada nodo; CPU, memoria y reinicios de cada pod; uso de los volúmenes; PostgreSQL, MySQL y Redis) se guardan en el [testigo](witness.md), fuera de los clústeres, y se ven en Grafana. Un clúster caído no se lleva consigo las métricas que explican por qué cayó.
 
@@ -130,7 +130,7 @@ Consultas útiles:
 | «has keys made from another STARDUST_BACKUP_PASSWORD» | La contraseña de esta computadora no es la del testigo. |
 | «No data» | El clúster aún no aplicó `platform.telemetry`, o `vmagent` no llega al testigo: `kubectl -n stardust-telemetry logs deploy/vmagent`. |
 | Una base nueva sin métricas | El vigilante tarda hasta 30 s más lo que tarda el exporter en arrancar. Si no llega: `kubectl -n stardust-telemetry logs deploy/stardust-exporters`. Con `ImagePullBackOff`, la imagen del agente de esta versión de stardust no está publicada; `platform_apply` igual crea los exporters de las bases que existen. |
-| El panel de una app vacío | La app no responde en ese puerto y esa ruta, o su contenedor no declara el puerto: `kubectl -n apps port-forward deploy/<app> 9100` y abrir `/metrics`. |
+| El panel de una app vacío | La app no responde en ese puerto y esa ruta, o su contenedor no declara el puerto: `kubectl -n stardust-apps port-forward deploy/<app> 9100` y abrir `/metrics`. |
 | Grafana responde 502 | Grafana no arrancó en el testigo (en la primera creación tarda unos minutos en instalarse). |
 
 ## Probado
@@ -155,6 +155,22 @@ Lo que encontró la prueba, ya corregido:
 - vmagent no acepta menos de unos 512 MiB de cola en disco y subía solo el valor por encima del límite del `emptyDir`: ahora son 520 MiB, con 640 Mi de límite.
 - Tras crear un testigo con telemetría, el siguiente paso que se mostraba solo hablaba del monitor: ahora dice también cómo enviarle las métricas.
 
+### Medición automática
+
+En DigitalOcean, el 8 de diciembre de 2026, con la CLI y el agente 0.1.15: testigo `vigia2` en sfo3 y clúster `tel-auto` en nyc3 (1 nodo de control y 1 nodo pequeños, con `storage` y `telemetry`). Dos apps con la imagen de Pushgateway, que publica métricas en el 9091: `gw` con `metrics: {}` y `quiet` con `metrics: { enabled: false }`.
+
+| Paso | Resultado |
+|---|---|
+| Crear el testigo y el clúster | Testigo en 3 min 15 s; clúster en 4 min 42 s, con la telemetría y el vigilante `stardust-exporters` en marcha. |
+| El campo `metrics` de las apps | `gw` se leyó en el trabajo `apps`; `quiet`, con el mismo puerto, no se leyó en ningún trabajo. |
+| Un pod con un puerto llamado `metrics` y sin anotaciones (`kubectl apply` en `default`) | Se leyó en el trabajo `metrics-ports`. También se leyeron solos CoreDNS y el aprobador de certificados del kubelet, que tienen un puerto `metrics`. |
+| Una Redis creada sin `platform_apply` (como la crea la plataforma, pero desde un script) | El vigilante creó su exporter 8 s después; `redis_up` llegó al testigo en 1. |
+| Borrar a mano el `statefulset` de esa Redis | El vigilante borró el exporter 1 s después. El disco de la Redis se quedó, como con toda base borrada: `destroy` lo listó y lo borró con `--delete-volumes`. |
+| Quitar `telemetry` del spec y `platform --yes` | Se borró el espacio de nombres, el vigilante, su `Role` en `databases` y los `ClusterRole`; no quedó nada de la telemetría. |
+| Borrar | Clúster (12 recursos y 1 disco) y testigo (7 recursos); nada quedó en la cuenta. |
+
+Lo que encontró la prueba, ya corregido: esta página decía `-n apps` para revisar una app; el espacio de nombres de las apps es `stardust-apps`.
+
 ### Por el MCP, con un token limitado
 
 El mismo día, como lo hace el agente: un cliente MCP lanzó el servidor (`bun src/mcp.ts`) y llamó a una herramienta por vez. Los tokens estaban guardados cifrados (`credentials-set`), no en el entorno. El del testigo tenía **solo** los permisos que pide `requirements`, `block_storage` incluido.
@@ -178,6 +194,4 @@ Lo que encontró, ya corregido:
 ## Sin probar todavía
 
 - Varios clústeres enviando al mismo testigo.
-- El vigilante de exporters en un clúster real (necesita la imagen 0.1.15 del agente): una base creada o borrada fuera de `platform_apply`.
-- El trabajo `metrics-ports` y el campo `metrics` de las apps con una app real que publique métricas.
 - El volumen lleno: qué pasa cuando las métricas no caben en `disk`.
