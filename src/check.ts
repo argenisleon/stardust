@@ -137,7 +137,8 @@ const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_
 const AUTOSCALER_UPDATES = ["google_compute_firewall", "google_compute_security_policy"];
 const autoscalerAsks = (resource: string, permission: string) =>
   AUTOSCALER_CHANGES.includes(resource) || permission.endsWith(".get") ||
-  (AUTOSCALER_UPDATES.includes(resource) && !/\.(create|delete)$/.test(permission));
+  // Attaching the policy to the load balancer (use, setSecurityPolicy) is the deployment's, done once.
+  (AUTOSCALER_UPDATES.includes(resource) && !/\.(create|delete|use|setSecurityPolicy)$/.test(permission));
 
 /** The autoscaler token is kept in the cluster: its own, and nothing beyond what it needs. */
 async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[], request: Fetch): Promise<CheckResult> {
