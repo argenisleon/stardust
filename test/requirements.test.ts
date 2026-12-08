@@ -80,6 +80,13 @@ test("apps ask for the registry token only as optional, and the secrets password
   assert.match(byName(withSecrets, "STARDUST_SECRETS_PASSWORD").purpose, /secrets\/web\.env/);
 });
 
+test("on Google Cloud, a deploy without load balancers asks for publicIpAdmin, and one with them for loadBalancerAdmin alone", () => {
+  const roles = (pools: string) => byName(spec("", "gcp", pools), "GOOGLE_CREDENTIALS").permissions;
+  assert.deepEqual(roles("[{ name: web, count: 2 }]"), ["roles/compute.instanceAdmin.v1", "roles/compute.securityAdmin", "roles/compute.publicIpAdmin"]);
+  const withLb = roles("[{ name: web, count: 2, loadBalancer: { ports: [{ listen: 80, target: 30080 }] } }]");
+  assert.ok(withLb.includes("roles/compute.loadBalancerAdmin") && !withLb.includes("roles/compute.publicIpAdmin"), withLb.join(", "));
+});
+
 test("each provider asks for its own credentials, with how to limit them", () => {
   assert.deepEqual(names(spec("", "hetzner")), ["HCLOUD_TOKEN"]);
   assert.match(byName(spec("", "hetzner"), "HCLOUD_TOKEN").note!, /project only for this cluster/);

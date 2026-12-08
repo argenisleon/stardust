@@ -65,7 +65,7 @@ const GCP_ROLES: Record<string, string> = {
   google_compute_instance: "roles/compute.instanceAdmin.v1",
   google_compute_instance_group: "roles/compute.instanceAdmin.v1",
   google_compute_firewall: "roles/compute.securityAdmin",
-  // The reserved address of each node: publicIpAdmin is enough, a cluster without a load balancer needs no more.
+  // The address each node keeps: publicIpAdmin is enough, and it is part of loadBalancerAdmin when the spec has one.
   google_compute_address: "roles/compute.publicIpAdmin",
   google_compute_global_address: "roles/compute.loadBalancerAdmin",
   google_compute_global_forwarding_rule: "roles/compute.loadBalancerAdmin",
@@ -111,6 +111,13 @@ const unique = (items: (string | undefined)[]) => [...new Set(items.filter((i): 
 
 /** What a table gives for the resources present, in the order of the table. */
 const used = (table: Record<string, string>, resources: string[]) => unique(Object.keys(table).filter((r) => resources.includes(r)).map((r) => table[r]));
+
+const LB_ADMIN = "roles/compute.loadBalancerAdmin";
+/** The roles of the deploy account; loadBalancerAdmin already holds what publicIpAdmin gives. */
+const gcpRoles = (resources: string[]) => {
+  const roles = used(GCP_ROLES, resources);
+  return roles.includes(LB_ADMIN) ? roles.filter((r) => r !== "roles/compute.publicIpAdmin") : roles;
+};
 
 /** What every provider's token shares: what the spec creates and whether the autoscaler keeps a copy. */
 interface Deploy {
@@ -160,9 +167,9 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
   gcp: (d) => [
     {
       name: "GOOGLE_CREDENTIALS",
-      purpose: `Key (JSON) of a service account that creates the machines, load balancer and firewalls of '${d.spec.name}' in ${d.label}.`,
+      purpose: `Key (JSON) of a service account that creates the machines, ${d.resources.includes("google_compute_backend_service") ? "load balancers, " : ""}addresses and firewalls of '${d.spec.name}' in ${d.label}.`,
       ...d.base,
-      permissions: used(GCP_ROLES, d.resources),
+      permissions: gcpRoles(d.resources),
       create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
       note: d.note("Create a service account only for stardust, grant it these roles on the project, and add a JSON key."),
     },
