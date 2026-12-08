@@ -429,7 +429,7 @@ async function main(): Promise<void> {
       if (!describePlatform(spec).length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
       platformNeeds(spec);
       if (!values.yes) {
-        console.log(`Would install in cluster '${spec.name}' what is missing, in these steps, one after another:`);
+        console.log(`Would install in cluster '${spec.name}' what is missing, in these steps, several at once when they do not need each other:`);
         for (const line of platformPlan(spec)) console.log(line);
         console.log("Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed. Run it again with --yes to do it.");
         break;

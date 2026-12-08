@@ -309,9 +309,10 @@ export async function installPostgres(spec: Spec, config: BackupConfig, run: Kub
 }
 
 /** Checks what would stop the install and downloads its manifests, before anything changes. */
-export async function preparePostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options = {}): Promise<PostgresParts> {
+export async function preparePostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options & { disksComing?: boolean } = {}): Promise<PostgresParts> {
   const { log = () => {}, sleep = realSleep, request = fetch } = opts;
-  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
+  // In apply the disks are a step of their own, which the databases wait for; cert-manager and the operator need none.
+  if (!opts.disksComing && !(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
   // With another password, the databases that exist could not read their own backups.
   const old = (await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "jsonpath={.data.sse-key}"])).trim();
   if (old && Buffer.from(old, "base64").toString() !== encryptionKey(config.password)) throw new SpecError("STARDUST_BACKUP_PASSWORD is not the one the databases of this cluster are backed up with. Nothing was changed.");

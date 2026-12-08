@@ -322,7 +322,7 @@ server.registerTool(
   "apply",
   {
     title: "Apply",
-    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then does the steps plan listed inside the cluster (platform, standby, apps, traffic), one after another. Its answer ends with the time each step took; when a step fails it names it and the steps not done because of it, and the machines stay changed. Only call this after the user has seen the plan and explicitly approved that plan id.",
+    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then does the steps plan listed inside the cluster (platform, standby, apps, traffic), several at once when they do not need each other. Its answer ends with the time each step took and the total; when a step fails it names it and the steps not done because of it (the others still run), and the machines stay changed. Only call this after the user has seen the plan and explicitly approved that plan id.",
     inputSchema: {
       cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
       planId: z.string().describe("The id returned by plan"),

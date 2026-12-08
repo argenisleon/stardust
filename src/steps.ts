@@ -55,6 +55,9 @@ export interface StepResult<S extends Step = Step> {
   error?: Error;
 }
 
+/** How many steps of a cluster run at once: they mostly wait on the cluster, not on this computer. */
+export const AT_ONCE = 4;
+
 export interface RunOptions {
   /** How many steps may run at once. One by default: in the order given. */
   concurrency?: number;
