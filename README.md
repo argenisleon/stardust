@@ -204,6 +204,8 @@ bun run mcp
 | `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
 | `status` | Cómo está el clúster ahora: nodos (y si el vigía marcó una máquina apagada), apps y bases con sus réplicas listas, y los pods que no están bien, con el motivo | No |
+| `power_on_plan` / `power_on` | Qué máquinas del clúster están apagadas en el proveedor, y encenderlas con ese identificador | **Sí** (`power_on`) |
+| `backups_remove_plan` / `backups_remove` | Tras `destroy`: qué hay en el bucket de Spaces de los backups, y borrarlo con su llave, en dos pasos | **Sí** (`backups_remove`) |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
 | `access_list` | Quién tiene un token del gateway, con su rol en cada clúster y hasta cuándo ([docs/acceso-remoto.md](docs/acceso-remoto.md)) | No |

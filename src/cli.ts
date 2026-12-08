@@ -60,7 +60,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
   ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
   status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
+  power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
+  backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
   platform   Only the platform section: volumes and databases that are missing: --yes
   storage    Install volumes on DigitalOcean disks: --yes
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
@@ -423,6 +425,26 @@ async function main(): Promise<void> {
       console.log(result.text);
       await ci.afterApply(spec);
       if (result.appsFailed) process.exitCode = 1;
+      break;
+    }
+    case "power-on": {
+      const { previewPowerOn, powerOn } = await import("./power-on.js");
+      const dir = engine.workdir(spec);
+      const preview = await previewPowerOn(spec, dir);
+      console.log(preview);
+      const id = /Power-on id: (\w+)/.exec(preview)?.[1];
+      if (id && values.yes) console.log(await powerOn(spec, dir, id));
+      else if (id) console.log("Run it again with --yes to turn them on.");
+      break;
+    }
+    case "backups-remove": {
+      const { previewBackupsRemove, removeBackups } = await import("./spaces-remove.js");
+      const dir = engine.workdir(spec);
+      const preview = await previewBackupsRemove(spec, dir);
+      console.log(preview);
+      const id = /Removal id: (\w+)/.exec(preview)?.[1];
+      if (id && values.yes) console.log(await removeBackups(spec, dir, id));
+      else if (id) console.log("Run it again with --yes to delete them.");
       break;
     }
     case "status":

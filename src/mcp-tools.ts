@@ -1309,6 +1309,82 @@ server.registerTool(
 );
 
 server.registerTool(
+  "power_on_plan",
+  {
+    title: "Power-on plan",
+    description: "Says which machines of a running cluster are off in its provider (powered off in the panel, or stopped by the provider) and returns a power-on id. Changes nothing. Call it when status shows a node NOT READY marked by the node guard as off, instead of sending the user to the provider's panel; show what it says and ask before power_on.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { previewPowerOn } = await import("./power-on.js");
+      return text(await previewPowerOn(spec, engine.workdir(spec)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "power_on",
+  {
+    title: "Power on",
+    description: "Turns on the machines power_on_plan found off, with its id, after the user said yes. Each boots from its disk as it was and its node rejoins in a minute or two; nothing is created or deleted. Then call status to confirm.",
+    inputSchema: { specFile: specFileArg, powerOnId: z.string().describe("The id returned by power_on_plan") },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, powerOnId }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { powerOn } = await import("./power-on.js");
+      return text(await powerOn(spec, engine.workdir(spec), powerOnId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "backups_remove_plan",
+  {
+    title: "Backups removal plan",
+    description: "After a cluster was destroyed: says what removing the DigitalOcean Spaces bucket of its backups would delete (the bucket, how many backups are in it, its key and the saved backup credentials) and returns an id. Deletes nothing; refuses while the cluster is still deployed from this folder. Offer it after destroy when spaces_setup made the bucket and the user wants to stop paying for it; show the whole text and ask before backups_remove.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { previewBackupsRemove } = await import("./spaces-remove.js");
+      return text(await previewBackupsRemove(spec, engine.workdir(spec)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "backups_remove",
+  {
+    title: "Remove backups",
+    description: "Deletes the Spaces bucket of a destroyed cluster's backups, every backup in it and its key, as backups_remove_plan said. Cannot be undone. Only with the id of a backups_remove_plan the user has seen, after they said to delete the backups.",
+    inputSchema: { specFile: specFileArg, removalId: z.string().describe("The id returned by backups_remove_plan") },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, removalId }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { removeBackups } = await import("./spaces-remove.js");
+      return text(await removeBackups(spec, engine.workdir(spec), removalId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
   "destroy_plan",
   {
     title: "Destroy plan",

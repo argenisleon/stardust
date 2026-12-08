@@ -75,6 +75,12 @@ test("the cost counts the disks of the databases", () => {
   assert.deepEqual(lines.filter((l) => l.item.startsWith("disk")).map((l) => [l.quantity, l.monthly]), [[20, 2], [10, 1], [3, 0.3]]);
 });
 
+test("the cost says the bucket of the backups is apart, with the price of Spaces and of R2", () => {
+  const notes = estimate(spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog, size: 5 }] }")).notes ?? [];
+  assert.ok(notes.some((n) => /bucket of the backups of tienda, blog.*Spaces: 5 USD.*R2: free up to 10 GB/.test(n)), notes.join("\n"));
+  assert.equal(estimate(spec("{ storage: true, redis: [{ name: cola }] }")).notes, undefined, "Redis has no backups in a bucket");
+});
+
 test("the cost of a standby says the disks of its copies are not counted", async () => {
   const { formatEstimate } = await import("../src/cost.js");
   const b = parseSpec(`
