@@ -101,7 +101,7 @@ Lo que encontró, además de los permisos:
 - **PostgreSQL** (`blog`, 2 instancias de 10 GiB y copias en Cloudflare R2): `platform` tardó 4 min 9 s, con la primera copia completa. Con 500 filas, al borrar el pod principal la réplica aceptó escrituras a los 10 s, y el viejo principal volvió como réplica en su disco con las 501 filas. `postgres-backups` listó la copia.
 - **`destroy`:** sin `--delete-volumes` se negó y listó los 3 discos (32 GiB, unos 3,20 USD al mes); con él, borró 28 recursos y los 3 discos en 2 min 55 s. No quedó nada.
 
-Sin probar en Google: un suplente completo con `failover` y DNS, otras regiones (salvo us-east1) y precios fuera de Estados Unidos.
+El suplente completo, con `failover` y el DNS de un testigo, se probó el 8 de diciembre ([standby.md](standby.md#en-google-cloud-con-el-dns-de-un-testigo)). Sin probar en Google: otras regiones (salvo us-east1) y precios fuera de Estados Unidos.
 
 ### Autoscaler con el agente 0.1.16
 
@@ -162,7 +162,15 @@ Sin probar en Google: un suplente completo con `failover` y DNS, otras regiones 
 - `gcloud` no estaba en el `PATH`: stardust lo encontró en la carpeta del instalador.
 - Al primer intento, Google respondió 429 a la lista de cuentas de facturación: la sesión de `gcloud` comparte una cuota con todos los usuarios de `gcloud`. Ahora se reintenta.
 - Con las cuentas ya creadas, `gcp-setup` por el CLI para el principal `gsa` solo hizo una clave nueva para cada una. Una vez falló con `ECONNRESET` al leer la facturación, antes de crear nada; ahora las lecturas se reintentan.
-- Las claves se usaron en el despliegue del suplente en Google (abajo).
+- Las claves se usaron en el suplente completo en Google ([standby.md](standby.md#en-google-cloud-con-el-dns-de-un-testigo)), sin fallos de permisos.
+
+### Despliegue sin balanceador, con `publicIpAdmin` en vez de `loadBalancerAdmin`
+
+**2026-12-08.** La cuenta de despliegue pedía `roles/compute.loadBalancerAdmin` aunque el clúster no tuviera balanceador, solo por la dirección reservada de cada nodo. Ahora pide `roles/compute.publicIpAdmin`, y `loadBalancerAdmin` solo con balanceador.
+
+- Se quitó `loadBalancerAdmin` a `stardust-deploy`. `gcp_setup` para el clúster `gnl` (1 nodo de control y 1 `web`, sin balanceador) dijo que solo le faltaba `publicIpAdmin`, se lo dio e hizo una clave nueva.
+- `check` falló justo después con "Google does not accept this key": una clave nueva tarda unos segundos en valer. Arreglado: `gcp_setup` espera hasta que Google acepta cada clave.
+- `apply`: 13 recursos en 1 min 55 s, sin ningún error de permisos; los 2 nodos en `Ready` 1 minuto después. `destroy`: 13 recursos en 56 s. No quedó nada.
 
 ## Lo más incierto
 

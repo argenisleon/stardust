@@ -34,6 +34,8 @@ Vultr no tiene imágenes de Talos, así que stardust sube la ISO de Talos a la c
 
 - La ISO se descarga de la fábrica de imágenes de Talos. La fábrica responde con una redirección a una dirección firmada que **dura una hora**, y Vultr no sigue redirecciones: `plan` resuelve esa dirección y la deja en el plan. **Aplique el plan antes de una hora**; `plan` lo avisa cuando la ISO está por crearse. Pasada la hora, vuelva a planificar.
 - Una vez creada, la ISO no cambia aunque cada `plan` resuelva una dirección distinta. Una versión nueva de Talos la reemplaza.
+- Cuando un nodo ya se unió al clúster, `apply` le desconecta la ISO para que un reinicio o un cambio de tamaño arranque desde el disco y no desde el instalador. Lo hace **de un servidor a la vez**: Vultr reinicia cada uno al desconectarla, y `apply` espera a que su nodo vuelva antes de pasar al siguiente. Si uno no vuelve, se detiene ahí, deja los demás con su ISO y dice cuál mirar en el panel de Vultr.
+- Un nodo que se unió hace más de 10 minutos, dejó de responder y sigue con la ISO conectada está detenido en el instalador: `apply` le quita la ISO y vuelve desde su disco.
 
 ## Límites
 
@@ -112,7 +114,7 @@ Lo que encontró, **sin arreglar todavía** (está en `TODO.md`):
 - **Un nodo detenido en el instalador no se rescata con `apply`**: la ISO solo se desconecta de un nodo que ya se unió, y ese no se une. Hay que desconectarla en el panel de Vultr (*Settings → Custom ISO → Remove ISO*).
 - **Las ISO se desconectan de todos los nodos a la vez**, con un reinicio de cada uno: en un clúster con datos es un corte breve de todo.
 - **Vultr limita cuántos usuarios se crean en un periodo** ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)): la prueba reutilizó los usuarios de un clúster ya destruido.
-- Después del `rollout`, `plan` propone actualizar la configuración de Talos de los 5 nodos, sin crear ni borrar nada. No se investigó.
+- Después del `rollout`, `plan` propone actualizar la configuración de Talos de los 5 nodos, sin crear ni borrar nada. No era el `rollout`: pasaba en todo clúster con balanceador, ya justo después del primer `apply`. Vultr devuelve los servidores del balanceador ordenados por su id y stardust los daba en el orden de los nodos, así que cada `plan` veía un cambio en el balanceador; y como su dirección queda desconocida durante ese cambio, también en la configuración de Talos de cada nodo. Arreglado el 8 de diciembre de 2026: stardust los da ordenados. Comprobado en `ewr` con 3 nodos de control, 1 de trabajo y el balanceador del API: el `plan` justo tras el `apply` proponía esos 5 cambios; con el arreglo, ninguno, sin aplicar nada. No se repitió el `rollout` con el arreglo.
 
 No se comprobó desde otra dirección que el balanceador del API rechace a quien no está en `adminCidrs`.
 
@@ -141,5 +143,21 @@ Repetido el mismo día en `mia`, donde apareció una de las corrupciones, con do
 En las dos últimas filas una imagen no cuenta, igual en los dos clústeres: un error de comillas en el comando de Python, y una etiqueta de Java que no existe.
 
 Es decir: **en 4 intentos y 2 regiones la corrupción no se reprodujo, ni con la opción ni sin ella, así que no está demostrado que la opción la evite ni cuál es la causa.** Lo visto en los dos incidentes (`exec format error` en etcd y kubelet tras desconectar la ISO recién instalado un clúster; código 139 en `csi-attacher` en dos nodos de control de `mia`) sigue sin explicación. Tampoco se comprobó si la opción estaba activa en las dos primeras rondas de `ewr`: el archivo suelto no se ve desde un pod, y la configuración combinada, donde sí aparece, se miró después. La opción queda como protección razonable y barata.
+
+### La ISO, de un servidor a la vez
+
+Probado el 8 de diciembre de 2026 en `ewr`, con 1 nodo de control y 2 de trabajo, mirando los nodos cada 10 s.
+
+| Paso | Resultado |
+|---|---|
+| Primer `apply` de un clúster nuevo | 7 min 37 s (antes, 9 min 9 s); desconectó las 3 ISO de una en una y los 3 nodos volvieron `Ready` desde su disco |
+| Nodos caídos a la vez durante la desconexión | Uno, salvo una lectura en la que se vio el nodo de control y un nodo de trabajo: con un solo nodo de control, mientras este reinicia nadie actualiza el estado de los demás. No se comprobó que el de trabajo estuviera de verdad caído |
+| Un nodo de trabajo devuelto al instalador (ISO conectada de nuevo y reiniciado) | `apply` no lo tocó mientras llevaba menos de 10 minutos en el clúster, y en cuanto los cumplió le quitó la ISO y volvió `Ready`, sin tocar el panel de Vultr |
+| `apply` y `plan` después | `apply` sin nada que hacer en 5 s; `plan` sin cambios |
+| `destroy` | 27 recursos; la cuenta quedó sin servidores, ISOs, firewalls ni discos |
+
+La prueba encontró dos fallos, ya corregidos: el primer `apply` leía los nodos antes de escribir el archivo de acceso al clúster, así que ninguno contaba como unido y dejaba todas las ISO puestas tras esperar 5 minutos; y el último nodo tardaba unos 4 minutos de más en contar como de vuelta.
+
+No probado: un clúster de 3 nodos de control, y la desconexión que hace el autoscaler (el mismo código, desde el agente 0.1.21) con un nodo nuevo.
 
 **Sin probar todavía:** la copia diaria programada de una base creada en Vultr (se probó la copia pedida a mano), el `rollout` de los nodos de control, que el balanceador del API rechace otras direcciones, y las regiones `sao`, `scl`, `mex`, `fra` y `ams`.

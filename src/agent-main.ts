@@ -5,6 +5,7 @@ import * as engine from "./engine.js";
 import { applyGuarded } from "./rollout.js";
 import { parseSpec } from "./spec.js";
 import { attachedTo } from "./storage.js";
+import type { NodeState } from "./vultr-iso.js";
 
 /** Entry point of the agent container that runs next to Cluster Autoscaler. */
 
@@ -33,11 +34,11 @@ async function attachedVolumes(names: string[]): Promise<string[]> {
 }
 
 /** The nodes that are Ready, from the API. */
-async function readyNodeNames(): Promise<string[]> {
+async function nodesNow(): Promise<NodeState> {
   const res = await kubernetes("GET", "/api/v1/nodes");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const { readyNodes } = await import("./vultr-iso.js");
-  return readyNodes(await res.text());
+  const { nodeState } = await import("./vultr-iso.js");
+  return nodeState(await res.text());
 }
 
 let detaching = false;
@@ -47,8 +48,9 @@ async function detachOnceJoined(cluster: string, key: string): Promise<void> {
   detaching = true;
   try {
     const { detachWhenJoined } = await import("./vultr-iso.js");
-    const { detached, left } = await detachWhenJoined(cluster, key, readyNodeNames, { tries: 90, ms: 10_000 });
+    const { detached, left, stuck } = await detachWhenJoined(cluster, key, nodesNow, { tries: 90, ms: 10_000 });
     if (detached.length) log(`detached the Talos ISO from ${detached.join(", ")}`);
+    if (stuck) log(`${stuck} did not come back after its Talos ISO was detached`);
     if (left.length) log(`the Talos ISO stays on ${left.join(", ")}: not Ready after 15 minutes`);
   } catch (err) {
     log(`could not detach the Talos ISO: ${(err as Error).message}`);

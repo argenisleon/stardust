@@ -80,6 +80,13 @@ test("apps ask for the registry token only as optional, and the secrets password
   assert.match(byName(withSecrets, "STARDUST_SECRETS_PASSWORD").purpose, /secrets\/web\.env/);
 });
 
+test("on Google Cloud, a deploy without load balancers asks for publicIpAdmin, and one with them for loadBalancerAdmin alone", () => {
+  const roles = (pools: string) => byName(spec("", "gcp", pools), "GOOGLE_CREDENTIALS").permissions;
+  assert.deepEqual(roles("[{ name: web, count: 2 }]"), ["roles/compute.instanceAdmin.v1", "roles/compute.securityAdmin", "roles/compute.publicIpAdmin"]);
+  const withLb = roles("[{ name: web, count: 2, loadBalancer: { ports: [{ listen: 80, target: 30080 }] } }]");
+  assert.ok(withLb.includes("roles/compute.loadBalancerAdmin") && !withLb.includes("roles/compute.publicIpAdmin"), withLb.join(", "));
+});
+
 test("each provider asks for its own credentials, with how to limit them", () => {
   assert.deepEqual(names(spec("", "hetzner")), ["HCLOUD_TOKEN"]);
   assert.match(byName(spec("", "hetzner"), "HCLOUD_TOKEN").note!, /project only for this cluster/);
@@ -138,4 +145,20 @@ test("a witness asks for its provider's token with the reserved address, and the
   assert.match(list[0]!.permissions.join(";"), /reserved_ip: create, read, update, delete/);
   assert.deepEqual(list.filter((r) => !r.optional).map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
   assert.equal(witnessRequirements({ name: "t", provider: "vultr", region: "ewr" })[0]!.name, "VULTR_API_KEY");
+});
+
+test("a standby asks for the main cluster's backup keys, which make its copies, and not for a bucket of its own", () => {
+  const b = parseSpec(`
+name: shop-b
+provider: gcp
+region: us-east1
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: { storage: true }
+standby: { of: a.yaml, databases: [tienda] }`);
+  const names = requirements(b).map((r) => r.name);
+  for (const n of ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD"]) assert.ok(names.includes(n), n);
+  assert.match(requirements(b).find((r) => r.name === "STARDUST_BACKUP_PASSWORD")!.note!, /same as in the main cluster/);
+  assert.ok(!names.includes("STARDUST_CLOUDFLARE_SETUP_TOKEN") && !names.includes("STARDUST_DO_SPACES_SETUP_TOKEN"));
 });

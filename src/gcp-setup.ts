@@ -5,6 +5,7 @@ import path from "node:path";
 import { AUTOSCALER_TOKEN } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { gcloudToken, GoogleError, googleApi, waitFor, type Call, type Request } from "./gcp-api.js";
+import { googleToken, parseServiceAccount } from "./google.js";
 import { GCP_FIREWALL_ROLE, requirements } from "./requirements.js";
 import { SpecError, type Spec } from "./spec.js";
 import { STORAGE } from "./storage.js";
@@ -160,7 +161,7 @@ export function describeGcpSetup(spec: Spec, plan: GcpSetupPlan): string[] {
   return [...lines, ...plan.notes];
 }
 
-interface Ctx { call: ReturnType<typeof googleApi>; plan: GcpSetupPlan; lines: string[]; sleep: (ms: number) => Promise<void> }
+interface Ctx { call: ReturnType<typeof googleApi>; plan: GcpSetupPlan; lines: string[]; sleep: (ms: number) => Promise<void>; request: Request }
 
 /** Creates the project and links billing. */
 async function project({ call, plan, lines, sleep }: Ctx): Promise<void> {
@@ -259,7 +260,22 @@ async function accounts(ctx: Ctx): Promise<Record<string, string>> {
     }
   }
   if (plan.accounts.length) lines.push(`Made a key for ${plan.accounts.map((a) => a.variable).join(", ")}.`);
+  await keysWork(ctx, values);
   return values;
+}
+
+/** A new key is refused for a few seconds (seen on 2026-12-08: check failed right after); waits until each works. */
+async function keysWork({ lines, sleep, request }: Ctx, values: Record<string, string>): Promise<void> {
+  for (const [name, text] of Object.entries(values)) {
+    const key = parseServiceAccount(text);
+    if (typeof key === "string") continue;
+    let works = false;
+    for (let i = 0; i < 12 && !works; i++) {
+      works = await googleToken(key, request).then(() => true, () => false);
+      if (!works) await sleep(5_000);
+    }
+    if (!works) lines.push(`Google did not accept the new key of ${name} within a minute; if check says so, wait a minute and call it again.`);
+  }
 }
 
 /** Downloads the image from the Talos factory, uploads it to a temporary bucket and imports it. */
@@ -291,7 +307,7 @@ async function image({ call, plan, lines, sleep }: Ctx, spec: Spec, token: strin
 export async function runGcpSetup(spec: Spec, dir: string, given: GcpChoice = {}, env: Env = process.env, request: Request = fetch, token = () => gcloudToken(env), sleep = sleepMs): Promise<{ values: Record<string, string>; lines: string[] }> {
   const plan = await planGcpSetup(spec, dir, given, env, request, token);
   const access = token();
-  const ctx: Ctx = { call: googleApi(access, request), plan, lines: [], sleep };
+  const ctx: Ctx = { call: googleApi(access, request), plan, lines: [], sleep, request };
   await project(ctx);
   await apis(ctx);
   await network(ctx);

@@ -93,6 +93,7 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   access_list: "local",
   access_grant: "local",
   access_revoke: "local",
+  access_second_person: "local",
 };
 
 const NAME = /^[a-z0-9][a-z0-9._@-]{0,62}$/i;
@@ -129,31 +130,55 @@ function checkGrant(g: unknown, where: string): Grant {
   return { name: o.name as string, id: o.id as string, hash: o.hash as string, roles, expires: o.expires as string };
 }
 
-export function parseAccess(text: string, where = ACCESS_FILE): Grant[] {
-  const raw = (YAML.parse(text) ?? {}) as { access?: unknown };
-  if (raw.access === undefined || raw.access === null) return [];
-  if (!Array.isArray(raw.access)) throw new SpecError(`${where}: access must be a list.`);
-  const grants = raw.access.map((g, i) => checkGrant(g, `${where}, access[${i}]`));
+/** The whole file: the grants, and the clusters where who applies through the gateway may not be who planned. */
+export interface AccessFile {
+  grants: Grant[];
+  /** Cluster names, or "*" for every one. */
+  secondPerson: string[];
+}
+
+function checkGrants(list: unknown, where: string): Grant[] {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) throw new SpecError(`${where}: access must be a list.`);
+  const grants = list.map((g, i) => checkGrant(g, `${where}, access[${i}]`));
   const names = grants.map((g) => g.name);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) throw new SpecError(`${where}: '${twice}' is there twice.`);
   return grants;
 }
 
+function checkSecondPerson(list: unknown, where: string): string[] {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list) || !list.every((t) => typeof t === "string" && TARGET.test(t))) throw new SpecError(`${where}: secondPerson must be a list of cluster names, or [*].`);
+  return list as string[];
+}
+
+export function parseAccessFile(text: string, where = ACCESS_FILE): AccessFile {
+  const raw = (YAML.parse(text) ?? {}) as { access?: unknown; secondPerson?: unknown };
+  return { grants: checkGrants(raw.access, where), secondPerson: checkSecondPerson(raw.secondPerson, where) };
+}
+
+export const parseAccess = (text: string, where = ACCESS_FILE): Grant[] => parseAccessFile(text, where).grants;
+
+/** Whether, on this cluster, the one who applies a plan through the gateway must be someone else than who made it. */
+export const needsSecondPerson = (file: AccessFile, target: string): boolean => file.secondPerson.includes(target) || file.secondPerson.includes("*");
+
 const HEADER = `# Who may use the stardust gateway, and for what (docs/acceso-remoto.md).
 # Change it with 'stardust access' or the access_* tools, then commit it: the gateway reads it from the branch.
 # Each hash is of a random token; the tokens themselves are never kept here.
 `;
 
-const stringifyAccess = (grants: Grant[]): string => HEADER + YAML.stringify({ access: grants });
+const stringifyAccess = (f: AccessFile): string => HEADER + YAML.stringify({ ...(f.secondPerson.length ? { secondPerson: f.secondPerson } : {}), access: f.grants });
 
-export async function readAccess(file: string): Promise<Grant[]> {
+export async function readAccessFile(file: string): Promise<AccessFile> {
   const text = await readFile(file, "utf8").catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return "";
     throw err;
   });
-  return parseAccess(text, file);
+  return parseAccessFile(text, file);
 }
+
+export const readAccess = async (file: string): Promise<Grant[]> => (await readAccessFile(file)).grants;
 
 /** The grant a token opens, while it has not expired; undefined for anything else. */
 export function verifyToken(grants: Grant[], token: string, now = new Date()): Grant | undefined {
@@ -193,21 +218,23 @@ export interface NewGrant { name: string; roles: Record<string, Role>; days?: nu
 
 /** Adds a grant to the file and returns the token, which exists only in this answer. */
 export async function grantAccess(file: string, g: NewGrant, now = new Date()): Promise<{ token: string; grant: Grant }> {
-  const grants = await readAccess(file);
+  const all = await readAccessFile(file);
+  const { grants } = all;
   if (grants.some((x) => x.name === g.name)) throw new SpecError(`'${g.name}' already has a token in ${file}. To change it, revoke it and grant a new one.`);
   const days = g.days ?? 90;
   if (!Number.isInteger(days) || days < 1 || days > 366) throw new SpecError("A token lasts from 1 to 366 days.");
   const id = randomBytes(6).toString("hex");
   const secret = randomBytes(32).toString("base64url");
   const grant = checkGrant({ name: g.name, id, hash: sha256(secret), roles: g.roles, expires: today(new Date(now.getTime() + days * 86_400_000)) }, file);
-  await writeFile(file, stringifyAccess([...grants, grant]));
+  await writeFile(file, stringifyAccess({ ...all, grants: [...grants, grant] }));
   return { token: `sdt_${id}_${secret}`, grant };
 }
 
 export async function revokeAccess(file: string, name: string): Promise<string> {
-  const grants = await readAccess(file);
+  const all = await readAccessFile(file);
+  const { grants } = all;
   if (!grants.some((g) => g.name === name)) throw new SpecError(`${file} has no token of '${name}'. Its tokens: ${grants.map((g) => g.name).join(", ") || "none"}.`);
-  await writeFile(file, stringifyAccess(grants.filter((g) => g.name !== name)));
+  await writeFile(file, stringifyAccess({ ...all, grants: grants.filter((g) => g.name !== name) }));
   return `Revoked the token of '${name}' in ${file}. It stops working when the gateway reads the branch with this change: commit and push it now.`;
 }
 
@@ -217,10 +244,28 @@ export function describeGrant(g: Grant, now = new Date()): string {
   return `${g.name}: ${describeRoles(g)}; ${today(now) <= g.expires ? `until ${g.expires}` : `expired on ${g.expires}`} (token sdt_${g.id}_…)`;
 }
 
+const onWhich = (targets: string[]): string => (targets.includes("*") ? "every cluster" : targets.join(", "));
+
+export const describeSecondPerson = (f: AccessFile): string | undefined =>
+  f.secondPerson.length ? `A second person applies on ${onWhich(f.secondPerson)}: there, who applies a plan through the gateway may not be who made it.` : undefined;
+
 export async function listAccess(file: string, now = new Date()): Promise<string> {
-  const grants = await readAccess(file);
-  if (!grants.length) return `${file} gives nobody access to the gateway.`;
-  return grants.map((g) => describeGrant(g, now)).join("\n");
+  const all = await readAccessFile(file);
+  const lines = all.grants.length ? all.grants.map((g) => describeGrant(g, now)) : [`${file} gives nobody access to the gateway.`];
+  const policy = describeSecondPerson(all);
+  return [...lines, ...(policy ? [policy] : [])].join("\n");
+}
+
+/** Turns on or off, for a cluster (or * for every one), that a plan made through the gateway is applied by someone else. */
+export async function setSecondPerson(file: string, target: string, on: boolean): Promise<string> {
+  if (!TARGET.test(target)) throw new SpecError(`'${target}' is not a cluster name nor *.`);
+  const all = await readAccessFile(file);
+  const secondPerson = on ? [...new Set([...all.secondPerson, target])] : all.secondPerson.filter((t) => t !== target);
+  await writeFile(file, stringifyAccess({ ...all, secondPerson }));
+  const where = onWhich([target]);
+  const said = on ? `On ${where}, who applies a plan through the gateway must now be someone else than who made it.` : `On ${where}, who made a plan may apply it too.`;
+  const still = !on && target !== "*" && secondPerson.includes("*") ? " But * still asks for a second person on every cluster." : "";
+  return `${said}${still} Commit and push ${file}: the gateway reads it from its branch.`;
 }
 
 /** Roles written as <cluster>=<role>, such as shop-test=deployer or *=viewer. */

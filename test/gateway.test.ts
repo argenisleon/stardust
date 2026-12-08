@@ -146,11 +146,81 @@ test("stardust access lists and revokes, and never prints a token outside a term
     if (!process.stdout.isTTY) await assert.rejects(runAccessCommand("access", file, ["grant"], { name: "bob", role: ["*=viewer"] }), /runs only in a terminal/);
     await assert.rejects(runAccessCommand("access", file, ["revoke"], {}), /needs --name/);
     await runAccessCommand("access", file, ["revoke"], { name: "ana" });
-    await assert.rejects(runAccessCommand("access", file, ["rotate"], {}), /the actions are list, grant and revoke/);
+    await assert.rejects(runAccessCommand("access", file, ["rotate"], {}), /the actions are list, grant, revoke and second-person/);
   } finally {
     console.log = log;
   }
   assert.match(out[0] ?? "", /ana: viewer on every cluster/);
   assert.match(out[1] ?? "", /Revoked the token of 'ana'/);
   assert.equal((await readAccess(file)).length, 0);
+});
+
+test("plans made through the gateway survive a restart, and expire with their preview", async () => {
+  const { PlanStore } = await import("../src/gateway-guards.js");
+  const file = path.join(tempDir("stardust-plans-"), ".stardust", "gateway-plans.json");
+  let t = NOW.getTime();
+  await new PlanStore(file, () => t).update([{ id: "a1", by: "ana", tool: "apps_apply" }]);
+  const again = new PlanStore(file, () => t);
+  assert.deepEqual(await again.get("a1"), { by: "ana", tool: "apps_apply", at: NOW.getTime() });
+  await again.update([], "a1");
+  assert.equal(await new PlanStore(file, () => t).get("a1"), undefined, "used once");
+  await again.update([{ id: "b2", by: "ana", tool: "apps_apply" }]);
+  t += 16 * 60_000;
+  assert.equal(await new PlanStore(file, () => t).get("b2"), undefined, "older than 15 minutes");
+});
+
+/** A plan id kept by a gateway that ran before in the same checkout. */
+const seedPlan = (root: string, id: string, by: string) => {
+  mkdirSync(path.join(root, ".stardust"), { recursive: true });
+  writeFileSync(path.join(root, ".stardust", "gateway-plans.json"), JSON.stringify({ [id]: { by, tool: "apps_apply", at: NOW.getTime() } }));
+};
+
+test("a cluster that asks for a second person refuses the apply of who made the plan", async () => {
+  const { root, connect, lines } = await setup({ "shop-test": "deployer" });
+  const file = path.join(root, "stardust-access.yaml");
+  const { setSecondPerson, listAccess } = await import("../src/access.js");
+  assert.match(await setSecondPerson(file, "shop-test", true), /someone else than who made it/);
+  const { token: olga } = await grantAccess(file, { name: "olga", roles: { "shop-test": "deployer" } }, NOW);
+  assert.match(await listAccess(file, NOW), /A second person applies on shop-test/);
+  assert.match(readFileSync(file, "utf8"), /secondPerson:\n {2}- shop-test/, "a grant keeps the option");
+  seedPlan(root, "0123456789abcdef", "ana");
+  const ana = await connect();
+  try {
+    const own = await ana.callTool({ name: "apps_apply", arguments: { specFile: "test/stardust.yaml", planId: "0123456789abcdef" } });
+    assert.match(firstText(own), /On 'shop-test' a second person applies: ana made this plan/);
+    assert.match(firstText(await ana.callTool({ name: "gateway_info", arguments: {} })), /shop-test \(deployer, a second person applies\)/);
+  } finally {
+    await ana.close();
+  }
+  const other = await connect(olga);
+  try {
+    const r = await other.callTool({ name: "apps_apply", arguments: { specFile: "test/stardust.yaml", planId: "0123456789abcdef" } });
+    // Past the gateway's checks: it reaches the tool, which finds no cluster deployed here.
+    assert.doesNotMatch(firstText(r), /second person|was not given by a plan/);
+  } finally {
+    await other.close();
+  }
+  const audit = lines.map((l) => JSON.parse(l));
+  assert.ok(audit.some((a) => a.who === "olga" && a.tool === "apps_apply" && a.plannedBy === "ana"));
+  assert.ok(audit.some((a) => a.who === "ana" && a.tool === "gateway_info" && a.ok === true), "gateway_info is logged too");
+  assert.match(await setSecondPerson(file, "shop-test", false), /may apply it too/);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /secondPerson/);
+});
+
+test("too many wrong tokens from one address make it wait, and only that address", async () => {
+  const { gw, token, lines } = await setup({ "*": "viewer" });
+  const { MAX_FAILURES, clientAddress } = await import("../src/gateway-guards.js");
+  const post = (bearer: string, peer: string, headers: Record<string, string> = {}) =>
+    gw.handle(new Request("http://gateway.test/mcp", { method: "POST", body: "{}", headers: { authorization: `Bearer ${bearer}`, ...headers } }), peer);
+  const wrong = "sdt_000000000000_" + "A".repeat(43);
+  for (let i = 0; i < MAX_FAILURES; i++) assert.equal((await post(wrong, "203.0.113.9")).status, 401);
+  const blocked = await post(token, "203.0.113.9");
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get("retry-after")) > 0);
+  assert.notEqual((await post(token, "198.51.100.4")).status, 429, "another address is not affected");
+  assert.ok(lines.some((l) => JSON.parse(l).address === "203.0.113.9" && JSON.parse(l).error === "token not valid"));
+  // Behind a proxy on the same machine, the address is the one it adds; from elsewhere, the header is the caller's.
+  const via = (peer: string) => clientAddress(new Request("http://x/", { headers: { "x-forwarded-for": "10.0.0.1, 203.0.113.9" } }), peer);
+  assert.equal(via("127.0.0.1"), "203.0.113.9");
+  assert.equal(via("198.51.100.4"), "198.51.100.4");
 });

@@ -65,7 +65,8 @@ const GCP_ROLES: Record<string, string> = {
   google_compute_instance: "roles/compute.instanceAdmin.v1",
   google_compute_instance_group: "roles/compute.instanceAdmin.v1",
   google_compute_firewall: "roles/compute.securityAdmin",
-  google_compute_address: "roles/compute.loadBalancerAdmin",
+  // The address each node keeps: publicIpAdmin is enough, and it is part of loadBalancerAdmin when the spec has one.
+  google_compute_address: "roles/compute.publicIpAdmin",
   google_compute_global_address: "roles/compute.loadBalancerAdmin",
   google_compute_global_forwarding_rule: "roles/compute.loadBalancerAdmin",
   google_compute_backend_service: "roles/compute.loadBalancerAdmin",
@@ -110,6 +111,13 @@ const unique = (items: (string | undefined)[]) => [...new Set(items.filter((i): 
 
 /** What a table gives for the resources present, in the order of the table. */
 const used = (table: Record<string, string>, resources: string[]) => unique(Object.keys(table).filter((r) => resources.includes(r)).map((r) => table[r]));
+
+const LB_ADMIN = "roles/compute.loadBalancerAdmin";
+/** The roles of the deploy account; loadBalancerAdmin already holds what publicIpAdmin gives. */
+const gcpRoles = (resources: string[]) => {
+  const roles = used(GCP_ROLES, resources);
+  return roles.includes(LB_ADMIN) ? roles.filter((r) => r !== "roles/compute.publicIpAdmin") : roles;
+};
 
 /** What every provider's token shares: what the spec creates and whether the autoscaler keeps a copy. */
 interface Deploy {
@@ -159,9 +167,9 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
   gcp: (d) => [
     {
       name: "GOOGLE_CREDENTIALS",
-      purpose: `Key (JSON) of a service account that creates the machines, load balancer and firewalls of '${d.spec.name}' in ${d.label}.`,
+      purpose: `Key (JSON) of a service account that creates the machines, ${d.resources.includes("google_compute_backend_service") ? "load balancers, " : ""}addresses and firewalls of '${d.spec.name}' in ${d.label}.`,
       ...d.base,
-      permissions: used(GCP_ROLES, d.resources),
+      permissions: gcpRoles(d.resources),
       create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
       note: d.note("Create a service account only for stardust, grant it these roles on the project, and add a JSON key."),
     },
@@ -432,14 +440,20 @@ const spacesSetupCredential = (): Requirement => ({
   note: "Choose \"Custom Scopes\". Spaces costs 5 USD a month per account, with 250 GiB included. Delete the token when the key is created.",
 });
 
+/** A backup credential of a standby: the main cluster's value, not one of its own. */
+const sameAsMain = (r: Requirement): Requirement => ({ ...r, note: `The same as in the main cluster (standby.of): the copies are made from its backups.${r.note ? ` ${r.note}` : ""}` });
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
   const backups = !!p && (p.mysql.length > 0 || p.postgres.length > 0);
+  // A standby makes its copies from the main cluster's backups, so it needs the same keys and password; its own
+  // bucket (cloudflare_setup, spaces_setup) would be the wrong one. Seen on 2026-12-08: apply of a standby stopped.
+  const copies = !backups && !!spec.standby?.databases.length;
   const cloudflare = cloudflareCredentials(spec);
   return [
     ...deployCredentials(spec),
     ...(p?.storage ? [storageCredential(spec.provider)] : []),
-    ...(backups ? backupCredentials() : []),
+    ...(backups ? backupCredentials() : copies ? backupCredentials().map(sameAsMain) : []),
     ...appCredentials(spec),
     ...cloudflare,
     ...(backups || cloudflare.length ? [cloudflareSetupCredential()] : []),

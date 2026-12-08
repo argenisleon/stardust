@@ -266,7 +266,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         health_check: [{ protocol: "tcp", port: lb.ports[0]!.target }],
         // A TCP check has no path, and Vultr answers it empty where the provider expects "/": a change on every plan.
         lifecycle: { ignore_changes: ["health_check[0].path"] },
-        attached_instances: mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${vultr_instance.${n.key}.id}`),
+        // Vultr answers the attached servers sorted by id: in node order, every plan would show a change, and the
+        // address of the balancer, unknown during that change, would make every Talos configuration look changed too.
+        attached_instances: `\${sort([${mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `vultr_instance.${n.key}.id`).join(", ")}])}`,
         // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
         ...(lb.kind === "api"
           ? { firewall_rules: [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)].map((source) => ({ port: lb.ports[0]!.listen, ip_type: "v4", source })) }
@@ -404,6 +406,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         allow_stopping_for_update: true,
         boot_disk: [{ initialize_params: [{ image, size: instanceFor("gcp", n.size).diskGb, type: "pd-balanced" }] }],
         network_interface: [{ network, access_config: [{ nat_ip: ipOf(n) }] }],
+        // The disk driver attaches the volumes; without this every apply detached them from under the databases
+        // (seen on 2026-12-08: a rollout that only opened a port left PostgreSQL with I/O errors).
+        lifecycle: { ignore_changes: ["attached_disk"] },
       });
     }
     for (const lb of lbs) {
@@ -487,9 +492,6 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
-      // A change that needs a reboot (as machine.files) waits for the next one, instead of rebooting
-      // every node of a running cluster at once in the middle of an apply. A new node takes it as it installs.
-      apply_mode: "staged_if_needing_reboot",
       config_patches: withMirrors(JSON.stringify({
         machine: {
           install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },

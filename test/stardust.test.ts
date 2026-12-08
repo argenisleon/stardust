@@ -225,6 +225,7 @@ test("Google Cloud uses the private network, reserved addresses and a load balan
   assert.deepEqual(tf.provider.google, { region: "us-central1", zone: "us-central1-a" });
   assert.equal((compile({ ...example("gcp-ha"), region: "us-east1" }) as any).provider.google.zone, "us-east1-b", "us-east1 has no zone a");
   assert.equal(tf.resource.google_compute_instance.cp_1.machine_type, "e2-custom-2-4096");
+  assert.deepEqual(tf.resource.google_compute_instance.web_1.lifecycle, { ignore_changes: ["attached_disk"] }, "an apply must not detach the volumes the disk driver attached");
   assert.equal(tf.resource.google_compute_instance.cp_1.boot_disk[0].initialize_params[0].image, "talos-v1-14-7");
   assert.equal(tf.resource.google_compute_instance.cp_1.network_interface[0].access_config[0].nat_ip, "${google_compute_address.cp_1.address}");
   assert.equal(tf.resource.google_compute_instance.cp_1.allow_stopping_for_update, true, "a resize must not replace the machine");
@@ -304,12 +305,11 @@ test("kube-proxy of a cluster that exists gets the node port addresses once, and
   assert.deepEqual(engine.kubeProxyPatch([...base, "--nodeport-addresses=primary"]), [{ op: "replace", path: "/spec/template/spec/containers/0/command/3", value: engine.NODEPORT_ADDRESSES }]);
 });
 
-test("every node flushes an image to the disk when its pull ends, and a change that needs a reboot waits for one", () => {
+test("every node flushes an image to the disk when its pull ends", () => {
   const tf = compile(example("digitalocean-small")) as any;
   for (const cfg of Object.values<any>(tf.data.talos_machine_configuration)) {
     const files = JSON.parse(cfg.config_patches[0]).machine.files;
     assert.deepEqual(files.map((f: { path: string; op: string }) => [f.path, f.op]), [["/etc/cri/conf.d/20-customization.part", "create"]]);
     assert.match(files[0].content, /^\[plugins\.'io\.containerd\.cri\.v1\.images'\]\n  image_pull_with_sync_fs = true\n$/);
   }
-  for (const node of Object.values<any>(tf.resource.talos_machine_configuration_apply)) assert.equal(node.apply_mode, "staged_if_needing_reboot");
 });

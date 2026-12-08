@@ -3,7 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { ACCESS_FILE, describeGrant, offeredTools, parseAccess, readAccess, refusal, roleOn, verifyToken, type Grant } from "./access.js";
+import { ACCESS_FILE, describeGrant, describeSecondPerson, needsSecondPerson, offeredTools, parseAccessFile, readAccessFile, refusal, roleOn, verifyToken, type AccessFile, type Grant } from "./access.js";
+import { clientAddress, FailureLimit, PlanStore } from "./gateway-guards.js";
 import { buildServer } from "./mcp-tools.js";
 import { parseSpec, SpecError, type Spec } from "./spec.js";
 
@@ -14,8 +15,9 @@ import { parseSpec, SpecError, type Spec } from "./spec.js";
  * deploy workflow does). Each request carries a token of stardust-access.yaml; the person is offered
  * only the tools their role reaches, and each call is checked again against the role they have on the
  * cluster it is about. Paths are paths inside the repository. The gateway follows a branch: it deploys
- * what is merged there, and never writes to the repository. Calls run one at a time, since the tools
- * load each cluster's credentials into the process. Each call is logged as a line of JSON.
+ * what is merged there, and never writes to the repository's files (the plans it gave are kept in its
+ * .stardust, which is not committed). Calls run one at a time, since the tools load each cluster's
+ * credentials into the process. Each call, and each wrong token, is logged as a line of JSON.
  */
 
 export interface GatewayOptions {
@@ -25,16 +27,20 @@ export interface GatewayOptions {
   branch?: string;
   /** The grants, from the root. Default: stardust-access.yaml. */
   accessFile?: string;
+  /** Where the plans made through the gateway are kept. Default: .stardust/gateway-plans.json in the root. */
+  plansFile?: string;
   log?: (line: string) => void;
   now?: () => Date;
   git?: (args: string[]) => Promise<string>;
 }
 
 type Result = CallToolResult;
+type Args = Record<string, unknown>;
+type Call = (a: Args) => Promise<Result>;
 const textResult = (t: string, isError = false): Result => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 /** The arguments of a call for the log: a spec given as text is long, and only its size says something. */
-const shortArgs = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === "string" && v.length > 200 ? `<${v.length} characters>` : v]));
-const said = (r: Result): string => r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+const shortArgs = (args: Args) => Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === "string" && v.length > 200 ? `<${v.length} characters>` : v]));
+const textOf = (r: Result): string => r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
 
 /** The arguments that are paths of specs. */
 const PATH_ARGS = ["specFile", "otherSpecFile", "like"];
@@ -82,13 +88,42 @@ const runGit = (root: string) => (args: string[]) =>
     execFile("git", args, { cwd: root }, (err, stdout, stderr) => (err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout.trim())));
   });
 
-export function createGateway(o: GatewayOptions): { handle: (req: Request) => Promise<Response> } {
+/** What a call was about, for its line in the log. */
+interface Seen { targets: string[]; plannedBy?: string }
+
+/** Who calls: their grant, and the access file it was read from (for the clusters that ask for a second person). */
+interface Caller { grant: Grant; policy: AccessFile }
+
+const unauthorized = (why: string) => new Response(JSON.stringify({ error: why }), { status: 401, headers: { "content-type": "application/json", "www-authenticate": 'Bearer realm="stardust"' } });
+const tooMany = (wait: number) =>
+  new Response(JSON.stringify({ error: `Too many requests with a token that is not valid. Try again in ${wait} seconds.` }), { status: 429, headers: { "content-type": "application/json", "retry-after": String(wait) } });
+
+/** The id of a token, to log a wrong one without its secret part. */
+const tokenId = (token: string): string => /^sdt_([0-9a-f]{12})_/.exec(token)?.[1] ?? "malformed";
+
+/** Why the one who made a plan may not apply it: the cluster asks for a second person. */
+function secondPersonRefusal(c: Caller, by: string, id: string, targets: string[]): string | undefined {
+  const strict = targets.find((t) => needsSecondPerson(c.policy, t));
+  if (!strict || by !== c.grant.name) return undefined;
+  return `On '${strict}' a second person applies: ${by} made this plan, so someone else with the role to apply it does, with the same id ${id}, within 15 minutes of the plan. Send them the plan.`;
+}
+
+export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?: string) => Promise<Response> } {
   const accessFile = path.join(o.root, o.accessFile ?? ACCESS_FILE);
   const log = o.log ?? ((line: string) => console.log(line));
   const now = o.now ?? (() => new Date());
   const git = o.git ?? runGit(o.root);
   /** The plans made through the gateway: id → who made it, and the tool that takes it. */
-  const plans = new Map<string, { by: string; tool: string }>();
+  const plans = new PlanStore(o.plansFile ?? path.join(o.root, ".stardust", "gateway-plans.json"), () => now().getTime());
+  const failures = new FailureLimit(() => now().getTime());
+  /** What was said on stderr before a call: said again only when it changes, not on every call. */
+  const noted = new Set<string>();
+  const once = (note: string | undefined) => {
+    if (note && !noted.has(note)) {
+      noted.add(note);
+      console.error(note);
+    }
+  };
   let queue: Promise<unknown> = Promise.resolve();
   let fetched = 0;
   let fetching: Promise<void> | undefined;
@@ -120,33 +155,29 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request) => Pr
   }
 
   /**
-   * The grants as the branch has them now, so a token revoked there stops working at the next request,
+   * The access file as the branch has it now, so a token revoked there stops working at the next request,
    * even while a long call keeps the files of the checkout from being updated. If the remote cannot be
-   * reached, the last fetched ones.
+   * reached, the last fetched one.
    */
-  async function grants(): Promise<Grant[]> {
-    if (!o.branch) return readAccess(accessFile);
+  async function access(): Promise<AccessFile> {
+    if (!o.branch) return readAccessFile(accessFile);
     await fetchBranch().catch((err: unknown) => console.error(`Could not fetch ${o.branch}: ${(err as Error).message}. Using the grants fetched before.`));
     const rel = path.relative(o.root, accessFile).split(path.sep).join("/");
     const text = await git(["show", `origin/${o.branch}:${rel}`]).catch(() => "");
-    return parseAccess(text, rel);
+    return parseAccessFile(text, rel);
   }
 
   /** Before a call that reaches a cluster: its credentials and, on a machine that did not create it, its access (docs/ci.md). */
   async function prepare(spec: Spec): Promise<void> {
-    const { takeInfisicalCredentials } = await import("./infisical.js");
-    await takeInfisicalCredentials(spec.credentials?.infisical);
+    const { credentialsFromInfisical } = await import("./infisical.js");
+    once(await credentialsFromInfisical(process.env, process.cwd(), undefined, spec.credentials?.infisical));
     const { restoreAccess } = await import("./ci.js");
     const { workdir } = await import("./engine.js");
-    const note = await restoreAccess(spec, workdir(spec));
-    if (note) console.error(note);
+    once(await restoreAccess(spec, workdir(spec)));
   }
 
-  /** What a call was about, for its line in the log. */
-  interface Seen { targets: string[]; plannedBy?: string }
-
   /** The paths of the call inside the repository, and the clusters or witnesses they are about. */
-  async function resolveTargets(args: Record<string, unknown>, seen: Seen) {
+  async function resolveTargets(args: Args, seen: Seen) {
     const mapped = { ...args };
     const specs: Spec[] = [];
     for (const k of PATH_ARGS.filter((k) => typeof args[k] === "string")) {
@@ -158,76 +189,100 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request) => Pr
     return { mapped, specs };
   }
 
-  /** Why the plan id of an apply is not one this gateway gave for that tool; it notes who made it otherwise. */
-  function checkPlan(tool: string, args: Record<string, unknown>, seen: Seen): string | undefined {
+  /**
+   * Why the plan id of an apply is not one this gateway gave for that tool, or why its maker may not
+   * apply it. It notes who made it otherwise.
+   */
+  async function checkPlan(c: Caller, tool: string, args: Args, seen: Seen): Promise<string | undefined> {
     if (typeof args.planId !== "string") return undefined;
-    const planned = plans.get(args.planId);
+    const planned = await plans.get(args.planId);
     if (planned?.tool !== tool) return `The id ${args.planId} was not given by a plan made through this gateway for ${tool}. Call the matching _plan tool here, show it to the user, and use the id it returns.`;
     seen.plannedBy = planned.by;
-    return undefined;
+    return secondPersonRefusal(c, planned.by, args.planId, seen.targets);
   }
 
   /** What the tool answered; the plan ids it gave are kept for their apply. */
-  function afterCall(grant: Grant, args: Record<string, unknown>, result: Result): Result {
-    if (result.isError) return /not deployed from here/.test(said(result)) ? textResult(`${said(result)}\nThrough the gateway this means its machine has no access to the cluster: the owner gives it one (docs/acceso-remoto.md).`, true) : result;
-    for (const p of planIds(said(result))) plans.set(p.id, { by: grant.name, tool: p.tool });
-    if (typeof args.planId === "string") plans.delete(args.planId);
+  async function afterCall(grant: Grant, args: Args, result: Result): Promise<Result> {
+    if (result.isError) return /not deployed from here/.test(textOf(result)) ? textResult(`${textOf(result)}\nThrough the gateway this means its machine has no access to the cluster: the owner gives it one (docs/acceso-remoto.md).`, true) : result;
+    const made = planIds(textOf(result)).map((p) => ({ ...p, by: grant.name }));
+    await plans.update(made, typeof args.planId === "string" ? args.planId : undefined);
     return result;
   }
 
-  async function guarded(grant: Grant, tool: string, args: Record<string, unknown>, call: (a: Record<string, unknown>) => Promise<Result>, seen: Seen): Promise<Result> {
+  async function guarded(c: Caller, tool: string, args: Args, call: Call, seen: Seen): Promise<Result> {
     await sync();
     const { mapped, specs } = await resolveTargets(args, seen);
-    const refused = refusal(grant, tool, seen.targets) ?? checkPlan(tool, args, seen);
+    const refused = refusal(c.grant, tool, seen.targets) ?? (await checkPlan(c, tool, args, seen));
     if (refused) return textResult(refused, true);
     for (const spec of specs) await prepare(spec);
-    return afterCall(grant, args, await call(mapped));
+    return afterCall(c.grant, args, await call(mapped));
   }
 
   /** Every call, refused or not, leaves a line: who, what, on which cluster, and how it ended. */
-  async function around(grant: Grant, tool: string, args: Record<string, unknown>, call: (a: Record<string, unknown>) => Promise<Result>): Promise<Result> {
-    const seen: Seen = { targets: [] };
-    const result = await serial(() => guarded(grant, tool, args, call, seen)).catch((err: unknown) => textResult((err as Error).message, true));
-    const error = result.isError ? { error: said(result).slice(0, 500) } : {};
+  function logCall(grant: Grant, tool: string, args: Args, seen: Seen, result: Result): Result {
+    const error = result.isError ? { error: textOf(result).slice(0, 500) } : {};
     log(JSON.stringify({ at: now().toISOString(), who: grant.name, token: grant.id, tool, targets: seen.targets, args: shortArgs(args), ...(seen.plannedBy ? { plannedBy: seen.plannedBy } : {}), commit, ok: !result.isError, ...error }));
     return result;
+  }
+
+  async function around(c: Caller, tool: string, args: Args, call: Call): Promise<Result> {
+    const seen: Seen = { targets: [] };
+    const result = await serial(() => guarded(c, tool, args, call, seen)).catch((err: unknown) => textResult((err as Error).message, true));
+    return logCall(c.grant, tool, args, seen, result);
+  }
+
+  async function info(c: Caller): Promise<Result> {
+    await sync();
+    const specs = await specsIn(o.root);
+    const lines = specs.map((s) => `- ${s.file}: ${s.name} (${roleOn(c.grant, s.name) ?? "no role"}${needsSecondPerson(c.policy, s.name) ? ", a second person applies" : ""})`);
+    const second = describeSecondPerson(c.policy);
+    return textResult([describeGrant(c.grant, now()), `Repository: ${o.branch ? `branch ${o.branch}, ` : ""}commit ${commit || "unknown"}.`, "Specs:", ...(lines.length ? lines : ["- none found"]), ...(second ? [second] : [])].join("\n"));
   }
 
   const instructions = (grant: Grant) =>
     `This is a stardust gateway, for ${grant.name}. Paths (specFile, otherSpecFile, like) are paths inside the repository of the specs${o.branch ? `, at the branch ${o.branch}` : ""}, such as prod/stardust.yaml: call gateway_info first, for the specs there and your role on each. The gateway deploys only what is in that branch: to change a spec or a secret variable, the change goes through a pull request. Creating or deleting machines, failover, credentials and the witness are done only on the owner's computer.`;
 
-  function serverFor(grant: Grant) {
-    const offered = offeredTools(grant);
-    const server = buildServer({ only: (t) => offered.has(t), around: (t, a, call) => around(grant, t, a, call), instructions: instructions(grant) });
+  function serverFor(c: Caller) {
+    const offered = offeredTools(c.grant);
+    const server = buildServer({ only: (t) => offered.has(t), around: (t, a, call) => around(c, t, a, call), instructions: instructions(c.grant) });
     server.registerTool(
       "gateway_info",
       {
         title: "Gateway: who you are and what is here",
-        description: "Says whose token this is, its roles and until when it works, the branch and commit the gateway follows, and the specs of the repository with your role on each: the paths to pass as specFile. Call it first.",
+        description: "Says whose token this is, its roles and until when it works, the branch and commit the gateway follows, the specs of the repository with your role on each (the paths to pass as specFile), and on which clusters a second person must apply a plan. Call it first.",
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
-      async () =>
-        serial(async () => {
-          await sync();
-          const specs = await specsIn(o.root);
-          const lines = specs.map((s) => `- ${s.file}: ${s.name} (${roleOn(grant, s.name) ?? "no role"})`);
-          return textResult([describeGrant(grant, now()), `Repository: ${o.branch ? `branch ${o.branch}, ` : ""}commit ${commit || "unknown"}.`, "Specs:", ...(lines.length ? lines : ["- none found"])].join("\n"));
-        }).catch((err: unknown) => textResult((err as Error).message, true)),
+      async () => {
+        const result = await serial(() => info(c)).catch((err: unknown) => textResult((err as Error).message, true));
+        return logCall(c.grant, "gateway_info", {}, { targets: [] }, result);
+      },
     );
     return server;
   }
 
-  const unauthorized = (why: string) => new Response(JSON.stringify({ error: why }), { status: 401, headers: { "content-type": "application/json", "www-authenticate": 'Bearer realm="stardust"' } });
+  /** The caller of a request; after too many wrong tokens from one address, that address waits. */
+  async function authorize(req: Request, peer: string | undefined): Promise<Response | Caller> {
+    const token = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    if (!token) return unauthorized("A token is needed: Authorization: Bearer sdt_…");
+    const address = clientAddress(req, peer);
+    const wait = failures.waitFor(address);
+    if (wait) return tooMany(wait);
+    const policy = await access();
+    const grant = verifyToken(policy.grants, token, now());
+    if (grant) return { grant, policy };
+    failures.fail(address);
+    log(JSON.stringify({ at: now().toISOString(), address, token: tokenId(token), ok: false, error: "token not valid" }));
+    return unauthorized("This token is not valid, was revoked, or has expired. Ask the owner of the cluster for a new one.");
+  }
 
-  async function handle(req: Request): Promise<Response> {
+  /** `peer` is the address the request came from, as the server saw it. */
+  async function handle(req: Request, peer?: string): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/healthz") return new Response("ok\n");
     if (url.pathname !== "/mcp") return new Response("not found\n", { status: 404 });
-    const token = /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
-    if (!token) return unauthorized("A token is needed: Authorization: Bearer sdt_…");
-    const grant = verifyToken(await grants(), token, now());
-    if (!grant) return unauthorized("This token is not valid, was revoked, or has expired. Ask the owner of the cluster for a new one.");
-    const server = serverFor(grant);
+    const caller = await authorize(req, peer);
+    if (caller instanceof Response) return caller;
+    const server = serverFor(caller);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {
@@ -249,6 +304,6 @@ export async function startGateway(o: GatewayOptions & { host?: string; port?: n
     throw new SpecError(`${o.root} is not a git checkout, so the gateway cannot follow the branch ${o.branch}.`);
   });
   const gateway = createGateway(o);
-  const server = Bun.serve({ hostname: host, port: o.port ?? 8787, fetch: (req) => gateway.handle(req) });
+  const server = Bun.serve({ hostname: host, port: o.port ?? 8787, fetch: (req, srv) => gateway.handle(req, srv.requestIP(req)?.address) });
   return `stardust gateway on http://${host}:${server.port}/mcp, from ${o.root}${o.branch ? ` (branch ${o.branch})` : ""}, grants in ${o.accessFile ?? ACCESS_FILE}.`;
 }

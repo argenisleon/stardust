@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -141,4 +142,21 @@ test("a custom role deleted less than 7 days ago is brought back: Google does no
   await runGcpSetup(spec(), temp(), {}, env, g.request, token, async () => undefined);
   assert.ok(g.asked.some((a) => a.startsWith("POST") && a.endsWith("/roles/stardustFirewallRules:undelete")));
   assert.ok(!g.asked.some((a) => a.startsWith("POST") && a.endsWith("/projects/shop-ready/roles")));
+});
+
+test("it waits until Google accepts each new key, which it refuses for a few seconds", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+  let grants = 0;
+  const base = readyProject().request;
+  const request = (async (url: string, init?: RequestInit) => {
+    if (url.includes("oauth2")) return new Response(JSON.stringify(++grants < 3 ? { error: "invalid_grant" } : { access_token: "t" }), { status: grants < 3 ? 400 : 200 });
+    if (url.endsWith("/keys")) return new Response(JSON.stringify({ privateKeyData: Buffer.from(JSON.stringify({ type: "service_account", client_email: "x@shop-ready.iam.gserviceaccount.com", private_key: pem })).toString("base64") }));
+    return base(url, init);
+  }) as typeof fetch;
+  const pauses: number[] = [];
+  const { lines } = await runGcpSetup(spec(), temp(), {}, { GOOGLE_PROJECT: "shop-ready", STARDUST_AUTOSCALER_TOKEN: "{}" }, request, token, async (ms) => void pauses.push(ms));
+  assert.equal(grants, 3, "refused twice, then accepted");
+  assert.ok(pauses.filter((ms) => ms === 5_000).length >= 2);
+  assert.ok(!lines.some((l) => /did not accept/.test(l)));
 });

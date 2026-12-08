@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Y el 7 de diciembre, [entre dos nubes](#prueba-entre-dos-nubes): el principal en DigitalOcean y el suplente en Vultr. Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago). Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Y el 7 de diciembre, [entre dos nubes](#prueba-entre-dos-nubes): el principal en DigitalOcean y el suplente en Vultr. Y el 8, [en Google Cloud](#en-google-cloud-con-el-dns-de-un-testigo). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago). Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -206,6 +206,28 @@ Repetido después con dos clústeres nuevos (`xn-a` y `xn-b`), ya con los arregl
 Los tiempos de commit incluyen la llamada por `kubectl exec` (2,4 s con la réplica conectada), así que solo sirven para comparar entre sí.
 
 Sin probar entre dos nubes: `traffic: cloudflare`.
+
+#### En Google Cloud, con el DNS de un testigo
+
+El 8 de diciembre de 2026: el principal `gsa` en Google Cloud (`us-central1`) y el suplente `gsb` en Google Cloud (`us-east1`), cada uno con 1 nodo de control y 2 de trabajo detrás de un balanceador, la app `hello` en `tienda-g.stardust-prueba.goliiive.com` sobre PostgreSQL `tienda` (2 instancias de 10 GiB, copias en R2), y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`). Las cuentas de servicio y sus claves las hizo `gcp_setup` ([google-cloud.md](google-cloud.md#gcp_setup-preparar-el-proyecto-sin-pasos-a-mano)).
+
+| Paso | Resultado |
+|---|---|
+| `apply` del principal | Máquinas, volúmenes y PostgreSQL en 7 min 51 s; las apps fallaron por un corte de red de este computador al bajar cert-manager y `apps` las desplegó en 49 s |
+| `apply` del suplente, primera vez | Máquinas en 3 min 29 s; se detuvo porque le faltaban las claves de las copias, que `requirements` no pedía y `credentials` no dejaba guardar (arreglado, abajo) |
+| Abrir el puerto 30432 del principal con `rollout` | 27 s, sin tocar nodos. **Soltó los discos de PostgreSQL del principal** (abajo) |
+| `apply` del suplente, con el principal reparado | 59 s: copia en sincronía (`sync` en el principal), app, certificado copiado y zona en el testigo |
+| Apagar las 3 máquinas del principal (`instances stop`) | El DNS del testigo pasó al suplente a los 26 s |
+| El suplente antes del `failover` | 200 por HTTPS con el certificado del dominio; escribir, rechazado |
+| `failover` | 136 s; las 150 filas estaban y aceptó 50 más |
+| El dominio por un resolver público (1.1.1.1) | Apunta al suplente y responde 200 con certificado válido |
+| `destroy` de los dos y del testigo | 3 min 6 s y 3 min 19 s, a la vez, con sus discos; el testigo en 39 s. Nada quedó en Google, DigitalOcean ni Cloudflare |
+
+Lo que encontró:
+
+- **OpenTofu soltaba los discos de las máquinas de Google.** El controlador de discos los conecta, OpenTofu no los conoce y, en cualquier `apply`, `rollout` o cambio del autoscaler, los quitaba de la máquina. Kubernetes seguía creyéndolos conectados y PostgreSQL daba `Input/output error`. Arreglado (agente 0.1.20): las máquinas de Google ignoran los discos conectados; el plan del principal, con los discos puestos, ya no cambia las máquinas. Para recuperar una base así basta con borrar sus pods: el controlador vuelve a conectar los discos; volvió con sus 100 filas.
+- **Un suplente necesita las claves de copias del principal**, `STARDUST_BACKUP_*` con los mismos valores: hace la copia desde ellas. `requirements` no las pedía si el suplente no tenía bases propias, y `credentials` se negaba a guardarlas. Arreglado: las pide, con la nota de que son las del principal, y no ofrece `cloudflare_setup` ni `spaces_setup`, que crearían otro bucket.
+- Como en las otras nubes, el principal necesita el `inbound` que dice el suplente, y el `apply` del suplente se repite después.
 
 ## Límites
 
