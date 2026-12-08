@@ -76,7 +76,7 @@ apps:
   value = "2";
   assert.notEqual((await infisicalVars(source, run)).digest, first.digest, "a changed value restarts the app");
   await assert.rejects(infisicalVars(source, async () => { throw new Error("Unauthorized"); }), /Could not read the variables from Infisical dfabd144.*\(dev\).*Unauthorized.*infisical login/);
-  assert.throws(() => parseSpec(`name: x\nprovider: digitalocean\nregion: nyc3\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 1 }]\napps: [{ name: web, image: ghcr.io/a/b:c, infisical: { project: goliiive } }]`), /id of the Infisical project/);
+  assert.throws(() => parseSpec(`name: x\nprovider: digitalocean\nregion: nyc3\nadminCidrs: ["203.0.113.7/32"]\ncontrolPlane: {}\npools: [{ name: web, count: 1 }]\napps: [{ name: web, image: ghcr.io/a/b:c, infisical: { project: acme } }]`), /id of the Infisical project/);
 });
 
 test("the project of the linked folder is always passed, which a machine identity of a workflow requires", async () => {

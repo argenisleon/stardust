@@ -37,7 +37,7 @@ Antes de usar un spec, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o 
 
 Las variables de las apps también pueden venir de Infisical: vea `infisical` en [apps.md](apps.md#variables-en-infisical).
 
-**Una contraseña para todo, solo sin Infisical.** `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y también los archivos de variables de las apps (`secrets:`) en el repositorio: quien la tenga para cambiar una variable de la app puede leer los tokens si le llega una copia de `~/.stardust`. Con un equipo, las variables de las apps van en su proyecto de Infisical (`infisical:` en la app) y los tokens en otro, solo de stardust: cada persona recibe acceso al que necesita y no se comparte ninguna contraseña. Decidido el 8 de diciembre de 2026, en vez de separar la contraseña en dos; Goliiive ya funciona así.
+**Una contraseña para todo, solo sin Infisical.** `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y también los archivos de variables de las apps (`secrets:`) en el repositorio: quien la tenga para cambiar una variable de la app puede leer los tokens si le llega una copia de `~/.stardust`. Con un equipo, las variables de las apps van en su proyecto de Infisical (`infisical:` en la app) y los tokens en otro, solo de stardust: cada persona recibe acceso al que necesita y no se comparte ninguna contraseña. Decidido el 8 de diciembre de 2026, en vez de separar la contraseña en dos.
 
 ## DigitalOcean
 

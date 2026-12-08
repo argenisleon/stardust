@@ -146,7 +146,7 @@ Lo que encontró la prueba, ya corregido:
 
 ## Prueba del DNS
 
-En DigitalOcean, el 6 de diciembre de 2026: clúster `dns-a` en nyc3, su suplente `dns-b` en tor1 (PostgreSQL en sincronía) y el testigo `dns-prueba` en sfo3, con la zona `stardust-prueba.goliiive.com` delegada en él desde Cloudflare.
+En DigitalOcean, el 6 de diciembre de 2026: clúster `dns-a` en nyc3, su suplente `dns-b` en tor1 (PostgreSQL en sincronía) y el testigo `dns-prueba` en sfo3, con la zona `stardust-prueba.example.com` delegada en él desde Cloudflare.
 
 | Paso | Resultado |
 |---|---|
@@ -163,7 +163,7 @@ Lo que encontró la prueba:
 
 ## Prueba con dos testigos
 
-En DigitalOcean, el 7 de diciembre de 2026: los testigos `dns-prueba` en sfo3 y `dns-prueba2` en ams3, con la zona `stardust-prueba.goliiive.com` delegada en los dos desde Cloudflare. Sin clústeres: las zonas se enviaron con el código de stardust (`trafficFor(...).switch`), con direcciones de documentación (192.0.2.1 para A y 192.0.2.2 para B).
+En DigitalOcean, el 7 de diciembre de 2026: los testigos `dns-prueba` en sfo3 y `dns-prueba2` en ams3, con la zona `stardust-prueba.example.com` delegada en los dos desde Cloudflare. Sin clústeres: las zonas se enviaron con el código de stardust (`trafficFor(...).switch`), con direcciones de documentación (192.0.2.1 para A y 192.0.2.2 para B).
 
 | Paso | Resultado |
 |---|---|

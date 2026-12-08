@@ -155,9 +155,9 @@ En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster
 
 ### Variables en Infisical
 
-> **Probado en DigitalOcean el 7 de diciembre de 2026** con Goliiive (clúster `gol-inf`, nyc3), todo por el MCP: la app `web` recibió las 156 variables del entorno `dev` de su proyecto en Infisical más `DATABASE_URL` del clúster (157 en `web-env`), con `DB_HOST` y `DB_HOST_WRITE` apuntando al MySQL del clúster. `app_secrets` listó los nombres. Laravel arrancó y respondió 500 por la base vacía, como el 4 de diciembre. Sin probar en la nube: que cambiar un valor en Infisical reinicie la app (cubierto por una prueba unitaria), y un CI con `INFISICAL_TOKEN`.
+> **Probado en DigitalOcean el 7 de diciembre de 2026** con una app Laravel real (clúster `gol-inf`, nyc3), todo por el MCP: la app `web` recibió las 156 variables del entorno `dev` de su proyecto en Infisical más `DATABASE_URL` del clúster (157 en `web-env`), con `DB_HOST` y `DB_HOST_WRITE` apuntando al MySQL del clúster. `app_secrets` listó los nombres. Laravel arrancó y respondió 500 por la base vacía, como el 4 de diciembre. Sin probar en la nube: que cambiar un valor en Infisical reinicie la app (cubierto por una prueba unitaria), y un CI con `INFISICAL_TOKEN`.
 
-Si las variables de la app ya viven en [Infisical](https://infisical.com), como las de Goliiive, no hace falta copiarlas a un archivo: la app nombra el proyecto, el entorno y la carpeta, y `apply` (o `apps --yes`) las lee con el CLI de Infisical y las guarda en el secreto `<app>-env`, igual que las del archivo.
+Si las variables de la app ya viven en [Infisical](https://infisical.com), no hace falta copiarlas a un archivo: la app nombra el proyecto, el entorno y la carpeta, y `apply` (o `apps --yes`) las lee con el CLI de Infisical y las guarda en el secreto `<app>-env`, igual que las del archivo.
 
 ```yaml
 apps:

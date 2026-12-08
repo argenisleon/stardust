@@ -118,8 +118,8 @@ test("the dumps are listed by database and moment, and a restore picks the newes
 });
 
 test("an env file is read as Laravel and docker write it", () => {
-  const vars = parseEnvFile('﻿# comment\nAPP_NAME="goliiive core"\nexport DEBUG=false\nEMPTY=\nKEY=abc # note\nQUOTED=\'a#b\'\nLINES="a\\nb"\r\nURL=https://x.com/?a=1&b=2\n');
-  assert.deepEqual(vars, { APP_NAME: "goliiive core", DEBUG: "false", EMPTY: "", KEY: "abc", QUOTED: "a#b", LINES: "a\nb", URL: "https://x.com/?a=1&b=2" });
+  const vars = parseEnvFile('﻿# comment\nAPP_NAME="acme core"\nexport DEBUG=false\nEMPTY=\nKEY=abc # note\nQUOTED=\'a#b\'\nLINES="a\\nb"\r\nURL=https://x.com/?a=1&b=2\n');
+  assert.deepEqual(vars, { APP_NAME: "acme core", DEBUG: "false", EMPTY: "", KEY: "abc", QUOTED: "a#b", LINES: "a\nb", URL: "https://x.com/?a=1&b=2" });
   assert.throws(() => parseEnvFile("ok=1\nnot a line"), /Line 2/);
 });
 

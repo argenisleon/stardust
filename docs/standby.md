@@ -260,7 +260,7 @@ Lo que hubo que hacer a mano, y lo que enseñó:
 
 #### Con apps, visitantes y la vuelta
 
-El mismo día, el caso completo: `xd-a` en DigitalOcean (`nyc3`) y `xd-b` en Vultr (`ewr`), cada uno con un balanceador delante de 2 nodos de trabajo, la app `hello` en `tienda2.stardust-prueba.goliiive.com` sobre PostgreSQL `tienda`, y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`).
+El mismo día, el caso completo: `xd-a` en DigitalOcean (`nyc3`) y `xd-b` en Vultr (`ewr`), cada uno con un balanceador delante de 2 nodos de trabajo, la app `hello` en `tienda2.stardust-prueba.example.com` sobre PostgreSQL `tienda`, y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`).
 
 | Paso | Resultado |
 |---|---|
@@ -322,7 +322,7 @@ Sin probar entre dos nubes: `traffic: cloudflare`.
 
 #### En Google Cloud, con el DNS de un testigo
 
-El 8 de diciembre de 2026: el principal `gsa` en Google Cloud (`us-central1`) y el suplente `gsb` en Google Cloud (`us-east1`), cada uno con 1 nodo de control y 2 de trabajo detrás de un balanceador, la app `hello` en `tienda-g.stardust-prueba.goliiive.com` sobre PostgreSQL `tienda` (2 instancias de 10 GiB, copias en R2), y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`). Las cuentas de servicio y sus claves las hizo `gcp_setup` ([google-cloud.md](google-cloud.md#gcp_setup-preparar-el-proyecto-sin-pasos-a-mano)).
+El 8 de diciembre de 2026: el principal `gsa` en Google Cloud (`us-central1`) y el suplente `gsb` en Google Cloud (`us-east1`), cada uno con 1 nodo de control y 2 de trabajo detrás de un balanceador, la app `hello` en `tienda-g.stardust-prueba.example.com` sobre PostgreSQL `tienda` (2 instancias de 10 GiB, copias en R2), y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`). Las cuentas de servicio y sus claves las hizo `gcp_setup` ([google-cloud.md](google-cloud.md#gcp_setup-preparar-el-proyecto-sin-pasos-a-mano)).
 
 | Paso | Resultado |
 |---|---|
