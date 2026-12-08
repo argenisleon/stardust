@@ -63,8 +63,9 @@ interface Flavor {
   /** The plugin asks the metadata service of the provider where it runs, which only answers the machine. */
   controllerOnHostNetwork: boolean;
   /**
-   * The controller, the only part that calls the provider's API, runs on the control plane. On Vultr a key only
-   * works from the addresses its user allows: there they do not change when the autoscaler adds or removes nodes.
+   * The controller, the only part that calls the provider's API, runs on the control plane: a StatefulSet pod on a
+   * worker that goes down is not recreated, and with it no disk moves. On Vultr it also matters because a key only
+   * works from the addresses its user allows: those of the control plane do not change with the autoscaler.
    */
   controllerOnControlPlane: boolean;
   /** The guard of powered off machines (node-guard.ts), where it knows how to ask about a machine. */
@@ -82,7 +83,8 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     controllerArgs: (cluster) => ["--token=$(DIGITALOCEAN_ACCESS_TOKEN)", DO_URL, "--default-volumes-page-size=200", `--do-tag=${volumeTag(cluster)}`],
     nodeArgs: [DO_URL],
     controllerOnHostNetwork: false,
-    controllerOnControlPlane: false,
+    // Like on Google Cloud: on a worker that goes down it is not recreated, and no disk moves until the guard acts.
+    controllerOnControlPlane: true,
     guard: "digitalocean",
   },
   vultr: {

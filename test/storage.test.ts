@@ -251,7 +251,7 @@ test("the Vultr disk controller runs on the control plane, whose addresses do no
   const v = controller(vultr());
   assert.deepEqual(v.nodeSelector, { "node-role.kubernetes.io/control-plane": "" });
   assert.ok(v.tolerations.some((t: { key?: string }) => t.key === "node-role.kubernetes.io/control-plane"));
-  assert.equal(controller(spec).nodeSelector, undefined, "DigitalOcean keys work from any address");
+  assert.deepEqual(controller(spec).nodeSelector, { "node-role.kubernetes.io/control-plane": "" }, "on DigitalOcean too: a worker that goes down would take it with it");
 });
 
 const gcp = (platform = "{ storage: true }") => parseSpec(`

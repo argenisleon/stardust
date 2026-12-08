@@ -47,7 +47,6 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 - **Despliegue sin balanceador:** las direcciones de los nodos piden `roles/compute.loadBalancerAdmin`; bastaría `roles/compute.publicIpAdmin`. Medirlo en una prueba.
 - **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-csi`), o solo sus claves. La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
 
-- **Controlador de discos de DigitalOcean en el plano de control:** hoy puede caer en un nodo de trabajo; si ese nodo se cae, ningún disco se mueve hasta que el vigía lo marca (en Google, sin vigía, MySQL estuvo 30 minutos detenido). Moverlo y probarlo con un nodo caído.
 
 ## Para equipos
 
