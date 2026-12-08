@@ -207,23 +207,30 @@ async function customRole({ call, plan, lines }: Ctx): Promise<void> {
 }
 
 /** Adds the roles to the project's policy, again if someone else changed it meanwhile or the account is not seen yet. */
+/** The project's policy with each account's roles added; what was there stays. */
+function withRoles(policy: Policy, accounts: GcpAccount[]): Policy {
+  const bindings = policy.bindings ?? [];
+  const add = (email: string, role: string) => {
+    const b = bindings.find((x) => x.role === role && !x.condition);
+    if (b) b.members = [...(b.members ?? []), `serviceAccount:${email}`];
+    else bindings.push({ role, members: [`serviceAccount:${email}`] });
+  };
+  for (const a of accounts) a.roles.filter((r) => !hasRole(policy, a.email, r)).forEach((r) => add(a.email, r));
+  return { ...policy, bindings, version: 3 };
+}
+
+// 409: the policy changed meanwhile. 400: a new account or role Google does not see yet.
+const retryable = (err: unknown) => err instanceof GoogleError && (err.status === 409 || err.status === 400);
+
 async function grant({ call, plan, sleep }: Ctx): Promise<void> {
-  const { project, accounts } = plan;
+  const url = `${CRM}/v1/projects/${plan.project}`;
   for (let i = 0; ; i++) {
-    const policy = await call<Policy>("POST", `${CRM}/v1/projects/${project}:getIamPolicy`, { options: { requestedPolicyVersion: 3 } });
-    const bindings = policy.bindings ?? [];
-    for (const a of accounts) for (const role of a.roles) {
-      if (hasRole(policy, a.email, role)) continue;
-      const b = bindings.find((x) => x.role === role && !x.condition);
-      if (b) b.members = [...(b.members ?? []), `serviceAccount:${a.email}`];
-      else bindings.push({ role, members: [`serviceAccount:${a.email}`] });
-    }
+    const policy = await call<Policy>("POST", `${url}:getIamPolicy`, { options: { requestedPolicyVersion: 3 } });
     try {
-      await call("POST", `${CRM}/v1/projects/${project}:setIamPolicy`, { policy: { ...policy, bindings, version: 3 } });
+      await call("POST", `${url}:setIamPolicy`, { policy: withRoles(policy, plan.accounts) });
       return;
     } catch (err) {
-      // 409: changed meanwhile. 400: a new account or role Google does not see yet.
-      if (i >= 11 || !(err instanceof GoogleError && (err.status === 409 || err.status === 400))) throw err;
+      if (i >= 11 || !retryable(err)) throw err;
       await sleep(10_000);
     }
   }
