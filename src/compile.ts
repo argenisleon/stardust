@@ -63,6 +63,19 @@ const restartCapped = (spec: Spec): boolean => {
 };
 
 /** The kubelet settings every node shares. */
+/**
+ * containerd unpacks an image without flushing it to the disk, so a machine that loses power in the
+ * minutes after a pull keeps the image with files full of zeros: its containers then end with code 139
+ * or "exec format error", and Kubernetes never pulls it again. Seen on Vultr on 2026-12-07 (a halt, and
+ * the reboot of detaching the ISO): the disk controller stopped, and no disk attached or detached.
+ * With this, containerd flushes the file system when a pull ends, before saying the image is there.
+ */
+const CRI_SYNC = {
+  path: "/etc/cri/conf.d/20-customization.part",
+  op: "create",
+  content: "[plugins.'io.containerd.cri.v1.images']\n  image_pull_with_sync_fs = true\n",
+};
+
 function kubeletPatch(spec: Spec): Obj {
   // Lets metrics-server reach kubelets over verified TLS.
   const kubelet: Obj = { extraArgs: { "rotate-server-certificates": "true" } };
@@ -429,6 +442,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         network: { kubespan: { enabled: true, advertiseKubernetesNetworks: true } },
       } : {}),
       kubelet: kubeletPatch(spec),
+      files: [CRI_SYNC],
     },
     cluster: {
       discovery: { enabled: true },
@@ -458,6 +472,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
+      // A change that needs a reboot (as machine.files) waits for the next one, instead of rebooting
+      // every node of a running cluster at once in the middle of an apply. A new node takes it as it installs.
+      apply_mode: "staged_if_needing_reboot",
       config_patches: [JSON.stringify({
         machine: {
           install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },
