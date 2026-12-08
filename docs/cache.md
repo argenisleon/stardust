@@ -75,10 +75,23 @@ El 7 de diciembre de 2026, en `nyc3`, con el mismo spec de la [prueba de los pas
 | Imagen de Talos | 4 min 39 s (subirla) | 0 s (ya estaba) |
 | Balanceador | 2 min 22 s | 1 min 31 s |
 
+Una segunda corrida con cache, el mismo día, dio casi lo mismo: 8 min 6 s (2 min 44 s las máquinas, 5 min 22 s los pasos).
+
 - Crear la cache tardó 2 min 21 s. Subir la imagen varía: en el clúster sin cache, ese mismo día, fueron 4 min 39 s.
-- **De la diferencia, solo las máquinas son mérito de la cache.** Los pasos de dentro también fueron 3 minutos más rápidos, con el mismo código: es variación entre una corrida y otra (cert-manager tardó 29 s contra 1 min 27 s). Lo que la cache ahorra de forma segura es subir la imagen.
+- **De la diferencia, solo las máquinas son mérito de la cache.** Los pasos de dentro también fueron 3 minutos más rápidos, con el mismo código, y la segunda corrida con cache repitió ese tiempo: la corrida sin cache fue la lenta (cert-manager tardó 1 min 27 s contra 29 y 32 s), sin que sepamos por qué. Lo que la cache ahorra de forma segura es subir la imagen.
 - El clúster quedó igual que sin cache: 3 nodos `Ready`, las tres bases, Traefik y las apps.
 - `destroy` del clúster borró sus 13 recursos y 4 discos, y la imagen de la cache siguió en la cuenta. Después `cache --remove --yes` la borró; no quedó nada.
+
+### Cuánto tardan las descargas de contenedores
+
+Para decidir si un registro espejo vale la pena, una segunda corrida igual (con cache, `apply` en 8 min 6 s: 2 min 44 s las máquinas y 5 min 22 s los pasos) guardó cuánto tardó cada nodo en bajar cada imagen.
+
+- **23 imágenes distintas, 1.36 GB en total, de 4 registros**: `ghcr.io` (9), `registry.k8s.io` (7), `quay.io` (4) y `docker.io` (3: MySQL, Traefik y Valkey).
+- **Sumando los tres nodos, 189 s de descarga**, pero los nodos bajan a la vez. En el camino de los pasos, que van uno tras otro, son cerca de **100 s de los 5 min 22 s**, como mucho.
+- Las más lentas: PostgreSQL (221 MB, 12 s por nodo), MySQL (231 MB, 20 s), el agente de stardust (157 MB, 11 s por nodo), el plugin de copias (107 MB, 10 s por nodo) y el driver de discos (35 MB, 7 s por nodo).
+- Lo demás no es descarga: de los 2 min 15 s de PostgreSQL, unos 45 s son bajar imágenes; el resto es arrancar la base, unir la réplica y la primera copia.
+
+Conclusión: un registro espejo en la misma región ahorraría **alrededor de un minuto** de un despliegue de 8, si bajara las imágenes dos o tres veces más rápido. Su razón de ser no es la velocidad, sino no depender de cuatro registros ajenos al redesplegar, y del límite de descargas anónimas de `docker.io`.
 
 Sin probar:
 

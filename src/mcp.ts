@@ -1218,6 +1218,8 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   const f = findings(target);
   if (f.hasErrors) throw new Error(f.report);
   await loadCredentials(target);
+  // The spec comes as text: the cache it names is read from the server's folder, where its clusters are deployed from.
+  await (await import("./cache/index.js")).cacheOf(target, process.cwd());
   const dir = engine.workdir(target);
   return { target, dir, rollout: (await previewRollout(target, dir, opts)).plan };
 }

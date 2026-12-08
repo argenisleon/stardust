@@ -691,6 +691,8 @@ async function main(): Promise<void> {
       check(spec);
       const dir = engine.workdir(spec);
       const options = { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] };
+      // New machines boot from the image of the cache it names: it must keep it where they are.
+      await (await import("./cache/index.js")).cacheOf(spec, path.dirname(path.resolve(file)));
       const { plan: rollout } = await previewRollout(spec, dir, options);
       if (!values.run) {
         console.log(formatRollout(rollout));

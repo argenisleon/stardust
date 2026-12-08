@@ -81,6 +81,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 | 2026-12-07 | Los pasos de `apply` dentro del clúster, con el tiempo de cada uno, y un paso que falla | DigitalOcean, nyc3 | `apply` en 16 min 31 s (8 min 11 s las máquinas, 8 min 20 s los pasos); PostgreSQL, 5 min 21 s; el fallo nombró el paso y los que no se hicieron | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | 2026-12-07 | Cache: la imagen de Talos guardada en la cuenta, un clúster que arranca de ella, `destroy` del clúster y borrado de la cache | DigitalOcean, nyc3 | `apply` en 7 min 45 s contra 16 min 31 s sin cache; máquinas en 2 min 36 s contra 8 min 11 s; la imagen sobrevivió al `destroy` | [cache.md](cache.md#prueba) |
+| 2026-12-07 | Cuánto tardan los nodos en bajar las imágenes de contenedores en un `apply` completo | DigitalOcean, nyc3 | 23 imágenes, 1.36 GB, de 4 registros; cerca de 100 s de los 5 min 22 s de los pasos | [cache.md](cache.md#cuánto-tardan-las-descargas-de-contenedores) |
 
 ## Sin probar todavía
 
