@@ -51,7 +51,9 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
 Commands that run OpenTofu (provider tokens in the environment or kept with credentials-set):
-  plan       Save a plan and print its id and changes; --save-review <file> also writes what a workflow reviews
+  plan       Save a plan and print its id, changes and monthly cost; --save-review <file> also writes what a
+             workflow reviews. First tries the credentials, as check does, and stops if one would make
+             apply fail (--skip-check plans anyway)
   apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
              --plan-id <id>, optionally --email <address>; or --reviewed <file of plan --save-review>
              to apply the saved plan only if it is the one reviewed. It refuses, unless told to:
@@ -285,6 +287,7 @@ async function main(): Promise<void> {
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
+      "skip-check": { type: "boolean", default: false },
       "allow-offline": { type: "boolean", default: false },
       "replace-databases": { type: "boolean", default: false },
       "delete-metrics": { type: "boolean", default: false },
@@ -402,6 +405,9 @@ async function main(): Promise<void> {
     }
     case "plan": {
       check(spec);
+      const planChecks = await import("./plan-checks.js");
+      // Before anything is planned: a token that would fail half way through apply stops here.
+      const tried = await planChecks.checkBeforePlan(spec, values["skip-check"]);
       // Before anything is planned: the cache it names must keep its image where its machines are.
       const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), engine.workdir(spec));
       const pair = await import("./pair.js");
@@ -417,6 +423,7 @@ async function main(): Promise<void> {
       for (const line of describeClusterSteps(role.spec, await engine.loadApplied(engine.workdir(spec)))) console.error(line);
       // Before the machines are created, not after.
       (await import("./platform.js")).platformNeeds(role.spec);
+      for (const line of [...tried, ...planChecks.costLines(spec)]) console.error(line);
       if (spec.apps?.length) console.error("Run apps without --yes to see the changes in the apps.");
       break;
     }

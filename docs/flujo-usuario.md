@@ -126,6 +126,17 @@ Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambie
 5. Llama a `environment_diff` y muestra en qué difieren antes del primer `plan`.
 6. Sigue con el despliegue de siempre: `requirements`, `credentials`, `check`, `plan`, `apply`.
 
+## Lo que `plan` hace por su cuenta
+
+`plan` no depende de que quien lo llama se acuerde de los pasos anteriores:
+
+- **Prueba las credenciales**, igual que `check`, antes de planificar. Si alguna falta, el proveedor la rechaza o le falta un permiso, no planifica y dice cuál y por qué (`Not planned: ...`): así un token sin permisos falla aquí y no a mitad de `apply`, con máquinas ya creadas. Un aviso (permisos de más) o una comprobación que no se pudo hacer (el proveedor no respondió) no lo detienen; se muestran con el plan. `--skip-check` (`skipCheck` en el MCP) planifica sin probarlas, para cuando la comprobación se equivoca con un token.
+- **Trae el costo mensual** del clúster al final, con el mínimo y el máximo si hay autoescalado. El testigo y la cache que el spec nombre tienen su costo en su propio plan.
+
+Los permisos de crear y borrar no se pueden probar sin crear algo, así que `apply` todavía puede encontrar uno que falte.
+
+Solo tiene pruebas automáticas (`test/plan-checks.test.ts`); con un clúster real está [sin probar](pruebas.md#sin-probar-todavía).
+
 ## Lo que `apply` se niega a hacer
 
 Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.

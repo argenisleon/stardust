@@ -37,7 +37,7 @@ a. Call `requirements`. It lists each token and key this spec needs: what it is 
 b. When they have created them, call `credentials`. It opens a page on their computer where they paste each one; tell them so, and wait until they say they saved. If the tool returns a link instead, show that link: it only works on their computer, once, for 10 minutes.
 
 c. Call `check`. It tries each token against its provider, only reading: nothing is created and nothing costs money. Then:
-   - `failed` or `missing`: tell the user which token, what is wrong and how to fix it (usually: create it again with the permissions requirements lists, and save it with `credentials`). Do not go on until `check` shows none.
+   - `failed` or `missing`: tell the user which token, what is wrong and how to fix it (usually: create it again with the permissions requirements lists, and save it with `credentials`). Do not go on until `check` shows none: `plan` tries the credentials again itself and stops with `Not planned: ...` while one is missing, refused or lacks a permission. Fix the token rather than passing `skipCheck`, which is only for when the user knows the check is wrong about a token.
    - `warning`: the token works but has more permissions than needed. Explain the risk in one sentence and recommend replacing it; go on only if the user prefers to.
    - Create and delete permissions cannot be checked without creating something; `apply` will tell if one is missing.
 
@@ -64,7 +64,7 @@ Before planning, make sure of these and tell the user what is missing:
 
 ### 3. Plan and cost
 
-Call `validate`, then `plan` with `specFile`, the path of the spec file (not its text): `apply` reads from its folder the apps' secrets files and, for a standby, the spec of the main cluster. Summarize what will be created, and call out anything replaced or deleted. `plan` also lists, numbered, the steps `apply` does inside the cluster after the machines (volumes, each database, the standby copies, what publishes the apps, the apps, the traffic), in the order they run: show that list too, so the user approves the whole apply and not only the machines. Call `estimate` and show the monthly cost; with autoscaled pools, show it at the minimum and at the maximum.
+Call `validate`, then `plan` with `specFile`, the path of the spec file (not its text): `apply` reads from its folder the apps' secrets files and, for a standby, the spec of the main cluster. Summarize what will be created, and call out anything replaced or deleted. `plan` also lists, numbered, the steps `apply` does inside the cluster after the machines (volumes, each database, the standby copies, what publishes the apps, the apps, the traffic), in the order they run: show that list too, so the user approves the whole apply and not only the machines. `plan` ends with the monthly cost of the cluster (with autoscaled pools, at the minimum and at the maximum): show it with the plan, there is no need to call `estimate` again. A witness or a cache the spec names is costed by its own plan, not here.
 
 ### 4. Apply only on explicit approval
 

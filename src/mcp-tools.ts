@@ -293,11 +293,15 @@ server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
-    inputSchema: { spec: specArg.optional(), specFile: specFileArg.optional() },
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. It also tries the credentials first, as check does, and stops without planning when one is missing, refused or lacks a permission (it would make apply fail, some after machines exist): show that to the user and have them fix the token; skipCheck plans anyway, only when the user knows the check is wrong. And it ends with the monthly cost of the cluster: show it with the plan, since it is part of what the user approves. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
+    inputSchema: {
+      spec: specArg.optional(),
+      specFile: specFileArg.optional(),
+      skipCheck: z.boolean().optional().describe("Plan without trying the credentials first. Only when the user says the check is wrong about a token"),
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
-  async ({ spec, specFile }) => {
+  async ({ spec, specFile, skipCheck }) => {
     try {
       const { parsed, baseDir } = await specOrFile(spec, specFile);
       const f = findings(parsed);
@@ -306,6 +310,9 @@ server.registerTool(
       const dir = engine.workdir(parsed);
       // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
       await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
+      // A token that would fail half way through apply stops here, before anything is planned.
+      const planChecks = await import("./plan-checks.js");
+      const tried = await planChecks.checkBeforePlan(parsed, skipCheck);
       // What the platform needs is checked before any machine is created, as the CLI does.
       const platform = await stepsNote(parsed, dir, baseDir);
       // And the cache it names must keep its image where its machines are.
@@ -314,7 +321,7 @@ server.registerTool(
       // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
       const summary = await engine.plan(await (await import("./pair.js")).openToPeer(parsed, baseDir), dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
-      return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
+      return text([JSON.stringify(summary, null, 2), ...platform, ...tried, ...planChecks.costLines(parsed)].join("\n"));
     } catch (err) {
       return fail(err);
     }
