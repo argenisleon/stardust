@@ -36,9 +36,9 @@ test("docs/bateria.md names every spec of the battery, and no other", () => {
 });
 
 test("the two clusters of the pair hold the same databases and apps", () => {
-  const [g, d] = ["bat-g.yaml", "bat-d.yaml"].map((f) => parseSpec(read(f)));
-  assert.deepEqual(g!.pair!.databases, d!.pair!.databases);
-  assert.deepEqual(g!.apps, d!.apps);
-  assert.deepEqual(g!.platform!.postgres, d!.platform!.postgres);
-  assert.deepEqual(g!.platform!.mysql, d!.platform!.mysql);
+  const [g, v] = ["bat-g.yaml", "bat-v.yaml"].map((f) => parseSpec(read(f)));
+  assert.deepEqual(g!.pair!.databases, v!.pair!.databases);
+  assert.deepEqual(g!.apps, v!.apps);
+  assert.deepEqual(g!.platform!.postgres, v!.platform!.postgres);
+  assert.deepEqual(g!.platform!.mysql, v!.platform!.mysql);
 });

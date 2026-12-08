@@ -1,6 +1,6 @@
 # Deployment 2 of the battery (docs/bateria.md), first half: the cluster on
 # Google Cloud of a pair between two clouds. Applied first, so it starts as the
-# main one and the Google Cloud cases run on it before bat-d exists.
+# main one; its own cases run on it before the pair is formed.
 name: bat-g
 provider: gcp
 region: us-central1
@@ -28,9 +28,9 @@ platform:
   telemetry: { witness: testigo.yaml }
 monitor: { witness: testigo.yaml }
 pair:
-  with: bat-d.yaml
+  with: bat-v.yaml
   databases: [tienda, pedidos]
-  traffic: { witness: [testigo.yaml] }
+  traffic: { witness: [testigo.yaml] }      # testigo-hetzner.yaml is added in the last stage
 apps:
   - name: web
     image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello

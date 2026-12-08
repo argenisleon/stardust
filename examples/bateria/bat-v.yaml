@@ -1,5 +1,6 @@
-# Deployment 3 of the battery (docs/bateria.md): a highly available cluster on
-# Vultr, with the users and keys of vultr_setup.
+# Deployment 2 of the battery (docs/bateria.md), second half: the cluster on
+# Vultr of the pair, with the users and keys of vultr_setup. Its own cases run
+# while it waits for bat-g to open its firewall, before it holds any copy.
 name: bat-v
 provider: vultr
 region: ewr
@@ -18,17 +19,25 @@ pools:
         - { listen: 443, target: 30443 }
 platform:
   storage: true
+  postgres:
+    - { name: tienda, size: 10, instances: 2 }
   mysql:
     - { name: pedidos, size: 10 }
   redis:
-    - { name: cola, memory: 256Mi }
+    - { name: cola, size: 10, memory: 256Mi }
   telemetry: { witness: testigo.yaml }
+monitor: { witness: testigo.yaml }
+pair:
+  with: bat-g.yaml
+  databases: [tienda, pedidos]
+  traffic: { witness: [testigo.yaml] }      # testigo-hetzner.yaml is added in the last stage
 apps:
   - name: web
     image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello
     port: 3000
-    domain: vultr.ejemplo.com                  # replace: pointing to the load balancer
+    domains: [tienda.apps.ejemplo.com, www.apps.ejemplo.com]   # replace: inside the zone of the witness
     healthcheck: /health
+    database: tienda
   - name: worker
     image: ghcr.io/su-usuario/laravel-queue    # replace: built from examples/apps/laravel-queue
     command: [php, artisan, "queue:work"]

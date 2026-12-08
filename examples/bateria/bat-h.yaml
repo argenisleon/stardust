@@ -1,5 +1,7 @@
-# Deployment 4 of the battery (docs/bateria.md): the smallest cluster on
-# Hetzner, which has no real test yet. No `platform`: Hetzner has no volumes.
+# Deployment 3 of the battery (docs/bateria.md): the second environment of
+# bat-do, on Hetzner, which has no real test yet. It is what environment_new
+# writes from bat-do.yaml once the provider is changed and `platform` and the
+# worker are taken out: Hetzner has no volumes.
 name: bat-h
 provider: hetzner
 region: nbg1

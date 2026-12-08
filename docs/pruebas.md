@@ -2,7 +2,7 @@
 
 Índice de todo lo probado de verdad, con clústeres reales, y de lo que falta. Cada prueba está escrita en el documento de su tema; aquí solo va el resumen y el enlace. Las pruebas automáticas (`bun run test`) no cuentan aquí.
 
-Para repetir lo ya probado sin un clúster por prueba, y para probar lo nuevo en un clúster que ya tiene lo que hace falta, está la [batería](bateria.md): 6 clústeres y 2 máquinas compartidas, con los pasos en orden.
+Para repetir lo ya probado sin un clúster por prueba, y para probar lo nuevo en un clúster que ya tiene lo que hace falta, está la [batería](bateria.md): sus casos repartidos en 4 clústeres y 2 máquinas compartidas.
 
 Al terminar una prueba real: escriba su sección en el documento del tema (pasos, tiempos, lo que encontró y lo que no se probó), agregue una fila aquí y quite de "Sin probar todavía" lo que haya cubierto.
 

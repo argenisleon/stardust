@@ -1,6 +1,6 @@
 # Deployment 1 of the battery (docs/bateria.md): one cluster on DigitalOcean
-# with every piece a single cluster can have, driven through the MCP server
-# with limited tokens. No `providers.digitalocean.sshKeys`: it makes its own.
+# with every piece a single cluster can have, highly available, driven through
+# the MCP server with limited tokens. No `providers.digitalocean.sshKeys`: it makes its own.
 name: bat-do
 provider: digitalocean
 region: nyc3
@@ -8,7 +8,7 @@ cache: cache.yaml
 adminCidrs: ["203.0.113.7/32"]        # replace with your own public IP
 controlPlane:
   size: small
-  count: 1
+  count: 3
 pools:
   - name: web
     size: small
