@@ -24,7 +24,7 @@ export const TELEMETRY_RELEASES = {
 };
 
 /** The rules of the alerts on the witness, read by its server. */
-export const ALERTS_FILE = "/etc/stardust-witness/alerts.json";
+const ALERTS_FILE = "/etc/stardust-witness/alerts.json";
 
 /** Where the volume is mounted, and the folders in it. */
 const TELEMETRY_DATA = "/var/lib/stardust-telemetry";

@@ -75,35 +75,42 @@ export interface AlertMessage {
  * self-contained. A row is marked only when its message goes out.
  */
 export function alertRound(rows: AlertRow[], firing: Firing[], rules: { name: string; title: string; labels: string[]; unit: string; minutes: number }[]): { rows: AlertRow[]; messages: AlertMessage[] } {
+  // Helpers inside: the server gets this function's source alone.
+  const ruleOf = (name: string) => rules.find((x) => x.name === name) ?? { name, title: name, labels: [] as string[], unit: "", minutes: 2 };
   const keyOf = (rule: string, labels: Record<string, string>) => rule + JSON.stringify(Object.keys(labels).sort().map((k) => [k, labels[k]]));
   const now = new Map(firing.map((f) => [keyOf(f.rule, f.labels), f]));
-  const out: AlertRow[] = [];
-  for (const r of rows) {
+  const advance = (r: AlertRow): AlertRow[] => {
     const f = now.get(r.key);
-    if (f) out.push({ ...r, value: f.value, held: r.held + 1, gone: 0 });
-    else if (r.told) out.push({ ...r, gone: r.gone + 1 });
-  }
-  for (const [key, f] of now) if (!rows.some((r) => r.key === key)) out.push({ key, rule: f.rule, labels: f.labels, value: f.value, held: 1, gone: 0, told: false });
+    if (f) return [{ ...r, value: f.value, held: r.held + 1, gone: 0 }];
+    return r.told ? [{ ...r, gone: r.gone + 1 }] : [];
+  };
+  const fresh = [...now].filter(([key]) => !rows.some((r) => r.key === key)).map(([key, f]): AlertRow => ({ key, rule: f.rule, labels: f.labels, value: f.value, held: 1, gone: 0, told: false }));
+  const out = [...rows.flatMap(advance), ...fresh];
+  const kindOf = (r: AlertRow): "start" | "over" | null => {
+    if (!r.told && r.gone === 0 && r.held >= (ruleOf(r.rule).minutes ?? 2)) return "start";
+    return r.told && r.gone >= 2 ? "over" : null;
+  };
   const groups = new Map<string, { rule: string; cluster: string; kind: "start" | "over"; rows: AlertRow[] }>();
   for (const r of out) {
-    const minutes = rules.find((x) => x.name === r.rule)?.minutes ?? 2;
-    const kind = !r.told && r.gone === 0 && r.held >= minutes ? "start" : r.told && r.gone >= 2 ? "over" : null;
+    const kind = kindOf(r);
     if (!kind) continue;
     const id = kind + r.rule + (r.labels.cluster ?? "");
     const g = groups.get(id) ?? { rule: r.rule, cluster: r.labels.cluster ?? "?", kind, rows: [] };
     g.rows.push(r);
     groups.set(id, g);
   }
+  const lineOf = (rule: ReturnType<typeof ruleOf>, start: boolean, cluster: string) => (r: AlertRow) => {
+    const what = rule.labels.map((l) => r.labels[l]).filter(Boolean).join(" ");
+    const value = start && rule.unit ? Math.round(r.value) + rule.unit : "";
+    return "- " + (what && value ? what + ": " + value : what || value || cluster);
+  };
+  const since = (minutes: number) => "Desde hace " + minutes + (minutes === 1 ? " minuto" : " minutos") + ":\n";
   const messages: AlertMessage[] = [...groups.values()].map((g) => {
-    const rule = rules.find((x) => x.name === g.rule) ?? { title: g.rule, labels: [], unit: "", minutes: 2 };
-    const line = (r: AlertRow) => {
-      const what = rule.labels.map((l) => r.labels[l]).filter(Boolean).join(" ");
-      const value = g.kind === "start" && rule.unit ? Math.round(r.value) + rule.unit : "";
-      return "- " + (what && value ? what + ": " + value : what || value || g.cluster);
-    };
+    const rule = ruleOf(g.rule);
+    const start = g.kind === "start";
     return {
-      subject: "[stardust] " + g.cluster + ": " + rule.title + (g.kind === "over" ? " (resuelto)" : ""),
-      text: (g.kind === "start" ? "Desde hace " + rule.minutes + (rule.minutes === 1 ? " minuto" : " minutos") + ":\n" : "Ya no pasa:\n") + g.rows.map(line).join("\n"),
+      subject: "[stardust] " + g.cluster + ": " + rule.title + (start ? "" : " (resuelto)"),
+      text: (start ? since(rule.minutes ?? 2) : "Ya no pasa:\n") + g.rows.map(lineOf(rule, start, g.cluster)).join("\n"),
       keys: g.rows.map((r) => r.key),
       kind: g.kind,
     };
