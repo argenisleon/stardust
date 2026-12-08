@@ -86,3 +86,9 @@ test("a Vultr instance is off only when Vultr says stopped", () => {
   const env = (guardManifests("csi-vultr-token", "vultr") as any[]).find((o) => o.kind === "Deployment").spec.template.spec.containers[0].env;
   assert.deepEqual(env.map((e: { name: string }) => e.name).slice(0, 2), ["STARDUST_GUARD_PROVIDER", "VULTR_API_KEY"]);
 });
+
+test("on Vultr the guard runs only on the control plane, whose addresses its key is allowed from", () => {
+  const affinity = (provider: "digitalocean" | "vultr") => (guardManifests("t", provider) as any[]).find((o) => o.kind === "Deployment").spec.template.spec.affinity.nodeAffinity;
+  assert.ok(affinity("vultr").requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key.endsWith("control-plane"));
+  assert.ok(affinity("digitalocean").preferredDuringSchedulingIgnoredDuringExecution, "elsewhere a worker will do when the control plane has no room");
+});

@@ -116,12 +116,21 @@ export function instanceMachine(json: string): Machine {
 
 /** Where the guard asks about a machine, by provider: the address for a node, how to read the answer, and the variable of its token. */
 export const GUARD_PROVIDERS = {
-  digitalocean: { label: "DigitalOcean", tokenVar: "DIGITALOCEAN_ACCESS_TOKEN", url: (node: string) => `https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(node)}`, read: dropletMachine },
-  vultr: { label: "Vultr", tokenVar: "VULTR_API_KEY", url: (node: string) => `https://api.vultr.com/v2/instances?label=${encodeURIComponent(node)}`, read: instanceMachine },
+  digitalocean: { label: "DigitalOcean", tokenVar: "DIGITALOCEAN_ACCESS_TOKEN", url: (node: string) => `https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(node)}`, read: dropletMachine, onlyControlPlane: false },
+  // Vultr takes the key only from the addresses its user allows, and those are the control plane's (vultr-setup.ts).
+  vultr: { label: "Vultr", tokenVar: "VULTR_API_KEY", url: (node: string) => `https://api.vultr.com/v2/instances?label=${encodeURIComponent(node)}`, read: instanceMachine, onlyControlPlane: true },
 } as const;
 export type GuardProvider = keyof typeof GUARD_PROVIDERS;
 
 type Obj = Record<string, unknown>;
+
+/** On the control plane when it can, or only there where the provider would refuse its key from another node. */
+function onControlPlane(only: boolean): Obj {
+  const match = { matchExpressions: [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists" }] };
+  return only
+    ? { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: [match] } }
+    : { preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, preference: match }] };
+}
 
 /** Runs from the agent image next to the disk driver, with its token, which can read the machines. */
 export function guardManifests(tokenSecret: string, provider: GuardProvider = "digitalocean"): Obj[] {
@@ -152,7 +161,7 @@ export function guardManifests(tokenSecret: string, provider: GuardProvider = "d
             serviceAccountName: name,
             // On the control plane when it can: a worker that goes down does not take the guard with it.
             tolerations: [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists", effect: "NoSchedule" }, ...leaveSoon],
-            affinity: { nodeAffinity: { preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, preference: { matchExpressions: [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists" }] } }] } },
+            affinity: { nodeAffinity: onControlPlane(GUARD_PROVIDERS[provider].onlyControlPlane) },
             securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: "RuntimeDefault" } },
             containers: [{
               name: "guard", image: AUTOSCALER.agentImage,

@@ -80,15 +80,28 @@ export interface VultrSetupPlan {
   notes: string[];
 }
 
-function vultr(key: string, request: Request): Call {
+/** Vultr limits how often users are created ("Rate limit hit", seen making the users of a second cluster in a row). */
+const RATE_LIMIT = { tries: 5, ms: 20_000 };
+const limited = (status: number, text: string) => status === 429 || /rate limit/i.test(text);
+
+function vultr(key: string, request: Request, pause = RATE_LIMIT.ms): Call {
   return async <T>(method: string, path: string, body?: object): Promise<T> => {
-    const res = await request(`https://api.vultr.com/v2${path}`, {
-      method,
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
-    });
-    const text = await res.text();
+    const send = async () => {
+      const r = await request(`https://api.vultr.com/v2${path}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(60_000),
+      });
+      return { ok: r.ok, status: r.status, text: await r.text() };
+    };
+    let res = await send();
+    // Nothing was created by a call the limit refused, so sending it again is safe.
+    for (let i = 1; i < RATE_LIMIT.tries && !res.ok && limited(res.status, res.text); i++) {
+      await new Promise((r) => setTimeout(r, pause));
+      res = await send();
+    }
+    const text = res.text;
     if (!res.ok) {
       const why = (() => { try { return (JSON.parse(text) as { error?: string }).error ?? text; } catch { return text; } })();
       throw new SpecError(`Vultr answered ${method} ${path.split("?")[0]}: HTTP ${res.status} ${why}`.trim());
