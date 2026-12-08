@@ -1,6 +1,6 @@
 # Acceso remoto: el gateway y los tokens del equipo
 
-> **Sin probar en una nube real.** Probado en local el 8 de diciembre de 2026 (ver "Probado" al final).
+> **Probado en DigitalOcean el 8 de diciembre de 2026**, con `apps_plan`/`apps_apply` y dos personas; ver "Probado" al final.
 
 Hasta ahora, quien opera un clúster tiene el acceso de administrador: el `kubeconfig` y los tokens de la nube, en su ordenador o en Infisical (`STARDUST_ACCESS_<NOMBRE>`, [ci.md](ci.md)). Es todo o nada.
 
@@ -114,8 +114,28 @@ Los tests (`test/gateway.test.ts`) cubren además:
 - ids de plan que no vienen del gateway;
 - el registro de las llamadas rechazadas.
 
+### Con un clúster real
+
+En DigitalOcean (nyc3), el 8 de diciembre de 2026. El clúster `gw-do` tenía 1 nodo de control y 1 `web`, ambos `small` (48 USD al mes), y una app `hello` con `env: { GREETING: v1 }`. El repositorio de los specs era un repositorio git con su rama `main`. El dueño lo usaba desde una copia y el gateway desde otra, con `--branch main`, en el mismo ordenador. Había dos tokens: `ana` con rol `viewer` en `gw-do` y `bob` con rol `deployer`.
+
+| Paso | Resultado |
+|---|---|
+| `apply` desde la copia del dueño | Clúster y app en marcha en unos 4 min |
+| Herramientas que ve cada token | `ana`, 14; `bob`, también `apps_apply` y `database_backup` |
+| `apps_plan` de `ana` antes de dar el acceso al gateway | "not deployed from here", con la pista de que falta el acceso de la máquina del gateway |
+| Copiar `kubeconfig`, `backend.json` y `applied.yaml` a `.stardust/gw-do` de la copia del gateway | `apps_plan` respondió con su id |
+| Push de `GREETING: v2` a `main`, esperar 16 s | El gateway pasó a ese commit (`gateway_info`) |
+| `apps_apply` de `bob` con un id inventado | Rechazado: "was not given by a plan made through this gateway" |
+| `apps_apply` de `bob` con el id del plan de `ana` | Aplicado; el Deployment tenía `GREETING=v2`. El registro guardó `plannedBy: "ana"` |
+| El mismo id otra vez | Rechazado |
+| Dos llamadas de `ana` a la vez (`apps_plan` y `platform_plan`) | Ambas respondieron, una tras otra |
+| Revocar a `bob` y hacer push | Siguió valiendo hasta el siguiente fetch; a los 16 s, 401. `ana` siguió entrando |
+| `destroy --yes` desde la copia del dueño | Nada quedó cobrando |
+
+Lo que encontró: `apps_plan` no dice que cambia una variable de `env`. Con `GREETING` de `v1` a `v2` mostró lo mismo que sin cambios, aunque `apps_apply` sí la aplicó (en `TODO.md`).
+
 **Sin probar:**
 
-- con un clúster real: `apps_plan` y `apps_apply` por el gateway, tomando el acceso de Infisical, y una `platform_apply` de un `operator`;
-- el gateway detrás de Caddy;
-- dos personas a la vez.
+- tomar el acceso al clúster de Infisical (`STARDUST_ACCESS_<NOMBRE>`) en vez de copiar la carpeta;
+- una `platform_apply` de un `operator`;
+- el gateway en otra máquina, detrás de Caddy.

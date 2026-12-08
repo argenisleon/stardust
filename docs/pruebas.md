@@ -86,6 +86,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-08 | Telemetría automática (agente 0.1.15): campo `metrics` de las apps, puertos llamados `metrics`, vigilante de exporters con una Redis creada y borrada fuera de `platform_apply` | DigitalOcean, sfo3 (testigo) + nyc3 | `gw` leída y `quiet` no; un pod con puerto `metrics` leído sin anotaciones; exporter puesto a los 8 s y quitado a 1 s; quitar `telemetry` no dejó nada | [telemetria.md](telemetria.md#medición-automática) |
 | 2026-12-08 | Telemetría por el MCP: dos clústeres en un testigo, `metrics` por `apps_plan`/`apps_apply`, el volumen del testigo lleno y agrandado | DigitalOcean, sfo3 (testigo) + nyc3 | Cada clúster por separado; con el volumen lleno nadie avisaba y subir `disk` no agrandaba el sistema de archivos (corregido); con más `disk`, 0 muestras perdidas | [telemetria.md](telemetria.md#dos-clústeres-y-el-volumen-lleno) |
 | 2026-12-08 | Gateway del MCP con tokens y roles, en local y sin clúster: 401 sin token, herramientas según el rol, revocación siguiendo una rama | Local | Un `viewer` no ve ni puede llamar `apps_apply`; el token revocado dejó de valer tras el fetch de 15 s | [acceso-remoto.md](acceso-remoto.md#probado) |
+| 2026-12-08 | Gateway del MCP con un clúster real: plan de un `viewer` aplicado por un `deployer`, un cambio llegado por push a la rama, revocación | DigitalOcean, nyc3 | `apps_apply` con el id de otro y con un id usado, rechazados; `plannedBy` en el registro; 401 a los 16 s del push que revocó; `apps_plan` no muestra un cambio de `env` | [acceso-remoto.md](acceso-remoto.md#con-un-clúster-real) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -93,7 +94,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Qué | Dónde |
 |---|---|
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
-| El gateway con un clúster real: `apps_plan`/`apps_apply` tomando el acceso de Infisical, `platform_apply` de un `operator`, detrás de Caddy, dos personas a la vez | [acceso-remoto.md](acceso-remoto.md#probado) |
+| El gateway tomando el acceso de Infisical, `platform_apply` de un `operator`, en otra máquina detrás de Caddy | [acceso-remoto.md](acceso-remoto.md#con-un-clúster-real) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
