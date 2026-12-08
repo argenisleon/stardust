@@ -41,7 +41,6 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
   - **Hecho: el registro** de las imágenes de contenedores ([cache.md](docs/cache.md#el-registro)), con autoescalado, llenado (`cache --fill`) y la comprobación de que responde antes de cada plan. Falta probar: reemplazar su máquina conservando el disco, y el disco lleno.
   - **La vista previa de `rollout`** dice que nada cambia cuando lo único que cambia es el registro de los nodos: debería decirlo.
   - **Los nodos esperan minutos a un registro caído.** `plan` ya lo avisa; ver si Talos deja acortar esa espera en la configuración de los espejos.
-  - **`Warning: staged_if_needing_reboot is not supported on Talos 1.14+`** aparece en cada `apply` desde que la rama principal lo añadió a la configuración de los nodos: revisar si sigue haciendo lo que se esperaba.
   - **Llenar el registro antes del primer despliegue:** `cache --fill` lo llena con lo que tienen los nodos de un clúster que ya corre; para uno que aún no existe haría falta la lista de imágenes de un spec, que hoy stardust no tiene en un solo sitio.
   - **El agente de stardust pesa 157 MB** y se baja en 2 nodos (11 s cada uno): ver si la imagen puede ser más pequeña.
   - **Los manifiestos** de cert-manager, CloudNativePG y el plugin, guardados en la cache en vez de leerlos de GitHub en cada `apply`.
