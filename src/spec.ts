@@ -214,8 +214,18 @@ const SpecObject = z
      * machine on a third provider, by the path to its spec (witness/).
      */
     monitor: z.union([z.literal("cloudflare"), z.object({ witness: SpecPath }).strict()]).optional(),
+    /**
+     * The cache this cluster takes its Talos image from, by the path to its
+     * spec (cache/): the machines boot from the image the cache keeps in the
+     * account, instead of uploading one for this cluster.
+     */
+    cache: SpecPath.optional(),
   })
   .strict();
+
+function checkCache(spec: Raw, ctx: Ctx): void {
+  if (spec.cache && spec.provider !== "digitalocean") issue(ctx, ["cache"], "a cache is only available on DigitalOcean for now");
+}
 
 type Raw = z.infer<typeof SpecObject>;
 type Ctx = z.RefinementCtx;
@@ -317,7 +327,7 @@ function checkPools(spec: Raw, ctx: Ctx): void {
 }
 
 export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
-  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPools]) check(spec, ctx);
+  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPools, checkCache]) check(spec, ctx);
 });
 
 export type Spec = z.infer<typeof SpecSchema>;

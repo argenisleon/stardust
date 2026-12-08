@@ -48,7 +48,8 @@ Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Cust
 | `droplet: create, read, update, delete` | Siempre |
 | `firewall: create, read, update, delete` | Siempre |
 | `tag: create, read, delete` | Siempre |
-| `image: create, read, delete` | Siempre (la imagen de Talos) |
+| `image: create, read, delete` | Sin `cache` en el spec (sube la imagen de Talos del clúster) |
+| `image: read` | Con `cache` en el spec: la imagen la guarda la cache y el clúster solo la lee |
 | `load_balancer: create, read, update, delete` | Si el spec tiene balanceador (3 nodos de control, o un grupo detrás de uno) |
 | `ssh_key: read` | Si el spec tiene `providers.digitalocean.sshKeys` |
 | `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
@@ -84,6 +85,17 @@ No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.
 `droplet: read` también lo usa el [vigía de nodos](volumenes.md#vigía-de-nodos-apagados) para saber si la máquina de un nodo que no responde está apagada.
 
 Alcanza los volúmenes de **toda la cuenta**. Para aislarlo de verdad, un equipo de DigitalOcean solo para el clúster.
+
+### `DIGITALOCEAN_TOKEN` de una cache
+
+El spec de una cache ([cache.md](cache.md)) guarda su token aparte del de los clústeres (`requirements`, `credentials` y `check` aceptan su spec). Sube, cambia de región y borra las imágenes de Talos de la cuenta.
+
+| Scope | Cuándo |
+|---|---|
+| `image: create, read, update, delete` | Siempre |
+| `actions: read`, `regions: read` | Siempre |
+
+**Sin medir todavía con un token limitado:** la prueba del 7 de diciembre de 2026 usó un token más amplio. La lista sale de lo que hace OpenTofu con la imagen.
 
 ### Lo que hace el panel por su cuenta
 

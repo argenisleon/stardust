@@ -102,6 +102,10 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              creates or changes it; --test sends a test alert; --remove --yes deletes it.
              With telemetry (docs/telemetria.md): --query <PromQL> reads the metrics; --open
              serves its Grafana on this computer
+  cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
+             the clusters that name it (cache: <file>) do not upload one each. Without options,
+             save a plan and print its cost; --plan-id <id> creates or changes it; --remove says
+             what deleting it means, and --remove --yes deletes it
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
@@ -174,6 +178,38 @@ function witnessAction(values: WitnessValues): WitnessAction {
   return picks.find(([given]) => given)?.[1] ?? planWitness;
 }
 
+/** The cache has a spec of its own too (cache/): a plan, its apply by id, and its removal. */
+async function cacheCommand(file: string, values: WitnessValues): Promise<void> {
+  const { parseCache } = await import("./cache/spec.js");
+  const cache = await import("./cache/index.js");
+  const c = parseCache(await readFile(file, "utf8"));
+  // Its token may be kept with credentials-set, like a cluster's.
+  await (await import("./credentials.js")).loadCredentials(c);
+  const action = values.remove ? removeCache : values["plan-id"] ? applyCache : planCache;
+  await action(c, file, values, cache);
+}
+
+type CacheAction = (c: import("./cache/spec.js").Cache, file: string, values: WitnessValues, cache: typeof import("./cache/index.js")) => Promise<void>;
+
+const removeCache: CacheAction = async (c, _file, values, cache) => {
+  if (values.yes) return console.log(await cache.destroyCache(c));
+  console.log(`This deletes cache '${c.name}': the Talos images it keeps in ${c.provider}.`);
+  for (const line of await cache.removalWarnings(c)) console.log(line);
+  console.log("Run it again with --yes to confirm.");
+};
+
+const applyCache: CacheAction = async (c, file, values, cache) => {
+  console.log(await cache.applyCache(c, values["plan-id"] ?? ""));
+  console.log(`Next, in the spec of each cluster: cache: ${path.basename(file)}. It is used by the machines created from then on.`);
+};
+
+const planCache: CacheAction = async (c, file, _values, cache) => {
+  const plan = await cache.planCache(c);
+  console.log(JSON.stringify({ planId: plan.planId, create: plan.create, update: plan.update, replace: plan.replace, delete: plan.delete }, null, 2));
+  for (const note of plan.notes) console.error(note);
+  console.error(`Review it, then: stardust cache ${file} --plan-id ${plan.planId}`);
+};
+
 async function witnessCommand(file: string, values: WitnessValues): Promise<void> {
   const { parseWitness } = await import("./witness/spec.js");
   const w = parseWitness(await readFile(file, "utf8"));
@@ -242,21 +278,26 @@ async function main(): Promise<void> {
     await witnessCommand(file, values);
     return;
   }
+  if (command === "cache") {
+    await cacheCommand(file, values);
+    return;
+  }
   const environments = await import("./environments.js");
   if (environments.ENVIRONMENT_COMMANDS.has(command)) return environments.runEnvironmentCommand(command, file, positionals.slice(2), values);
   const text = await readFile(file, "utf8");
-  if (/^witness:/m.test(text) && (command === "requirements" || command === "vultr-setup" || CREDENTIALS.has(command))) {
-    const { parseWitness } = await import("./witness/spec.js");
-    const w = parseWitness(text);
+  const { isCacheText } = await import("./cache/spec.js");
+  if ((/^witness:/m.test(text) || isCacheText(text)) && (command === "requirements" || command === "vultr-setup" || CREDENTIALS.has(command))) {
+    const { parseHolder, requirementsOf } = await import("./credentials.js");
+    const w = parseHolder(text);
     await takeInfisicalCredentials();
     if (command === "vultr-setup") {
       await (await import("./credentials.js")).loadCredentials(w);
       return vultrSetupCommand(w, file, Boolean(values.yes));
     }
     if (command === "requirements") {
-      const { formatRequirements, witnessRequirements } = await import("./requirements.js");
+      const { formatRequirements } = await import("./requirements.js");
       const { savedNames } = await import("./credentials.js");
-      console.log(formatRequirements(witnessRequirements(w), process.env, await savedNames(w)));
+      console.log(formatRequirements(requirementsOf(w), process.env, await savedNames(w)));
       return;
     }
     return credentialsCommand(command, w, positionals.slice(2), values["env-file"]);
@@ -315,7 +356,10 @@ async function main(): Promise<void> {
     }
     case "plan": {
       check(spec);
+      // Before anything is planned: the cache it names must keep its image where its machines are.
+      const cache = await (await import("./cache/index.js")).cacheOf(spec, path.dirname(path.resolve(file)));
       const summary = await engine.plan(spec, engine.workdir(spec));
+      if (cache) console.error(`The machines boot from the Talos image that cache '${cache.name}' keeps in the account: none is uploaded for this cluster.`);
       console.log(JSON.stringify(summary, null, 2));
       await ci.afterPlan(spec, values);
       const { describeClusterSteps } = await import("./cluster-steps.js");
@@ -741,9 +785,9 @@ ${page.url}`);
 
 /** Tries each credential against its provider; fails the command if any would make the deployment fail. */
 async function checkCommand(spec: Holder): Promise<void> {
-  const { checkCredentials, checkWitnessCredentials, formatChecks } = await import("./check.js");
+  const { checkHolder, formatChecks } = await import("./check.js");
   await (await import("./credentials.js")).loadCredentials(spec);
-  const results = "pools" in spec ? await checkCredentials(spec) : await checkWitnessCredentials(spec);
+  const results = await checkHolder(spec);
   console.log(formatChecks(results));
   if (results.some((r) => r.status === "failed" || r.status === "missing")) process.exitCode = 1;
 }

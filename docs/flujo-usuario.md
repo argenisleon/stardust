@@ -40,6 +40,7 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 | 1 | `requirements` (hecha) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
 | 2 | `credentials` (hecha) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
 | 3 | `check` (hecha) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
+| 3b | `cache_plan` / `cache_apply` (opcional) | Si el spec nombra una cache (`cache: <archivo>`) que aún no existe: guarda la imagen de Talos en la cuenta, una vez, para que este clúster y los siguientes arranquen de ella ([cache.md](cache.md)). | El plan, el costo (centavos al mes) y el resultado. |
 | 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan de las máquinas, la lista numerada de los pasos que `apply` hará dentro del clúster (discos, cada base, apps) y el costo. |
 | 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. Crea las máquinas y luego hace esos pasos, uno tras otro. | El resultado y cuánto tardó cada paso. Si un paso falla: cuál, por qué y cuáles no se hicieron. |
 

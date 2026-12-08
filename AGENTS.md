@@ -38,4 +38,6 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `env-new` and `env-diff` are covered by `environment_new` and `environment_diff`. The `like` of `app_secrets` and `app_secrets_edit` (the variables another environment has) is only in the MCP: from the CLI, `env-diff` says which are missing and `secrets-set` adds them.
 
+`cache` (a cache spec: the Talos image kept in the account) is covered by `cache_plan`/`cache_apply` and `cache_remove_plan`/`cache_remove`; `requirements`, `credentials` and `check` take a cache spec too.
+
 `restore-state` is covered by `restore_state_plan`/`restore_state`. Every command a user needs has an MCP tool; keep it so.

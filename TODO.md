@@ -27,7 +27,13 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026)): 16 min 31 s, de los que 8 min 11 s son las máquinas y 8 min 20 s lo de dentro. Por lo que ahorra cada cosa:
 
-- **No subir la imagen de Talos con cada clúster** (4 min 39 s de cada `apply` nuevo): hoy `digitalocean_custom_image.talos` es de cada clúster. Compartir una por cuenta, región y versión de Talos, sin que `destroy` de un clúster se la quite a otro.
+- **Hecho en DigitalOcean: la cache** ([cache.md](docs/cache.md)) guarda la imagen de Talos en la cuenta; con ella el mismo `apply` tardó 7 min 45 s. Falta de la cache:
+  - **Autoescalado.** El agente del clúster no lee la línea `cache`: hace falta una imagen nueva del agente (etiqueta `vX.Y.Z`, flujo `agent-image`, y subir la versión en `src/apps.ts` y `src/autoscaler.ts`). Hasta entonces `plan` rechaza `cache` con `autoscale`. Necesita un push.
+  - **Medir los permisos** del token de la cache con un token limitado (`image: create, read, update, delete`, `actions: read`, `regions: read`), y un clúster con `cache` y solo `image: read`.
+  - **El registro espejo** de las imágenes de contenedores (operadores, bases, Traefik, el agente, las apps), en una máquina propia de la cache con los datos en el bucket de las copias. Si se cae, los nodos van al origen. Antes, medir cuánto de cada paso es descarga: los pasos de dentro variaron 3 minutos entre dos corridas iguales.
+  - **Los manifiestos** de cert-manager, CloudNativePG y el plugin, guardados en la cache en vez de leerlos de GitHub en cada `apply`.
+  - **Otras nubes:** en Vultr es una ISO y en Google Cloud la imagen ya se sube una vez por fuera.
+  - **`rollout_plan`** no comprueba la cache como `plan`: si falta la imagen, falla OpenTofu con su propio mensaje.
 - **Fase 2: pasos a la vez.** Los operadores de PostgreSQL (cert-manager, CloudNativePG y el plugin: 2 min 54 s) pueden correr mientras se instalan los discos y MySQL (1 min 39 s), y Traefik (19 s) también: ahorra cerca de 2 minutos. Antes hay que separar la comprobación de la instalación de PostgreSQL, que lee la clase de discos (por eso cert-manager espera a los discos). También hay que decidir cómo se muestra el progreso de varios pasos a la vez.
 - **El balanceador** (2 min 22 s): ver si `apply` espera por él antes de seguir con lo de dentro, y si puede no esperar.
 - **Sin decidir:** no esperar la primera copia completa de PostgreSQL antes de desplegar las apps (la base estaría unos minutos sin copia restaurable), y crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).

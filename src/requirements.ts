@@ -6,6 +6,7 @@ import { REGISTRY_ENV } from "./registry.js";
 import { PASSWORD_ENV } from "./secrets.js";
 import type { Spec } from "./spec.js";
 import { STORAGE } from "./storage.js";
+import type { Cache } from "./cache/spec.js";
 import { WITNESS_ENV, type Witness } from "./witness/spec.js";
 
 /**
@@ -130,6 +131,8 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
     ...d.base,
     permissions: [
       ...used(DO_SCOPES, d.resources),
+      // The image the cache keeps in the account is only read (cache/).
+      ...(d.spec.cache ? ["image: read"] : []),
       ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
       // Without account: the token of the DigitalOcean tests deployed clusters without it.
       "actions: read", "regions: read", "sizes: read", "vpc: read",
@@ -197,7 +200,7 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
       // address, so a new machine updates it; and a droplet with tags needs tag: create.
       ...(has(d, "digitalocean_firewall") ? ["firewall: read, update"] : []),
       "tag: create, read",
-      ...(has(d, "digitalocean_custom_image") ? ["image: read"] : []),
+      ...(has(d, "digitalocean_custom_image") || d.spec.cache ? ["image: read"] : []),
       ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
       "actions: read", "regions: read", "sizes: read", "vpc: read",
     ],
@@ -418,6 +421,18 @@ export function requirements(spec: Spec): Requirement[] {
     ...(backups ? [spacesSetupCredential()] : []),
     ...(spec.provider === "vultr" ? [vultrSetupCredential()] : []),
   ];
+}
+
+/**
+ * What a cache spec needs (cache/): a token that keeps images in the account.
+ * Not measured with a limited token yet: the test of 2026-12-07 used a wider one.
+ */
+export function cacheRequirements(c: Cache): Requirement[] {
+  return [{
+    name: "DIGITALOCEAN_TOKEN", purpose: `Keeps the Talos images of cache '${c.name}' in the account.`, kept: "local", secret: true,
+    permissions: ["image: create, read, update, delete", "actions: read", "regions: read"],
+    create: "https://cloud.digitalocean.com/account/api/tokens", note: "Choose \"Custom Scopes\". A token apart from the clusters': theirs only reads the image.",
+  }];
 }
 
 /** What a witness spec needs (witness/): its provider's token, the clusters' key and the channels of the alerts. */

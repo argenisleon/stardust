@@ -2,7 +2,8 @@ import { createSign } from "node:crypto";
 import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
 import { compile } from "./compile.js";
 import { resolveDigest } from "./registry.js";
-import { requirements, witnessRequirements } from "./requirements.js";
+import type { Cache } from "./cache/spec.js";
+import { cacheRequirements, requirements, witnessRequirements, type Requirement } from "./requirements.js";
 import { listFolders } from "./s3.js";
 import type { Spec } from "./spec.js";
 import type { Witness } from "./witness/spec.js";
@@ -340,16 +341,26 @@ export async function checkCredentials(spec: Spec, env: Env = process.env, reque
   return [...results, ...missing];
 }
 
+/** The credentials of any spec: a cluster's, a witness's or a cache's. */
+export function checkHolder(h: Spec | Witness | Cache, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
+  if ("pools" in h) return checkCredentials(h, env, request);
+  return checkToken("kind" in h ? cacheRequirements(h) : witnessRequirements(h), h.provider, env, request);
+}
+
 /** The witness's token (witness/), with the permissions witnessRequirements lists, and what is missing. */
-export async function checkWitnessCredentials(w: Witness, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
-  const list = witnessRequirements(w);
+export function checkWitnessCredentials(w: Witness, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
+  return checkToken(witnessRequirements(w), w.provider, env, request);
+}
+
+/** The first of the list is the provider's token: tried with its permissions. The rest are only looked for. */
+async function checkToken(list: Requirement[], provider: Witness["provider"], env: Env, request: Fetch): Promise<CheckResult[]> {
   const token = list[0]!;
   const results: CheckResult[] = [];
   if (set(env, token.name)) {
     const value = env[token.name]!.trim();
     try {
-      results.push(w.provider === "digitalocean" ? await checkDigitalOcean(token.name, value, token.permissions, request)
-        : w.provider === "hetzner" ? await checkHetzner(token.name, value, request) : await checkVultr(token.name, value, request));
+      results.push(provider === "digitalocean" ? await checkDigitalOcean(token.name, value, token.permissions, request)
+        : provider === "hetzner" ? await checkHetzner(token.name, value, request) : await checkVultr(token.name, value, request));
     } catch (err) {
       results.push(result(token.name, "failed", `Could not check it: ${(err as Error).message}`));
     }

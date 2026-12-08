@@ -171,6 +171,21 @@ export interface PlanSummary {
 const planFile = (dir: string) => path.join(dir, "plan.bin");
 const hash = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex").slice(0, 16);
 
+/** What a saved plan of that folder creates, updates, replaces and deletes, by address. */
+export async function plannedChanges(dir: string, file: string): Promise<Pick<PlanSummary, "create" | "update" | "replace" | "delete">> {
+  // SAFETY: the JSON of `tofu show` has this shape; a missing list is read as no changes.
+  const shown = JSON.parse(await tofu(dir, ["show", "-json", file])) as { resource_changes?: { address: string; change: { actions: string[] } }[] };
+  const changes = { create: [] as string[], update: [] as string[], replace: [] as string[], delete: [] as string[] };
+  for (const rc of shown.resource_changes ?? []) {
+    const a = rc.change.actions;
+    if (a.includes("create") && a.includes("delete")) changes.replace.push(rc.address);
+    else if (a.includes("create")) changes.create.push(rc.address);
+    else if (a.includes("update")) changes.update.push(rc.address);
+    else if (a.includes("delete")) changes.delete.push(rc.address);
+  }
+  return changes;
+}
+
 export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   await write(spec, dir);
   await state.init(dir, tofu);
@@ -180,18 +195,9 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   // Vultr downloads the Talos image from an address resolved now (talos-image.ts).
   const image = await imageArgs(spec.provider, spec.talosVersion ?? CATALOG.talosVersion);
   await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin", ...image]);
-  const shown = JSON.parse(await tofu(dir, ["show", "-json", "plan.bin"])) as {
-    resource_changes?: { address: string; change: { actions: string[] } }[];
-  };
+  const changes = await plannedChanges(dir, "plan.bin");
   await writeFile(path.join(dir, "planned.yaml"), stringifySpec(spec));
-  const summary: PlanSummary = { planId: await hash(planFile(dir)), create: [], update: [], replace: [], delete: [], warnings: [] };
-  for (const rc of shown.resource_changes ?? []) {
-    const a = rc.change.actions;
-    if (a.includes("create") && a.includes("delete")) summary.replace.push(rc.address);
-    else if (a.includes("create")) summary.create.push(rc.address);
-    else if (a.includes("update")) summary.update.push(rc.address);
-    else if (a.includes("delete")) summary.delete.push(rc.address);
-  }
+  const summary: PlanSummary = { planId: await hash(planFile(dir)), ...changes, warnings: [] };
   summary.warnings.push(...imageWarnings(summary.create, image));
   const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\./;
   if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {

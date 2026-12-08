@@ -1,0 +1,65 @@
+import YAML from "yaml";
+import { z } from "zod";
+import { CATALOG } from "../catalog.js";
+import { Name, SpecError } from "../spec.js";
+
+/**
+ * The cache: what a deployment downloads, kept in the provider's account while
+ * the infrastructure exists, so a cluster is created again without downloading
+ * it again (docs/cache.md). For now, the Talos image the machines boot from.
+ * Its spec is a file of its own, because every cluster that uses it points to it:
+ *
+ *   cache:
+ *     name: cache
+ *     provider: digitalocean
+ *     regions: [nyc3]
+ */
+
+const CACHE_PROVIDERS = ["digitalocean"] as const;
+const TalosVersion = z.string().regex(/^v\d+\.\d+\.\d+$/, "must be a Talos version such as v1.11.0");
+
+const CacheSchema = z.object({
+  cache: z.object({
+    name: Name,
+    provider: z.enum(CACHE_PROVIDERS),
+    /** Where the image is kept: a cluster only boots from it in one of them. */
+    regions: z.array(z.string().min(1)).min(1),
+    /** One image per version. The one stardust installs by default, when not given. */
+    talosVersions: z.array(TalosVersion).min(1).default([CATALOG.talosVersion]),
+  }).strict(),
+}).strict();
+
+/** `kind` tells it from a cluster and from a witness where one of the three is taken (credentials.ts). */
+export type Cache = z.infer<typeof CacheSchema>["cache"] & { kind: "cache" };
+
+/** Whether the text of a spec file is a cache's. */
+export const isCacheText = (text: string): boolean => /^cache:\s*$/m.test(text);
+
+export function parseCache(text: string): Cache {
+  let raw: unknown;
+  try {
+    raw = YAML.parse(text);
+  } catch (err) {
+    throw new SpecError(`The cache spec is not valid YAML: ${(err as Error).message}`);
+  }
+  const result = CacheSchema.safeParse(raw);
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `- ${i.path.join(".") || "(root)"}: ${i.message}`);
+    throw new SpecError(`Invalid cache spec:\n${lines.join("\n")}`);
+  }
+  const { cache } = result.data;
+  const twice = (list: string[]) => list.find((v, i) => list.indexOf(v) !== i);
+  const repeated = twice(cache.regions) ?? twice(cache.talosVersions);
+  if (repeated) throw new SpecError(`Invalid cache spec:\n- '${repeated}' is listed twice.`);
+  return { ...cache, kind: "cache" };
+}
+
+/**
+ * The name of the image of a Talos version in the account. It does not carry the
+ * name of the cache, so a cluster finds it knowing only its version: an account
+ * has one cache per provider.
+ */
+export const cacheImageName = (talosVersion: string): string => `stardust-talos-${talosVersion}`;
+
+/** What DigitalOcean charges to keep a custom image, per GiB a month, and about what a Talos image takes (0.23 GiB, measured on 2026-12-07). */
+export const CACHE_IMAGE = { monthlyPerGiB: 0.06, gib: 0.25 };

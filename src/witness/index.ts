@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { EngineError, tofu } from "../engine.js";
+import { EngineError, plannedChanges, tofu } from "../engine.js";
 import { pingKey, type Endpoint } from "../monitor/check.js";
 import { SpecError } from "../spec.js";
 import { compileWitness, witnessCost } from "./compile.js";
@@ -40,15 +40,7 @@ export async function planWitness(w: Witness, env: Record<string, string | undef
   } finally {
     delete process.env.TF_VAR_settings;
   }
-  const shown = JSON.parse(await tofu(dir, ["show", "-json", PLAN])) as { resource_changes?: { address: string; change: { actions: string[] } }[] };
-  const plan: WitnessPlan = { planId: await hash(path.join(dir, PLAN)), create: [], update: [], replace: [], delete: [], notes: [] };
-  for (const rc of shown.resource_changes ?? []) {
-    const a = rc.change.actions;
-    if (a.includes("create") && a.includes("delete")) plan.replace.push(rc.address);
-    else if (a.includes("create")) plan.create.push(rc.address);
-    else if (a.includes("update")) plan.update.push(rc.address);
-    else if (a.includes("delete")) plan.delete.push(rc.address);
-  }
+  const plan: WitnessPlan = { planId: await hash(path.join(dir, PLAN)), ...(await plannedChanges(dir, PLAN)), notes: [] };
   const cost = witnessCost(w);
   plan.notes.push(`Cost: about ${cost.monthly.toFixed(2)} ${cost.currency} per month (${cost.lines.join("; ")}).`);
   plan.notes.push(`Alerts by ${settings.channels.join(", and by ")}.`);

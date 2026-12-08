@@ -1,5 +1,6 @@
 import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
+import { cacheImageName } from "./cache/spec.js";
 import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
 type Obj = Record<string, unknown>;
@@ -127,7 +128,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       .filter((r) => r.sources.length > 0);
 
   // ---- Talos image ---------------------------------------------------------
-  if (used.includes("vultr") || used.includes("digitalocean")) {
+  if (used.includes("vultr") || (used.includes("digitalocean") && !spec.cache)) {
     res("talos_image_factory_schematic", "this", { schematic: SCHEMATIC });
   }
   const factoryUrls = (name: string, platform: string) =>
@@ -278,14 +279,20 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       });
     const everywhere = ["0.0.0.0/0", "::/0"];
 
-    factoryUrls("digitalocean", "digital-ocean");
+    if (!spec.cache) factoryUrls("digitalocean", "digital-ocean");
     res("digitalocean_tag", "cluster", { name: clusterTag });
-    res("digitalocean_custom_image", "talos", {
-      name: `${spec.name}-talos-${talosVersion}`,
-      url: "${data.talos_image_factory_urls.digitalocean.urls.disk_image}",
-      regions: [...new Set(mine.map((n) => n.region))],
-      distribution: "Unknown OS",
-    });
+    // With a cache, the image it keeps in the account (cache/); without, one uploaded for this cluster.
+    if (spec.cache) {
+      dat("digitalocean_image", "talos", { name: cacheImageName(talosVersion), source: "user" });
+    } else {
+      res("digitalocean_custom_image", "talos", {
+        name: `${spec.name}-talos-${talosVersion}`,
+        url: "${data.talos_image_factory_urls.digitalocean.urls.disk_image}",
+        regions: [...new Set(mine.map((n) => n.region))],
+        distribution: "Unknown OS",
+      });
+    }
+    const talosImage = spec.cache ? "data.digitalocean_image.talos" : "digitalocean_custom_image.talos";
     res("digitalocean_firewall", "base", {
       name: `${spec.name}-base`,
       tags: ["${digitalocean_tag.cluster.id}"],
@@ -315,7 +322,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           }],
         },
       });
-    checkAttached("before", "base", ["digitalocean_custom_image.talos"]);
+    checkAttached("before", "base", [talosImage]);
     const droplets = mine.map((n) => `digitalocean_droplet.${n.key}`);
     checkAttached("base", "base", droplets);
     checkAttached("peers", "peers", droplets);
@@ -326,7 +333,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         // A resize changes CPU and RAM only; a grown disk cannot shrink, which would rule out resizing back down.
         resize_disk: false,
         region: n.region,
-        image: "${digitalocean_custom_image.talos.id}",
+        image: `\${${talosImage}.id}`,
         tags: ["${digitalocean_tag.cluster.id}"],
         ssh_keys: spec.providers.digitalocean?.sshKeys ?? [],
         // The tag-based firewall must exist before the droplet boots.

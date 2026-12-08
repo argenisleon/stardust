@@ -23,11 +23,11 @@ const server = new McpServer({ name: "stardust", version: "0.1.0" });
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const fail = (err: unknown) => ({ ...text((err as Error).message), isError: true });
 const specArg = z.string().describe("The cluster spec as YAML text");
-const holderArg = z.string().describe("The spec as YAML text: a cluster's, or a witness's (it starts with witness:)");
+const holderArg = z.string().describe("The spec as YAML text: a cluster's, a witness's (it starts with witness:) or a cache's (it starts with cache:)");
 
 /** A cluster spec, or a witness spec (witness/), which keeps credentials of its own. */
 async function holderOf(text: string): Promise<Holder> {
-  const holder = /^witness:/m.test(text) ? (await import("./witness/spec.js")).parseWitness(text) : parseSpec(text);
+  const holder = (await import("./credentials.js")).parseHolder(text);
   // What is set is told from what Infisical keeps for this holder, not for the one of the call before.
   await takeInfisicalCredentials(infisicalEnvironmentOf(holder));
   return holder;
@@ -208,8 +208,8 @@ server.registerTool(
     try {
       const parsed = await holderOf(spec);
       await loadCredentials(parsed);
-      const { checkCredentials, checkWitnessCredentials, formatChecks } = await import("./check.js");
-      return text(formatChecks("pools" in parsed ? await checkCredentials(parsed) : await checkWitnessCredentials(parsed)));
+      const { checkHolder, formatChecks } = await import("./check.js");
+      return text(formatChecks(await checkHolder(parsed)));
     } catch (err) {
       return fail(err);
     }
@@ -259,6 +259,9 @@ server.registerTool(
       await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
       // What the platform needs is checked before any machine is created, as the CLI does.
       const platform = await stepsNote(parsed, dir);
+      // And the cache it names must keep its image where its machines are.
+      const cache = await (await import("./cache/index.js")).cacheOf(parsed, baseDir);
+      if (cache) platform.unshift(`The machines boot from the Talos image that cache '${cache.name}' keeps in the account: none is uploaded for this cluster.`);
       const summary = await engine.plan(parsed, dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
       return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
@@ -863,6 +866,94 @@ server.registerTool(
       const t = await targetAt(specFile);
       await approved(t, "monitor", planId, { remove });
       return text(await runMonitor(t.spec, t.baseDir, remove, () => {}));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+const cacheFileArg = z.string().describe("Path of the cache spec file (it starts with cache:)");
+
+/** The cache of that file, with the credentials kept for it loaded. */
+async function cacheAt(file: string) {
+  const { parseCache } = await import("./cache/spec.js");
+  const c = parseCache(await readFile(path.resolve(file), "utf8"));
+  await loadCredentials(c);
+  return { c, cache: await import("./cache/index.js") };
+}
+
+server.registerTool(
+  "cache_plan",
+  {
+    title: "Cache plan",
+    description: "For a cache spec (it starts with cache:, docs/cache.md): the Talos image kept in the provider's account, so that every cluster naming it (cache: <file> in its spec) boots its machines from it instead of uploading its own, which takes 2 to 5 minutes of each first apply (measured: a full apply went from 16 min 31 s to 7 min 45 s). Plans creating or changing the cache and returns a plan id and what it costs a month. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the cache spec too. Offer a cache when the user will create clusters more than once in an account (test and production, a standby, redeploying after a loss); DigitalOcean only for now. Show the plan to the user before cache_apply.",
+    inputSchema: { specFile: cacheFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { c, cache } = await cacheAt(specFile);
+      const plan = await cache.planCache(c);
+      const changes = (["create", "update", "replace", "delete"] as const).filter((k) => plan[k].length).map((k) => `${k}: ${plan[k].join(", ")}`);
+      return text([`Cache '${c.name}' on ${c.provider}:`, ...(changes.length ? changes : ["no changes"]), ...plan.notes, `To do it, call cache_apply with the plan id ${plan.planId} after the user approves.`].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "cache_apply",
+  {
+    title: "Cache apply",
+    description: "Creates or changes the cache as cache_plan described: uploading a Talos image takes 2 to 5 minutes, and keeping it costs cents each month. Only call it with the plan id of a cache_plan the user approved. Afterwards, each cluster that should use it gets cache: <this file> in its spec, before its plan.",
+    inputSchema: { specFile: cacheFileArg, planId: z.string().describe("The plan id returned by cache_plan") },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { c, cache } = await cacheAt(specFile);
+      return text(`${await cache.applyCache(c, planId)}\nNext, in the spec of each cluster: cache: ${path.basename(specFile)}, then plan. It is used by the machines created from then on.`);
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "cache_remove_plan",
+  {
+    title: "Cache remove plan",
+    description: "Says what deleting the cache would do (its Talos images go; the clusters that name it keep running but cannot create a machine until the cache line leaves their specs) and returns an id. Changes nothing. Show it to the user before cache_remove.",
+    inputSchema: { specFile: cacheFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ specFile }) => {
+    try {
+      const { c, cache } = await cacheAt(specFile);
+      const { saveReview } = await import("./reviewed.js");
+      const id = await saveReview(cache.cacheDir(c), "cache_remove", c.name);
+      return text([`Would delete cache '${c.name}': the Talos images it keeps in ${c.provider}.`, ...(await cache.removalWarnings(c)), `To do it, call cache_remove with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "cache_remove",
+  {
+    title: "Remove the cache",
+    description: "Deletes the cache as cache_remove_plan described. Only call it with the id of a cache_remove_plan the user approved.",
+    inputSchema: { specFile: cacheFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { c, cache } = await cacheAt(specFile);
+      const { takeReview } = await import("./reviewed.js");
+      await takeReview(cache.cacheDir(c), "cache_remove", planId, c.name);
+      return text(await cache.destroyCache(c));
     } catch (err) {
       return fail(err);
     }

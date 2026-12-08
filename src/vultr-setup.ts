@@ -128,7 +128,7 @@ const asCidr = (n: string) => (n.includes("/") ? n : `${n}/${n.includes(":") ? 1
  * person's addresses too: destroy lists and deletes the disks from there, with the cluster already gone.
  */
 const wantedFrom = (spec: Holder, role: Role, nodes: string[] | undefined): string[] => [
-  ...(role.from === "admin" || role.env === STORAGE.tokenEnv ? (spec.adminCidrs ?? []) : []),
+  ...(role.from === "admin" || role.env === STORAGE.tokenEnv ? ("adminCidrs" in spec ? (spec.adminCidrs ?? []) : []) : []),
   ...(role.from === "nodes" ? (nodes ?? []).map(asCidr) : []),
 ];
 
@@ -260,7 +260,7 @@ export async function nodeAddresses(run: (args: string[]) => Promise<string>): P
 export const clusterNodes = (spec: Spec) => nodeAddresses((args) => kubectl(workdir(spec), args));
 
 /** The nodes' addresses of a cluster; a witness has none that call Vultr. */
-export const holderNodes = (h: Holder): (() => Promise<string[] | undefined>) => (isWitness(h) ? async () => undefined : () => clusterNodes(h));
+export const holderNodes = (h: Holder): (() => Promise<string[] | undefined>) => ("pools" in h ? () => clusterNodes(h) : async () => undefined);
 
 /** The control plane nodes the spec asks for: a new node takes a while to register after its machine is there. */
 const expectedNodes = (spec: Spec) => spec.controlPlane.count;

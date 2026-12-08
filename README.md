@@ -193,6 +193,8 @@ bun run mcp
 | `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador | No |
 | `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace | **Sí** |
 | `monitor_plan` / `monitor_apply` | Vigilar desde fuera que las réplicas sigan al día (o dejar de vigilar), en dos pasos | **Sí** |
+| `cache_plan` / `cache_apply` | Crear o cambiar la cache: la imagen de Talos guardada en la cuenta del proveedor, de la que arrancan los clústeres que la nombran (`cache: <archivo>`) sin subir una cada uno. Con plan y costo; solo DigitalOcean por ahora | **Sí** |
+| `cache_remove_plan` / `cache_remove` | Borrar la cache, en dos pasos; dice qué clústeres desplegados desde ahí la usan | **Sí** |
 | `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
 | `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)) | No |
