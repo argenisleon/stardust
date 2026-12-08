@@ -138,6 +138,17 @@ When a rollout is refused, explain the reason and the way out; never bypass it o
 
 Resizing down on Hetzner and DigitalOcean works only down to the size each node was created with (resizes keep the disk); pass on the warning `scale` returns. Google Cloud can resize to any size.
 
+## When something stopped working
+
+When the user says a page does not load, an app errors or something is down, call `status` with the spec file first, before reading logs or code. It only reads, and says each node, the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why. What it usually means:
+
+- **A node NOT READY and marked out of service by the node guard:** its machine is off (powered off in the panel, or the provider stopped it). With one node in its pool, the apps and databases on it wait in `Pending` until it is back; their disks keep the data. Tell the user to turn the machine on in the provider's panel; it rejoins by itself in about a minute and the guard takes the mark off. Then suggest a second node in that pool if the outage matters.
+- **Pods in `Pending` with no node down:** the pools are full; offer `scale` or a bigger size (a rollout).
+- **CrashLoopBackOff of an app:** the app itself fails; its exit code is in the line. An image that does not pull says so (a wrong tag, or a private image without `STARDUST_REGISTRY_TOKEN`).
+- **The Kubernetes API does not answer:** the control plane machines are off, or the address the user goes out with is no longer in `adminCidrs` (a new network): check the panel, then the address.
+
+After a fix, call `status` again and tell the user what came back.
+
 ## Another environment (test and production)
 
 An environment is a cluster of its own with its own spec, in a folder of its own of the same repository (`test/stardust.yaml`, `prod/stardust.yaml`; docs/ambientes.md). When the user wants another environment of a system that already has a spec, do not copy the file by hand:

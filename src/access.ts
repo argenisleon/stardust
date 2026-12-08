@@ -48,6 +48,7 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   database_restore_plan: "viewer",
   monitor_plan: "viewer",
   telemetry_query: "viewer",
+  status: "viewer",
   apps_apply: "deployer",
   database_backup: "deployer",
   platform_apply: "operator",

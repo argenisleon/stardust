@@ -14,7 +14,7 @@ import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from
 
 /** Commands that only read the spec or local files: they never need the credentials. */
 const CREDENTIALS = new Set(["check", "credentials", "credentials-set", "credentials-unset"]);
-const READ_ONLY = new Set(["deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
+const READ_ONLY = new Set(["status", "deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
@@ -59,6 +59,7 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  and applies the reviewed plans, and save the access to the cluster in Infisical for it:
                  [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
   ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
+  status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   platform   Only the platform section: volumes and databases that are missing: --yes
   storage    Install volumes on DigitalOcean disks: --yes
@@ -424,6 +425,9 @@ async function main(): Promise<void> {
       if (result.appsFailed) process.exitCode = 1;
       break;
     }
+    case "status":
+      console.log(await (await import("./status.js")).clusterStatus(spec));
+      break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
       if (values["keep-volumes"] && values["delete-volumes"]) throw new SpecError("Choose --keep-volumes or --delete-volumes, not both.");

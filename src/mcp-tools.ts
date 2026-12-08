@@ -1290,6 +1290,25 @@ server.registerTool(
 );
 
 server.registerTool(
+  "status",
+  {
+    title: "Cluster status",
+    description: "Says how a running cluster is right now, only reading: each node (Ready or not, and whether the node guard marked its machine as off), the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why (Pending and its reason, CrashLoopBackOff with the exit code, an image that does not pull). Call it first when the user says something stopped working (a page that does not load, an app that errors), before reading anything else, and after a fix to confirm everything is back. If the Kubernetes API does not answer, it says so: then the control plane machines may be off. Changes nothing.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { spec } = await specAt(specFile);
+      const { clusterStatus } = await import("./status.js");
+      return text(await clusterStatus(spec));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
   "destroy_plan",
   {
     title: "Destroy plan",

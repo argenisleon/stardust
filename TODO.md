@@ -36,7 +36,6 @@ La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens c
 
 Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026).
 
-- **Una herramienta `status`** de solo lectura: los nodos y las marcas del vigía, el estado de las bases, las apps y el balanceador. Hoy el agente usa `kubectl`, que por el gateway no tiene.
 - **Encender una máquina apagada** desde stardust (DigitalOcean `power_on`, y su equivalente en las otras nubes), en dos pasos con id.
 - **Quitar el bucket de los backups y su llave** (`spaces_setup` y `cloudflare_setup` los crean; nada los borra), en dos pasos con id. Avisar si hay copias dentro.
 - **`estimate` con el bucket de los backups** cuando el spec tiene bases.

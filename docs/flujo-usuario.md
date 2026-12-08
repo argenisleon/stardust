@@ -150,7 +150,7 @@ Un Claude Code nuevo, sin nada de esta conversación ni de la configuración de 
 Lo que encontró, de más a menos grave:
 
 - **`credentials` sin salida.** Un cliente sin persona delante (`claude -p`) rechaza solo abrir la página, sin mostrar nada; stardust respondía "no se abrió" y el agente no tenía cómo dar el enlace. Arreglado: el mensaje dice que pida el enlace con `showLink: true`, y el skill lo explica (también para `app_secrets_edit`).
-- **No hay herramienta de estado.** Para diagnosticar, el agente usó `kubectl` con el kubeconfig del disco; por el gateway del equipo no podría.
+- **No había herramienta de estado.** Para diagnosticar, el agente usó `kubectl` con el kubeconfig del disco; por el gateway del equipo no podría. Hecho: `status` (MCP, CLI y gateway con el rol `viewer`), y el skill de despliegue la llama primero cuando algo deja de funcionar. Probado el mismo día en DigitalOcean (`st-test`, 1 nodo de control y 1 de trabajo, una app de 2 réplicas y un Redis): sano, dijo que todo estaba bien; con el nodo de trabajo apagado, a los 2 min 30 s, lo marcó `NOT READY` y fuera de servicio por el vigía, la app 0 de 2 y el Redis 0 de 1, y por qué esperaba cada pod; encendido, todo de vuelta a los 2 min 30 s. `destroy` borró los 12 recursos y el disco.
 - **Encender una máquina** se lo pidió a la persona en el panel, aunque stardust tiene el token que puede hacerlo.
 - **El bucket de los backups y su llave** los crea `spaces_setup`, pero nada los borra: la persona tiene que ir al panel.
 - **`estimate` no incluye el bucket de los backups** (5 USD al mes en Spaces); el agente lo añadió por su cuenta.

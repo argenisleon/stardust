@@ -108,6 +108,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-08 | Tokens limitados de la cache: el de la cache con solo sus permisos (crear, cambiar y borrar), y un clúster desplegado con un token que solo lee imágenes | DigitalOcean, nyc3 | Los dos alcanzan; crear una imagen con el de despliegue da 403 | [tokens.md](tokens.md#digitalocean_token-de-una-cache) |
 | 2026-12-08 | Avisos de las métricas y tres clústeres en un testigo, por el MCP: volumen lleno, base caída, contenedor en bucle, nodo apagado | DigitalOcean, sfo3 (testigo) + nyc3 | Cada aviso llegó y se resolvió; un clúster con su único nodo caído no enviaba nada y `platform_apply` fallaba (corregidos); testigo al 48 % de memoria con tres | [telemetria.md](telemetria.md#avisos-y-tres-clústeres-en-un-testigo) |
 | 2026-12-08 | Un usuario nuevo con solo los skills y el MCP: diseño, tokens, despliegue de una app con PostgreSQL, un nodo apagado y borrado | DigitalOcean, nyc3 | Todo el ciclo funcionó; encontró que `credentials` no tenía salida en un cliente sin persona (arreglado) y 5 mejoras | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
+| 2026-12-08 | `status`: un clúster sano, con su nodo de trabajo apagado y de vuelta | DigitalOcean, nyc3 | Vio el nodo apagado y la marca del vigía, la app y el Redis sin réplicas listas y por qué esperaba cada pod; todo bien al volver | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
 
 ## Sin probar todavía
 
