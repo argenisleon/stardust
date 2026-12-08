@@ -14,6 +14,8 @@ export interface ProviderInfo {
   currency: "USD" | "EUR";
   sizes: Record<Size, InstanceType>;
   loadBalancer: { type?: string; monthly: number };
+  /** Price of restricting who reaches the API load balancer, where it is billed apart. */
+  apiFilter?: { monthlyPolicy: number; monthlyRule: number };
   /** Regions known to work; others are passed through with a warning. */
   regions: string[];
   /** Regions billed above list price, as a multiplier. */
@@ -136,6 +138,8 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
         large: { type: "e2-custom-8-16384", vcpu: 8, ramGb: 16, diskGb: 50, monthly: 169.6 },
       },
       loadBalancer: { monthly: 18.25 },
+      // Cloud Armor, in front of the API load balancer.
+      apiFilter: { monthlyPolicy: 5, monthlyRule: 1 },
       regions: ["us-central1", "us-east1", "europe-west1", "europe-west3", "southamerica-east1"],
       regionPriceFactor: { "europe-west1": 1.1, "europe-west3": 1.29, "southamerica-east1": 1.59 },
       installDisk: "/dev/sda",
@@ -177,3 +181,6 @@ export function nodeMonthly(provider: Provider, size: Size, region: string): num
 export function nodeExtrasMonthly(provider: Provider): number {
   return (CATALOG.providers[provider].perNode ?? []).reduce((sum, e) => sum + e.monthly, 0);
 }
+
+/** Google allows this many address ranges in one rule of an access policy. */
+export const ARMOR_RANGES_PER_RULE = 10;

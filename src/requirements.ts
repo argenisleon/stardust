@@ -66,6 +66,8 @@ const GCP_ROLES: Record<string, string> = {
   google_compute_instance: "roles/compute.instanceAdmin.v1",
   google_compute_instance_group: "roles/compute.instanceAdmin.v1",
   google_compute_firewall: "roles/compute.securityAdmin",
+  // Who may reach the API load balancer (Cloud Armor).
+  google_compute_security_policy: "roles/compute.securityAdmin",
   // The address each node keeps: publicIpAdmin is enough, and it is part of loadBalancerAdmin when the spec has one.
   google_compute_address: "roles/compute.publicIpAdmin",
   google_compute_global_address: "roles/compute.loadBalancerAdmin",
@@ -249,7 +251,8 @@ export const GCP_FIREWALL_ROLE = {
   id: "stardustFirewallRules",
   name: "projects/GOOGLE_PROJECT/roles/stardustFirewallRules",
   title: "stardust firewall rules",
-  permissions: ["compute.firewalls.update", "compute.networks.updatePolicy"],
+  // securityPolicies.update: the policy of the API load balancer lists every node too. Not measured in a real test yet.
+  permissions: ["compute.firewalls.update", "compute.networks.updatePolicy", "compute.securityPolicies.update"],
 };
 
 function autoscalerCredential(d: Deploy): Requirement {

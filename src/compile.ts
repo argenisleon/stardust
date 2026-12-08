@@ -1,4 +1,4 @@
-import { ADDONS, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
+import { ADDONS, ARMOR_RANGES_PER_RULE, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 import { cacheImageName, MIRROR_VAR } from "./cache/spec.js";
 import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
@@ -53,6 +53,8 @@ const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
  * with the patches below. Newer Talos versions still read this format.
  */
 const TALOS_CONFIG_FORMAT = "v1.11.0";
+
+const chunks = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /** The longest a crashing container waits before its next restart (Kubernetes' own is 300 s). */
 const MAX_RESTART_WAIT = "30s";
@@ -426,6 +428,20 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         named_port: lb.ports.map((p) => ({ name: `tcp${p.target}`, port: p.target })),
       });
       res("google_compute_global_address", lb.key, { name: lb.name });
+      if (lb.kind === "api") {
+        // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
+        const allowed = [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)];
+        const rule = (action: string, priority: number, ranges: string[], description: string) => ({
+          action, priority, description, match: [{ versioned_expr: "SRC_IPS_V1", config: [{ src_ip_ranges: ranges }] }],
+        });
+        res("google_compute_security_policy", lb.key, {
+          name: lb.name,
+          rule: [
+            ...chunks(allowed, ARMOR_RANGES_PER_RULE).map((ranges, i) => rule("allow", 1000 + i, ranges, "Administrators and nodes")),
+            rule("deny(403)", 2147483647, ["*"], "Everyone else"),
+          ],
+        });
+      }
       for (const p of lb.ports) {
         const key = `${lb.key}_${p.listen}`;
         const name = `${lb.name}-${p.listen}`;
@@ -437,6 +453,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           // Stardust already drains the node and waits for the balancer before that.
           connection_draining_timeout_sec: DETACH_SECONDS,
           health_checks: [`\${google_compute_health_check.${key}.id}`],
+          ...(lb.kind === "api" ? { security_policy: `\${google_compute_security_policy.${lb.key}.id}` } : {}),
           backend: [{ group: `\${google_compute_instance_group.${lb.key}.self_link}` }],
         });
         res("google_compute_target_tcp_proxy", key, { name, backend_service: `\${google_compute_backend_service.${key}.id}` });

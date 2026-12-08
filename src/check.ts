@@ -134,7 +134,7 @@ async function checkVultrVolumes(token: string, request: Fetch): Promise<CheckRe
 // Each node has its own reserved address, and the firewall rules list every node's address, so the autoscaler
 // creates addresses and updates the rules too (seen on 2026-12-07), without creating or deleting rules.
 const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group", "google_compute_address"];
-const AUTOSCALER_UPDATES = ["google_compute_firewall"];
+const AUTOSCALER_UPDATES = ["google_compute_firewall", "google_compute_security_policy"];
 const autoscalerAsks = (resource: string, permission: string) =>
   AUTOSCALER_CHANGES.includes(resource) || permission.endsWith(".get") ||
   (AUTOSCALER_UPDATES.includes(resource) && !/\.(create|delete)$/.test(permission));
@@ -207,6 +207,7 @@ const GCP_PERMISSIONS: Record<string, string[]> = {
   google_compute_global_address: ["compute.globalAddresses.create", "compute.globalAddresses.get", "compute.globalAddresses.delete", "compute.globalAddresses.use"],
   google_compute_global_forwarding_rule: ["compute.globalForwardingRules.create", "compute.globalForwardingRules.get", "compute.globalForwardingRules.delete"],
   google_compute_backend_service: ["compute.backendServices.create", "compute.backendServices.get", "compute.backendServices.delete", "compute.backendServices.update", "compute.backendServices.use"],
+  google_compute_security_policy: ["compute.securityPolicies.create", "compute.securityPolicies.get", "compute.securityPolicies.delete", "compute.securityPolicies.update", "compute.securityPolicies.use", "compute.backendServices.setSecurityPolicy"],
   google_compute_health_check: ["compute.healthChecks.create", "compute.healthChecks.get", "compute.healthChecks.delete", "compute.healthChecks.useReadOnly"],
   google_compute_target_tcp_proxy: ["compute.targetTcpProxies.create", "compute.targetTcpProxies.get", "compute.targetTcpProxies.delete", "compute.targetTcpProxies.use"],
 };

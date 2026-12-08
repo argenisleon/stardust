@@ -63,8 +63,7 @@ test("lint reports deploy blockers and risks", () => {
   assert.match(messages(base("hetzner", "nbg1", 3)), /warning: On Hetzner.*without applying adminCidrs/);
   assert.doesNotMatch(messages(base("hetzner", "nbg1", 1)), /without applying adminCidrs/, "no API load balancer");
   assert.match(messages(base("vultr", "scl", 3)), /warning: On Vultr.*has not been tested/);
-  assert.match(messages(base("gcp", "us-central1", 3)), /warning: .*without applying adminCidrs/);
-  assert.doesNotMatch(messages(base("gcp", "us-central1", 1)), /without applying adminCidrs/, "no API load balancer");
+  assert.doesNotMatch(messages(base("gcp", "us-central1", 3)), /without applying adminCidrs/, "an access policy applies them");
 });
 
 test("estimates cost per currency, including regional surcharges", () => {
@@ -220,6 +219,28 @@ test("the API load balancer on Vultr only lets administrators and nodes in", () 
   assert.equal(lbs.lb_web.firewall_rules, undefined, "applications stay public");
 });
 
+test("the API load balancer on Google Cloud only lets administrators and nodes in", () => {
+  const tf = compile(example("gcp-ha")) as any;
+  const policies = tf.resource.google_compute_security_policy;
+  assert.deepEqual(Object.keys(policies), ["lb_api"], "applications stay public");
+  const ranges = policies.lb_api.rule.map((r: any) => [r.action, r.priority, r.match[0].config[0].src_ip_ranges]);
+  assert.deepEqual(ranges, [
+    ["allow", 1000, ["203.0.113.7/32", ...["cp_1", "cp_2", "cp_3", "web_1", "web_2"].map((k) => "$" + `{google_compute_address.${k}.address}/32`)]],
+    ["deny(403)", 2147483647, ["*"]],
+  ]);
+  const backends = tf.resource.google_compute_backend_service;
+  assert.equal(backends.lb_api_443.security_policy, "$" + "{google_compute_security_policy.lb_api.id}");
+  assert.equal(backends.lb_web_443.security_policy, undefined);
+
+  // Google allows 10 ranges per rule.
+  const big = example("gcp-ha");
+  big.pools[0]!.autoscale = undefined;
+  big.pools[0]!.count = 20;
+  const rules = (compile(big) as any).resource.google_compute_security_policy.lb_api.rule;
+  assert.deepEqual(rules.map((r: any) => r.match[0].config[0].src_ip_ranges.length), [10, 10, 4, 1]);
+  assert.equal(new Set(rules.map((r: any) => r.priority)).size, rules.length);
+});
+
 test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {
   const tf = compile(example("gcp-ha")) as any;
   assert.deepEqual(tf.provider.google, { region: "us-central1", zone: "us-central1-a" });
@@ -245,8 +266,8 @@ test("cost counts what Google bills apart from the machine", () => {
   const e = estimate(example("gcp-ha"));
   assert.ok(e.lines.some((l) => /public IPv4 address/.test(l.item) && l.quantity === 5));
   assert.ok(e.lines.some((l) => /50 GB disk/.test(l.item) && l.quantity === 5));
-  // 5 machines + 5 addresses + 5 disks + 2 load balancers
-  assert.equal(e.totals.USD, Math.round((5 * 42.4 + 5 * 3.65 + 5 * 5 + 2 * 18.25) * 100) / 100);
+  // 5 machines + 5 addresses + 5 disks + 2 load balancers + 1 access policy with 2 rules
+  assert.equal(e.totals.USD, Math.round((5 * 42.4 + 5 * 3.65 + 5 * 5 + 2 * 18.25 + 5 + 2 * 1) * 100) / 100);
   assert.equal(e.range!.max, Math.round((e.totals.USD! + 4 * (42.4 + 3.65 + 5)) * 100) / 100);
 });
 

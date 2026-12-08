@@ -25,7 +25,7 @@ export function lint(spec: Spec): Finding[] {
     findings.push({ level: "warning", message: "Single control plane node: the cluster stops being manageable if that machine fails. Use 3 for production." });
   }
   if (expandLbs(spec).some((lb) => lb.kind === "api")) {
-    if (spec.provider === "gcp" || spec.provider === "hetzner") {
+    if (spec.provider === "hetzner") {
       findings.push({ level: "warning", message: `On ${info.label} the load balancer publishes the Kubernetes API to the internet without applying adminCidrs; only its credentials protect it.` });
     }
     if (spec.provider === "vultr") {

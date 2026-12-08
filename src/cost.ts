@@ -1,4 +1,4 @@
-import { CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
+import { ARMOR_RANGES_PER_RULE, CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
 import { diskOf } from "./disks.js";
 import { expandLbs, type Provider, type Spec } from "./spec.js";
 import { TELEMETRY_MACHINE } from "./witness/spec.js";
@@ -50,6 +50,11 @@ export function estimate(spec: Spec): Estimate {
   for (const extra of CATALOG.providers[spec.provider].perNode ?? []) add(`${extra.item}, one per node`, spec.provider, nodeCount, extra.monthly);
   for (const lb of expandLbs(spec)) {
     add(`load balancer ${lb.name}`, lb.provider, 1, CATALOG.providers[lb.provider].loadBalancer.monthly);
+    const filter = CATALOG.providers[lb.provider].apiFilter;
+    if (filter && lb.kind === "api") {
+      const rules = Math.ceil((spec.adminCidrs.length + nodeCount) / ARMOR_RANGES_PER_RULE) + 1;
+      add(`access policy of ${lb.name} (${rules} rules)`, lb.provider, 1, filter.monthlyPolicy + rules * filter.monthlyRule);
+    }
   }
   // The disks of the databases of the platform; the storage of their backups is billed apart.
   for (const db of spec.platform?.mysql ?? []) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, DISK_GIB_MONTHLY);
