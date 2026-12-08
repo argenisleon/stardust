@@ -75,6 +75,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Suplente en otra nube: principal en DigitalOcean, suplente en Vultr, PostgreSQL en sincronía y `failover` con el principal apagado | DigitalOcean nyc3 + Vultr ewr | Copia creada en 2 min 40 s; `failover` en 142 s; 101 de 101 filas | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | 2026-12-07 | Suplente en otra nube con apps, balanceadores, DNS de un testigo, `failover` y la vuelta | DigitalOcean nyc3 / sfo3 + Vultr ewr + Cloudflare | DNS en Vultr a los 26 s; `failover` en 139 s; el viejo principal volvió como suplente en 2 min 39 s | [standby.md](standby.md#con-apps-visitantes-y-la-vuelta) |
 | 2026-12-07 | Suplente en otra nube con MySQL, avisos del testigo por ntfy y un clúster de Vultr con los usuarios de `vultr_setup` | DigitalOcean nyc3 / sfo3 + Vultr ewr | "Sin sincronía" a los 17 s, "resuelto" a los 54 s, "no responde" a los 2 min 46 s; `failover` en 113 s sin perder filas. Encontró y arregló dos fallos de *Access Control* en `vultr_setup`, comprobados después con dos clústeres nuevos | [standby.md](standby.md#con-mysql-y-los-avisos-del-testigo) |
+| 2026-12-07 | Primer despliegue en Google Cloud con cuentas de servicio limitadas: 3 nodos de control tras el balanceador, balanceador del grupo, autoescalado de ida y vuelta, `destroy` | Google Cloud, us-central1 | 35 recursos en 5 min 32 s; nodo nuevo en `Ready` en 2 min. Encontró que al autoscaler le faltaban los permisos de direcciones y de firewall, y que `check` no lo veía | [google-cloud.md](google-cloud.md#probado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -107,6 +108,6 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Vultr: MySQL creado allí desde cero, copias diarias de una base propia, balanceador del API, `rollout`, autoescalado, 3 nodos de control, regiones con HDD | [vultr.md](vultr.md#probado) |
 | Volúmenes en Hetzner y Google Cloud | [volumenes.md](volumenes.md#fases) |
 | Token de Cloudflare para el balanceador usado en un balanceador real (se creó, pero Load Balancing es de pago); llave de backups escribiendo (se probó leyendo) | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
-| Tokens limitados en Hetzner y Google Cloud | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
-| Google Cloud en real (solo pasa `tofu validate`) | [google-cloud.md](google-cloud.md) |
+| Tokens limitados en Hetzner | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
+| Google Cloud: volúmenes, apps, bases de datos, `rollout`, cambio de tamaño | [google-cloud.md](google-cloud.md#probado) |
 | Hetzner en real: [primer-despliegue.md](primer-despliegue.md) no anota ningún resultado | [primer-despliegue.md](primer-despliegue.md) |

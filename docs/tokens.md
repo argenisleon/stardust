@@ -199,7 +199,7 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 | Token | Roles en el proyecto |
 |---|---|
 | `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin`, y `roles/compute.loadBalancerAdmin` si el spec tiene balanceador |
-| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1` y `roles/compute.viewer` |
+| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.securityAdmin` (las reglas de firewall listan la dirección de cada nodo) y `roles/compute.viewer` |
 
 `GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
 
@@ -281,6 +281,8 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | Vultr, despliegue | **Probado con exactamente la lista** el 2026-12-07, con el usuario que crea `vultr_setup` (sin balanceador): `apply` y `destroy`. Antes, ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
 | Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. El mismo día, con el usuario aparte que crea `vultr_setup`, limitado a exactamente `block storage`, `instances` y VFS: crear, conectar y borrar un disco funcionó. |
 | Vultr, autoscaler | Creada por `vultr_setup` el 2026-12-07 con solo `instances`, y leyó las instancias; sin probar en un clúster que crezca. |
-| Hetzner, Google Cloud | Sin probar con tokens limitados. |
+| Google Cloud, despliegue | **Probado con exactamente la lista** el 2026-12-07 (clúster `gt1`, con balanceadores): `apply` y `destroy`. |
+| Google Cloud, autoscaler | **Probado** el 2026-12-07 (clúster `gt1`): creó y borró un nodo. Con solo `instanceAdmin.v1` y `viewer` no pudo crecer: le faltaban `compute.addresses.create` y `compute.firewalls.update`. |
+| Hetzner | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
 | Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`). La que crea `cloudflare_setup` está limitada a su bucket: probado el 2026-12-07, otro bucket le respondió `AccessDenied`. |

@@ -2,7 +2,7 @@
 
 Stardust usa Google Cloud como máquinas planas: instancias de Compute Engine, reglas de firewall, direcciones IP y un balanceador. No usa GKE ni grupos de instancias gestionados.
 
-> **Sin probar en real.** La configuración generada pasa `tofu validate` contra el proveedor de Google, pero nunca se ha desplegado. Los puntos más inciertos están al final.
+> **Probado en real el 2026-12-07** (ver [Probado](#probado)): despliegue con 3 nodos de plano de control detrás del balanceador, balanceador de un grupo, autoescalado de ida y vuelta, y `destroy`.
 
 ## En qué se diferencia de Hetzner, Vultr y DigitalOcean
 
@@ -22,7 +22,7 @@ Por nodo se suman unos 3,65 USD de IP pública y 5 USD de disco (50 GB). Cada ba
 
 ## 1. Credenciales
 
-Cree una cuenta de servicio con los roles de [`tokens.md`](tokens.md#google-cloud) en el proyecto (o *Compute Admin*, más amplio, para una prueba) y descargue su clave en JSON.
+Cree una cuenta de servicio con los roles de [`tokens.md`](tokens.md#google-cloud) en el proyecto (o *Compute Admin*, más amplio, para una prueba) y descargue su clave en JSON. Con escalado automático, otra cuenta de servicio para el autoscaler. El proyecto necesita la facturación activada y las APIs de Compute Engine y de Cloud Resource Manager (`gcloud services enable compute.googleapis.com cloudresourcemanager.googleapis.com`); `check` usa la segunda para comprobar los permisos.
 
 ```bash
 export GOOGLE_PROJECT=mi-proyecto
@@ -69,10 +69,27 @@ bun run cli -- apply    stardust.yaml --plan-id <planId>
 
 El resto (comprobar, escalar con `rollout`, borrar con `destroy`) es igual que en [la guía de Hetzner](primer-despliegue.md), desde el paso 5.
 
+## Probado
+
+**2026-12-07**, proyecto nuevo `stardust-pruebas`, us-central1, spec como `examples/gcp-ha.yaml` (3 nodos de control `small`, grupo `web` de 2 a 4 con balanceador en el 443), con las dos cuentas de servicio limitadas a los roles de `requirements`:
+
+- **Preparación:** subir la imagen de Talos (237 MB) e importarla tardó unos 3 minutos. `check` dio las dos cuentas por buenas.
+- **`apply`:** 35 recursos en 5 min 32 s; los 5 nodos en `Ready` al terminar. La API respondió `/readyz` a través del balanceador en el 443, con todos los pods en marcha.
+- **Disco de instalación:** `/dev/sda`, como se suponía. La red `default` del proyecto funcionó tal cual.
+- **Balanceador del grupo:** una app en el NodePort 30443 respondió en la IP del balanceador, puerto 443, al segundo intento (unos 15 s); los 2 nodos `HEALTHY`.
+- **Autoescalado hacia arriba:** con un pod pendiente, el autoscaler pidió un tercer nodo. **Falló dos veces por permisos**, que no tenía su cuenta: crear la dirección reservada del nodo (`compute.addresses.create`) y actualizar las reglas de firewall, que listan la IP de cada nodo (`compute.firewalls.update`). `check` no lo vio porque daba esos recursos por solo lectura para el autoscaler. Arreglado en `requirements` y `check` (`roles/compute.publicIpAdmin` y `roles/compute.securityAdmin`). Con ellos, `gt1-web-3` quedó en `Ready` a los 2 min y el pod pendiente arrancó.
+- **Autoescalado hacia abajo:** sin carga, el autoscaler quitó `gt1-web-3` a los 10 minutos; la máquina, su dirección y su nodo de Kubernetes se borraron unos 8 minutos después. El primer intento falló porque Google espera 300 s (`connectionDraining` del backend) antes de sacar la máquina del grupo y OpenTofu se rindió a los 6 minutos; el siguiente intento terminó. El balanceador siguió respondiendo durante todo el proceso.
+- **`destroy`:** 35 de 35 recursos en 2 min 43 s; no quedó ninguna máquina, dirección, disco, firewall ni pieza de balanceador. Queda la imagen de Talos del proyecto (unos centavos al mes), para la próxima prueba.
+
+Lo que encontró, además de los permisos:
+
+- Si el autoscaler no puede crear un nodo, Cluster Autoscaler deshace el aumento a los 15 minutos y lo intenta de nuevo pasados 5. Mientras tanto registra `Nodegroup is nil for node "stardust://..."`: el agente no reconoce un nodo que aún no existe por su id de proveedor (sí al borrarlo). No impidió nada.
+- El agente llega a la API de Talos de los nodos nuevos: el autoscaler funcionó sin cambios.
+
+Sin probar en Google: volúmenes (`platform.storage`), apps, bases de datos, `rollout`, cambio de tamaño, otras regiones y precios fuera de Estados Unidos.
+
 ## Lo más incierto
 
-- **Disco de instalación.** Se asume `/dev/sda`; no está confirmado en la documentación de Talos para Google Cloud.
 - **Red por defecto.** Se usa la red `default` del proyecto. Si su organización la eliminó, el despliegue falla.
-- **Balanceador.** Sigue el diseño de la guía de Talos (proxy TCP sobre un grupo de instancias no gestionado), pero no se ha probado. Los puertos de un balanceador de grupo deben estar entre los que admite el proxy TCP de Google (80 y 443 funcionan).
-- **Agente de escalado automático.** Desde un pod llega a la API de Talos de los nodos por su IP pública; no se ha comprobado en Google.
+- **Puertos del balanceador.** Los de un balanceador de grupo deben estar entre los que admite el proxy TCP de Google (80 y 443 funcionan; 443 probado).
 - **Precios de tipos a medida fuera de Estados Unidos.** El recargo regional se tomó de los tipos predefinidos.

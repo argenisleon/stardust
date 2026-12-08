@@ -208,9 +208,11 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
     note: "The key of another Vultr user with only these permissions; in Access Control allow only the addresses of the nodes.",
   }),
   gcp: () => ({
-    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.viewer"],
+    // Measured on Google Cloud on 2026-12-07: every node has a reserved address, which instanceAdmin cannot create,
+    // and the firewall rules list every node's address, so a node added or removed updates them.
+    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.publicIpAdmin", "roles/compute.securityAdmin", "roles/compute.viewer"],
     create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
-    note: "The JSON key of another service account, with only these roles: it creates machines and reads the rest.",
+    note: "The JSON key of another service account, with only these roles: it creates machines and their addresses, updates the firewall rules to let them in, and reads the rest.",
   }),
 };
 

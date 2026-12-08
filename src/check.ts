@@ -129,7 +129,9 @@ async function checkVultrVolumes(token: string, request: Fetch): Promise<CheckRe
   return disks;
 }
 
-const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group"];
+// Each node has its own reserved address, and the firewall rules list every node's address, so the autoscaler
+// creates addresses and updates the rules too (seen on 2026-12-07).
+const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group", "google_compute_address", "google_compute_firewall"];
 
 /** The autoscaler token is kept in the cluster: its own, and nothing beyond what it needs. */
 async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[], request: Fetch): Promise<CheckResult> {
