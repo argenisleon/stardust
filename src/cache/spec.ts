@@ -6,13 +6,15 @@ import { Name, SpecError } from "../spec.js";
 /**
  * The cache: what a deployment downloads, kept in the provider's account while
  * the infrastructure exists, so a cluster is created again without downloading
- * it again (docs/cache.md). For now, the Talos image the machines boot from.
+ * it again (docs/cache.md): the Talos image the machines boot from and, with
+ * `registry`, the container images they pull.
  * Its spec is a file of its own, because every cluster that uses it points to it:
  *
  *   cache:
  *     name: cache
  *     provider: digitalocean
  *     regions: [nyc3]
+ *     registry: {}
  */
 
 const CACHE_PROVIDERS = ["digitalocean"] as const;
@@ -26,6 +28,12 @@ const CacheSchema = z.object({
     regions: z.array(z.string().min(1)).min(1),
     /** One image per version. The one stardust installs by default, when not given. */
     talosVersions: z.array(TalosVersion).min(1).default([CATALOG.talosVersion]),
+    /**
+     * A machine of its own that keeps a copy of the container images the
+     * clusters pull (registry.ts), on a volume of `disk` GiB, in the first of
+     * `regions`. A volume can grow but not shrink.
+     */
+    registry: z.object({ disk: z.number().int().min(10).max(1000).default(20) }).strict().optional(),
   }).strict(),
 }).strict();
 
@@ -60,6 +68,9 @@ export function parseCache(text: string): Cache {
  * has one cache per provider.
  */
 export const cacheImageName = (talosVersion: string): string => `stardust-talos-${talosVersion}`;
+
+/** The OpenTofu variable of a cluster that carries the machine configuration of the mirrors (registry.ts), or nothing. */
+export const MIRROR_VAR = "registry_mirrors";
 
 /** What DigitalOcean charges to keep a custom image, per GiB a month, and about what a Talos image takes (0.23 GiB, measured on 2026-12-07). */
 export const CACHE_IMAGE = { monthlyPerGiB: 0.06, gib: 0.25 };

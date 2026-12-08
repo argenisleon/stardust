@@ -94,6 +94,11 @@ El spec de una cache ([cache.md](cache.md)) guarda su token aparte del de los cl
 |---|---|
 | `image: create, read, update, delete` | Siempre |
 | `actions: read`, `regions: read` | Siempre |
+| `droplet: create, read, update, delete` | Con `registry`: la máquina del registro |
+| `reserved_ip: create, read, update, delete` | Con `registry`: su dirección fija |
+| `firewall: create, read, update, delete` | Con `registry` |
+| `block_storage: create, read, update, delete`, `block_storage_action: create, read` | Con `registry`: el volumen de las imágenes |
+| `sizes: read`, `vpc: read` | Con `registry` |
 
 **Sin medir todavía con un token limitado:** la prueba del 7 de diciembre de 2026 usó un token más amplio. La lista sale de lo que hace OpenTofu con la imagen.
 

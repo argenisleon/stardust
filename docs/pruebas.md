@@ -82,11 +82,13 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Los pasos de `apply` dentro del clúster, con el tiempo de cada uno, y un paso que falla | DigitalOcean, nyc3 | `apply` en 16 min 31 s (8 min 11 s las máquinas, 8 min 20 s los pasos); PostgreSQL, 5 min 21 s; el fallo nombró el paso y los que no se hicieron | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | 2026-12-07 | Cache: la imagen de Talos guardada en la cuenta, un clúster que arranca de ella, `destroy` del clúster y borrado de la cache | DigitalOcean, nyc3 | `apply` en 7 min 45 s contra 16 min 31 s sin cache; máquinas en 2 min 36 s contra 8 min 11 s; la imagen sobrevivió al `destroy` | [cache.md](cache.md#prueba) |
 | 2026-12-07 | Cuánto tardan los nodos en bajar las imágenes de contenedores en un `apply` completo | DigitalOcean, nyc3 | 23 imágenes, 1.36 GB, de 4 registros; cerca de 100 s de los 5 min 22 s de los pasos | [cache.md](cache.md#cuánto-tardan-las-descargas-de-contenedores) |
+| 2026-12-07 | Registro de la cache: una máquina que guarda copia de las imágenes de contenedores; el clúster desplegado con el registro vacío y lleno, y el registro sin salida a internet | DigitalOcean, nyc3 | No acelera (8 min 34 s y 8 min 28 s contra 8 min 6 s); sin internet sirvió las 23 imágenes guardadas | [cache.md](cache.md#prueba-del-registro) |
 
 ## Sin probar todavía
 
 | Qué | Dónde |
 |---|---|
+| Registro de la cache: un despliegue con los registros de origen caídos, una imagen privada, la máquina apagada, reemplazarla, y el disco lleno | [cache.md](cache.md#prueba-del-registro) |
 | Cache: token limitado, clúster con solo `image: read`, dos clústeres a la vez, `rollout`, y por el MCP | [cache.md](cache.md#prueba) |
 | Los pasos de `apply`: un fallo en un paso de la plataforma, y los pasos en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |

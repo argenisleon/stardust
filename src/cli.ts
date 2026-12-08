@@ -357,9 +357,9 @@ async function main(): Promise<void> {
     case "plan": {
       check(spec);
       // Before anything is planned: the cache it names must keep its image where its machines are.
-      const cache = await (await import("./cache/index.js")).cacheOf(spec, path.dirname(path.resolve(file)));
+      const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), engine.workdir(spec));
       const summary = await engine.plan(spec, engine.workdir(spec));
-      if (cache) console.error(`The machines boot from the Talos image that cache '${cache.name}' keeps in the account: none is uploaded for this cluster.`);
+      if (cache) console.error(cache);
       console.log(JSON.stringify(summary, null, 2));
       await ci.afterPlan(spec, values);
       const { describeClusterSteps } = await import("./cluster-steps.js");
@@ -692,7 +692,7 @@ async function main(): Promise<void> {
       const dir = engine.workdir(spec);
       const options = { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] };
       // New machines boot from the image of the cache it names: it must keep it where they are.
-      await (await import("./cache/index.js")).cacheOf(spec, path.dirname(path.resolve(file)));
+      await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), dir);
       const { plan: rollout } = await previewRollout(spec, dir, options);
       if (!values.run) {
         console.log(formatRollout(rollout));

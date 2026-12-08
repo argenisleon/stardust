@@ -260,8 +260,8 @@ server.registerTool(
       // What the platform needs is checked before any machine is created, as the CLI does.
       const platform = await stepsNote(parsed, dir);
       // And the cache it names must keep its image where its machines are.
-      const cache = await (await import("./cache/index.js")).cacheOf(parsed, baseDir);
-      if (cache) platform.unshift(`The machines boot from the Talos image that cache '${cache.name}' keeps in the account: none is uploaded for this cluster.`);
+      const cache = await (await import("./cache/index.js")).useCache(parsed, baseDir, dir);
+      if (cache) platform.unshift(cache);
       const summary = await engine.plan(parsed, dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
       return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
@@ -886,7 +886,7 @@ server.registerTool(
   "cache_plan",
   {
     title: "Cache plan",
-    description: "For a cache spec (it starts with cache:, docs/cache.md): the Talos image kept in the provider's account, so that every cluster naming it (cache: <file> in its spec) boots its machines from it instead of uploading its own, which takes 2 to 5 minutes of each first apply (measured: a full apply went from 16 min 31 s to 7 min 45 s). Plans creating or changing the cache and returns a plan id and what it costs a month. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the cache spec too. Offer a cache when the user will create clusters more than once in an account (test and production, a standby, redeploying after a loss); DigitalOcean only for now. Show the plan to the user before cache_apply.",
+    description: "For a cache spec (it starts with cache:, docs/cache.md): what a deployment downloads, kept in the provider's account. The Talos image, so that every cluster naming it (cache: <file> in its spec) boots its machines from it instead of uploading its own, which takes 2 to 5 minutes of each first apply (measured: a full apply went from 16 min 31 s to 7 min 45 s). Plans creating or changing the cache and returns a plan id and what it costs a month. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the cache spec too. With registry: {} in its spec it also creates a small machine that keeps a copy of the container images the clusters pull (about 8 USD a month). It does not make an apply faster (measured: the same, or a few seconds slower); what it gives is that a redeploy no longer depends on four outside registries answering: cut off from them, it served every image of a deployment. The nodes fall back to the registries when the machine does not answer, and private images are never kept in it. A cache with a registry is planned and applied from the folder its clusters are deployed from. Offer a cache when the user will create clusters more than once in an account (test and production, a standby, redeploying after a loss); DigitalOcean only for now. Show the plan to the user before cache_apply.",
     inputSchema: { specFile: cacheFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -1219,8 +1219,8 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   if (f.hasErrors) throw new Error(f.report);
   await loadCredentials(target);
   // The spec comes as text: the cache it names is read from the server's folder, where its clusters are deployed from.
-  await (await import("./cache/index.js")).cacheOf(target, process.cwd());
   const dir = engine.workdir(target);
+  await (await import("./cache/index.js")).useCache(target, process.cwd(), dir);
   return { target, dir, rollout: (await previewRollout(target, dir, opts)).plan };
 }
 

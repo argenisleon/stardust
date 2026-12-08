@@ -32,7 +32,7 @@ test("a cache spec keeps the default Talos version in its regions, and refuses w
   assert.throws(() => parseCache(cacheText().replace("digitalocean", "hetzner")), /Invalid cache spec/);
   assert.throws(() => parseCache(cacheText().replace("[nyc3, sfo3]", "[nyc3, nyc3]")), /'nyc3' is listed twice/);
   assert.throws(() => parseCache(cacheText("  talosVersions: [v1]\n")), /Talos version such as/);
-  assert.throws(() => parseCache(cacheText("  registry: {}\n")), /Invalid cache spec/);
+  assert.throws(() => parseCache(cacheText("  mirror: {}\n")), /Invalid cache spec/);
   assert.throws(() => parseCache("cache: [\n"), /not valid YAML/);
   assert.ok(isCacheText(cacheText()) && !isCacheText("name: cache\nprovider: digitalocean\n"));
 });
@@ -118,4 +118,74 @@ test("a cache is refused with autoscaled pools until the agent in the cluster re
   const errors = (rest: string) => lint(cluster(rest)).filter((f) => f.level === "error").map((f) => f.message).join("\n");
   assert.match(errors("cache: cache.yaml"), /autoscaled pools cannot take its Talos image from a cache yet/);
   assert.doesNotMatch(errors(""), /cache/);
+});
+
+test("a cache with a registry is a machine with one mirror per registry, a fixed address and a volume", async () => {
+  const { MIRRORS, registryConfig } = await import("../src/cache/registry.js");
+  const c = parseCache(cacheText("  registry: {}\n"));
+  assert.deepEqual(c.registry, { disk: 20 });
+  assert.throws(() => parseCache(cacheText("  registry: { disk: 5 }\n")), /Invalid cache spec/);
+  const compiled = compileCache(c);
+  const { resource } = parts(compiled);
+  assert.deepEqual([resource.digitalocean_volume!.registry!.size, resource.digitalocean_volume!.registry!.region], [20, "nyc3"]);
+  assert.deepEqual(resource.digitalocean_droplet!.registry!.volume_ids, ["${digitalocean_volume.registry.id}"]);
+  assert.equal(resource.digitalocean_firewall!.registry!.inbound_rule[0].port_range, "5001-5004");
+  assert.deepEqual(resource.tls_self_signed_cert!.registry!.ip_addresses, ["${digitalocean_reserved_ip.registry.ip_address}"]);
+  // SAFETY: compileCache declares this output when the cache has a registry.
+  assert.equal((compiled as { output: { registry: { sensitive: boolean } } }).output.registry.sensitive, true);
+
+  const userData: string = resource.digitalocean_droplet!.registry!.user_data;
+  const files = [...userData.matchAll(/- path: (\S+)\n.*\n.*\n  content: (\S+)/g)].map((m) => [m[1]!, m[2]!] as const);
+  const text = (p: string) => Buffer.from(files.find(([f]) => f === p)![1], "base64").toString();
+  assert.deepEqual(MIRRORS.map((m) => m.host), ["docker.io", "ghcr.io", "registry.k8s.io", "quay.io"]);
+  assert.match(text("/etc/stardust-cache/docker-io.yml"), /remoteurl: https:\/\/registry-1\.docker\.io\n  ttl: 0/);
+  assert.match(text("/etc/stardust-cache/ghcr-io.yml"), /addr: ":5002"[\s\S]*htpasswd/);
+  assert.match(text("/opt/stardust-cache/setup.sh"), /sha256sum -c -[\s\S]*enable --now stardust-registry@quay-io/);
+  assert.match(text("/opt/stardust-cache/setup.sh"), /scsi-0DO_Volume_stardust-cache-cache/);
+  assert.ok(files.find(([f]) => f.endsWith("htpasswd"))![1].includes("random_password.registry.bcrypt_hash"), "the password is not in the generated file");
+  assert.doesNotMatch(registryConfig(MIRRORS[0]!), /username|password/, "it mirrors without credentials: private images are not kept");
+
+  assert.equal(cacheCost(c).monthly, 0.25 * 0.06 + 6 + 2);
+  assert.equal(parts(compileCache(parseCache(cacheText()))).resource.digitalocean_droplet, undefined, "no machine without registry");
+  const scopes = cacheRequirements(c)[0]!.permissions;
+  assert.ok(scopes.includes("reserved_ip: create, read, update, delete") && scopes.some((p) => p.startsWith("block_storage:")));
+  const doc = readFileSync("docs/tokens.md", "utf8");
+  for (const p of scopes) assert.ok(doc.includes(`\`${p}\``), `${p} is not in docs/tokens.md`);
+});
+
+test("the nodes of a cluster with a cache take the mirrors as one more patch, when its registry gives one", async () => {
+  const { mirrorPatch } = await import("../src/cache/registry.js");
+  // SAFETY: the patch is plain JSON; the test reads the parts it names.
+  const patch = mirrorPatch({ address: "203.0.113.9", ca: "PEM", username: "stardust", password: "secret" }) as { machine: { registries: { mirrors: Record<string, any>; config: Record<string, any> } } };
+  assert.deepEqual(patch.machine.registries.mirrors["ghcr.io"], { endpoints: ["https://203.0.113.9:5002"] }, "no skipFallback: the registry itself is the way out");
+  assert.deepEqual(Object.keys(patch.machine.registries.mirrors), ["docker.io", "ghcr.io", "registry.k8s.io", "quay.io"]);
+  assert.deepEqual(patch.machine.registries.config["203.0.113.9:5001"], { tls: { ca: Buffer.from("PEM").toString("base64") }, auth: { username: "stardust", password: "secret" } });
+
+  // SAFETY: the compiled configuration is plain JSON.
+  const withCache = compile(cluster("cache: cache.yaml")) as { variable: Record<string, any>; locals: Record<string, string>; resource: Record<string, Record<string, any>> };
+  assert.deepEqual(withCache.variable.registry_mirrors, { type: "string", default: "", sensitive: true });
+  const applies = Object.values(withCache.resource.talos_machine_configuration_apply!);
+  assert.equal(applies[0]!.config_patches, '${concat([local.patch_0], var.registry_mirrors != "" ? [var.registry_mirrors] : [])}');
+  assert.match(withCache.locals.patch_0!, /"hostname":"shop-cp-1"/);
+  assert.equal(Object.keys(withCache.locals).length, applies.length);
+  const without = compile(cluster()) as { variable?: unknown; resource: Record<string, Record<string, any>> };
+  assert.ok(Array.isArray(Object.values(without.resource.talos_machine_configuration_apply!)[0]!.config_patches), "without a cache, as before");
+  assert.equal(without.variable, undefined);
+});
+
+test("applying a cache waits until every mirror of its registry answers with its password", async () => {
+  const { awaitRegistry } = await import("../src/cache/index.js");
+  const m = { address: "203.0.113.9", ca: "PEM", username: "stardust", password: "secret" };
+  const asked: string[] = [];
+  let boots = 2;
+  const request = (async (url: string, init: RequestInit) => {
+    asked.push(`${url} ${(init.headers as Record<string, string>).authorization}`);
+    if (url.includes(":5003") && boots-- > 0) throw new Error("connection refused");
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  assert.match(await awaitRegistry(m, { tries: 5, ms: 0 }, request), /answers at 203\.0\.113\.9, ports 5001 to 5004/);
+  assert.ok(asked[0]!.startsWith("https://203.0.113.9:5001/v2/ Basic "));
+  assert.equal(Buffer.from(asked[0]!.split("Basic ")[1]!, "base64").toString(), "stardust:secret");
+  const never = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
+  await assert.rejects(awaitRegistry(m, { tries: 1, ms: 0 }, never), /does not answer on port 5001, 5002, 5003, 5004.*The clusters still deploy/);
 });

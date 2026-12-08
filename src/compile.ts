@@ -1,6 +1,6 @@
 import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
-import { cacheImageName } from "./cache/spec.js";
+import { cacheImageName, MIRROR_VAR } from "./cache/spec.js";
 import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
 type Obj = Record<string, unknown>;
@@ -456,12 +456,20 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       config_patches: [JSON.stringify(clusterPatch)],
     });
   }
+  // With a cache, one more patch when its registry gives one (cache/registry.ts): the mirrors the node pulls through.
+  const local: Record<string, string> = {};
+  const withMirrors = (patch: string): string[] | string => {
+    if (!spec.cache) return [patch];
+    const name = `patch_${Object.keys(local).length}`;
+    local[name] = patch;
+    return `\${concat([local.${name}], var.${MIRROR_VAR} != "" ? [var.${MIRROR_VAR}] : [])}`;
+  };
   for (const n of nodes) {
     res("talos_machine_configuration_apply", n.key, {
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
-      config_patches: [JSON.stringify({
+      config_patches: withMirrors(JSON.stringify({
         machine: {
           install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },
           // On a private network the public address is not on the machine, so Talos must be told it answers there.
@@ -470,7 +478,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           // Lets the autoscaler match this Kubernetes node to its machine.
           kubelet: { extraArgs: { "provider-id": providerId(spec.name, n.name) } },
         },
-      })],
+      })),
     });
   }
   res("talos_machine_bootstrap", "this", {
@@ -505,7 +513,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     },
     // Credentials and project come from the environment; the location comes from the spec.
     ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
-    ...imageVariables(used),
+    // The mirrors of the cache's registry come from outside the spec: its address and password exist once it is created.
+    ...(spec.cache ? { variable: { [MIRROR_VAR]: { type: "string", default: "", sensitive: true } }, locals: local } : imageVariables(used)),
     ...(Object.keys(data).length ? { data } : {}),
     resource,
     output: {

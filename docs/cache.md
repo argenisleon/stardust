@@ -1,12 +1,13 @@
 # Cache
 
-> **[Probado en DigitalOcean](#prueba) el 7 de diciembre de 2026:** el mismo clúster que tardó 16 min 31 s sin cache se levantó en **7 min 45 s** con ella. Las máquinas pasaron de 8 min 11 s a 2 min 36 s. Solo DigitalOcean por ahora, y solo la imagen de Talos.
+> **[Probado en DigitalOcean](#prueba) el 7 de diciembre de 2026:** el mismo clúster que tardó 16 min 31 s sin cache se levantó en **7 min 45 s** con ella. Las máquinas pasaron de 8 min 11 s a 2 min 36 s. El [registro](#el-registro) no acelera el despliegue, pero sin salida a internet sirvió las 23 imágenes que había guardado. Solo DigitalOcean por ahora.
 
 La cache guarda en la cuenta del proveedor lo que un despliegue tiene que descargar, y lo deja ahí mientras exista la infraestructura. Así, crear un clúster de nuevo no vuelve a descargarlo, ni depende de que el origen responda en ese momento.
 
-Hoy guarda **la imagen de Talos** de la que arrancan las máquinas. Sin cache, cada clúster sube la suya a la cuenta, y eso tarda entre 2 y 5 minutos de cada primer `apply`. Con cache se sube una vez y todos los clústeres que la nombran arrancan de ella.
+Guarda dos cosas:
 
-Lo que viene después está en [TODO.md](../TODO.md): un registro espejo para las imágenes de contenedores, en una máquina propia de la cache.
+- **La imagen de Talos** de la que arrancan las máquinas. Sin cache, cada clúster sube la suya a la cuenta, y eso tarda entre 2 y 5 minutos de cada primer `apply`. Con cache se sube una vez y todos los clústeres que la nombran arrancan de ella.
+- **Las imágenes de contenedores**, si se le pide un [registro](#el-registro): una máquina propia que guarda copia de lo que bajan los nodos.
 
 ## Cómo se usa
 
@@ -39,6 +40,31 @@ region: nyc3
 `plan` dice entonces que las máquinas arrancan de la imagen de la cache, y ya no lista `digitalocean_custom_image.talos` entre lo que crea. Si la cache no guarda la versión de Talos del clúster o su región, `plan` se detiene y dice qué agregar.
 
 Por el MCP: `cache_plan` y `cache_apply`; `requirements`, `credentials` y `check` aceptan el spec de la cache.
+
+## El registro
+
+Cada pieza que corre en el clúster (PostgreSQL, Traefik, las apps) viene en una imagen de contenedor que los nodos bajan de un registro público. Un despliegue de stardust baja 23 imágenes de cuatro: `docker.io`, `ghcr.io`, `registry.k8s.io` y `quay.io`. Con `registry` en su spec, la cache tiene una máquina que guarda copia de esas imágenes:
+
+```yaml
+cache:
+  name: cache
+  provider: digitalocean
+  regions: [nyc3]
+  registry: {}        # o { disk: 40 }: GiB del disco de las imágenes; 20 por omisión
+```
+
+- **Para qué sirve:** para poder redesplegar sin depender de que esos cuatro registros respondan, ni del límite de descargas anónimas de `docker.io`. **No acelera el despliegue** ([medido](#prueba-del-registro)).
+- **Cómo funciona:** los nodos le piden cada imagen a ella primero. La primera vez, la máquina la baja del registro de origen y la guarda en su disco; después la sirve ella. Solo tiene lo que algún nodo ya pidió.
+- **Si no responde, el despliegue sigue:** los nodos van al registro de origen, como sin cache.
+- **Las imágenes privadas no se guardan:** copia sin credenciales, así que una imagen privada (sus apps en GHCR) no está en ella y los nodos la bajan de GHCR con el token del clúster, como siempre.
+- **Nadie más la usa:** responde solo con su contraseña y su certificado, que stardust genera y pone en la configuración de los nodos.
+- **Qué es:** una máquina `s-1vcpu-1gb` en la primera región de la cache, con una dirección fija y un disco propio. Corre el registro libre de Distribution, un proceso por cada registro de origen (puertos 5001 a 5004). Si la máquina se reemplaza, la dirección, el certificado, la contraseña y el disco se conservan, y los clústeres no cambian.
+- **Costo:** unos 8 USD al mes: 6 la máquina y 0.10 por GiB de disco.
+
+Dos cosas a tener en cuenta:
+
+- **La cache con registro se aplica desde la carpeta donde se despliegan sus clústeres.** El `plan` de un clúster lee de ahí la dirección y la contraseña; si no las encuentra, se detiene y lo dice.
+- **Agregar o quitar `registry` cambia la configuración de los nodos** de los clústeres que ya corren: hágalo con `rollout`. Sin probar todavía.
 
 ## Reglas
 
@@ -93,7 +119,31 @@ Para decidir si un registro espejo vale la pena, una segunda corrida igual (con 
 
 Conclusión: un registro espejo en la misma región ahorraría **alrededor de un minuto** de un despliegue de 8, si bajara las imágenes dos o tres veces más rápido. Su razón de ser no es la velocidad, sino no depender de cuatro registros ajenos al redesplegar, y del límite de descargas anónimas de `docker.io`.
 
-Sin probar:
+### Prueba del registro
+
+El mismo día y con el mismo spec, una cache con `registry: {}` y el clúster desplegado dos veces seguidas: la primera con el registro vacío, la segunda ya lleno.
+
+| | Sin registro | Registro vacío | Registro lleno |
+|---|---|---|---|
+| `apply` completo | 8 min 6 s | 8 min 34 s | 8 min 28 s |
+| Descargas, sumando los 3 nodos | 189 s | 266 s | 236 s |
+
+- Crear la cache con su registro tardó 2 min 38 s, y los cuatro espejos respondieron al terminar.
+- **No acelera.** Bajar a través del registro fue igual o algo más lento, también ya lleno: es la máquina más pequeña sirviendo a tres nodos a la vez, y buena parte del tiempo de cada descarga es descomprimir en el nodo, que no cambia.
+- **Los nodos lo usaron:** el registro guardó las imágenes de los cuatro registros, también las que Talos baja al arrancar (`kubelet`, `etcd`, `kube-apiserver`). Los dos clústeres quedaron con todos sus pods corriendo.
+- **Sin contraseña no responde** (401). Una imagen que no existe o es privada da 404, que es lo que hace que el nodo vaya al origen.
+- **Sin salida a internet sirvió todo lo guardado.** Con el firewall de la máquina cerrando su salida, se le pidieron las 23 imágenes del despliegue como las piden los nodos: las 13 pedidas por su huella (`@sha256:...`) respondieron en menos de medio segundo, y las 10 pedidas por etiqueta respondieron tras 10 s, lo que tarda en dar por caído el origen. Una imagen nunca pedida dio 404.
+- Al borrar la cache se fueron sus 10 recursos; no quedó nada.
+
+Sin probar del registro:
+
+- Un despliegue completo con los registros de origen caídos de verdad: se probó pidiendo los manifiestos de cada imagen, no bajando cada capa ni levantando un clúster así.
+- Una app con imagen privada en GHCR en un clúster con registro.
+- La máquina del registro apagada durante un `apply` (los nodos deberían ir al origen).
+- Reemplazar la máquina conservando el disco, y agregar o quitar `registry` en un clúster que ya corre.
+- El disco lleno.
+
+Sin probar de la cache:
 
 - Un token limitado para la cache: la prueba usó uno más amplio, así que sus permisos no están medidos.
 - Un clúster con `cache` usando un token de despliegue que solo tenga `image: read`.

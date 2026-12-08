@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CATALOG } from "../catalog.js";
 import { EngineError, plannedChanges, tofu } from "../engine.js";
 import { parseSpec, SpecError, type Spec } from "../spec.js";
 import { SCHEMATIC } from "../talos-image.js";
-import { CACHE_IMAGE, cacheImageName, parseCache, type Cache } from "./spec.js";
+import { MIRRORS, mirrorPatch, REGISTRY_MACHINE, registryResources, type Mirror } from "./registry.js";
+import { CACHE_IMAGE, cacheImageName, MIRROR_VAR, parseCache, type Cache } from "./spec.js";
 
 /**
  * Creating, changing and deleting the cache, as plan and apply do for a
@@ -32,16 +33,19 @@ export function compileCache(c: Cache): Obj {
   const urls = Object.fromEntries(c.talosVersions.map((v) => [key(v), {
     talos_version: v, schematic_id: "${talos_image_factory_schematic.this.id}", platform: "digital-ocean", architecture: "amd64",
   }]));
+  const registry = c.registry ? registryResources(c) : undefined;
   return {
     terraform: {
       required_version: ">= 1.8.0",
       required_providers: {
         talos: { source: "siderolabs/talos", version: "~> 0.12" },
         digitalocean: { source: "digitalocean/digitalocean", version: "~> 2.109" },
+        ...registry?.providers,
       },
     },
-    resource: { talos_image_factory_schematic: { this: { schematic: SCHEMATIC } }, digitalocean_custom_image: images },
+    resource: { talos_image_factory_schematic: { this: { schematic: SCHEMATIC } }, digitalocean_custom_image: images, ...registry?.resource },
     data: { talos_image_factory_urls: urls },
+    ...(registry ? { output: registry.output } : {}),
   };
 }
 
@@ -54,10 +58,14 @@ export interface CachePlan {
   notes: string[];
 }
 
-/** About what keeping the images costs a month. */
+/** About what the cache costs a month: keeping the images and, with a registry, its machine and volume. */
 export function cacheCost(c: Cache): { monthly: number; currency: "USD"; line: string } {
-  const monthly = c.talosVersions.length * CACHE_IMAGE.gib * CACHE_IMAGE.monthlyPerGiB;
-  return { monthly, currency: "USD", line: `${c.talosVersions.length} Talos image(s) of about ${CACHE_IMAGE.gib} GiB, at ${CACHE_IMAGE.monthlyPerGiB.toFixed(2)} USD per GiB` };
+  const images = c.talosVersions.length * CACHE_IMAGE.gib * CACHE_IMAGE.monthlyPerGiB;
+  const lines = [`${c.talosVersions.length} Talos image(s) of about ${CACHE_IMAGE.gib} GiB, at ${CACHE_IMAGE.monthlyPerGiB.toFixed(2)} USD per GiB`];
+  if (!c.registry) return { monthly: images, currency: "USD", line: lines[0]! };
+  const volume = c.registry.disk * REGISTRY_MACHINE.volumeGiB;
+  lines.push(`the machine of the registry (${REGISTRY_MACHINE.type}): ${REGISTRY_MACHINE.monthly.toFixed(2)} USD`, `its volume of ${c.registry.disk} GiB: ${volume.toFixed(2)} USD`);
+  return { monthly: images + REGISTRY_MACHINE.monthly + volume, currency: "USD", line: lines.join("; ") };
 }
 
 /** Saves a plan of the cache. */
@@ -70,9 +78,20 @@ export async function planCache(c: Cache, dir = cacheDir(c)): Promise<CachePlan>
   const cost = cacheCost(c);
   plan.notes.push(`Cost: about ${cost.monthly.toFixed(2)} ${cost.currency} per month (${cost.line}), for as long as the cache exists.`);
   plan.notes.push(`Keeps Talos ${c.talosVersions.join(", ")} in ${c.regions.join(", ")}. Uploading an image takes 2 to 5 minutes, once.`);
+  plan.notes.push(...registryNotes(c, plan));
   const lost = [...plan.replace, ...plan.delete].filter((a) => a.startsWith("digitalocean_custom_image."));
   if (lost.length) plan.notes.push(...(await removalWarnings(c, path.dirname(dir))));
   return plan;
+}
+
+/** What the plan does to the registry: above all, whether the images it keeps are lost. */
+function registryNotes(c: Cache, plan: CachePlan): string[] {
+  const notes: string[] = [];
+  const gone = [...plan.replace, ...plan.delete];
+  if (gone.includes("digitalocean_volume.registry")) notes.push("WARNING: the volume of the registry is deleted, with every container image it keeps. They are fetched again when a node asks for them. A volume can grow but not shrink: give registry.disk back its size to keep it.");
+  else if (gone.includes("digitalocean_droplet.registry")) notes.push("The machine of the registry is replaced: for a few minutes the nodes pull from the registries themselves. Its address, certificate, password and volume stay, so the clusters need no change.");
+  if (c.registry) notes.push(`Registry: a machine in ${c.regions[0]} that keeps on ${c.registry.disk} GiB the images of ${MIRRORS.map((m) => m.host).join(", ")} the clusters pull. Private images are not kept in it.`);
+  return notes;
 }
 
 /** Applies the saved plan. */
@@ -85,7 +104,79 @@ export async function applyCache(c: Cache, planId: string, dir = cacheDir(c)): P
   }
   if (actual !== planId) throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Plan again and review it.`);
   await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", PLAN]);
-  return `The cache keeps Talos ${c.talosVersions.join(", ")} in ${c.regions.join(", ")}.`;
+  const kept = `The cache keeps Talos ${c.talosVersions.join(", ")} in ${c.regions.join(", ")}.`;
+  if (!c.registry) return kept;
+  const m = await mirrorOf(c, dir);
+  return `${kept}\n${await awaitRegistry(m)}`;
+}
+
+/** The address, certificate and password of the registry of a cache created from here. */
+export async function mirrorOf(c: Cache, dir = cacheDir(c)): Promise<Mirror> {
+  let out: { registry?: { value?: Mirror } };
+  try {
+    // SAFETY: the outputs are the ones compileCache declares; anything else is refused below.
+    out = JSON.parse(await tofu(dir, ["output", "-json", "-no-color"])) as typeof out;
+  } catch {
+    out = {};
+  }
+  const m = out.registry?.value;
+  if (!m?.address || !m.ca || !m.password) throw new SpecError(`The registry of cache '${c.name}' is not created from here (${dir}). Run cache_plan and cache_apply (stardust cache <file>) where it was created, or create it.`);
+  return m;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Waits until every mirror of the registry answers with its password: the machine installs it on its first boot. */
+export async function awaitRegistry(m: Mirror, wait = { tries: 60, ms: 10_000 }, request: typeof fetch = fetch): Promise<string> {
+  const authorization = `Basic ${Buffer.from(`${m.username}:${m.password}`).toString("base64")}`;
+  const answers = async (port: number) => {
+    try {
+      const res = await request(`https://${m.address}:${port}/v2/`, { headers: { authorization }, tls: { ca: m.ca }, signal: AbortSignal.timeout(10_000) });
+      return res.ok;
+    } catch {
+      // Still booting: cloud-init installs updates and the registry first.
+      return false;
+    }
+  };
+  for (let i = 0; ; i++) {
+    const down: number[] = [];
+    for (const r of MIRRORS) if (!(await answers(r.port))) down.push(r.port);
+    if (!down.length) return `Its registry answers at ${m.address}, ports ${MIRRORS[0]!.port} to ${MIRRORS.at(-1)!.port}.`;
+    if (i >= wait.tries) throw new EngineError(`The registry was created at ${m.address} but does not answer on port ${down.join(", ")} after ${Math.round((wait.tries * wait.ms) / 60_000)} minutes. Its console shows cloud-init's log. The clusters still deploy: their nodes pull from the registries themselves.`);
+    await sleep(wait.ms);
+  }
+}
+
+/**
+ * Before a cluster is planned: its cache checked (cacheOf) and, when the cache
+ * has a registry, its mirrors handed to OpenTofu. Returns what to tell who
+ * reads the plan, or nothing without a cache.
+ */
+export async function useCache(spec: Spec, baseDir: string, clusterDir: string): Promise<string | undefined> {
+  const c = await cacheOf(spec, baseDir);
+  const mirrored = await writeMirrorVars(c, clusterDir);
+  if (!c) return undefined;
+  return `The machines boot from the Talos image that cache '${c.name}' keeps in the account: none is uploaded for this cluster.${mirrored ? " They pull the container images through its registry, and from the registries themselves when it does not answer." : ""}`;
+}
+
+/** Where the cluster's plan reads the mirrors from: a file OpenTofu loads by itself, next to its configuration. */
+const MIRROR_VARS = "cache.auto.tfvars.json";
+
+/**
+ * Before the plan of a cluster: gives OpenTofu the machine configuration that
+ * makes its nodes pull through the registry of its cache, or takes it away
+ * when the cluster has no cache or its cache has no registry.
+ */
+async function writeMirrorVars(c: Cache | undefined, clusterDir: string, stardust = path.dirname(clusterDir)): Promise<boolean> {
+  const file = path.join(clusterDir, MIRROR_VARS);
+  if (!c?.registry) {
+    await rm(file, { force: true });
+    return false;
+  }
+  const m = await mirrorOf(c, path.join(stardust, `cache-${c.name}`));
+  await mkdir(clusterDir, { recursive: true });
+  await writeFile(file, JSON.stringify({ [MIRROR_VAR]: JSON.stringify(mirrorPatch(m)) }));
+  return true;
 }
 
 /** Deletes the cache: its images. */
@@ -117,6 +208,7 @@ export async function removalWarnings(c: Cache, stardust = path.join(process.cwd
     clusters.length
       ? `WARNING: ${clusters.join(", ")} (deployed from here) take the Talos image from a cache. Without it they cannot create a machine: a rollout, a node the autoscaler adds and a new apply fail. Take the cache line out of their specs first, or keep the cache.`
       : "No cluster deployed from here names a cache. One deployed from another computer that does could not create machines without it.",
+    ...(c.registry ? ["Its registry goes too, with the container images it keeps: the nodes pull from the registries themselves, as without a cache."] : []),
     `Cache '${c.name}' can be created again later with the same spec.`,
   ];
 }

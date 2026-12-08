@@ -429,8 +429,12 @@ export function requirements(spec: Spec): Requirement[] {
  */
 export function cacheRequirements(c: Cache): Requirement[] {
   return [{
-    name: "DIGITALOCEAN_TOKEN", purpose: `Keeps the Talos images of cache '${c.name}' in the account.`, kept: "local", secret: true,
-    permissions: ["image: create, read, update, delete", "actions: read", "regions: read"],
+    name: "DIGITALOCEAN_TOKEN", purpose: `Keeps the Talos images of cache '${c.name}' in the account${c.registry ? ", and creates the machine of its registry, with its address, firewall and volume" : ""}.`, kept: "local", secret: true,
+    permissions: [
+      "image: create, read, update, delete", "actions: read", "regions: read",
+      // The machine of the registry, its address, firewall and volume (cache/registry.ts): as the witness with telemetry.
+      ...(c.registry ? [`droplet: ${CRUD}`, `reserved_ip: ${CRUD}`, `firewall: ${CRUD}`, "block_storage: create, read, update, delete", "block_storage_action: create, read", "sizes: read", "vpc: read"] : []),
+    ],
     create: "https://cloud.digitalocean.com/account/api/tokens", note: "Choose \"Custom Scopes\". A token apart from the clusters': theirs only reads the image.",
   }];
 }
