@@ -31,6 +31,9 @@ const ControlPlane = z.strictObject({
   count: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
 });
 
+/** The bounds of an autoscale, of a pool's nodes or an app's replicas. */
+const AutoscaleBounds = { min: z.number().int().min(1).max(100), max: z.number().int().min(1).max(100) };
+
 const Pool = z.strictObject({
   name: Name,
   size: z.enum(SIZES).default("small"),
@@ -41,7 +44,7 @@ const Pool = z.strictObject({
    * bounds, according to the pods waiting for room. `count` is then only the
    * size at the first deployment.
    */
-  autoscale: z.strictObject({ min: z.number().int().min(1).max(100), max: z.number().int().min(1).max(100) }).optional(),
+  autoscale: z.strictObject(AutoscaleBounds).optional(),
 });
 
 /**
@@ -74,8 +77,7 @@ const App = z.strictObject({
   replicas: z.number().int().min(1).max(100).optional(),
   /** Adds and removes replicas to keep their CPU use near `cpuPercent` of what they ask for. */
   autoscale: z.strictObject({
-    min: z.number().int().min(1).max(100),
-    max: z.number().int().min(1).max(100),
+    ...AutoscaleBounds,
     cpuPercent: z.number().int().min(10).max(95).default(70),
   }).optional(),
   /** Path that answers 200 when a replica can take requests. Without it, an open port counts as ready. */
