@@ -59,8 +59,7 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 
 - **`gcp_setup` en un proyecto nuevo:** crear el proyecto y enlazar la facturación no se probó en real: la cuenta de `gcloud` de las pruebas no tiene *Billing Account User* en ninguna cuenta de facturación (el plan lo detecta y lo explica). Para probarlo, quien administra la facturación de `stardust-pruebas` le da ese rol, y se repite con un proyecto nuevo, que se borra al terminar.
 
-- **Despliegue sin balanceador:** las direcciones de los nodos piden `roles/compute.loadBalancerAdmin`; bastaría `roles/compute.publicIpAdmin`. Medirlo en una prueba.
-- **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-csi`), o solo sus claves. La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
+- **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7`, el rol a medida `stardustFirewallRules` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-volumes`, sin claves desde el 8 de diciembre). La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
 
 
 ## Para equipos

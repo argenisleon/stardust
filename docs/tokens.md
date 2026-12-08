@@ -219,7 +219,7 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 
 | Token | Roles en el proyecto |
 |---|---|
-| `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin`, y `roles/compute.loadBalancerAdmin` si el spec tiene balanceador |
+| `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin`, `roles/compute.publicIpAdmin` (la dirección reservada de cada nodo) y `roles/compute.loadBalancerAdmin` si el spec tiene balanceador |
 | `STARDUST_CSI_TOKEN` | Otra cuenta de servicio con `roles/compute.storageAdmin` (crea, amplía y borra discos) y `roles/compute.instanceAdmin.v1` (los conecta a las máquinas; sin él, `check` dice que faltan `compute.instances.attachDisk` y `detachDisk`) |
 | `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.viewer` y el rol a medida `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (las reglas de firewall listan la dirección de cada nodo) |
 

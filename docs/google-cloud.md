@@ -164,6 +164,14 @@ El suplente completo, con `failover` y el DNS de un testigo, se probó el 8 de d
 - Con las cuentas ya creadas, `gcp-setup` por el CLI para el principal `gsa` solo hizo una clave nueva para cada una. Una vez falló con `ECONNRESET` al leer la facturación, antes de crear nada; ahora las lecturas se reintentan.
 - Las claves se usaron en el suplente completo en Google ([standby.md](standby.md#en-google-cloud-con-el-dns-de-un-testigo)), sin fallos de permisos.
 
+### Despliegue sin balanceador, con `publicIpAdmin` en vez de `loadBalancerAdmin`
+
+**2026-12-08.** La cuenta de despliegue pedía `roles/compute.loadBalancerAdmin` aunque el clúster no tuviera balanceador, solo por la dirección reservada de cada nodo. Ahora pide `roles/compute.publicIpAdmin`, y `loadBalancerAdmin` solo con balanceador.
+
+- Se quitó `loadBalancerAdmin` a `stardust-deploy`. `gcp_setup` para el clúster `gnl` (1 nodo de control y 1 `web`, sin balanceador) dijo que solo le faltaba `publicIpAdmin`, se lo dio e hizo una clave nueva.
+- `check` falló justo después con "Google does not accept this key": una clave nueva tarda unos segundos en valer. Arreglado: `gcp_setup` espera hasta que Google acepta cada clave.
+- `apply`: 13 recursos en 1 min 55 s, sin ningún error de permisos; los 2 nodos en `Ready` 1 minuto después. `destroy`: 13 recursos en 56 s. No quedó nada.
+
 ## Lo más incierto
 
 - **Red por defecto.** Se usa la red `default` del proyecto. Si su organización la eliminó, el despliegue falla.

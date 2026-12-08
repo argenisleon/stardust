@@ -65,7 +65,8 @@ const GCP_ROLES: Record<string, string> = {
   google_compute_instance: "roles/compute.instanceAdmin.v1",
   google_compute_instance_group: "roles/compute.instanceAdmin.v1",
   google_compute_firewall: "roles/compute.securityAdmin",
-  google_compute_address: "roles/compute.loadBalancerAdmin",
+  // The reserved address of each node: publicIpAdmin is enough, a cluster without a load balancer needs no more.
+  google_compute_address: "roles/compute.publicIpAdmin",
   google_compute_global_address: "roles/compute.loadBalancerAdmin",
   google_compute_global_forwarding_rule: "roles/compute.loadBalancerAdmin",
   google_compute_backend_service: "roles/compute.loadBalancerAdmin",
