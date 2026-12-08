@@ -221,6 +221,21 @@ No se provocaron el disco de un nodo ni la memoria de un nodo: son la misma cons
 
 **Un clúster en Google Cloud**, el mismo día y por el MCP: testigo en sfo3 y clúster `gnl` en us-central1 (1 nodo de control y 1 nodo), con una cuenta de servicio con solo los tres roles de `requirements`. El clúster se creó en 2 min 54 s y sus métricas llegaron al testigo de DigitalOcean por el 443: los cinco trabajos arriba y 4 100 series. Un contenedor que termina al arrancar dio «contenedor que reinició 3 veces o más» a los 3 min y «réplicas que faltan» a los 10 min, como debe; al borrarlo, «(resuelto)». `destroy` y `witness_remove` no dejaron máquinas, direcciones ni discos.
 
+### Cuántos clústeres caben en un testigo de 2 GB
+
+El 8 de diciembre de 2026, un testigo recién creado por el MCP (`s-1vcpu-2gb`) recibió las métricas de clústeres simulados: un script enviaba cada 30 s, con la llave de escribir y como vmagent (remote write con zstd), 6 000 series por clúster, el tamaño de un clúster pequeño real (los de las pruebas tenían de 3 500 a 8 000). Cinco minutos por etapa:
+
+| Clústeres | Series | Memoria del testigo | Carga | Contar todas las series | Una consulta de panel (1 h) | Envíos fallidos |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 40 % | 0,7 al arrancar | 0,1 s | 0,1 s | — |
+| 3 | 18 000 | 41-43 % | 0,1-0,3 | 0,2-0,3 s | 0,08 s | 0 de 30 |
+| 6 | 36 000 | 42-43 % | 0,0-0,2 | 0,4-0,6 s | 0,09 s | 0 de 60 |
+| 10 | 60 000 | 43-45 % | 0,0-0,1 | 0,4-0,8 s | 0,09 s | 0 de 100 |
+| 15 | 90 000 | 46-49 % | 0,0-0,1 | 0,8-1,4 s | 0,1 s | 0 de 150 |
+| 20 | 120 000 | 51-55 % | 0,0-0,2 | 0,8-1,7 s | 0,1 s | 0 de 200 |
+
+La memoria y la CPU no son el límite: con 20 clústeres quedó casi la mitad libre. El límite es el disco: en 25 minutos se escribieron 42 MiB para 3,2 millones de muestras, unos 13 bytes por muestra, porque los datos recién llegados aún no se compactan y los simulados se comprimen peor que los reales. VictoriaMetrics suele quedar en torno a 1 byte por muestra una vez compactado; un clúster de 6 000 series manda unos 520 millones de muestras en 30 días, así que se estima entre 0,5 y 1 GiB por clúster y mes: `disk: 20` con `retention: 30` daría para unos 15 a 20 clústeres pequeños. No se midió durante días; para eso está el aviso del volumen al 90 %.
+
 ### Dos clústeres y el volumen lleno
 
 En DigitalOcean, el 8 de diciembre de 2026, **todo por el MCP** (un cliente que lanza `src/mcp.ts` y llama una herramienta por vez, con los tokens guardados cifrados): testigo `vigia` en sfo3 (`disk: 10`) y dos clústeres en nyc3 de 1 nodo de control y 1 nodo, `tel-do` con una Redis y `mcpapps-do` con una app de Pushgateway.
@@ -264,6 +279,6 @@ Lo que encontró, ya corregido:
 
 ## Sin probar todavía
 
-- Más de tres clústeres en un testigo de 2 GB. Con tres usó el 48 % de la memoria; a unos 4 puntos por clúster pequeño, caben unos diez, pero no se midió.
+- El disco del testigo durante semanas, con datos reales: cuánto ocupa de verdad cada clúster una vez compactado.
 - Los avisos por correo: solo se probó ntfy.
 - Las reglas de disco y memoria de un nodo con un nodo de verdad lleno.
