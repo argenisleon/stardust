@@ -290,7 +290,20 @@ Con un token de instalación con solo esos dos permisos, en la cuenta de Digital
 
 Al terminar se borraron los 2 buckets y las 2 llaves; en la cuenta no quedó ninguna llave ni bucket de la prueba.
 
-Sin probar: un clúster real que guarde sus copias en un bucket creado así (las copias en Spaces ya estaban probadas con una llave hecha a mano, ver `postgresql.md`); guardar en Infisical; y si sobra alguno de los permisos (no se midió quitándolos uno a uno, y no se anotó qué scopes agregó el panel por su cuenta).
+**En un clúster real, el mismo día.** Clúster `sppg` en `nyc3` (1 nodo de control `small`, 2 nodos `web` `medium`, PostgreSQL `tienda` de 2 instancias y 2 GiB), con las variables de las copias **solo** de `spaces-setup` (las del `.env` de pruebas quitadas):
+
+| Qué | Resultado |
+|---|---|
+| `spaces-setup --yes` | Bucket `sppg-backups-…` en `nyc3`, llave y contraseña |
+| `apply`, luego `platform --yes` | Clúster en 8 min 25 s; PostgreSQL con su primera copia completa en el bucket, en 3 min 38 s |
+| 2 000 filas, `postgres-backup` | Copia guardada con la llave limitada al bucket |
+| `postgres-restore --name copia --from tienda` | 1 min 42 s; las 2 000 filas con la misma suma de comprobación, y acepta escrituras |
+| El bucket después | 20 archivos de las dos bases, bajo `postgres/sppg/` |
+| `destroy --delete-volumes` | 14 recursos y 4 discos en 38 s; nada quedó en DigitalOcean. Se vació y borró el bucket y su llave |
+
+Así, la llave de lectura y escritura de un solo bucket le basta al plugin de copias de PostgreSQL: no necesita listar los buckets de la cuenta. El primer `apply` no instaló la plataforma por un error del `kubectl` de la prueba (le faltaba una variable al programa que reintenta), no de stardust.
+
+Sin probar: las copias de MySQL en un bucket creado así; guardar en Infisical; y si sobra alguno de los permisos (no se midió quitándolos uno a uno, y no se anotó qué scopes agregó el panel por su cuenta).
 
 ## Testigo
 
