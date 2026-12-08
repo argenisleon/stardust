@@ -195,7 +195,7 @@ bun run mcp
 | `monitor_plan` / `monitor_apply` | Vigilar desde fuera que las réplicas sigan al día (o dejar de vigilar), en dos pasos | **Sí** |
 | `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
-| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)) | No |
+| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
 | `telemetry_open` | Sirve el Grafana del testigo en esta computadora y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |

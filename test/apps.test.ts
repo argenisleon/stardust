@@ -163,6 +163,14 @@ test("an app's own metrics: annotations vmagent reads, a port of their own, or k
   assert.doesNotThrow(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, metrics: { enabled: false } }"));
 });
 
+test("the plan of the apps says whose metrics are read, since adding them replaces the replicas once", async () => {
+  const said = (app: string) => previewApps(spec(app), cluster().run);
+  assert.match(await said("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: {} }"), /its metrics read at :3000\/metrics/);
+  assert.match(await said("  - { name: web, image: ghcr.io/acme/shop, command: [w], metrics: { port: 9100, path: /stats } }"), /its metrics read at :9100\/stats/);
+  assert.match(await said("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: { enabled: false } }"), /its metrics not read/);
+  assert.doesNotMatch(await said(shop), /metrics/);
+});
+
 test("the deployer can only change deployments of its namespace", () => {
   const items = deployerManifests() as any[];
   assert.ok(!items.some((i) => i.kind.startsWith("ClusterRole")));

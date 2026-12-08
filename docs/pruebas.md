@@ -80,6 +80,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Primer despliegue en Google Cloud con cuentas de servicio limitadas: 3 nodos de control tras el balanceador, balanceador del grupo, autoescalado de ida y vuelta, `destroy` | Google Cloud, us-central1 | 35 recursos en 5 min 32 s; nodo nuevo en `Ready` en 2 min. Encontró que al autoscaler le faltaban los permisos de direcciones y de firewall, y que `check` no lo veía | [google-cloud.md](google-cloud.md#probado) |
 | 2026-12-07 | Google Cloud: app con HTTPS, cambio de tamaño con `rollout` bajo carga, volúmenes (nuevos), PostgreSQL con copias en R2 y `destroy` con discos | Google Cloud, us-central1 + R2 | 29 de 317 768 peticiones fallaron al cambiar de tamaño; disco movido en 55 s; failover de PostgreSQL en 10 s. Encontró que `rollout` se negaba por el desplegador y que sacar un nodo del balanceador pasaba de los 6 minutos de OpenTofu; arreglados (agente 0.1.16) | [google-cloud.md](google-cloud.md#apps-cambio-de-tamaño-volúmenes-y-postgresql) |
 | 2026-12-08 | Telemetría automática (agente 0.1.15): campo `metrics` de las apps, puertos llamados `metrics`, vigilante de exporters con una Redis creada y borrada fuera de `platform_apply` | DigitalOcean, sfo3 (testigo) + nyc3 | `gw` leída y `quiet` no; un pod con puerto `metrics` leído sin anotaciones; exporter puesto a los 8 s y quitado a 1 s; quitar `telemetry` no dejó nada | [telemetria.md](telemetria.md#medición-automática) |
+| 2026-12-08 | Telemetría por el MCP: dos clústeres en un testigo, `metrics` por `apps_plan`/`apps_apply`, el volumen del testigo lleno y agrandado | DigitalOcean, sfo3 (testigo) + nyc3 | Cada clúster por separado; con el volumen lleno nadie avisaba y subir `disk` no agrandaba el sistema de archivos (corregido); con más `disk`, 0 muestras perdidas | [telemetria.md](telemetria.md#dos-clústeres-y-el-volumen-lleno) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -90,7 +91,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría: varios clústeres en un testigo, volumen lleno | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: más de dos clústeres en un testigo de 2 GB | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

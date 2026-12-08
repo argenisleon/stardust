@@ -10,7 +10,8 @@ import { parseSpec } from "../src/spec.js";
 import { exporter, exporterChanges, installTelemetry, removeTelemetry, scrapeConfig, TELEMETRY, telemetryManifests, telemetryWitness, watcherManifests } from "../src/telemetry.js";
 import { cloudInit, compileWitness, witnessCost } from "../src/witness/compile.js";
 import { parseWitness, telemetryKeys, witnessSettings } from "../src/witness/spec.js";
-import { formatSamples, openTelemetry, queryTelemetry } from "../src/witness/telemetry-client.js";
+import { diskAlert, DISK_ALERT } from "../src/witness/server.js";
+import { diskWarning, formatSamples, openTelemetry, queryTelemetry } from "../src/witness/telemetry-client.js";
 import { dashboard, telemetryFiles, TELEMETRY_RELEASES } from "../src/witness/telemetry.js";
 import { tempDir } from "./tmp.js";
 
@@ -105,6 +106,9 @@ test("cloudInit: VictoriaMetrics and Grafana checked against their digests, list
     assert.ok(setup.includes(r.url) && setup.includes(`echo '${r.sha256}`), r.url);
   }
   assert.match(setup, /scsi-0DO_Volume_stardust-telemetry-w/);
+  // A bigger disk replaces the machine, whose setup grows the filesystem: without it the volume grew but its room did not.
+  assert.ok(setup.indexOf("resize2fs /dev/disk/by-id/scsi-0DO_Volume_stardust-telemetry-w") > setup.indexOf("mount /var/lib/stardust-telemetry"));
+  assert.notEqual(cloudInit(witness("telemetry: { disk: 20 }")), cloudInit(witness("telemetry: { disk: 30 }")));
   const vm = files.get("/etc/systemd/system/victoria-metrics.service")!;
   assert.match(vm, /-retentionPeriod=90d/);
   assert.match(vm, /-httpListenAddr=127\.0\.0\.1:8428/);
@@ -272,11 +276,30 @@ test("queryTelemetry: asks with the key that reads, and says why it fails", asyn
   }) as unknown as typeof fetch;
   const find = async () => endpoint;
   assert.equal(await queryTelemetry(witness(), "pw", "up", { find, request }), 'up{cluster="shop"} 1');
-  assert.deepEqual(seen[0], { url: "https://203.0.113.9/api/v1/query?query=up", auth: `Bearer ${telemetryKeys("pw").view}` });
+  assert.deepEqual(seen.find((r) => r.url.includes("/api/v1/query")), { url: "https://203.0.113.9/api/v1/query?query=up", auth: `Bearer ${telemetryKeys("pw").view}` });
+  assert.ok(seen.some((r) => r.url === "https://203.0.113.9/telemetry/disk" && r.auth === `Bearer ${telemetryKeys("pw").view}`));
   await assert.rejects(queryTelemetry(witness(), "pw", "bad(", { find, request }), /parse error/);
   await assert.rejects(queryTelemetry(witness(""), "pw", "up", { find, request }), /keeps no telemetry/);
   const forbidden = (async () => new Response("forbidden", { status: 403 })) as unknown as typeof fetch;
   await assert.rejects(queryTelemetry(witness(), "pw", "up", { find, request: forbidden }), /another STARDUST_BACKUP_PASSWORD/);
+});
+
+test("a nearly full volume of metrics: the witness warns once and says when it is over, and queries say it", async () => {
+  assert.equal(diskAlert(false, 89, 90, 85), null);
+  const full = diskAlert(false, 97, 90, 85)!;
+  assert.equal(full.full, true);
+  assert.match(full.subject, /al 97 %/);
+  assert.match(full.text, /disk en el spec del testigo/);
+  assert.equal(diskAlert(true, 95, 90, 85), null, "said once");
+  assert.equal(diskAlert(true, 87, 90, 85), null, "not over until it is clearly below");
+  assert.equal(diskAlert(true, 40, 90, 85)!.full, false);
+  assert.equal(diskWarning(undefined), "");
+  assert.equal(diskWarning({ usedPercent: DISK_ALERT - 1, freeBytes: 1 }), "");
+  assert.match(diskWarning({ usedPercent: 100, freeBytes: 4 * 1048576 }), /100% full \(4 MiB free\).*bigger disk/);
+  const request = (async (url: string) => (url.endsWith("/telemetry/disk")
+    ? Response.json({ usedPercent: 100, freeBytes: 0 })
+    : Response.json({ status: "success", data: { result: [] } }))) as unknown as typeof fetch;
+  assert.match(await queryTelemetry(witness(), "pw", "up", { find: async () => endpoint, request }), /^Warning: the witness's volume of metrics is 100% full[^]*No data/);
 });
 
 test("openTelemetry: only the address it gives opens Grafana, which gets the key; the browser never sees it", async () => {

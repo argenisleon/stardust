@@ -179,7 +179,7 @@ export function dashboard(): Record<string, unknown> {
 
 /**
  * The script that sets telemetry up on the first boot, after Bun: mounts the
- * volume (formatted by DigitalOcean), installs VictoriaMetrics and Grafana
+ * volume (formatted by DigitalOcean) and grows its filesystem to the volume, installs VictoriaMetrics and Grafana
  * checked against their digests, and starts them. It can run again.
  */
 function telemetrySetup(w: Witness): string {
@@ -191,6 +191,8 @@ for i in $(seq 1 60); do [ -e ${device} ] && break; sleep 5; done
 mkdir -p ${TELEMETRY_DATA}
 grep -q ' ${TELEMETRY_DATA} ' /etc/fstab || echo '${device} ${TELEMETRY_DATA} ext4 defaults,nofail,discard,noatime 0 2' >> /etc/fstab
 mountpoint -q ${TELEMETRY_DATA} || mount ${TELEMETRY_DATA}
+# The volume grows in place when disk changes (${w.telemetry!.disk} GiB), which also replaces this machine: its filesystem grows here, mounted.
+resize2fs ${device}
 id victoriametrics >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin victoriametrics
 curl -fsSL --retry 5 -o /tmp/vm.tar.gz ${vm.url}
 echo '${vm.sha256}  /tmp/vm.tar.gz' | sha256sum -c -

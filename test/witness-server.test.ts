@@ -103,6 +103,7 @@ const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
     PDNS_URL: `http://127.0.0.1:${pdns.port}`, PDNS_API_KEY: "pdns-key", ADMIN_KEY: adminKey("pw"),
     INGEST_KEY: telemetryKeys("pw").ingest, VIEW_KEY: telemetryKeys("pw").view,
     VM_URL: `http://127.0.0.1:${local.port}`, GRAFANA_URL: `http://127.0.0.1:${local.port}`,
+    TELEMETRY_DATA: dir,
   },
   stdout: "pipe", stderr: "pipe",
 });
@@ -230,4 +231,13 @@ test("witness server: the clusters only write metrics, and only the key that rea
     ["/api/v1/query?query=up", null, null],
     ["/grafana/d/stardust", null, "admin"],
   ]);
+});
+
+test("witness server: the key that reads also sees how full the volume of the metrics is", async () => {
+  const { ingest, view } = telemetryKeys("pw");
+  assert.equal((await call("GET", "/telemetry/disk", undefined, ingest)).status, 403);
+  const res = await call("GET", "/telemetry/disk", undefined, view);
+  assert.equal(res.status, 200);
+  const d = (await res.json()) as { usedPercent: number; freeBytes: number; sizeBytes: number };
+  assert.ok(d.usedPercent >= 0 && d.usedPercent <= 100 && d.freeBytes > 0 && d.sizeBytes >= d.freeBytes, JSON.stringify(d));
 });

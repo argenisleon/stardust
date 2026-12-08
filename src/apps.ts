@@ -395,10 +395,16 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
   return out;
 }
 
+/** Whether telemetry reads the app's own metrics, and where. */
+const describeMetrics = (app: App): string => {
+  if (!app.metrics) return "";
+  return app.metrics.enabled ? `its metrics read at :${app.metrics.port ?? app.port}${app.metrics.path}` : "its metrics not read";
+};
+
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
   const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
-  const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : ""].filter(Boolean).join(", ");
+  const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : "", describeMetrics(app)].filter(Boolean).join(", ");
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
