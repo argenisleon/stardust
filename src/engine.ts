@@ -64,7 +64,23 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
 
 /** Runs kubectl against the cluster of a working directory, optionally feeding it a manifest. */
-export function kubectl(dir: string, args: string[], stdin?: string): Promise<string> {
+/**
+ * `kubectl apply` reads and then creates: two steps of apply that make the same object at once (the namespace of
+ * the databases, seen on 2026-12-08) leave one with AlreadyExists. Applying again is safe and finds it there.
+ */
+const RACED = /AlreadyExists/;
+
+export async function kubectl(dir: string, args: string[], stdin?: string): Promise<string> {
+  for (let i = 0; ; i++) {
+    try {
+      return await kubectlOnce(dir, args, stdin);
+    } catch (err) {
+      if (args[0] !== "apply" || i >= 2 || !(err instanceof EngineError) || !RACED.test(err.message)) throw err;
+    }
+  }
+}
+
+function kubectlOnce(dir: string, args: string[], stdin?: string): Promise<string> {
   return retryUnreachable(() => new Promise((resolve, reject) => {
     const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);

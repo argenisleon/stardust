@@ -3,7 +3,7 @@ import { backupConfig, type BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
 import { SpecError, type Spec } from "./spec.js";
 import type { PostgresParts } from "./postgres.js";
-import { numbered, once, planSteps, runPlan, type Step } from "./steps.js";
+import { AT_ONCE, numbered, once, planSteps, runPlan, type Step } from "./steps.js";
 import { installStorage, storageToken } from "./storage.js";
 
 /**
@@ -161,7 +161,7 @@ function postgresSteps({ spec, run, log, start, disks }: Shared): Step[] {
     const pg = await import("./postgres.js");
     if (await pg.postgresInstalled(run)) return undefined;
     log("Installing PostgreSQL");
-    return pg.preparePostgres(spec, config!, run, { log });
+    return pg.preparePostgres(spec, config!, run, { log, disksComing: disks.length > 0 });
   });
   const part = (id: string, title: string, needs: string[], which: keyof PostgresParts): Step => ({
     id, title, needs,
@@ -171,8 +171,8 @@ function postgresSteps({ spec, run, log, start, disks }: Shared): Step[] {
     },
   });
   return [
-    // It needs the disks only because the checks of the install, which read them, run with it.
-    part("cert-manager", "cert-manager, for the certificates PostgreSQL uses inside the cluster", disks, "certManager"),
+    // It runs while the disks are installed: only the databases need them.
+    part("cert-manager", "cert-manager, for the certificates PostgreSQL uses inside the cluster", [], "certManager"),
     part("cloudnative-pg", "CloudNativePG, the PostgreSQL operator", ["cert-manager"], "operator"),
     part("postgres-backups", "The backups plugin of PostgreSQL", ["cloudnative-pg"], "plugin"),
     ...dbs.map((db): Step => ({
@@ -198,8 +198,8 @@ const redisSteps = ({ spec, run, log, start, disks }: Shared): Step[] =>
   }));
 
 /**
- * The platform as steps, in the order they run: one at a time, as before they
- * were steps. Building them reads and changes nothing; each step waits until
+ * The platform as steps, listed in the order they start; those that do not
+ * need each other run at once. Building them reads and changes nothing; each step waits until
  * what it installs is ready.
  */
 export function platformSteps(spec: Spec, run: Kubectl, opts: PlatformOptions): Step[] {
@@ -246,8 +246,8 @@ export function platformPlan(spec: Spec): string[] {
 
 /** Installs what the spec asks for and is missing. Returns one line per piece. */
 export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOptions): Promise<string[]> {
-  // It stops at the first step that fails, as before.
-  const results = await runPlan(planSteps(platformSteps(spec, run, opts)), { stopOnFailure: true });
+  // A step that fails stops what needs it; the others go on.
+  const results = await runPlan(planSteps(platformSteps(spec, run, opts)), { concurrency: AT_ONCE });
   const failed = results.find((r) => r.status === "failed");
   if (failed) throw failed.error!;
   return results.flatMap((r) => r.lines);

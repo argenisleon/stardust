@@ -64,7 +64,7 @@ export async function previewPlatformChange(t: Target): Promise<string> {
   // Throws, before anything is shown as possible, when a credential it needs is missing.
   platformNeeds(t.spec);
   return [
-    `Would install in cluster '${t.spec.name}' what is missing, in these steps, one after another:`,
+    `Would install in cluster '${t.spec.name}' what is missing, in these steps, several at once when they do not need each other:`,
     ...platformPlan(t.spec),
     "Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed.",
     ...(t.spec.platform?.redis.length ? ["A Redis that already exists only gets the memory of the spec, if it changed: it restarts for a few seconds and keeps its jobs."] : []),

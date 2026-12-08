@@ -43,23 +43,23 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 Después de las máquinas, `apply` hace dentro del clúster una lista de pasos. `plan` la muestra numerada antes de aprobar, y es la misma que `apply` ejecuta; `platform` sin `--yes` muestra los de la plataforma. Para el ejemplo de arriba, sin dominio en la app:
 
 ```text
-After the machines, apply does these steps inside the cluster, one after another, and says how long each took:
+After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:
   1. Volumes on DigitalOcean disks
-  2. MySQL: what its databases share, with where their backups go
-  3. MySQL 'tienda' (20 GiB)
+  2. MySQL: what its databases share, with where their backups go (after 1)
+  3. MySQL 'tienda' (20 GiB) (after 2, 1)
   4. cert-manager, for the certificates PostgreSQL uses inside the cluster
-  5. CloudNativePG, the PostgreSQL operator
-  6. The backups plugin of PostgreSQL
-  7. PostgreSQL 'blog' (2 x 10 GiB)
-  8. Redis 'cola' (256Mi of memory, 1 GiB of disk)
-  9. No telemetry: taken out, if the cluster had it
-  10. Check that the images of the apps exist and their secret variables can be read
-  11. Apps: web
+  5. CloudNativePG, the PostgreSQL operator (after 4)
+  6. The backups plugin of PostgreSQL (after 5)
+  7. PostgreSQL 'blog' (2 x 10 GiB) (after 6, 1)
+  8. Redis 'cola' (256Mi of memory, 1 GiB of disk) (after 1)
+  9. No telemetry: taken out, if the cluster had it (after 3, 7, 8)
+  10. Check that the images of the apps exist and their secret variables can be read (after 3, 8, 4)
+  11. Apps: web (after 10, 3, 8, 4)
 ```
 
-Cada paso declara cuáles necesita antes (los discos antes de cualquier base; cert-manager, el operador y el plugin de copias antes de un PostgreSQL; las bases que usa una app antes de la app) y no termina hasta que lo que instala está listo. Hoy se ejecutan **uno a la vez**, en el orden de la lista, que es el orden que `apply` siempre tuvo.
+Cada paso declara cuáles necesita antes (los discos antes de cualquier base; cert-manager, el operador y el plugin de copias antes de un PostgreSQL; las bases que usa una app antes de la app) y no termina hasta que lo que instala está listo. Desde el 8 de diciembre de 2026 los que no se necesitan **corren a la vez**, hasta 4: cert-manager y el operador de PostgreSQL mientras se instalan los discos, MySQL y Redis a la vez que PostgreSQL, y Traefik mientras se crean las bases. `plan` dice tras cuáles va cada uno.
 
-Al terminar, `apply` escribe `Time of each step:` con lo que tardó cada paso. Si un paso falla, los que siguen no arrancan: `apply` dice cuál falló, por qué y cuáles no se hicieron, y las máquinas quedan creadas. Se corrige la causa y se repite `platform --yes` y luego `apps --yes`; cada paso salta lo que ya está.
+Al terminar, `apply` escribe `Time of each step:` con lo que tardó cada paso y el total. Si un paso falla, no arrancan los que lo necesitan; los demás siguen. `apply` dice cuáles fallaron, por qué y cuáles no se hicieron, y las máquinas quedan creadas. Se corrige la causa y se repite `platform --yes` y luego `apps --yes`; cada paso salta lo que ya está.
 
 ### Probado en DigitalOcean el 7 de diciembre de 2026
 
@@ -89,6 +89,24 @@ Lo que mostró:
 **Un fallo en un paso de la plataforma, el 8 de diciembre de 2026.** Un `apply` perdió la conexión con el clúster mientras creaba el PostgreSQL: dijo el paso que falló y los cinco que no se hicieron. `platform --yes` repitió en 29 s, saltó lo ya hecho y creó el Redis; `apps --yes` desplegó las apps en 34 s. Encontró que la base había quedado sin su primera copia y que repetir no la hacía: ahora `platform` la hace cuando una base existente no tiene ninguna copia completa, y lo dice (51 s en la prueba).
 
 Sin probar: los pasos en Vultr y Google Cloud, un suplente y el tráfico, y la telemetría como paso.
+
+### Pasos a la vez, el 8 de diciembre de 2026
+
+El mismo clúster (`nyc3`, 1 nodo de control y 2 de trabajo `small`, un balanceador, discos, MySQL, PostgreSQL de 2 instancias, Redis y 2 apps, una con dominio), sin cache.
+
+| | Uno a la vez (7 de diciembre) | A la vez |
+|---|---|---|
+| Dentro del clúster | 8 min 20 s | **3 min 52 s** |
+| `apply` completo | 16 min 31 s | **10 min 4 s** |
+
+Ahora el camino más largo es el de PostgreSQL: cert-manager (30 s), el operador (21 s), el plugin (20 s) y la base con su primera copia (2 min 21 s). Todo lo demás cabe a su lado.
+
+El primer intento encontró dos fallos que los tests no veían, ya arreglados:
+
+- **Dos pasos creaban a la vez el namespace de las bases** y uno fallaba con `AlreadyExists`: `kubectl apply` lee y después crea. Ahora un `apply` que choca así se repite.
+- **La comprobación de las apps lee si existen sus bases**, así que va después de ellas; Traefik no, y se instala mientras.
+
+`destroy` borró los 15 recursos y los 4 discos; no quedó nada.
 
 En el código son dos capas: `src/steps.ts` ordena y ejecuta pasos sin saber nada de clústeres, y `src/cluster-steps.ts` convierte un spec en los pasos de dentro del clúster. Esa segunda capa es la que otra herramienta (Pulumi, por ejemplo) podría reemplazar algún día; lo que se hace a pedido (`rollout`, copias, restauraciones, `failover`, el autoescalado, el testigo, `destroy`) queda fuera de ella.
 

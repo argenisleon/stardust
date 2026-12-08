@@ -64,11 +64,11 @@ test("for any spec, the steps are a plan in which each comes after what it needs
   }
 });
 
-test("for any spec, PostgreSQL and every other database come after the volumes", () => {
+test("for any spec, every database comes after the volumes, while cert-manager and the operator need none", () => {
   for (const s of specs()) {
     const { stages } = planSteps(stepsOf(s));
     const stage = (id: string) => stages.findIndex((st) => st.some((x) => x.id === id));
-    const databases = stages.flat().filter((x) => /^(mysql|postgres|redis|cloudnative-pg|cert-manager)/.test(x.id));
+    const databases = stages.flat().filter((x) => /^(mysql|postgres:|redis)/.test(x.id));
     for (const db of databases) assert.ok(stage("storage") >= 0 && stage("storage") < stage(db.id), `${db.id} may run before the volumes`);
   }
 });
@@ -89,9 +89,13 @@ test("PostgreSQL is installed part by part, and each database after all of them"
 test("the apps come after the databases they use and what publishes them, never at once with cert-manager", () => {
   const s = spec(`platform: { storage: true, mysql: [{ name: tienda }], postgres: [{ name: blog }], redis: [{ name: cola }] }\n${APPS[3]}`);
   const needs = Object.fromEntries(stepsOf(s).map((x) => [x.id, x.needs]));
+  // Traefik is installed while the databases are made; the check and the apps read theirs, so they wait.
   assert.deepEqual(needs["apps-check"], ["postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
-  assert.deepEqual(needs.ingress, ["apps-check", "postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
+  assert.deepEqual(needs.ingress, ["cert-manager"]);
   assert.deepEqual(needs.apps, ["apps-check", "ingress", "postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
+  assert.deepEqual(needs["cert-manager"], [], "it does not wait for the volumes");
+  const { stages } = planSteps(stepsOf(s));
+  assert.deepEqual(stages[0]!.map((x) => x.id), ["storage", "cert-manager"], "the volumes and cert-manager start together");
   // Without a domain nothing is published.
   assert.deepEqual(ids(stepsOf(spec("apps:\n  - { name: jobs, image: ghcr.io/acme/jobs }"))), ["apps-check", "apps"]);
 });
@@ -130,16 +134,16 @@ test("on Vultr with the setup key, the nodes are allowed before the volumes", ()
 test("plan lists the steps apply runs, numbered", () => {
   const s = spec(`platform: { storage: true, postgres: [{ name: blog }] }\n${APPS[2]}`);
   assert.deepEqual(describeClusterSteps(s, undefined), [
-    "After the machines, apply does these steps inside the cluster, one after another, and says how long each took:",
+    "After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:",
     "  1. Volumes on DigitalOcean disks",
     "  2. cert-manager, for the certificates PostgreSQL uses inside the cluster",
-    "  3. CloudNativePG, the PostgreSQL operator",
-    "  4. The backups plugin of PostgreSQL",
-    "  5. PostgreSQL 'blog' (2 x 10 GiB)",
-    "  6. No telemetry: taken out, if the cluster had it",
-    "  7. Check that the images of the apps exist and their secret variables can be read",
-    "  8. Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS",
-    "  9. Apps: web",
+    "  3. CloudNativePG, the PostgreSQL operator (after 2)",
+    "  4. The backups plugin of PostgreSQL (after 3)",
+    "  5. PostgreSQL 'blog' (2 x 10 GiB) (after 4, 1)",
+    "  6. No telemetry: taken out, if the cluster had it (after 5)",
+    "  7. Check that the images of the apps exist and their secret variables can be read (after 2)",
+    "  8. Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS (after 2)",
+    "  9. Apps: web (after 7, 8, 2)",
   ]);
   assert.deepEqual(describeClusterSteps(spec(""), undefined), [], "nothing to do after the machines");
 });

@@ -3,7 +3,7 @@ import * as engine from "./engine.js";
 import { checkEmail, type Kubectl } from "./ingress.js";
 import { platformSteps } from "./platform.js";
 import type { Spec } from "./spec.js";
-import { numbered, planSteps, runPlan, stepTimes, type Step, type StepResult } from "./steps.js";
+import { AT_ONCE, formatDuration, numbered, planSteps, runPlan, stepTimes, type Step, type StepResult } from "./steps.js";
 
 /**
  * What `apply` does inside the cluster once its machines are there, as steps
@@ -15,9 +15,11 @@ import { numbered, planSteps, runPlan, stepTimes, type Step, type StepResult } f
  * cluster be what the spec says. What is done on request stays out of it:
  * rollout, backups, restore, failover, the autoscaler, the witness, destroy.
  *
- * The steps run one at a time, in the order they are listed: the order apply
- * always had. Their `needs` are written for when some run together.
+ * Steps that do not need each other run at once, up to AT_ONCE; each
+ * starts in the order listed once what it needs has ended well.
  */
+
+
 
 /** What a step belongs to: how its lines are shown, and what to say when it fails. */
 type Group = "access" | "platform" | "standby" | "apps" | "traffic";
@@ -91,9 +93,13 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
     }]);
   }
   if (appsToApply(spec, previous)) {
-    // The apps read how to reach their databases, and the copies of the main cluster's.
     // What publishes them installs cert-manager again: never at once with the step that does.
-    add("apps", [...databasesOfApps(spec, steps), ...of("standby"), ...of("platform").filter((id) => id === "cert-manager")], appSteps(spec, run, opts));
+    const certManager = of("platform").filter((id) => id === "cert-manager");
+    // The check and the apps read how to reach their databases, and the copies of the main cluster's.
+    // Traefik reads none: it is installed meanwhile, and the check that guards the apps still runs before them.
+    const databases = databasesOfApps(spec, steps).concat(of("standby"));
+    const needs = (s: Step) => (s.id === "ingress" ? [] : s.id === "apps-check" ? databases : s.needs.concat(databases));
+    add("apps", certManager, appSteps(spec, run, opts).map((s) => ({ ...s, needs: needs(s) })));
   }
   if (spec.standby?.traffic) {
     // Once the apps answer here, the traffic may be sent to them.
@@ -112,9 +118,11 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
 export function describeClusterSteps(spec: Spec, previous: Spec | undefined): string[] {
   const { steps } = planSteps(clusterSteps(spec, previous, { dir: "", run: async () => "", opts: {} }));
   if (!steps.length) return [];
+  const number = new Map(steps.map((s, i) => [s.id, i + 1]));
+  const after = (s: Step) => (s.needs.length ? ` (after ${s.needs.map((n) => number.get(n)).join(", ")})` : "");
   return [
-    "After the machines, apply does these steps inside the cluster, one after another, and says how long each took:",
-    ...numbered(steps),
+    "After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:",
+    ...numbered(steps).map((line, i) => line + after(steps[i]!)),
     ...(spec.standby ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost."] : []),
   ];
 }
@@ -130,23 +138,25 @@ function said(results: StepResult<ClusterStep>[]): string[] {
   });
 }
 
-/** The warning of the step that failed, and what was not done because of it. */
+/** The warning of each step that failed (the others went on), and what was not done because of them. */
 function failure(results: StepResult<ClusterStep>[]): string[] {
-  const failed = results.find((r) => r.status === "failed");
-  if (!failed) return [];
-  const { warning, whole } = GROUPS[failed.step.group];
-  const message = failed.error?.message ?? "";
+  const failed = results.filter((r) => r.status === "failed");
+  if (!failed.length) return [];
   const skipped = results.filter((r) => r.status === "skipped").map((r) => r.step.title);
-  return [
-    warning(whole ? message : message.split("\n")[0]!),
-    `The step that failed: ${failed.step.title}.${skipped.length ? ` Not done because of it: ${skipped.join("; ")}.` : ""}`,
-  ];
+  const warnings = failed.map((f) => {
+    const { warning, whole } = GROUPS[f.step.group];
+    const message = f.error?.message ?? "";
+    return warning(whole ? message : message.split("\n")[0]!);
+  });
+  const which = `${failed.length > 1 ? "The steps that failed" : "The step that failed"}: ${failed.map((f) => f.step.title).join("; ")}.`;
+  return [...warnings, `${which}${skipped.length ? ` Not done because of it: ${skipped.join("; ")}.` : ""}`];
 }
 
 /** What apply says of its steps: their lines, the failure if there was one, and how long each took. */
-export function report(results: StepResult<ClusterStep>[]): string[] {
+export function report(results: StepResult<ClusterStep>[], totalMs?: number): string[] {
   if (!results.length) return [];
-  return [...said(results), ...failure(results), "Time of each step:", ...stepTimes(results)];
+  const total = totalMs === undefined ? [] : [`Inside the cluster, in all: ${formatDuration(totalMs)}.`];
+  return [...said(results), ...failure(results), "Time of each step:", ...stepTimes(results), ...total];
 }
 
 /**
@@ -161,6 +171,8 @@ export async function applyWithApps(dir: string, planId: string, opts: DeployOpt
   const applied = await engine.loadApplied(dir);
   if (!applied) return { text: machines, appsFailed: false };
   const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);
-  const results = await runPlan(planSteps(clusterSteps(applied, previous, { dir, run, opts })), { stopOnFailure: true });
-  return { text: [machines, ...report(results)].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
+  const began = performance.now();
+  // A step that fails stops what needs it; the others go on, so a second apply has less to do.
+  const results = await runPlan(planSteps(clusterSteps(applied, previous, { dir, run, opts })), { concurrency: AT_ONCE });
+  return { text: [machines, ...report(results, performance.now() - began)].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
 }

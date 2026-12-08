@@ -104,9 +104,9 @@ test("apply installs in order what is missing, and keeps the databases the spec 
     "Redis 'cache': already there.",
     "Kept, though the spec does not list them: MySQL 'olvidada', PostgreSQL 'antigua', Redis 'suelta'. Delete them by hand if they are no longer needed.",
   ]);
-  // Volumes first, then MySQL, then PostgreSQL; nothing deleted.
+  // The volumes before every database, which may be made at once; nothing deleted.
   const at = (text: string) => c.created.findIndex((k) => k.includes(text));
-  assert.ok(at("csi-do-controller") < at("StatefulSet/tienda") && at("StatefulSet/tienda") < at("Cluster/blog") && at("Cluster/blog") < at("StatefulSet/cola"));
+  for (const db of ["StatefulSet/tienda", "Cluster/blog", "StatefulSet/cola"]) assert.ok(at("csi-do-controller") < at(db), `${db} before the volumes`);
   assert.ok(!c.created.includes("StatefulSet/cache"), "an existing Redis is left alone");
   assert.ok(!c.created.includes("StatefulSet/vieja"), "an existing database is left alone");
   assert.ok(!c.calls.some((l) => l.startsWith("delete")));

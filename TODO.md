@@ -32,7 +32,7 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 ## Tiempo de despliegue
 
-`apply` ya hace lo de dentro del clúster como pasos con dependencias (`src/steps.ts`, `src/cluster-steps.ts`; [plataforma.md](docs/plataforma.md#los-pasos-de-apply)), todavía uno a la vez.
+`apply` hace lo de dentro del clúster como pasos con dependencias, varios a la vez desde el 2026-12-08 (`src/steps.ts`, `src/cluster-steps.ts`; [plataforma.md](docs/plataforma.md#los-pasos-de-apply)): de 8 min 20 s a 3 min 52 s.
 
 Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026)): 16 min 31 s, de los que 8 min 11 s son las máquinas y 8 min 20 s lo de dentro. Por lo que ahorra cada cosa:
 
@@ -46,8 +46,8 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
   - **El agente de stardust pesa 157 MB** y se baja en 2 nodos (11 s cada uno): ver si la imagen puede ser más pequeña.
   - **Los manifiestos** de cert-manager, CloudNativePG y el plugin, guardados en la cache en vez de leerlos de GitHub en cada `apply`.
   - **Otras nubes:** en Vultr es una ISO y en Google Cloud la imagen ya se sube una vez por fuera.
-- **Fase 2: pasos a la vez.** Los operadores de PostgreSQL (cert-manager, CloudNativePG y el plugin: 2 min 54 s) pueden correr mientras se instalan los discos y MySQL (1 min 39 s), y Traefik (19 s) también: ahorra cerca de 2 minutos. Antes hay que separar la comprobación de la instalación de PostgreSQL, que lee la clase de discos (por eso cert-manager espera a los discos). También hay que decidir cómo se muestra el progreso de varios pasos a la vez.
-- **El balanceador** (2 min 22 s): ver si `apply` espera por él antes de seguir con lo de dentro, y si puede no esperar.
+- **El balanceador:** medido el 2026-12-08, OpenTofu lo espera 1 min 40 s, y los nodos quedan arrancados (`bootstrap`) unos 35 s después de crearse. No esperarlo ahorraría como mucho 1 minuto, y solo con balanceador, a cambio de partir el `apply` de OpenTofu en dos (`-exclude`) con el estado a medio mover al clúster. Por ahora no compensa; el camino más largo es PostgreSQL (3 min 32 s).
+- **PostgreSQL más corto:** su primera copia completa está dentro de los 2 min 21 s de la base. Es la decisión de abajo.
 - **Sin decidir:** no esperar la primera copia completa de PostgreSQL antes de desplegar las apps (la base estaría unos minutos sin copia restaurable), y crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
 - **Vultr y Google Cloud:** las máquinas tardan más del doble que en DigitalOcean (4 min 41 s y 5 min 32 s contra 1 min 50 s). En Vultr, una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar.
 
