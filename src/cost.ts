@@ -6,12 +6,18 @@ import { TELEMETRY_MACHINE } from "./witness/spec.js";
 const instances = (n: number): string => (n === 1 ? "1 instance" : `${n} instances`);
 
 /** What restricting who reaches an API load balancer costs, where the provider bills it apart (Cloud Armor). */
-function accessPolicyCost(lb: Lb, addresses: number): { item: string; monthly: number } | undefined {
+function accessPolicyCost(lb: Lb, addresses: number): { item: string; provider: Provider; monthly: number }[] {
   const filter = CATALOG.providers[lb.provider].apiFilter;
-  if (!filter || lb.kind !== "api") return undefined;
+  if (!filter || lb.kind !== "api") return [];
   const rules = Math.ceil(addresses / ARMOR_RANGES_PER_RULE) + 1;
-  return { item: `access policy of ${lb.name} (${rules} rules)`, monthly: filter.monthlyPolicy + rules * filter.monthlyRule };
+  return [{ item: `access policy of ${lb.name} (${rules} rules)`, provider: lb.provider, monthly: filter.monthlyPolicy + rules * filter.monthlyRule }];
 }
+
+/** A load balancer and, where it has one, its access policy. */
+const balancerCosts = (lb: Lb, addresses: number) => [
+  { item: `load balancer ${lb.name}`, provider: lb.provider, monthly: CATALOG.providers[lb.provider].loadBalancer.monthly },
+  ...accessPolicyCost(lb, addresses),
+];
 
 export interface CostLine {
   item: string;
@@ -56,11 +62,7 @@ export function estimate(spec: Spec): Estimate {
   }
   const nodeCount = groups.reduce((sum, g) => sum + g.count, 0);
   for (const extra of CATALOG.providers[spec.provider].perNode ?? []) add(`${extra.item}, one per node`, spec.provider, nodeCount, extra.monthly);
-  for (const lb of expandLbs(spec)) {
-    add(`load balancer ${lb.name}`, lb.provider, 1, CATALOG.providers[lb.provider].loadBalancer.monthly);
-    const policy = accessPolicyCost(lb, spec.adminCidrs.length + nodeCount);
-    if (policy) add(policy.item, lb.provider, 1, policy.monthly);
-  }
+  for (const l of expandLbs(spec).flatMap((lb) => balancerCosts(lb, spec.adminCidrs.length + nodeCount))) add(l.item, l.provider, 1, l.monthly);
   // The disks of the databases of the platform; the storage of their backups is billed apart.
   for (const db of spec.platform?.mysql ?? []) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, DISK_GIB_MONTHLY);
   for (const db of spec.platform?.postgres ?? []) add(`disks of PostgreSQL '${db.name}' (${instances(db.instances)}), GiB`, spec.provider, db.size * db.instances, DISK_GIB_MONTHLY);
