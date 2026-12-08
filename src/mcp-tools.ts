@@ -202,14 +202,20 @@ server.registerTool(
   },
 );
 
+// A client run without a person (claude -p, for one) refuses to open a page on its own, with nothing shown.
+const NOT_OPENED = "The page was not opened; nothing was saved. If the user says they saw no request to open it (a client without a person in front, such as claude -p, refuses on its own), call this tool again with showLink: true and show them the link.";
+
+/** For the tools that open a page: the link to show instead, when the client did not open it. */
+const showLinkArg = z.boolean().optional().describe("Return the link for the user to open instead of asking the client to open it. Only after the page was not opened and the user saw no request to open it.");
+
 const AFTER_PAGE = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
 
 /**
  * Asks the client to open a local page: the link goes to the user, not to the
  * model. Without that ability, the link is returned for the agent to show.
  */
-async function offerPage(page: CredentialsPage, what: string, after: string, o: { why?: string; declined?: () => Promise<string> } = {}): Promise<string> {
-  if (!live?.server.getClientCapabilities()?.elicitation?.url) return `Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
+async function offerPage(page: CredentialsPage, what: string, after: string, o: { why?: string; declined?: () => Promise<string>; showLink?: boolean } = {}): Promise<string> {
+  if (o.showLink || !live?.server.getClientCapabilities()?.elicitation?.url) return `Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
   const elicitationId = randomUUID();
   const notify = live.server.createElicitationCompletionNotifier(elicitationId);
   void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
@@ -221,22 +227,22 @@ async function offerPage(page: CredentialsPage, what: string, after: string, o: 
   });
   if (answer.action === "accept") return `The page is open in the user's browser. ${after}`;
   page.close();
-  return o.declined ? o.declined() : "The user did not open the page; nothing was saved.";
+  return o.declined ? o.declined() : NOT_OPENED;
 }
 
-const offerCredentialsPage = async (spec: Holder) => offerPage(await startCredentialsPage(spec), `enter the credentials of '${spec.name}'`, AFTER_PAGE);
+const offerCredentialsPage = async (spec: Holder, showLink?: boolean) => offerPage(await startCredentialsPage(spec), `enter the credentials of '${spec.name}'`, AFTER_PAGE, { showLink });
 
 server.registerTool(
   "credentials",
   {
     title: "Enter credentials",
     description: "Opens a page on the user's computer where they paste the tokens and keys the spec needs (the ones requirements lists); they are saved encrypted on that computer and never pass through the chat. Use it instead of ever asking for a token in the conversation. Returns before the user finishes: when they say they saved, call requirements to confirm.",
-    inputSchema: { spec: holderArg },
+    inputSchema: { spec: holderArg, showLink: showLinkArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
-  async ({ spec }) => {
+  async ({ spec, showLink }) => {
     try {
-      return text(await offerCredentialsPage(await holderOf(spec)));
+      return text(await offerCredentialsPage(await holderOf(spec), showLink));
     } catch (err) {
       return fail(err);
     }
@@ -435,16 +441,16 @@ server.registerTool(
   {
     title: "Edit the secret variables of the apps",
     description: "Opens a page on the user's computer where they add, change or delete the secret variables of each app, or import a .env file of their computer by its path. They are saved encrypted in the app's secrets file in the repository and never pass through the chat. Use it instead of ever asking for a value in the conversation. Returns before the user finishes: when they say they saved, call app_secrets to confirm. On a running cluster, the apps get the new values with apps_plan and apps_apply.",
-    inputSchema: { specFile: specFileArg, like: likeArg },
+    inputSchema: { specFile: specFileArg, like: likeArg, showLink: showLinkArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
-  async ({ specFile, like }) => {
+  async ({ specFile, like, showLink }) => {
     try {
       const { startAppSecretsPage } = await import("./app-secrets.js");
       const reference = like === undefined ? undefined : await likeAt(like);
       const { spec, baseDir } = await specAt(specFile);
       const after = "It works only on this computer, once, for 10 minutes. Never ask for the values in the chat. When the user says they saved, call app_secrets to confirm, and remind them to commit the secrets files.";
-      return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after));
+      return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after, { showLink }));
     } catch (err) {
       return fail(err);
     }

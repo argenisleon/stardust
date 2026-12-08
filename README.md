@@ -167,7 +167,7 @@ bun run mcp
 | `estimate` | Costo mensual estimado | No |
 | `scale` | Especificación nueva, costo antes y después, diagrama con los nodos afectados | No |
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
-| `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
+| `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora. Con `showLink`, devuelve el enlace para mostrarlo en vez de pedir al cliente que abra la página (para un cliente que la rechaza solo, como `claude -p`) | No |
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
 | `cloudflare_setup_plan` / `cloudflare_setup_apply` | Con un token de Cloudflare que crea tokens, crea el de Cloudflare y el bucket de R2 con su llave para las copias, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-de-cloudflare)) | **Sí** |
 | `spaces_setup_plan` / `spaces_setup_apply` | Con un token de DigitalOcean de Spaces, crea el bucket de las copias en Spaces y una llave limitada a él, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-la-llave-de-spaces)) | **Sí** |
@@ -178,7 +178,7 @@ bun run mcp
 | `environment_diff` | En qué difieren dos ambientes: el spec, los nombres de sus variables secretas y lo que comparten por error | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
-| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio | No |
+| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio. Acepta `showLink` como `credentials` | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps, un suplente o una pareja, el archivo. Con `pair`, dice si el clúster quedaría de principal o de suplente | No |
 | `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables de `env` con su valor antes y después, nombres de las secretas, apps nuevas o borradas), con un identificador | No |
