@@ -130,7 +130,9 @@ Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y 
 
 **Solo el plano de control.** En Vultr, el autoscaler y el controlador de discos, las únicas partes del clúster que llaman a su API, corren en los nodos del plano de control; el plugin de cada nodo solo monta los discos, sin llave. Así los nodos que el autoscaler agrega o quita nunca necesitan estar en *Access Control*. Esas direcciones solo se conocen con el clúster en marcha: si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, cuando los nodos se registran y antes de instalar los discos, y `rollout`, que puede reemplazar un nodo del plano de control, permite la nueva al terminar. Solo cambian *Access Control*, nunca crean usuarios ni llaves, y si fallan avisan sin detenerse; entonces `vultr_setup_plan` lo hace.
 
-**Vultr limita cada cuánto se crean usuarios.** Si responde `Rate limit hit` (visto al crear los usuarios de dos clústeres seguidos), `vultr_setup` espera 20 s y lo intenta de nuevo, hasta 5 veces; si aun así falla, repítalo unos minutos después: lo ya creado se conserva.
+**Vultr limita cuántos usuarios se crean en un periodo.** Si responde `Rate limit hit`, `vultr_setup` espera 20 s y lo intenta de nuevo, hasta 5 veces. El 7 de diciembre de 2026, tras crear unos 15 usuarios en un día, siguió rechazando durante más de 15 minutos: no hay más que esperar, o usar los usuarios de un clúster que ya no existe.
+
+**La política sigue al spec.** Si el spec pide después algo que la política de un usuario no permite (un balanceador añadido, por ejemplo), `vultr_setup_plan` dice "its policy gains load balancers" y `vultr_setup_apply` lo añade. Solo añade: lo que usted le haya dado a mano se queda. `apply` nunca cambia una política por su cuenta. Probado ese día en un usuario real: el `apply` siguiente pudo crear su balanceador.
 
 **Un usuario de servicio nuevo no permite ninguna dirección.** Por eso el de discos permite también `adminCidrs`: `destroy` lista y borra los discos desde su computadora.
 
