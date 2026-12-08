@@ -41,8 +41,11 @@ export interface GcpSetupPlan {
   apis: string[];
   /** The Talos image to upload, unless the project has it. */
   image?: string;
-  /** The custom role of the autoscaler: created, or brought back when it was deleted (Google keeps the id 7 days). */
-  role?: "create" | "undelete";
+  /**
+   * The custom role of the autoscaler: created, brought back when it was deleted (Google keeps the id 7 days), or
+   * given the permissions it lacks (a role made before stardust asked for them).
+   */
+  role?: "create" | "undelete" | "update";
   accounts: GcpAccount[];
   sets: string[];
   notes: string[];
@@ -114,8 +117,10 @@ async function planAccounts(call: ReturnType<typeof googleApi>, spec: Spec, env:
 }
 
 async function roleState(call: ReturnType<typeof googleApi>, project: string, iamOn: boolean): Promise<GcpSetupPlan["role"]> {
-  const found = iamOn ? await call.soft<{ deleted?: boolean }>(`${IAM}/projects/${project}/roles/${GCP_FIREWALL_ROLE.id}`) : undefined;
-  return !found ? "create" : found.deleted ? "undelete" : undefined;
+  const found = iamOn ? await call.soft<{ deleted?: boolean; includedPermissions?: string[] }>(`${IAM}/projects/${project}/roles/${GCP_FIREWALL_ROLE.id}`) : undefined;
+  if (!found) return "create";
+  if (found.deleted) return "undelete";
+  return GCP_FIREWALL_ROLE.permissions.every((p) => found.includedPermissions?.includes(p)) ? undefined : "update";
 }
 
 async function enabledApis(call: ReturnType<typeof googleApi>, project: string): Promise<string[]> {
@@ -134,8 +139,10 @@ export async function planGcpSetup(spec: Spec, dir: string, given: GcpChoice = {
   const apis = APIS.filter((a) => !on.includes(a));
   const computeOn = on.includes("compute.googleapis.com");
   const image = computeOn && (await call.soft(`${COMPUTE}/projects/${project}/global/images/${imageName(spec)}`)) ? undefined : imageName(spec);
-  const autoscaled = requirements(spec).some((r) => r.name === AUTOSCALER_TOKEN && !set(env, r.name));
-  const role = autoscaled ? await roleState(call, project, on.includes("iam.googleapis.com")) : undefined;
+  // With the autoscaler's key already set too: a role made before stardust asked for a permission lacks it.
+  const autoscaled = requirements(spec).some((r) => r.name === AUTOSCALER_TOKEN);
+  const iamOn = on.includes("iam.googleapis.com");
+  const role = autoscaled && (iamOn || !set(env, AUTOSCALER_TOKEN)) ? await roleState(call, project, iamOn) : undefined;
   const accounts = await planAccounts(call, spec, env, project, exists);
   const notes = exists ? [] : [`Project '${project}' does not exist, or this gcloud account cannot see it: it is created. If someone else has it, plan again with another project id.`];
   const sets = [...(set(env, "GOOGLE_PROJECT") ? [] : ["GOOGLE_PROJECT"]), ...accounts.map((a) => a.variable)];
@@ -152,7 +159,7 @@ export function describeGcpSetup(spec: Spec, plan: GcpSetupPlan): string[] {
   if (plan.apis.length) lines.push(`- Enables ${plan.apis.join(", ")}.`);
   lines.push("- Makes sure the network 'default', which the nodes use, exists.");
   if (plan.image) lines.push(`- Uploads the Talos image ${plan.image} (about 240 MB, through a temporary bucket deleted at the end; a few minutes). The image costs about 0.05 USD a month.`);
-  if (plan.role) lines.push(`- ${plan.role === "create" ? "Creates" : "Brings back (it was deleted)"} the custom role ${GCP_FIREWALL_ROLE.id}, with only ${GCP_FIREWALL_ROLE.permissions.join(" and ")}, for the autoscaler.`);
+  if (plan.role) lines.push(`- ${ROLE_VERB[plan.role][0]} the custom role ${GCP_FIREWALL_ROLE.id}, with only ${GCP_FIREWALL_ROLE.permissions.join(", ")}, for the autoscaler.`);
   for (const a of plan.accounts) {
     const roles = a.missing.length ? `grants it ${a.missing.join(", ")}` : "it already has its roles";
     lines.push(`- ${a.exists ? "Uses" : "Creates"} the service account ${a.email}, ${roles}, and makes a new key for ${a.variable}.`);
@@ -196,15 +203,22 @@ async function network({ call, plan, lines, sleep }: Ctx): Promise<void> {
   lines.push("Created the network 'default'.");
 }
 
+/** What is done to the custom role, as the plan says it and as the result does. */
+const ROLE_VERB = {
+  create: ["Creates", "Created"],
+  undelete: ["Brings back (it was deleted)", "Brought back"],
+  update: ["Adds the permissions it lacks to", "Added the permissions it lacked to"],
+} as const;
+
 async function customRole({ call, plan, lines }: Ctx): Promise<void> {
   if (!plan.role) return;
   const r = GCP_FIREWALL_ROLE;
-  const role = { title: r.title, description: "Lets the stardust autoscaler change the addresses in the firewall rules; it cannot create or delete them.", includedPermissions: r.permissions, stage: "GA" };
-  if (plan.role === "undelete") {
-    await call("POST", `${IAM}/projects/${plan.project}/roles/${r.id}:undelete`, {});
+  const role = { title: r.title, description: "Lets the stardust autoscaler change the addresses in the firewall rules and in the access policy of the API; it cannot create or delete them.", includedPermissions: r.permissions, stage: "GA" };
+  if (plan.role !== "create") {
+    if (plan.role === "undelete") await call("POST", `${IAM}/projects/${plan.project}/roles/${r.id}:undelete`, {});
     await call("PATCH", `${IAM}/projects/${plan.project}/roles/${r.id}?updateMask=includedPermissions`, role);
   } else await call("POST", `${IAM}/projects/${plan.project}/roles`, { roleId: r.id, role });
-  lines.push(`${plan.role === "create" ? "Created" : "Brought back"} the custom role ${r.id}.`);
+  lines.push(`${ROLE_VERB[plan.role][1]} the custom role ${r.id}.`);
 }
 
 /** Adds the roles to the project's policy, again if someone else changed it meanwhile or the account is not seen yet. */

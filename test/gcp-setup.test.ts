@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { chosenProject, describeGcpSetup, planGcpSetup, runGcpSetup } from "../src/gcp-setup.js";
+import { GCP_FIREWALL_ROLE } from "../src/requirements.js";
 import { parseSpec } from "../src/spec.js";
 
 const spec = (extra = "") => parseSpec(`
@@ -72,7 +73,7 @@ test("with several billing accounts the user has to say which", async () => {
 });
 
 /** A project that exists, with billing, the APIs and the image: only the accounts are missing. */
-function readyProject({ keysForbidden = false, roleDeleted = false } = {}) {
+function readyProject({ keysForbidden = false, roleDeleted = false, rolePermissions = GCP_FIREWALL_ROLE.permissions } = {}) {
   let policyReads = 0;
   let policySets = 0;
   return google((m, url, body) => {
@@ -80,7 +81,7 @@ function readyProject({ keysForbidden = false, roleDeleted = false } = {}) {
     if (url.endsWith("/billingInfo")) return { status: 200, body: { billingEnabled: true } };
     if (url.includes("/services?")) return { status: 200, body: { services: ["compute", "cloudresourcemanager", "iam", "storage"].map((s) => ({ config: { name: `${s}.googleapis.com` } })) } };
     if (url.includes("/global/images/") || url.endsWith("/global/networks/default")) return { status: 200, body: {} };
-    if (url.includes("/roles/stardustFirewallRules")) return { status: 200, body: roleDeleted ? { deleted: true } : {} };
+    if (url.includes("/roles/stardustFirewallRules")) return { status: 200, body: roleDeleted ? { deleted: true } : { includedPermissions: rolePermissions } };
     if (url.endsWith("serviceAccounts?pageSize=1")) return { status: 200, body: {} };
     if (url.endsWith(":getIamPolicy")) {
       policyReads++;
@@ -131,6 +132,16 @@ region: nbg1
 adminCidrs: ["203.0.113.7/32"]
 controlPlane: {}
 pools: [{ name: web, count: 2 }]`), temp(), {}, {}, readyProject().request, token), /for specs on Google Cloud/);
+});
+
+test("a custom role made before a permission was asked for gets it added", async () => {
+  const g = readyProject({ rolePermissions: ["compute.firewalls.update", "compute.networks.updatePolicy"] });
+  const plan = await planGcpSetup(spec(), temp(), {}, { GOOGLE_PROJECT: "shop-ready" }, g.request, token);
+  assert.equal(plan.role, "update");
+  // Also when its key was already made: the cluster that runs has the old role.
+  const set = await planGcpSetup(spec(), temp(), {}, { GOOGLE_PROJECT: "shop-ready", STARDUST_AUTOSCALER_TOKEN: "{}" }, g.request, token);
+  assert.equal(set.role, "update");
+  assert.match(describeGcpSetup(spec(), plan).join("\n"), /Adds the permissions it lacks to the custom role stardustFirewallRules.*compute\.securityPolicies\.update/);
 });
 
 test("a custom role deleted less than 7 days ago is brought back: Google does not let its id be used again", async () => {
