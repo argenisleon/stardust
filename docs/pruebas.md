@@ -120,6 +120,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
+| Los párrafos de remedio de los errores conocidos vistos en una nube real (el de Google Cloud y el del estado solo con errores reconstruidos), y la sección `What to do:` de `status` en un clúster con un agente anterior, sin vigía de nodos o con el controlador de discos de Vultr caído | [flujo-usuario.md](flujo-usuario.md#errores-que-dicen-qué-hacer) |
 | Las negativas de `apply` y `witness_apply` con un clúster real: máquinas que ya corren sin `--allow-offline`, la vuelta de un suplente sin y con `--replace-databases`, el volumen de las métricas sin `--delete-metrics` y un plan de Vultr de más de una hora | [flujo-usuario.md](flujo-usuario.md#lo-que-apply-se-niega-a-hacer) |
 | `plan` con un token real al que le falta un permiso (que se detenga antes de planificar), con `--skip-check`, y desde el workflow de GitHub Actions | [flujo-usuario.md](flujo-usuario.md#lo-que-plan-hace-por-su-cuenta) |
 | Los pasos de `apply` en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
