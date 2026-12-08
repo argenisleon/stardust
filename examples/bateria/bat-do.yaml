@@ -1,0 +1,46 @@
+# Deployment 1 of the battery (docs/bateria.md): one cluster on DigitalOcean
+# with every piece a single cluster can have, driven through the MCP server
+# with limited tokens. No `providers.digitalocean.sshKeys`: it makes its own.
+name: bat-do
+provider: digitalocean
+region: nyc3
+cache: cache.yaml
+adminCidrs: ["203.0.113.7/32"]        # replace with your own public IP
+controlPlane:
+  size: small
+  count: 1
+pools:
+  - name: web
+    size: small
+    count: 2
+    autoscale: { min: 2, max: 4 }
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }
+platform:
+  storage: true
+  postgres:
+    - { name: tienda, size: 10, instances: 2 }
+  mysql:
+    - { name: pedidos, size: 10 }
+  redis:
+    - { name: cola, memory: 256Mi }
+  telemetry: { witness: testigo.yaml }
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello
+    port: 3000
+    domains: [do.ejemplo.com, www.do.ejemplo.com]   # replace: both pointing to the load balancer
+    healthcheck: /health
+    cpu: 250m
+    autoscale: { min: 2, max: 8 }
+    secrets: secrets/web.env
+    database: tienda
+    metrics: {}
+  - name: worker
+    image: ghcr.io/su-usuario/laravel-queue    # replace: built from examples/apps/laravel-queue
+    command: [php, artisan, "queue:work"]
+    replicas: 1
+    database: pedidos
+    redis: cola

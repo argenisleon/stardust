@@ -1,0 +1,23 @@
+# Deployment 4 of the battery (docs/bateria.md): the smallest cluster on
+# Hetzner, which has no real test yet. No `platform`: Hetzner has no volumes.
+name: bat-h
+provider: hetzner
+region: nbg1
+adminCidrs: ["203.0.113.7/32"]        # replace with your own public IP
+controlPlane:
+  size: small
+  count: 1
+pools:
+  - name: web
+    size: small
+    count: 2
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello
+    port: 3000
+    domain: hetzner.ejemplo.com                # replace: pointing to the load balancer
+    healthcheck: /health

@@ -1,0 +1,8 @@
+# Shared by every DigitalOcean cluster of the battery (docs/bateria.md): the
+# Talos image in both regions, and a registry for the container images.
+# Applied once, before the clusters, and removed last.
+cache:
+  name: bat-cache
+  provider: digitalocean
+  regions: [nyc3, tor1]
+  registry: {}

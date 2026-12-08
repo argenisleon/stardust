@@ -11,6 +11,13 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 | Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
 
+## Batería de pruebas
+
+[docs/bateria.md](docs/bateria.md) está diseñada y sin correr. Falta:
+
+- **La primera corrida completa**, que mide las duraciones y el costo (hoy estimados) y corrige los pasos que no salgan como están escritos. Antes hay que cambiar en una copia de `examples/bateria/` lo marcado con `replace` (direcciones, dominios, imágenes) y publicar las imágenes de `examples/apps`.
+- **Decidir si los pasos se automatizan.** Hoy los sigue un agente leyendo el documento; un guion que los corra y compare con la referencia vendría después de la primera corrida.
+
 ## Resiliencia entre nubes: del failover manual al automático
 
 Plan acordado el 2026-12-08, en este orden; cada paso se apoya en el anterior y lleva su prueba real en dos nubes antes de darse por probado.

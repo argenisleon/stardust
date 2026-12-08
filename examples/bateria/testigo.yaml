@@ -1,0 +1,13 @@
+# The one witness of the battery (docs/bateria.md): it keeps the metrics of
+# every cluster, sends the alerts, watches the pair and answers the DNS of the
+# domains of its apps. Applied once, before the clusters, and removed last.
+witness:
+  name: bat-testigo
+  provider: digitalocean
+  region: sfo3
+  dns:
+    zone: apps.ejemplo.com            # replace: a zone you can delegate
+    nameserver: ns-bat.ejemplo.com    # replace: a host name outside the zone
+  telemetry:
+    disk: 10
+    retention: 7

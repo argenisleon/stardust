@@ -1,0 +1,11 @@
+# A second witness, on Vultr, added to the pair's `traffic` in the last stage
+# of deployment 2 (docs/bateria.md): two witnesses, and a witness outside
+# DigitalOcean. Not on the path of the other steps.
+witness:
+  name: bat-testigo-v
+  provider: vultr
+  region: ewr
+  adminCidrs: ["203.0.113.7/32"]      # replace with your own public IP
+  dns:
+    zone: apps.ejemplo.com
+    nameserver: ns-bat2.ejemplo.com

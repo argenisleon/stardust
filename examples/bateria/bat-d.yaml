@@ -1,0 +1,47 @@
+# Deployment 2 of the battery (docs/bateria.md), second half: the cluster on
+# DigitalOcean of the pair. Applied after bat-g, so it starts standing by; the
+# cases of a highly available cluster on DigitalOcean run once it is the main one.
+name: bat-d
+provider: digitalocean
+region: tor1
+cache: cache.yaml
+adminCidrs: ["203.0.113.7/32"]        # replace with your own public IP
+controlPlane:
+  size: small
+  count: 3
+pools:
+  - name: web
+    size: small
+    count: 2
+    autoscale: { min: 2, max: 4 }
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }
+platform:
+  storage: true
+  postgres:
+    - { name: tienda, size: 10, instances: 2 }
+  mysql:
+    - { name: pedidos, size: 10 }
+  redis:
+    - { name: cola, memory: 256Mi }
+  telemetry: { witness: testigo.yaml }
+monitor: { witness: testigo.yaml }
+pair:
+  with: bat-g.yaml
+  databases: [tienda, pedidos]
+  traffic: { witness: [testigo.yaml] }
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello
+    port: 3000
+    domains: [tienda.apps.ejemplo.com, www.apps.ejemplo.com]   # replace: inside the zone of the witness
+    healthcheck: /health
+    database: tienda
+  - name: worker
+    image: ghcr.io/su-usuario/laravel-queue    # replace: built from examples/apps/laravel-queue
+    command: [php, artisan, "queue:work"]
+    replicas: 1
+    database: pedidos
+    redis: cola

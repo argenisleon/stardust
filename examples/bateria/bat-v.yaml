@@ -1,0 +1,37 @@
+# Deployment 3 of the battery (docs/bateria.md): a highly available cluster on
+# Vultr, with the users and keys of vultr_setup.
+name: bat-v
+provider: vultr
+region: ewr
+adminCidrs: ["203.0.113.7/32"]        # replace with your own public IP
+controlPlane:
+  size: small
+  count: 3
+pools:
+  - name: web
+    size: small
+    count: 2
+    autoscale: { min: 2, max: 3 }
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }
+platform:
+  storage: true
+  mysql:
+    - { name: pedidos, size: 10 }
+  redis:
+    - { name: cola, memory: 256Mi }
+  telemetry: { witness: testigo.yaml }
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello
+    port: 3000
+    domain: vultr.ejemplo.com                  # replace: pointing to the load balancer
+    healthcheck: /health
+  - name: worker
+    image: ghcr.io/su-usuario/laravel-queue    # replace: built from examples/apps/laravel-queue
+    command: [php, artisan, "queue:work"]
+    replicas: 1
+    database: pedidos
+    redis: cola

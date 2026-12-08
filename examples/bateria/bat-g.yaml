@@ -1,0 +1,46 @@
+# Deployment 2 of the battery (docs/bateria.md), first half: the cluster on
+# Google Cloud of a pair between two clouds. Applied first, so it starts as the
+# main one and the Google Cloud cases run on it before bat-d exists.
+name: bat-g
+provider: gcp
+region: us-central1
+adminCidrs: ["203.0.113.7/32"]        # replace with your own public IP
+controlPlane:
+  size: small
+  count: 3
+pools:
+  - name: web
+    size: small
+    count: 2
+    autoscale: { min: 2, max: 4 }
+    loadBalancer:
+      ports:
+        - { listen: 80, target: 30080 }
+        - { listen: 443, target: 30443 }
+platform:
+  storage: true
+  postgres:
+    - { name: tienda, size: 10, instances: 2 }
+  mysql:
+    - { name: pedidos, size: 10 }
+  redis:
+    - { name: cola, size: 10, memory: 256Mi }   # 10 GiB is the smallest disk of Google Cloud
+  telemetry: { witness: testigo.yaml }
+monitor: { witness: testigo.yaml }
+pair:
+  with: bat-d.yaml
+  databases: [tienda, pedidos]
+  traffic: { witness: [testigo.yaml] }
+apps:
+  - name: web
+    image: ghcr.io/su-usuario/hello            # replace: built from examples/apps/hello
+    port: 3000
+    domains: [tienda.apps.ejemplo.com, www.apps.ejemplo.com]   # replace: inside the zone of the witness
+    healthcheck: /health
+    database: tienda
+  - name: worker
+    image: ghcr.io/su-usuario/laravel-queue    # replace: built from examples/apps/laravel-queue
+    command: [php, artisan, "queue:work"]
+    replicas: 1
+    database: pedidos
+    redis: cola
