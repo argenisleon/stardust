@@ -32,6 +32,16 @@ La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens c
 - **`rollout` por el gateway**, leyendo el spec de la rama en vez del texto que manda el agente.
 - **Probar con un clúster real** lo hecho después de la fase 1 (solo tiene tests): ids de plan tras un reinicio, límite de intentos detrás de Caddy, dos personas en `shop-prod` y `env changes` en `apps_plan`. Cabe en la próxima prueba del gateway.
 
+## Lo que encontró la prueba con un usuario nuevo (2026-12-08)
+
+Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026).
+
+- **Una herramienta `status`** de solo lectura: los nodos y las marcas del vigía, el estado de las bases, las apps y el balanceador. Hoy el agente usa `kubectl`, que por el gateway no tiene.
+- **Encender una máquina apagada** desde stardust (DigitalOcean `power_on`, y su equivalente en las otras nubes), en dos pasos con id.
+- **Quitar el bucket de los backups y su llave** (`spaces_setup` y `cloudflare_setup` los crean; nada los borra), en dos pasos con id. Avisar si hay copias dentro.
+- **`estimate` con el bucket de los backups** cuando el spec tiene bases.
+- **Llave SSH propia en DigitalOcean:** que el `apply` cree una que nadie usa, para que la persona no tenga que subir ninguna (mide `ssh_key: create, delete` en `requirements`).
+
 ## Decisiones abiertas
 
 Hoy funcionan con un valor por defecto; cambiar si hace falta.

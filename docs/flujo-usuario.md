@@ -132,6 +132,33 @@ Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambie
 - `plan` antes de `apply`, con el costo, y `apply` solo con el id aprobado.
 - Las variables de entorno siguen funcionando, con prioridad sobre lo guardado.
 
+## Prueba con un usuario nuevo (8 de diciembre de 2026)
+
+Un Claude Code nuevo, sin nada de esta conversación ni de la configuración de la persona, solo con el plugin de stardust (los dos skills y el servidor MCP), en una carpeta vacía y con un `STARDUST_HOME` vacío. Un único proceso `claude -p` con la entrada en streaming, para que el servidor MCP y su página local vivan entre mensajes como en un Claude Code abierto. La persona (simulada) escribió en español, sin saber de Kubernetes: "una app web con PostgreSQL en DigitalOcean, lo más barato posible, la imagen pública `traefik/whoami`, no tengo dominio".
+
+| Paso | Lo que hizo el agente | Resultado |
+|---|---|---|
+| Diseño | Skill `stardust-design`; `catalog`, `validate`, `estimate`, `diagram`; detectó la IP de la persona | Spec válido, diagrama, 60,10 USD al mes y una alternativa sin balanceador de 48,10 USD |
+| Llave SSH | La persona no sabía qué era: el agente creó una y explicó dónde subirla; al final se usó una que ya había en la cuenta | Bien, pero es un paso en el panel que stardust podría ahorrar |
+| Tokens | `requirements` con los permisos de cada token y dónde crearlo; `credentials`; `check` | La página no se abrió (ver abajo); con el arreglo, el enlace; los tokens pasaron `check` |
+| Backups | Ofreció `spaces_setup` con el costo (5 USD al mes) y pidió aprobación | Bucket y llave creados |
+| Despliegue | `plan`, explicó qué se crea y el costo total, pidió aprobación, `apply` | Clúster, PostgreSQL y la app; lo de dentro en 4 min 19 s |
+| Sin dominio | Propuso `whoami.<ip>.sslip.io` con `apps_plan`/`apps_apply`; el correo de Let's Encrypt no era obligatorio | HTTPS válido a los 15 s |
+| Nodo de trabajo apagado de golpe | "La página dejó de abrir": con `kubectl` vio el nodo apagado y la marca del vigía, explicó por qué la app no tenía dónde ir y cómo encenderlo | Al encenderlo, todo volvió solo en unos 3 minutos; el agente lo comprobó |
+| Borrado | `destroy_plan` con el disco explícito, confirmación, `destroy` | 13 recursos y el disco; dijo qué quedaba en el panel |
+
+Lo que encontró, de más a menos grave:
+
+- **`credentials` sin salida.** Un cliente sin persona delante (`claude -p`) rechaza solo abrir la página, sin mostrar nada; stardust respondía "no se abrió" y el agente no tenía cómo dar el enlace. Arreglado: el mensaje dice que pida el enlace con `showLink: true`, y el skill lo explica (también para `app_secrets_edit`).
+- **No hay herramienta de estado.** Para diagnosticar, el agente usó `kubectl` con el kubeconfig del disco; por el gateway del equipo no podría.
+- **Encender una máquina** se lo pidió a la persona en el panel, aunque stardust tiene el token que puede hacerlo.
+- **El bucket de los backups y su llave** los crea `spaces_setup`, pero nada los borra: la persona tiene que ir al panel.
+- **`estimate` no incluye el bucket de los backups** (5 USD al mes en Spaces); el agente lo añadió por su cuenta.
+- **La llave SSH de DigitalOcean**: stardust podría crear una propia que nadie usa (Talos no usa SSH), con `ssh_key: create`, y la persona no tendría que subir ninguna.
+- **Sin dominio** y el correo de Let's Encrypt: el agente lo resolvió leyendo el código; ahora está en el skill de diseño. Lo mismo el nombre completo de la imagen (`docker.io/...`).
+
+Costo de la prueba: unos 0,15 USD de DigitalOcean y unos 4 USD del agente. No se probó: otro proveedor, una app propia que use la base, ni una persona que se equivoque con los permisos de un token.
+
 ## Pasos para implementarlo
 
 1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.

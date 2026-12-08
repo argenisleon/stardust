@@ -52,6 +52,8 @@ apps:
   - { name: worker, image: ghcr.io/acme/shop, command: [php, artisan, queue:work], database: shop, redis: queue }
 ```
 
+- **Images** are written in full: `ghcr.io/<owner>/<app>` or a public `docker.io/<owner>/<app>` (`docker.io/traefik/whoami:v1.11.0`, not `traefik/whoami`).
+- **An app reached from the internet** has `domain:` and a pool with a load balancer from 80 to 30080 and from 443 to 30443; it gets a Let's Encrypt certificate. Without a domain the app is only reachable inside the cluster. **When the user has no domain yet**, deploy first and then, with the load balancer's address that `apply` prints, set `domain: <app>.<address>.sslip.io` and run `apps_plan`/`apps_apply`: it needs no DNS and gets a real certificate (seen on 2026-12-08). The email for Let's Encrypt is optional: do not ask for one unless the user wants the expiry notices.
 - **A queue does not always need Redis.** Most frameworks can keep jobs in the database (Laravel's `database` queue driver): suggest that for a few jobs a minute, and Redis when there are many, when the app already uses Redis (Horizon, caches, locks), or when the user asks.
 - Redis here is Valkey (same protocol, BSD license), one instance, written to its disk every second so a restart keeps the jobs, and it never evicts keys: when `memory` is full it refuses new jobs. Size `memory` for the jobs that can pile up; its disk is small.
 - A Redis is not copied to a standby cluster: give the standby its own Redis in its `platform`; jobs waiting when it takes over are lost.
