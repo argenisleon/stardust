@@ -3,7 +3,7 @@
 name: Build and publish laravel-queue
 on:
   push:
-    branches: ["ccr-363c524a-4lltyw"]
+    branches: ["master"]
     # Only when the app changes, in a repository that holds more than this app.
     paths: ["examples/apps/laravel-queue/**"]
 permissions:
