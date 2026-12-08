@@ -8,17 +8,28 @@ Todo es software abierto: [VictoriaMetrics](https://victoriametrics.com) guarda 
 
 ## Cómo se activa
 
-En el spec del testigo (solo en DigitalOcean por ahora):
+En el spec del testigo, en DigitalOcean, Vultr o Google Cloud:
 
 ```yaml
 witness:
   name: vigia
-  provider: digitalocean
-  region: sfo3
+  provider: vultr       # digitalocean, vultr o gcp; Hetzner no (ver abajo)
+  region: ewr
   telemetry:
-    disk: 20       # GiB del volumen de las métricas (de 10 a 1000)
+    disk: 20       # GiB del volumen de las métricas (de 10 a 1000; en Vultr con solo HDD, desde 40)
     retention: 30  # días que se guardan (de 7 a 3650)
 ```
+
+**Dónde ponerlo:** en una nube donde no esté ninguno de los clústeres que le envían métricas. Si el testigo comparte nube con el clúster principal, una caída de esa nube se lleva a la vez el clúster, sus métricas y los avisos: justo cuando más falta hacen. Con los clústeres en DigitalOcean, por ejemplo, el testigo de métricas va en Vultr o en Google Cloud.
+
+| Proveedor | Telemetría | Volumen de las métricas |
+|---|---|---|
+| DigitalOcean | Sí (probado) | Volumen de DigitalOcean, ya formateado |
+| Vultr | Sí (sin probar en la nube) | Almacenamiento en bloque: NVMe (`high_perf`) en `ewr` y `ams`; en las demás regiones solo HDD (`storage_opt`), de 40 GiB como mínimo |
+| Google Cloud | Sí (sin probar en la nube) | Disco `pd-balanced` en la zona del testigo |
+| Hetzner | No | Hetzner acepta como mucho 32 KiB de datos de arranque (user data), y el testigo con telemetría necesita unos 54 KiB. `witness_plan` lo rechaza con ese mensaje. |
+
+En Vultr y en Google Cloud el volumen llega vacío: la máquina le da un sistema de archivos ext4 solo si no tiene nada (si tiene otro sistema de archivos o particiones, se detiene sin tocarlo) y lo monta por su UUID. En Google Cloud aparece con un nombre fijo (`/dev/disk/by-id/google-stardust-telemetry`). En Vultr el nombre del dispositivo sale del volumen y la máquina no puede saberlo de antemano (el volumen apunta a la máquina, no al revés), así que toma **el único disco aparte del del sistema**; si encuentra dos o ninguno en 10 minutos, no toca nada y falla.
 
 `witness_plan` y `witness_apply` (o `stardust witness vigia.yaml`). Luego, en el spec de cada clúster:
 
@@ -56,7 +67,13 @@ Para dejar de enviar métricas, se quita `telemetry` del spec del clúster y se 
 
 ## Costo
 
-Con telemetría el testigo usa una máquina de 2 GB (`s-1vcpu-2gb`, 12 USD al mes en vez de 6) y un volumen propio (0,10 USD por GiB al mes: 2 USD con 20 GiB). El plan muestra el total.
+Con telemetría el testigo usa una máquina más grande y un volumen propio. Precios de lista; el plan muestra el total:
+
+| Proveedor | Máquina | Volumen | Total con 20 GiB (y la dirección fija) |
+|---|---|---|---|
+| DigitalOcean | `s-1vcpu-2gb`, 12 USD (en vez de 6) | 0,10 USD por GiB | 14 USD |
+| Vultr | `vc2-1c-2gb`, 10 USD (en vez de 5) | NVMe 0,10 USD por GiB; HDD 0,025 USD por GiB (desde 40 GiB) | 15 USD con NVMe (`ewr`); con HDD y 40 GiB, 14 USD |
+| Google Cloud | `e2-medium` (1 vCPU, 4 GB), 24,46 USD en us-central1 (sin telemetría, `e2-small`, 12,23 USD) | 0,10 USD por GiB, más 1 USD del disco de arranque de 10 GiB | 31,11 USD; más caro en europe-west1, europe-west3 y southamerica-east1 |
 
 En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memoria, más 10 m y 32 MiB por cada nodo y por cada base MySQL o Redis, y 10 m y 64 MiB el vigilante de exporters.
 
@@ -70,7 +87,7 @@ En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memo
 |---|---|
 | VictoriaMetrics 1.157 (un solo binario) | Guarda las métricas en el volumen. Escucha solo en la máquina (`127.0.0.1:8428`). |
 | Grafana 13.3 (paquete oficial) | Muestra el panel `stardust`. Escucha solo en la máquina (`127.0.0.1:3000`). |
-| Un volumen de DigitalOcean | Guarda los datos de los dos. Si la máquina se reemplaza, el volumen se conserva. Puede crecer pero no encogerse; el plan avisa si se va a borrar, y aplicarlo se niega salvo con `--delete-metrics` (`deleteMetrics` en `witness_apply`). |
+| Un volumen del proveedor (DigitalOcean, Vultr o Google Cloud) | Guarda los datos de los dos. Si la máquina se reemplaza, el volumen se conserva. Puede crecer pero no encogerse; el plan avisa si se va a borrar, y aplicarlo se niega salvo con `--delete-metrics` (`deleteMetrics` en `witness_apply`). |
 
 Los dos se descargan comprobando su suma publicada. El único puerto abierto sigue siendo el 443: el servidor del testigo deja pasar las métricas y las consultas según la llave.
 
@@ -279,6 +296,8 @@ Lo que encontró, ya corregido:
 
 ## Sin probar todavía
 
+- **El testigo con telemetría en Vultr.** Solo con pruebas automáticas y `tofu validate`. Falta ver en la nube: que el volumen se conecte en vivo después de arrancar la máquina y el script lo encuentre como el único disco aparte del del sistema; que al reemplazar la máquina Vultr suelte el volumen y lo conecte a la nueva sin borrarlo; que el usuario de `vultr_setup` con `block storage` alcance; y que Vultr acepte unos 54 KiB de datos de arranque (el testigo sin telemetría usa unos 31 KiB).
+- **El testigo en Google Cloud, con y sin telemetría.** Solo con pruebas automáticas y `tofu validate`. Falta ver: que la imagen `debian-cloud/debian-13` exista y corra el script de arranque (no trae cloud-init); que la actualización de paquetes no corte el arranque (corre en su propia unidad de systemd); que el disco aparezca como `google-stardust-telemetry`, se formatee solo la primera vez y pase a la máquina nueva al reemplazarla; y que basten los tres roles de `requirements`.
 - El disco del testigo durante semanas, con datos reales: cuánto ocupa de verdad cada clúster una vez compactado.
 - Los avisos por correo: solo se probó ntfy.
 - Las reglas de disco y memoria de un nodo con un nodo de verdad lleno.

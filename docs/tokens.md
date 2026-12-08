@@ -17,7 +17,7 @@ Después de crearlos, `check` prueba cada token contra su proveedor, solo leyend
 | `STARDUST_REGISTRY_TOKEN` | En el clúster | Bajar las imágenes privadas de las apps |
 | `STARDUST_SECRETS_PASSWORD` | Solo en su máquina | Abrir los archivos cifrados (variables de las apps y credenciales guardadas) |
 | `STARDUST_CLOUDFLARE_TOKEN` | Solo en su máquina | El monitor en Cloudflare y el balanceador delante de un clúster en espera |
-| Token del testigo (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN` o `VULTR_API_KEY` del spec del testigo) | Solo en su máquina | Crear la máquina del testigo, su dirección fija y su firewall |
+| Token del testigo (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY` o `GOOGLE_CREDENTIALS` del spec del testigo) | Solo en su máquina | Crear la máquina del testigo, su dirección fija, su firewall y, con telemetría, el volumen de las métricas |
 
 Los tokens del clúster deben ser **distintos** del de despliegue: si alguien compromete el clúster solo obtiene esos, que no pueden borrar la cuenta. `check` y `apply` rechazan un token del clúster igual al de despliegue.
 
@@ -162,7 +162,7 @@ Las llaves se guardan como las de Cloudflare: cifradas, o en el proyecto de Infi
 
 La llave de instalación también necesita *Access Control*: permita en su usuario la dirección de esta computadora, todas si su conexión sale por varias.
 
-**El testigo en Vultr.** `vultr_setup` también toma el spec de un testigo (`vultr-setup testigo.yaml`): crea un solo usuario, `stardust-witness-<nombre>`, con los permisos del testigo (`instances`, `reserved IPs`, `firewall groups`) y su `VULTR_API_KEY`, guardada con las credenciales del testigo. Como un usuario nuevo no permite ninguna dirección, el spec del testigo necesita `adminCidrs`, las direcciones desde las que esta computadora llama a Vultr; sin ellas, `vultr_setup` no hace nada y lo dice. La llave de instalación se guarda con las del testigo (`credentials testigo.yaml`), aparte de las del clúster.
+**El testigo en Vultr.** `vultr_setup` también toma el spec de un testigo (`vultr-setup testigo.yaml`): crea un solo usuario, `stardust-witness-<nombre>`, con los permisos del testigo (`instances`, `reserved IPs`, `firewall groups`, y `block storage` si guarda telemetría) y su `VULTR_API_KEY`, guardada con las credenciales del testigo. Como un usuario nuevo no permite ninguna dirección, el spec del testigo necesita `adminCidrs`, las direcciones desde las que esta computadora llama a Vultr; sin ellas, `vultr_setup` no hace nada y lo dice. La llave de instalación se guarda con las del testigo (`credentials testigo.yaml`), aparte de las del clúster.
 
 #### Probado el 7 de diciembre de 2026
 
@@ -358,8 +358,9 @@ El testigo tiene su propio spec y su propio token, aparte del de los clústeres.
 | Proveedor | Permisos |
 |---|---|
 | DigitalOcean | `droplet: create, read, update, delete`, `reserved_ip: create, read, update, delete`, `firewall: create, read, update, delete`, `actions: read`, `regions: read`, `sizes: read`, `image: read`, `vpc: read`. El token de los clústeres no tiene `reserved_ip`. Con `telemetry`, además `block_storage: create, read, update, delete` y `block_storage_action: create, read`, para el volumen de las métricas. |
-| Hetzner | `Read & Write`, en un proyecto solo para el testigo |
-| Vultr | `instances`, `reserved IPs`, `firewall groups` |
+| Hetzner | `Read & Write`, en un proyecto solo para el testigo. Hetzner no admite telemetría en el testigo (ver [telemetria.md](telemetria.md)). |
+| Vultr | `instances`, `reserved IPs`, `firewall groups`. Con `telemetry`, además `block storage`, para el volumen de las métricas (sin medir en una prueba real todavía). |
+| Google Cloud | Una cuenta de servicio con `roles/compute.instanceAdmin.v1` (la máquina y sus discos, el de las métricas incluido), `roles/compute.networkAdmin` (la red propia del testigo, su subred y su dirección fija) y `roles/compute.securityAdmin` (las reglas de firewall, que `networkAdmin` no puede crear); su llave JSON va en `GOOGLE_CREDENTIALS` y el id del proyecto en `GOOGLE_PROJECT`. Esos roles alcanzan todas las redes y máquinas del proyecto: cree un proyecto solo para el testigo. `gcp_setup` todavía no toma el spec de un testigo, así que la cuenta se crea a mano (como en [google-cloud.md](google-cloud.md), con estos roles). Sin medir en una prueba real todavía. |
 
 Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella reportan al testigo) y los canales de las alertas: `STARDUST_SMTP_URL` (credenciales SMTP que solo puedan enviar desde `STARDUST_MONITOR_FROM`), `STARDUST_MONITOR_FROM` y `STARDUST_MONITOR_TO`, y/o `STARDUST_NTFY_URL`.
 
@@ -371,6 +372,8 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | DigitalOcean, autoscaler | **Probado** el 2026-12-06: con la lista de arriba sin `load_balancer`, creó `tokens-do-web-2` cuando hubo un pod pendiente y la borró (también en DigitalOcean) al quitar la carga. La primera versión, sin `tag: create` ni `firewall: update`, no pudo crecer: `You are missing the required permission tag:create`, y el plan del agente cambiaba el firewall `peers`. Con balanceador (clúster `lbtok-do`), la lista completa con `load_balancer: read, update`: creó `lbtok-do-web-2` en 93 s y la agregó al balanceador; al quitar la carga la sacó del balanceador y la borró. |
 | DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
 | Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
+| Testigo en Vultr con telemetría | Sin probar: `block storage` se agregó al usuario del testigo sin crear todavía un testigo con volumen. |
+| Testigo en Google Cloud | Sin probar, con o sin telemetría: los tres roles salen de la documentación de Google, no de una prueba con una cuenta limitada a ellos. |
 | Cloudflare, balanceador | Creado por `cloudflare_setup` el 2026-12-07 y verificado leyendo; sin usar en un balanceador real. |
 | Vultr, despliegue | **Probado con exactamente la lista** el 2026-12-07, con el usuario que crea `vultr_setup` (sin balanceador): `apply` y `destroy`. Antes, ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
 | Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. El mismo día, con el usuario aparte que crea `vultr_setup`, limitado a exactamente `block storage`, `instances` y VFS: crear, conectar y borrar un disco funcionó. |

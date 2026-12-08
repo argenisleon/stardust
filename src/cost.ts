@@ -1,7 +1,7 @@
 import { ARMOR_RANGES_PER_RULE, CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
 import { diskOf } from "./disks.js";
 import { expandLbs, type Lb, type Provider, type Spec } from "./spec.js";
-import { TELEMETRY_MACHINE } from "./witness/spec.js";
+import { TELEMETRY_MACHINES, telemetryDisk } from "./witness/spec.js";
 
 const instances = (n: number): string => (n === 1 ? "1 instance" : `${n} instances`);
 
@@ -97,8 +97,10 @@ function backupsNote(spec: Spec): string | undefined {
 
 function telemetryNote(spec: Spec): string | undefined {
   if (!spec.platform?.telemetry) return undefined;
-  const { monthly, volumeGiB } = TELEMETRY_MACHINE;
-  return `Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory.`;
+  // DigitalOcean's, as an example: the witness's spec, which says its provider, is not read here.
+  const { monthly } = TELEMETRY_MACHINES.digitalocean;
+  const volumeGiB = telemetryDisk({ provider: "digitalocean", region: spec.region }).monthlyPerGib;
+  return `Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), on DigitalOcean about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost on its provider. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory.`;
 }
 
 function withNotes(e: Estimate, spec: Spec): Estimate {

@@ -29,7 +29,7 @@ const ALERTS_FILE = "/etc/stardust-witness/alerts.json";
 /** Where the volume is mounted, and the folders in it. */
 const TELEMETRY_DATA = "/var/lib/stardust-telemetry";
 
-/** The volume's name in DigitalOcean, which also names its device. */
+/** The volume's name (its label on Vultr), which also names its device on DigitalOcean. */
 export const volumeName = (w: Witness): string => `stardust-telemetry-${w.name}`;
 
 /** The data source every panel reads, by a fixed id. */
@@ -181,22 +181,75 @@ export function dashboard(): Record<string, unknown> {
   };
 }
 
+/** The name Google Cloud gives the volume inside the machine: /dev/disk/by-id/google-<name>. */
+export const GCP_DEVICE_NAME = "stardust-telemetry";
+
+/** Waits up to 10 minutes for the one device at that path: the volume can be attached after the machine boots. */
+const waitForPath = (device: string) => `DEVICE=${device}
+for i in $(seq 1 120); do [ -e "$DEVICE" ] && break; sleep 5; done
+[ -e "$DEVICE" ] || { echo "telemetry: the volume $DEVICE never appeared" >&2; exit 1; }`;
+
 /**
- * The script that sets telemetry up on the first boot, after Bun: mounts the
- * volume (formatted by DigitalOcean) and grows its filesystem to the volume, installs VictoriaMetrics and Grafana
+ * Vultr names a volume's device after its mount_id, which the machine cannot be told: the volume points to
+ * the machine, so the machine cannot point back. It is the one disk besides the system's; with none after
+ * 10 minutes, or more than one, nothing is touched.
+ */
+const VULTR_FIND = `SYSTEM=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1)
+[ -n "$SYSTEM" ] || SYSTEM=$(basename "$(findmnt -no SOURCE /)")
+DISKS=
+for i in $(seq 1 120); do
+  DISKS=$(lsblk -dno NAME,TYPE | awk -v system="$SYSTEM" '$2 == "disk" && $1 != system { print $1 }')
+  [ -n "$DISKS" ] && break
+  sleep 5
+done
+[ "$(echo "$DISKS" | grep -c .)" -eq 1 ] || { echo "telemetry: expected one disk besides the system's, found: $DISKS" >&2; exit 1; }
+DEVICE=/dev/$DISKS`;
+
+/** How the setup finds the volume of the metrics on each provider. Hetzner keeps no telemetry (spec.ts). */
+function findVolume(w: Witness): string {
+  switch (w.provider) {
+    case "vultr":
+      return VULTR_FIND;
+    case "gcp":
+      return waitForPath(`/dev/disk/by-id/google-${GCP_DEVICE_NAME}`);
+    default:
+      return waitForPath(`/dev/disk/by-id/scsi-0DO_Volume_${volumeName(w)}`);
+  }
+}
+
+/**
+ * Gives the volume a filesystem only when it is blank: DigitalOcean formats its volumes, Vultr's and Google's
+ * come empty. A disk with anything on it that is not ext4 (a partition table, another filesystem) is never
+ * formatted: the setup stops instead. Mounted by the filesystem's UUID, which no renaming of devices changes.
+ */
+const FORMAT_IF_BLANK = `set +e
+blkid -p "$DEVICE" >/dev/null 2>&1
+PROBE=$?
+set -e
+if [ "$PROBE" -eq 2 ]; then
+  mkfs.ext4 -q -L stardust-tel "$DEVICE"
+elif [ "$PROBE" -ne 0 ] || [ "$(blkid -p -o value -s TYPE "$DEVICE")" != ext4 ]; then
+  echo "telemetry: $DEVICE is not blank and has no ext4 filesystem; not formatting it" >&2
+  exit 1
+fi
+UUID=$(blkid -p -o value -s UUID "$DEVICE")`;
+
+/**
+ * The script that sets telemetry up on the first boot, after Bun: finds the volume, gives it a filesystem
+ * when it is blank, mounts it and grows its filesystem to the volume, installs VictoriaMetrics and Grafana
  * checked against their digests, and starts them. It can run again.
  */
 function telemetrySetup(w: Witness): string {
   const { victoriaMetrics: vm, grafana } = TELEMETRY_RELEASES;
-  const device = `/dev/disk/by-id/scsi-0DO_Volume_${volumeName(w)}`;
   return `#!/bin/sh
 set -eu
-for i in $(seq 1 60); do [ -e ${device} ] && break; sleep 5; done
+${findVolume(w)}
+${FORMAT_IF_BLANK}
 mkdir -p ${TELEMETRY_DATA}
-grep -q ' ${TELEMETRY_DATA} ' /etc/fstab || echo '${device} ${TELEMETRY_DATA} ext4 defaults,nofail,discard,noatime 0 2' >> /etc/fstab
+grep -q ' ${TELEMETRY_DATA} ' /etc/fstab || echo "UUID=$UUID ${TELEMETRY_DATA} ext4 defaults,nofail,discard,noatime 0 2" >> /etc/fstab
 mountpoint -q ${TELEMETRY_DATA} || mount ${TELEMETRY_DATA}
 # The volume grows in place when disk changes (${w.telemetry!.disk} GiB), which also replaces this machine: its filesystem grows here, mounted.
-resize2fs ${device}
+resize2fs "$DEVICE"
 id victoriametrics >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin victoriametrics
 curl -fsSL --retry 5 -o /tmp/vm.tar.gz ${vm.url}
 echo '${vm.sha256}  /tmp/vm.tar.gz' | sha256sum -c -

@@ -8,7 +8,8 @@ import { describePlatform, platformNeeds } from "../src/platform.js";
 import { witnessRequirements } from "../src/requirements.js";
 import { parseSpec } from "../src/spec.js";
 import { exporter, exporterChanges, installTelemetry, removeTelemetry, scrapeConfig, TELEMETRY, telemetryManifests, telemetryWitness, watcherManifests } from "../src/telemetry.js";
-import { cloudInit, compileWitness, witnessCost } from "../src/witness/compile.js";
+import { cloudInit } from "../src/witness/boot.js";
+import { compileWitness, witnessCost } from "../src/witness/compile.js";
 import { parseWitness, telemetryKeys, witnessSettings } from "../src/witness/spec.js";
 import { alertRound, alertRules, type AlertRow } from "../src/witness/alerts.js";
 import { diskAlert, DISK_ALERT } from "../src/witness/server.js";
@@ -29,14 +30,14 @@ pools: [{ name: web, count: 2 }]
 platform: ${platform}`);
 const endpoint = { url: "https://203.0.113.9", ca: "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n" };
 
-test("witness spec: telemetry has a disk and a retention, and only on DigitalOcean", () => {
+test("witness spec: telemetry has a disk and a retention, and not on Hetzner", () => {
   const alerts = { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 };
   assert.deepEqual(witness().telemetry, { disk: 20, retention: 30, alerts });
   assert.deepEqual(witness("telemetry: { disk: 50, retention: 90, alerts: { diskPercent: 70 } }").telemetry, { disk: 50, retention: 90, alerts: { ...alerts, diskPercent: 70 } });
   assert.throws(() => witness("telemetry: { alerts: { diskPercent: 20 } }"));
   assert.throws(() => witness("telemetry: { disk: 5 }"));
   assert.throws(() => witness("telemetry: { retention: 1 }"));
-  assert.throws(() => witness("telemetry: {}", "hetzner"), /only available on DigitalOcean/);
+  assert.throws(() => witness("telemetry: {}", "hetzner"), /not available on Hetzner: .*32 KiB/);
   assert.equal(witness("").telemetry, undefined);
 });
 
@@ -50,7 +51,7 @@ test("cluster spec: platform.telemetry names a witness spec next to it, and need
 test("the plan says what telemetry adds, and the estimate what the witness costs apart", () => {
   assert.match(describePlatform(cluster()).join(), /port named metrics, an exporter for each MySQL and Redis, kept by a watcher/);
   assert.doesNotMatch(describePlatform(cluster("{ telemetry: { witness: w.yaml, metricsPorts: false, exporters: false } }")).join(), /exporter|port named/);
-  assert.match(formatEstimate(estimate(cluster())), /witness that keeps the metrics \(w\.yaml\), about 12\.00 USD a month .*20 GiB: 14\.00/);
+  assert.match(formatEstimate(estimate(cluster())), /witness that keeps the metrics \(w\.yaml\), on DigitalOcean about 12\.00 USD a month .*20 GiB: 14\.00/);
   assert.doesNotMatch(formatEstimate(estimate(cluster("{ storage: true }"))), /witness/);
 });
 
@@ -108,9 +109,9 @@ test("cloudInit: VictoriaMetrics and Grafana checked against their digests, list
     assert.match(r.sha256, /^[0-9a-f]{64}$/);
     assert.ok(setup.includes(r.url) && setup.includes(`echo '${r.sha256}`), r.url);
   }
-  assert.match(setup, /scsi-0DO_Volume_stardust-telemetry-w/);
+  assert.match(setup, /^DEVICE=\/dev\/disk\/by-id\/scsi-0DO_Volume_stardust-telemetry-w$/m);
   // A bigger disk replaces the machine, whose setup grows the filesystem: without it the volume grew but its room did not.
-  assert.ok(setup.indexOf("resize2fs /dev/disk/by-id/scsi-0DO_Volume_stardust-telemetry-w") > setup.indexOf("mount /var/lib/stardust-telemetry"));
+  assert.ok(setup.indexOf('resize2fs "$DEVICE"') > setup.indexOf("mount /var/lib/stardust-telemetry"));
   assert.notEqual(cloudInit(witness("telemetry: { disk: 20 }")), cloudInit(witness("telemetry: { disk: 30 }")));
   const vm = files.get("/etc/systemd/system/victoria-metrics.service")!;
   assert.match(vm, /-retentionPeriod=90d/);

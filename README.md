@@ -197,7 +197,7 @@ bun run mcp
 | `cache_plan` / `cache_apply` | Crear o cambiar la cache: la imagen de Talos guardada en la cuenta del proveedor, de la que arrancan los clústeres que la nombran (`cache: <archivo>`) sin subir una cada uno y, con `registry`, una máquina que guarda copia de las imágenes de contenedores que bajan los nodos. Con plan y costo; solo DigitalOcean por ahora | **Sí** |
 | `cache_fill` | Con una cache con registro y un clúster en marcha: hace que el registro baje y guarde todas las imágenes que tienen los nodos de ese clúster, para que redesplegarlo no dependa de los registros de origen | No |
 | `cache_remove_plan` / `cache_remove` | Borrar la cache, en dos pasos; dice qué clústeres desplegados desde ahí la usan | **Sí** |
-| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo. `witness_apply` se niega a un plan que borra el volumen de las métricas, salvo con `deleteMetrics` | **Sí** |
+| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor (Hetzner, Vultr, DigitalOcean o Google Cloud; con telemetría, todos menos Hetzner), con plan y costo. `witness_apply` se niega a un plan que borra el volumen de las métricas, salvo con `deleteMetrics` | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
 | `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` (el testigo además avisa si un nodo, volumen, base o pod tiene problemas) ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
 | `telemetry_open` | Sirve el Grafana del testigo en esta computadora y da la dirección para abrirlo, sin contraseña | No |

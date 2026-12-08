@@ -6,7 +6,8 @@ import YAML from "yaml";
 import { checkManifests, CHECK_SCRIPT, pingKey } from "../src/monitor/check.js";
 import { monitorFor } from "../src/monitor/index.js";
 import { parseSpec } from "../src/spec.js";
-import { cloudInit, compileWitness, WITNESS_BUN, witnessCost } from "../src/witness/compile.js";
+import { cloudInit, WITNESS_BUN } from "../src/witness/boot.js";
+import { compileWitness, witnessCost } from "../src/witness/compile.js";
 import { parseWitness, witnessSettings } from "../src/witness/spec.js";
 import { tempDir } from "./tmp.js";
 
@@ -17,9 +18,9 @@ const env = {
   STARDUST_SMTP_URL: "smtps://AKIA:s%2Fecret@email-smtp.us-east-1.amazonaws.com:465",
 };
 
-test("parseWitness: name, one of three providers, and a region; nothing else", () => {
+test("parseWitness: name, one of four providers, and a region; nothing else", () => {
   assert.deepEqual(parseWitness("witness: { name: testigo, provider: hetzner, region: fsn1 }"), { name: "testigo", provider: "hetzner", region: "fsn1" });
-  assert.throws(() => parseWitness("witness: { name: t, provider: gcp, region: us-east1 }"), /witness.provider/);
+  assert.throws(() => parseWitness("witness: { name: t, provider: azure, region: eastus }"), /witness.provider/);
   assert.throws(() => parseWitness("witness: { name: t, provider: vultr, region: ewr, size: large }"), /size/);
 });
 

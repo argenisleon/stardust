@@ -952,7 +952,7 @@ server.registerTool(
   "witness_plan",
   {
     title: "Witness plan",
-    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. With telemetry it also alerts on the metrics (a cluster that stops sending, disks, memory, nodes, databases, restarts, missing replicas), with the thresholds of telemetry.alerts; changing disk or alerts replaces its machine (about 3 minutes without watching the clusters). Show the plan to the user before witness_apply.",
+    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md: hetzner, vultr, digitalocean or gcp, best one none of its clusters uses): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. Telemetry can be kept on digitalocean, vultr and gcp, not hetzner. With telemetry it also alerts on the metrics (a cluster that stops sending, disks, memory, nodes, databases, restarts, missing replicas), with the thresholds of telemetry.alerts; changing disk or alerts replaces its machine (about 3 minutes without watching the clusters). Show the plan to the user before witness_apply.",
     inputSchema: { specFile: witnessFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },

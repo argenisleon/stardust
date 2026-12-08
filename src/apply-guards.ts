@@ -65,8 +65,11 @@ export function replaceRefusal(cluster: string, main: string, dbs: string[], mac
   ].join("\n");
 }
 
+/** The volume that keeps the metrics of a witness, on each provider that has telemetry (witness/machines.ts). */
+const METRICS_VOLUMES = ["digitalocean_volume.telemetry", "vultr_block_storage.telemetry", "google_compute_disk.telemetry"];
+
 /** Whether a plan of the witness deletes the volume that keeps the metrics (replacing it deletes it too). */
-export const losesMetrics = (c: { replace: string[]; delete: string[] }): boolean => [...c.replace, ...c.delete].includes("digitalocean_volume.telemetry");
+export const losesMetrics = (c: { replace: string[]; delete: string[] }): boolean => [...c.replace, ...c.delete].some((a) => METRICS_VOLUMES.includes(a));
 
 /** Why the witness refuses a plan that deletes its metrics, or undefined when it does not or it was allowed. */
 export function metricsRefusal(c: { replace: string[]; delete: string[] }, allowed: boolean): string | undefined {

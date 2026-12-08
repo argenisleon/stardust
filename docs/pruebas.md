@@ -136,6 +136,8 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `pair` sin bases entre dos nubes, con `traffic`, y con el principal apagado durante el `failover` | [standby.md](standby.md#pareja-sin-bases-la-base-fuera-de-los-dos-clústeres) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
+| Testigo en Google Cloud (`provider: gcp`), con y sin telemetría: el script de arranque en Debian sin cloud-init, la red propia, el disco de las métricas y los tres roles de `requirements` | [witness.md](witness.md#en-google-cloud), [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Testigo con telemetría en Vultr: el volumen conectado en vivo y hallado como el único disco aparte del del sistema, su paso a una máquina nueva, y `block storage` en el usuario de `vultr_setup` | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Telemetría: el disco del testigo durante semanas, avisos por correo | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |

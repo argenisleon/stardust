@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import YAML from "yaml";
 import { z } from "zod";
 import { CATALOG } from "../catalog.js";
+import { diskOf } from "../disks.js";
 import { pingKey } from "../monitor/check.js";
 import { Ipv4Cidr, Name, requiredError, SpecError } from "../spec.js";
 
@@ -16,7 +17,7 @@ import { Ipv4Cidr, Name, requiredError, SpecError } from "../spec.js";
  *     region: fsn1
  */
 
-const WITNESS_PROVIDERS = ["hetzner", "vultr", "digitalocean"] as const;
+const WITNESS_PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp"] as const;
 export type WitnessProvider = (typeof WITNESS_PROVIDERS)[number];
 
 const HostName = z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as apps.example.com");
@@ -54,20 +55,64 @@ const WitnessSchema = z.strictObject({
         restarts: z.number().int().min(1).max(100).default(3),
       }).prefault({}),
     }).optional(),
-  }).refine((w) => !w.telemetry || w.provider === "digitalocean", { error: "telemetry is only available on DigitalOcean for now", path: ["telemetry"] }),
+  }).superRefine(witnessChecks),
 });
 
 export type Witness = z.infer<typeof WitnessSchema>["witness"];
 
-/** The smallest machine of each provider, and what keeps its address when it is replaced. With telemetry, the machine of TELEMETRY_MACHINE. */
+/**
+ * What depends on the provider: Google Cloud only in the regions of the catalog (the zone comes from them),
+ * and telemetry where its volume fits. Hetzner takes at most 32 KiB of user data, and the witness with
+ * telemetry needs about 54 KiB; on Vultr, HDD volumes start at 40 GiB.
+ */
+function witnessChecks(w: { provider: WitnessProvider; region: string; telemetry?: { disk: number } }, ctx: z.RefinementCtx): void {
+  const regions = CATALOG.providers.gcp.regions;
+  if (w.provider === "gcp" && !regions.includes(w.region)) {
+    ctx.addIssue({ code: "custom", path: ["region"], message: `on Google Cloud, one of ${regions.join(", ")}` });
+  }
+  if (!w.telemetry) return;
+  if (w.provider === "hetzner") {
+    ctx.addIssue({ code: "custom", path: ["telemetry"], message: "telemetry is not available on Hetzner: its machines take at most 32 KiB of setup (user data), and the witness with telemetry needs about 54 KiB. Put this witness on DigitalOcean, Vultr or Google Cloud." });
+    return;
+  }
+  const min = telemetryDisk(w).minGib;
+  if (w.telemetry.disk < min) ctx.addIssue({ code: "custom", path: ["telemetry", "disk"], message: `at least ${min} GiB in ${w.provider} ${w.region}: its smallest volume there` });
+}
+
+/** The smallest machine of each provider, and what keeps its address when it is replaced. With telemetry, the machine of TELEMETRY_MACHINES. */
 export const WITNESS_MACHINES: Record<WitnessProvider, { type: string; monthly: number; ipMonthly: number; ipNote: string }> = {
   hetzner: { type: "cx23", monthly: CATALOG.providers.hetzner.sizes.small.monthly, ipMonthly: 0.5, ipNote: "primary IPv4" },
   vultr: { type: "vc2-1c-1gb", monthly: 5, ipMonthly: 3, ipNote: "reserved IPv4" },
   digitalocean: { type: "s-1vcpu-1gb", monthly: 6, ipMonthly: 0, ipNote: "reserved IPv4, free while assigned" },
+  // List prices in us-central1: 2 shared vCPUs and 2 GB, and a static address in use. Its boot disk is GCP_BOOT_DISK.
+  gcp: { type: "e2-small", monthly: 12.23, ipMonthly: 3.65, ipNote: "static IPv4 in use" },
 };
 
-/** VictoriaMetrics and Grafana need 2 GB of memory; their disk is a volume, per GiB. */
-export const TELEMETRY_MACHINE = { type: "s-1vcpu-2gb", monthly: 12, volumeGiB: 0.1 };
+/**
+ * VictoriaMetrics and Grafana need 2 GB of memory. Hetzner is here for the type only: it keeps no telemetry
+ * (witnessChecks). On Google Cloud, e2-medium: a whole vCPU, as DigitalOcean's, and 4 GB.
+ */
+export const TELEMETRY_MACHINES: Record<WitnessProvider, { type: string; monthly: number }> = {
+  hetzner: WITNESS_MACHINES.hetzner,
+  vultr: { type: "vc2-1c-2gb", monthly: 10 },
+  digitalocean: { type: "s-1vcpu-2gb", monthly: 12 },
+  gcp: { type: "e2-medium", monthly: 24.46 },
+};
+
+/** The boot disk of a witness on Google Cloud, billed apart from the machine (balanced persistent disk). */
+export const GCP_BOOT_DISK = { gib: 10, monthlyPerGib: 0.1 };
+
+/**
+ * The volume of the metrics in the witness's region: its smallest size and its price per GiB a month.
+ * On Vultr, NVMe ("high_perf") where the region has it, else HDD ("storage_opt"), as the volumes of clusters.
+ */
+export function telemetryDisk(w: { provider: WitnessProvider; region: string }): { minGib: number; monthlyPerGib: number; vultrType?: "high_perf" | "storage_opt" } {
+  // Hetzner keeps no telemetry; its list price anyway, so no cost reads as free.
+  if (w.provider === "hetzner") return { minGib: 10, monthlyPerGib: 0.044 };
+  const disk = diskOf(w.provider, w.region)!;
+  if (w.provider !== "vultr") return { minGib: 10, monthlyPerGib: disk.monthlyPerGib };
+  return disk.type === "nvme" ? { minGib: 10, monthlyPerGib: disk.monthlyPerGib, vultrType: "high_perf" } : { minGib: disk.minGib, monthlyPerGib: disk.monthlyPerGib, vultrType: "storage_opt" };
+}
 
 export function parseWitness(text: string): Witness {
   let raw: unknown;
