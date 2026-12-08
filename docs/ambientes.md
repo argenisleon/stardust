@@ -34,7 +34,7 @@ Escribe `prod/stardust.yaml` como copia del de prueba, con sus comentarios, y ca
 |---|---|
 | `name` | El nuevo |
 | `credentials.infisical` | El ambiente de Infisical de sus tokens, con `--infisical-env` |
-| `domain` de cada app | El que se dé con `--domain <app>=<dominio>` |
+| `domain` o `domains` de cada app | Los que se den con `--domain <app>=<dominio>`: uno queda como `domain`; varios (`--domain web=tienda.com,www.tienda.com`, o `--domain` repetido para la misma app) quedan como `domains`. No tienen que ser tantos como en el original: una prueba puede tener uno donde producción tiene once, pero ninguno puede ser del original |
 | `infisical.environment` de cada app | El mismo de `--infisical-env`, en el proyecto de la app |
 | `standby` | Se quita: el ambiente nuevo no es la copia de otro clúster |
 | `pair` | Se quita: el ambiente nuevo tiene sus propias bases, sin pareja |

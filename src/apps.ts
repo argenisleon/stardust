@@ -5,7 +5,7 @@ import path from "node:path";
 import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
 import { describeSource, infisicalVars } from "./infisical.js";
 import { redisEnv, secretOf } from "./redis.js";
-import { SpecError, type App, type Spec } from "./spec.js";
+import { domainsOf, SpecError, type App, type Spec } from "./spec.js";
 import { once, planSteps, runPlan, type Step } from "./steps.js";
 
 /** Where the databases of the cluster keep how to reach them (postgres.ts, mysql.ts). */
@@ -57,6 +57,24 @@ function metricsAnnotations(app: App): Record<string, string> {
 }
 
 /** The container's ports: the app's, and the one of its metrics when it is another. */
+/** Whether the app has a domain, so the cluster publishes it over HTTPS. */
+const published = (app: App) => domainsOf(app).length > 0;
+
+/** Every domain of the app routed to it, and one certificate (secret <app>-tls) with all of them, which cert-manager asks Let's Encrypt for. */
+function ingressOf(app: App, metadata: Obj): Obj {
+  const hosts = domainsOf(app);
+  const backend = { service: { name: app.name, port: { number: 80 } } };
+  return {
+    apiVersion: "networking.k8s.io/v1", kind: "Ingress",
+    metadata: { ...metadata, annotations: { "cert-manager.io/cluster-issuer": "letsencrypt" } },
+    spec: {
+      ingressClassName: "traefik",
+      tls: [{ hosts, secretName: `${app.name}-tls` }],
+      rules: hosts.map((host) => ({ host, http: { paths: [{ path: "/", pathType: "Prefix", backend }] } })),
+    },
+  };
+}
+
 function containerPorts(app: App): Obj[] {
   const ports: Obj[] = app.port !== undefined ? [{ containerPort: app.port }] : [];
   const m = app.metrics;
@@ -119,17 +137,7 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
     },
   ];
   if (port !== undefined) items.push({ apiVersion: "v1", kind: "Service", metadata, spec: { selector, ports: [{ port: 80, targetPort: port }] } });
-  if (app.domain) {
-    items.push({
-      apiVersion: "networking.k8s.io/v1", kind: "Ingress",
-      metadata: { ...metadata, annotations: { "cert-manager.io/cluster-issuer": "letsencrypt" } },
-      spec: {
-        ingressClassName: "traefik",
-        tls: [{ hosts: [app.domain], secretName: `${app.name}-tls` }],
-        rules: [{ host: app.domain, http: { paths: [{ path: "/", pathType: "Prefix", backend: { service: { name: app.name, port: { number: 80 } } } }] } }],
-      },
-    });
-  }
+  if (published(app)) items.push(ingressOf(app, metadata));
   if (app.autoscale) {
     items.push({
       apiVersion: "autoscaling/v2", kind: "HorizontalPodAutoscaler", metadata,
@@ -250,7 +258,7 @@ export const appsToApply = (applied: Spec | undefined, previous: Spec | undefine
 export function appWarnings(spec: Spec): string[] {
   const apps = spec.apps ?? [];
   return [
-    ...(apps.some((a) => a.domain) ? ingressWarnings(spec) : []),
+    ...(apps.some(published) ? ingressWarnings(spec) : []),
     ...apps.filter((a) => minReplicas(a) < 2 && !runsAlone(a)).map((a) => `App '${a.name}' can have a single replica: replacing its node interrupts it.`),
   ];
 }
@@ -327,7 +335,7 @@ const describeMetrics = (app: App): string => {
 
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
-  const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
+  const where = published(app) ? `at ${domainsOf(app).map((d) => `https://${d}`).join(", ")}` : app.port === undefined ? "in the background" : "not published";
   const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : "", describeMetrics(app)].filter(Boolean).join(", ");
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
@@ -385,7 +393,7 @@ export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOpt
   return [
     ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}${imageChange(a, running.get(a.name))}${envChange(a, running.get(a.name))}`)] : [`Cluster '${spec.name}' would have no apps.`]),
     ...secrets,
-    ...(apps.some((a) => a.domain) ? ["Would install or update Traefik and cert-manager."] : []),
+    ...(apps.some(published) ? ["Would install or update Traefik and cert-manager."] : []),
     ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${withCertificates(stale).join(", ")}.`] : []),
     ...appWarnings(spec).map((w) => `warning: ${w}`),
     "Run it again with --yes to do it.",
@@ -449,12 +457,12 @@ export function appSteps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): St
       return [];
     },
   };
-  const published = apps.some((a) => a.domain);
+  const publishes = apps.some(published);
   return [
     check,
-    ...(published ? [ingress] : []),
+    ...(publishes ? [ingress] : []),
     {
-      id: "apps", title: apps.length ? `Apps: ${apps.map((a) => a.name).join(", ")}` : "Apps: delete the ones the cluster has", needs: ["apps-check", ...(published ? ["ingress"] : [])],
+      id: "apps", title: apps.length ? `Apps: ${apps.map((a) => a.name).join(", ")}` : "Apps: delete the ones the cluster has", needs: ["apps-check", ...(publishes ? ["ingress"] : [])],
       run: async () => [await rollOut(spec, run, opts, await checked())],
     },
   ];

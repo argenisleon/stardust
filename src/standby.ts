@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
-import { parseSpec, SpecError, type Spec } from "./spec.js";
+import { domainsOf, parseSpec, SpecError, type Spec } from "./spec.js";
 
 /**
  * A cluster that stands by for another one, in another cloud (`standby` in its
@@ -110,11 +110,13 @@ export async function retiredDatabases(spec: Spec, run: Kubectl, baseDir: string
 export async function copyCertificates(spec: Spec, from: Kubectl, to: Kubectl): Promise<string[]> {
   const { FOLLOW } = await import("./deployer.js");
   const lines: string[] = [];
-  for (const app of (spec.apps ?? []).filter((a) => a.domain)) {
+  for (const app of (spec.apps ?? []).filter((a) => domainsOf(a).length > 0)) {
+    // One certificate per app, with every domain of it.
     const name = `${app.name}-tls`;
+    const hosts = domainsOf(app).join(", ");
     const raw = await from(["get", "secret", name, "-n", FOLLOW.namespace, "--ignore-not-found", "-o", "json"]);
     if (!raw.trim()) {
-      lines.push(`${app.domain}: the main cluster has no certificate yet; apply again once it has one.`);
+      lines.push(`${hosts}: the main cluster has no certificate yet; apply again once it has one.`);
       continue;
     }
     const secret = JSON.parse(raw) as { type: string; data: Record<string, string>; metadata: { labels?: Record<string, string>; annotations?: Record<string, string> } };
@@ -123,7 +125,7 @@ export async function copyCertificates(spec: Spec, from: Kubectl, to: Kubectl): 
       apiVersion: "v1", kind: "Secret", type: secret.type, data: secret.data,
       metadata: { name, namespace: FOLLOW.namespace, labels: secret.metadata.labels ?? {}, annotations },
     }));
-    lines.push(`${app.domain}: certificate copied from the main cluster.`);
+    lines.push(`${hosts}: certificate copied from the main cluster.`);
   }
   return lines;
 }

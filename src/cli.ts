@@ -22,7 +22,7 @@ Commands that only read the spec:
   validate   Check the spec and report risks
   env-new    Write the spec of another environment (test, production) from this one, in a folder of its own:
              --name <new cluster> --folder <its folder> [--infisical-env <environment of its tokens>]
-             [--domain <app>=<domain> ...]. Creates nothing in any provider (docs/ambientes.md)
+             [--domain <app>=<domain>[,<domain>...] ...]. Creates nothing in any provider (docs/ambientes.md)
   env-diff   Say how two environments differ: stardust env-diff <spec.yaml> <other spec.yaml>
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost

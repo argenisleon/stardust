@@ -2,7 +2,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
 import { readSecretsFile, secretNames } from "./secrets.js";
-import { parseSpec, SpecError, type App, type Spec } from "./spec.js";
+import { domainsOf, parseSpec, SpecError, type App, type Spec } from "./spec.js";
 
 /**
  * Environments of the same system (test, production): each is a cluster of its own, with its spec in a
@@ -17,24 +17,32 @@ export interface NewEnvironment {
   folder: string;
   /** The Infisical environment of its tokens and of the variables of its apps. */
   infisicalEnvironment?: string;
-  /** The domain of each app that has one, by the name of the app. */
-  domains?: Record<string, string>;
+  /** The domain or domains of each app that has any, by the name of the app; the first is its main one. */
+  domains?: Record<string, string | string[]>;
 }
 
 const exists = (file: string) => access(file).then(() => true, () => false);
 const list = (items: string[]) => items.join(", ");
+/** The domains given for an app, as a list. */
+const givenFor = (o: NewEnvironment, app: string): string[] => [o.domains?.[app] ?? []].flat().filter(Boolean);
 
 /** Why the new environment cannot take its domains from what was given, or undefined. */
 function domainsProblem(source: Spec, o: NewEnvironment): string | undefined {
-  const withDomain = (source.apps ?? []).filter((a) => a.domain);
-  const given = o.domains ?? {};
-  const unknown = Object.keys(given).filter((n) => !withDomain.some((a) => a.name === n));
+  const withDomain = (source.apps ?? []).filter((a) => domainsOf(a).length > 0);
+  const unknown = Object.keys(o.domains ?? {}).filter((n) => !withDomain.some((a) => a.name === n));
   if (unknown.length) return `domains names ${list(unknown)}, which ${unknown.length > 1 ? "are not apps" : "is not an app"} of '${source.name}' with a domain. Its apps with one: ${list(withDomain.map((a) => a.name)) || "none"}.`;
-  const missing = withDomain.filter((a) => !given[a.name]);
-  if (missing.length) return `Give the domain of ${list(missing.map((a) => `${a.name} (${a.domain} in '${source.name}')`))} in '${o.name}': two clusters cannot answer for the same one.`;
-  const same = withDomain.filter((a) => given[a.name] === a.domain);
-  if (same.length) return `${list(same.map((a) => a.name))} would keep the domain of '${source.name}'. Give ${same.length > 1 ? "them others" : "it another"}.`;
+  const missing = withDomain.filter((a) => !givenFor(o, a.name).length);
+  if (missing.length) return `Give the domain of ${list(missing.map((a) => `${a.name} (${list(domainsOf(a))} in '${source.name}')`))} in '${o.name}': two clusters cannot answer for the same one.`;
+  const kept = withDomain.flatMap((a) => givenFor(o, a.name).filter((d) => domainsOf(a).includes(d)).map((d) => `${a.name} (${d})`));
+  if (kept.length) return `${list(kept)} would keep the domain of '${source.name}'. Give ${kept.length > 1 ? "them others" : "it another"}.`;
   return undefined;
+}
+
+/** Writes the domains given for an app: `domain` when it is one, `domains` when several. */
+function setDomains(doc: YAML.Document, i: number, hosts: string[]): void {
+  const [one, other] = hosts.length === 1 ? ["domain", "domains"] : ["domains", "domain"];
+  doc.deleteIn(["apps", i, other]);
+  doc.setIn(["apps", i, one], hosts.length === 1 ? hosts[0] : doc.createNode(hosts, { flow: true }));
 }
 
 /** Why the new environment cannot be created as asked, or undefined. */
@@ -59,9 +67,9 @@ function adapt(doc: YAML.Document, source: Spec, from: string, to: string, o: Ne
     changed.push(`its tokens are read from the Infisical environment '${o.infisicalEnvironment}'`);
   }
   (source.apps ?? []).forEach((app, i) => {
-    if (app.domain) {
-      doc.setIn(["apps", i, "domain"], o.domains![app.name]);
-      changed.push(`${app.name} answers at ${o.domains![app.name]}`);
+    if (domainsOf(app).length) {
+      setDomains(doc, i, givenFor(o, app.name));
+      changed.push(`${app.name} answers at ${list(givenFor(o, app.name))}`);
     }
     if (app.infisical && o.infisicalEnvironment) {
       doc.setIn(["apps", i, "infisical", "environment"], o.infisicalEnvironment);
@@ -283,13 +291,14 @@ async function variableDifferences(a: Side, b: Side, infisical: InfisicalNames):
 }
 
 const sameSource = (a: App, b: App) => !!a.infisical && !!b.infisical && a.infisical.project === b.infisical.project && a.infisical.environment === b.infisical.environment && a.infisical.path === b.infisical.path;
-const sameDomain = (a: App, b: App) => !!a.domain && a.domain === b.domain;
+const sameDomains = (a: App, b: App) => domainsOf(a).filter((d) => domainsOf(b).includes(d));
 const sameMovingImage = (a: App, b: App) => a.image === b.image && !pinned(a.image);
 
 /** What an app has the same in both environments and should not. */
 function sharedByApp(a: App, b: App): string[] {
+  const domains = sameDomains(a, b);
   return [
-    sameDomain(a, b) ? `${a.name} has the domain ${a.domain} in both: only one cluster can answer for it.` : "",
+    domains.length ? `${a.name} has the domain${domains.length > 1 ? "s" : ""} ${list(domains)} in both: only one cluster can answer for each.` : "",
     sameSource(a, b) ? `${a.name} reads the same variables in Infisical in both (environment '${a.infisical?.environment}').` : "",
     sameMovingImage(a, b) ? `${a.name} runs ${a.image} in both: if that tag moves with each push, every push reaches both at once. Give one the tag of a commit to promote versions on purpose.` : "",
   ].filter(Boolean);
@@ -328,12 +337,14 @@ const str = (v: Values[string]) => (typeof v === "string" ? v : undefined);
 
 export const ENVIRONMENT_COMMANDS = new Set(["env-new", "env-diff"]);
 
-/** --domain web=shop.example.com, once per app. */
-function domainsOf(given: Values[string]): Record<string, string> {
+/** --domain web=shop.example.com, once per app, or once per domain of an app; also web=shop.example.com,www.shop.example.com. */
+function domainFlags(given: Values[string]): Record<string, string[]> {
   const pairs = (Array.isArray(given) ? given : []).map((d) => d.split("="));
   const bad = pairs.find((p) => p.length !== 2 || !p[0] || !p[1]);
   if (bad) throw new SpecError(`--domain must be <app>=<domain>, such as web=shop.example.com; got '${bad.join("=")}'.`);
-  return Object.fromEntries(pairs);
+  const out: Record<string, string[]> = {};
+  for (const [app, hosts] of pairs) (out[app!] ??= []).push(...hosts!.split(",").map((h) => h.trim()).filter(Boolean));
+  return out;
 }
 
 export async function runEnvironmentCommand(command: string, file: string, rest: string[], values: Values): Promise<void> {
@@ -343,5 +354,5 @@ export async function runEnvironmentCommand(command: string, file: string, rest:
   }
   const [name, folder] = [str(values.name), str(values.folder)];
   if (!name || !folder) throw new SpecError("env-new needs --name <name of the new cluster> and --folder <its folder>.");
-  console.log((await newEnvironment(file, { name, folder, infisicalEnvironment: str(values["infisical-env"]), domains: domainsOf(values.domain) })).text);
+  console.log((await newEnvironment(file, { name, folder, infisicalEnvironment: str(values["infisical-env"]), domains: domainFlags(values.domain) })).text);
 }

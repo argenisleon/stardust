@@ -121,6 +121,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
+| Varios dominios por app (`domains`) en un clúster real: el certificado con todos los nombres, uno que aún no apunta al clúster, añadir y quitar dominios, la copia del certificado a un suplente y el tráfico de todos en un `failover` (solo tests) | [apps.md](apps.md#varios-dominios) |
 | Google Cloud, política de acceso de la API: más de 10 direcciones, cambiar `adminCidrs` en marcha, y un clúster con un agente anterior al 0.1.24 | [google-cloud.md](google-cloud.md#acceso-a-la-api-solo-desde-admincidrs-y-los-nodos) |
 | Los párrafos de remedio de los errores conocidos vistos en una nube real (el de Google Cloud y el del estado solo con errores reconstruidos), y la sección `What to do:` de `status` en un clúster con un agente anterior, sin vigía de nodos o con el controlador de discos de Vultr caído | [flujo-usuario.md](flujo-usuario.md#errores-que-dicen-qué-hacer) |
 | Las negativas de `apply` y `witness_apply` con un clúster real: máquinas que ya corren sin `--allow-offline`, la vuelta de un suplente sin y con `--replace-databases`, el volumen de las métricas sin `--delete-metrics` y un plan de Vultr de más de una hora | [flujo-usuario.md](flujo-usuario.md#lo-que-apply-se-niega-a-hacer) |
