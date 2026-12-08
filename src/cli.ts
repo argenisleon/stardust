@@ -106,6 +106,14 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
              Options: --no-surge, --allow-control-plane-outage, --allow-disruption
+
+Team access through the gateway (docs/acceso-remoto.md); <file> is stardust-access.yaml at the root of the
+repository of the specs, committed like them:
+  access     list (default) | grant --name <who> --role <cluster>=<viewer|deployer|operator> ... [--days N]
+             (* for every cluster; the token is printed once, only in a terminal) | revoke --name <who>
+  gateway    stardust gateway <checkout of the repository>: serve the MCP tools over HTTP to people with a
+             token, only the ones their role allows. [--branch <branch to follow>] [--port 8787]
+             [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
 `;
 
 function check(spec: Spec): void {
@@ -229,6 +237,11 @@ async function main(): Promise<void> {
       folder: { type: "string" },
       "infisical-env": { type: "string" },
       domain: { type: "string", multiple: true },
+      role: { type: "string", multiple: true },
+      days: { type: "string" },
+      host: { type: "string" },
+      port: { type: "string" },
+      access: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -242,6 +255,8 @@ async function main(): Promise<void> {
     await witnessCommand(file, values);
     return;
   }
+  const access = await import("./access-commands.js");
+  if (access.ACCESS_COMMANDS.has(command)) return access.runAccessCommand(command, file, positionals.slice(2), values);
   const environments = await import("./environments.js");
   if (environments.ENVIRONMENT_COMMANDS.has(command)) return environments.runEnvironmentCommand(command, file, positionals.slice(2), values);
   const text = await readFile(file, "utf8");

@@ -201,6 +201,11 @@ bun run mcp
 | `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
+| `access_list` | Quién tiene un token del gateway, con su rol en cada clúster y hasta cuándo ([docs/acceso-remoto.md](docs/acceso-remoto.md)) | No |
+| `access_grant` | Da a una persona un token del gateway con un rol por clúster (`viewer`, `deployer`, `operator`): guarda su hash en `stardust-access.yaml` y muestra el token una vez en una página local | No (escribe ese archivo) |
+| `access_revoke` | Quita el token de una persona de `stardust-access.yaml`; deja de valer cuando el gateway lee la rama | No (escribe ese archivo) |
+
+**Gateway para el equipo.** `stardust gateway <copia del repositorio> --branch main` sirve estas mismas herramientas por HTTP a quien tenga un token, solo las que su rol permite, más `gateway_info` (quién es, sus roles y los specs del repositorio). Las rutas son del repositorio, despliega lo que está en la rama y nunca escribe en ella; crear o borrar máquinas, `failover`, las credenciales y el testigo quedan solo en el ordenador del dueño. Ver [docs/acceso-remoto.md](docs/acceso-remoto.md).
 
 El repositorio es también un plugin de Claude Code: incluye el servidor MCP y dos skills. [`stardust-design`](skills/stardust-design/SKILL.md) guía el diseño (requisitos, especificación, diagrama y costo), sin credenciales. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guía el despliegue: pide los tokens con solo los permisos que el spec necesita, en una página local y nunca en el chat, los comprueba, planifica, muestra el costo y aplica solo con la aprobación del usuario (ver [docs/flujo-usuario.md](docs/flujo-usuario.md); los permisos de cada token, en [docs/tokens.md](docs/tokens.md)).
 

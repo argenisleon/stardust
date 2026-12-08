@@ -84,6 +84,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Google Cloud: restaurar PostgreSQL y MySQL en otra base, Redis, y el vigía de nodos apagados (nuevo en Google, agente 0.1.17) | Google Cloud, us-central1 + R2 | Restauraciones con la misma suma en 2 min 13 s y 38 s; MySQL y Redis volvieron en el otro nodo a 1 min 40 s del apagado; el vigía marcó el nodo a los 49 s | [google-cloud.md](google-cloud.md#restaurar-bases-mysql-redis-y-el-vigía-de-nodos-apagados) |
 | 2026-12-08 | Telemetría automática (agente 0.1.15): campo `metrics` de las apps, puertos llamados `metrics`, vigilante de exporters con una Redis creada y borrada fuera de `platform_apply` | DigitalOcean, sfo3 (testigo) + nyc3 | `gw` leída y `quiet` no; un pod con puerto `metrics` leído sin anotaciones; exporter puesto a los 8 s y quitado a 1 s; quitar `telemetry` no dejó nada | [telemetria.md](telemetria.md#medición-automática) |
 | 2026-12-08 | Telemetría por el MCP: dos clústeres en un testigo, `metrics` por `apps_plan`/`apps_apply`, el volumen del testigo lleno y agrandado | DigitalOcean, sfo3 (testigo) + nyc3 | Cada clúster por separado; con el volumen lleno nadie avisaba y subir `disk` no agrandaba el sistema de archivos (corregido); con más `disk`, 0 muestras perdidas | [telemetria.md](telemetria.md#dos-clústeres-y-el-volumen-lleno) |
+| 2026-12-08 | Gateway del MCP con tokens y roles, en local y sin clúster: 401 sin token, herramientas según el rol, revocación siguiendo una rama | Local | Un `viewer` no ve ni puede llamar `apps_apply`; el token revocado dejó de valer tras el fetch de 15 s | [acceso-remoto.md](acceso-remoto.md#probado) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
@@ -91,6 +92,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Qué | Dónde |
 |---|---|
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
+| El gateway con un clúster real: `apps_plan`/`apps_apply` tomando el acceso de Infisical, `platform_apply` de un `operator`, detrás de Caddy, dos personas a la vez | [acceso-remoto.md](acceso-remoto.md#probado) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |

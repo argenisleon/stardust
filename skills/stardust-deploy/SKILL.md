@@ -1,6 +1,6 @@
 ---
 name: stardust-deploy
-description: Deploy a stardust cluster spec to the cloud, or roll out a change to a running one, using the stardust MCP tools. Covers getting the provider tokens with only the permissions the spec needs (never pasted in the chat), checking them, planning, showing the cost and applying only on explicit approval. Use when the user has a stardust spec (for example stardust.yaml) and wants to deploy it, create the cluster, set up its tokens or credentials, apply a change such as scaling to a cluster that is already running, or remove a cluster.
+description: Deploy a stardust cluster spec to the cloud, or roll out a change to a running one, using the stardust MCP tools. Covers getting the provider tokens with only the permissions the spec needs (never pasted in the chat), checking them, planning, showing the cost and applying only on explicit approval. Use when the user has a stardust spec (for example stardust.yaml) and wants to deploy it, create the cluster, set up its tokens or credentials, apply a change such as scaling to a cluster that is already running, remove a cluster, or give teammates access to operate clusters through the stardust gateway (tokens with a role per cluster).
 ---
 
 # Deploying with stardust
@@ -157,6 +157,27 @@ When more than one person deploys, or the user does not want the deploy token on
 With several environments, call `deploy_workflow` once per spec: each gets its own workflow, which reads the Infisical environment its spec names.
 
 If the run says there is no access to the cluster, `deploy_workflow` was not run, or the workflow reads another Infisical environment (`credentials.infisical` in the spec, else `STARDUST_INFISICAL_ENV`). If a first plan fails with `Project ID is required`, the stardust commit in the workflow is older than the fix: generate it again. A cluster is never created from the workflow: create it from a computer first.
+
+## Team access through the gateway
+
+When the user wants teammates to operate clusters from their own agent (see plans, deploy apps, take backups, read telemetry) without giving them the cloud tokens or the cluster's administrator access, offer the gateway (docs/acceso-remoto.md). It is the stardust MCP server over HTTP, run by the owner on a machine that has the credentials, in a checkout of the repository of the specs; each person gets their own token with a role per cluster:
+
+- `viewer`: plans, backups list, telemetry, names of secret variables; changes nothing.
+- `deployer`: also `apps_apply` and `database_backup`.
+- `operator`: also `platform_apply`, `database_restore` and `monitor_apply`.
+
+Machines (`plan`/`apply`/`rollout`/`destroy`), `failover`, `restore_state`, credentials, the witness and anything that writes files of the repository never go through it: they stay on the owner's computer.
+
+Setting it up, as the owner:
+
+1. The machine needs what a deploy workflow needs (stardust, kubectl, tofu, the credentials through Infisical or `~/.stardust`, the access of each cluster — `deploy_workflow` saves it in Infisical), and its IP in `adminCidrs`. Run `stardust gateway <checkout> --branch main`, behind HTTPS (for example Caddy). Never suggest plain HTTP over the internet.
+2. Before `access_grant`, ask the person's name, their role on each cluster (by cluster name, `*` for all), and how many days (default 90). Suggest the least role that does the job; `viewer` on production unless they deploy there.
+3. Call `access_grant` with `stardust-access.yaml` at the root of the repository. It opens a local page showing the token once; tell the user to hand it over privately with the `claude mcp add` command the page shows. Never ask for or repeat the token in the chat.
+4. Tell the user to commit and push `stardust-access.yaml` (it holds hashes only) and to protect the branch: whoever can merge there can grant access.
+
+`access_list` says who has access; `access_revoke` takes it away (then commit and push: it stops working within 15 seconds of the gateway seeing the branch). To change someone's roles, revoke and grant again. When someone leaves or a token may have leaked, revoke at once.
+
+**When you are connected to a gateway** (the server's instructions say so, and `gateway_info` exists): call `gateway_info` first. Paths are paths inside the repository (`prod/stardust.yaml`), not on the user's computer. The gateway deploys what is in its branch: to change a spec, an image tag or a secret variable, the user opens a pull request, and after it is merged you call `apps_plan` and `apps_apply`. An apply takes only the id of a plan made through the same gateway. If a tool says the role is not enough, tell the user which role they would need and that the owner grants it; do not look for a way around it. HTTP 401 means the token expired or was revoked: they need a new one from the owner. "Not deployed from here" through the gateway means its machine has no access to that cluster: the owner fixes it.
 
 ## Removing a cluster
 
