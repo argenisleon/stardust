@@ -56,6 +56,20 @@ const TALOS_CONFIG_FORMAT = "v1.11.0";
 
 const chunks = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
+/** The Cloud Armor policy of an API load balancer on Google Cloud: only these addresses get through. */
+function apiAccessPolicy(name: string, allowed: string[]): Obj {
+  const rule = (action: string, priority: number, ranges: string[], description: string) => ({
+    action, priority, description, match: [{ versioned_expr: "SRC_IPS_V1", config: [{ src_ip_ranges: ranges }] }],
+  });
+  return {
+    name,
+    rule: [
+      ...chunks(allowed, ARMOR_RANGES_PER_RULE).map((ranges, i) => rule("allow", 1000 + i, ranges, "Administrators and nodes")),
+      rule("deny(403)", 2147483647, ["*"], "Everyone else"),
+    ],
+  };
+}
+
 /** The longest a crashing container waits before its next restart (Kubernetes' own is 300 s). */
 const MAX_RESTART_WAIT = "30s";
 
@@ -428,20 +442,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         named_port: lb.ports.map((p) => ({ name: `tcp${p.target}`, port: p.target })),
       });
       res("google_compute_global_address", lb.key, { name: lb.name });
-      if (lb.kind === "api") {
-        // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
-        const allowed = [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)];
-        const rule = (action: string, priority: number, ranges: string[], description: string) => ({
-          action, priority, description, match: [{ versioned_expr: "SRC_IPS_V1", config: [{ src_ip_ranges: ranges }] }],
-        });
-        res("google_compute_security_policy", lb.key, {
-          name: lb.name,
-          rule: [
-            ...chunks(allowed, ARMOR_RANGES_PER_RULE).map((ranges, i) => rule("allow", 1000 + i, ranges, "Administrators and nodes")),
-            rule("deny(403)", 2147483647, ["*"], "Everyone else"),
-          ],
-        });
-      }
+      // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
+      if (lb.kind === "api") res("google_compute_security_policy", lb.key, apiAccessPolicy(lb.name, [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)]));
       for (const p of lb.ports) {
         const key = `${lb.key}_${p.listen}`;
         const name = `${lb.name}-${p.listen}`;
@@ -453,7 +455,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           // Stardust already drains the node and waits for the balancer before that.
           connection_draining_timeout_sec: DETACH_SECONDS,
           health_checks: [`\${google_compute_health_check.${key}.id}`],
-          ...(lb.kind === "api" ? { security_policy: `\${google_compute_security_policy.${lb.key}.id}` } : {}),
+          security_policy: lb.kind === "api" ? `\${google_compute_security_policy.${lb.key}.id}` : undefined,
           backend: [{ group: `\${google_compute_instance_group.${lb.key}.self_link}` }],
         });
         res("google_compute_target_tcp_proxy", key, { name, backend_service: `\${google_compute_backend_service.${key}.id}` });
