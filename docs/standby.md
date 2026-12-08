@@ -155,7 +155,7 @@ Lo que encontró, y se cambió:
 En este orden, después de las máquinas y la platform:
 
 1. **Bases**:
-   - Crea la copia en sincronía de cada base que falte, como `postgres-replica --sync` y `mysql-replica`, con el tamaño y las instancias que tiene en A.
+   - Crea la copia en sincronía de cada base que falte ([PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster), [MySQL](mysql.md#réplica-en-otro-clúster)), con el tamaño y las instancias que tiene en A.
    - Renueva el certificado copiado de PostgreSQL cuando le quedan menos de 30 días. Para esto basta con aplicar B una vez al mes, o cuando el [monitor](monitor.md) lo avise.
 2. **Apps**: despliega las apps. Las que no tienen puerto (colas, tareas programadas) quedan **paradas**, porque mientras B es suplente sus bases solo leen. Las apps web corren y responden lo que solo lee.
 3. **Visitantes**:

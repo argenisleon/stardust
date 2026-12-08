@@ -71,7 +71,6 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
   platform   Only the platform section: volumes and databases that are missing: --yes
-  storage    Install volumes on DigitalOcean disks: --yes
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
                  [--context <folder of the app in its repository>] [--dockerfile <file>]
@@ -79,31 +78,14 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  NAME=value ... and/or --env-file <plain .env> (needs STARDUST_SECRETS_PASSWORD)
   secrets-unset  Remove variables from it: --app <app> (or --file <path>) NAME ...
   secrets-list   Print the names it holds, never the values: --app <app> (or --file <path>)
-  apps-env   Replace the secret variables of apps with a .env file and restart them:
-             --name <app>[,<app>...] --env-file <file> [--database <name of a database of the cluster>] --yes
-  postgres          Install PostgreSQL with continuous backups: --yes
-  postgres-create   Create a database: --name <name> [--size <GiB>] [--instances N] --yes
   postgres-backup   Save a full copy of a database now: --name <name>
   postgres-backups  List the databases that can be recovered: [--from-cluster <name>]
   postgres-restore  Create another database from backups: --name <new> --from <name> [--at <moment>]
                     [--from-cluster <name>] [--size <GiB>] [--instances N] --yes
-  postgres-replica  Create a read-only database that follows one of another cluster, from its backups:
-                    --name <new> --from <name> --from-cluster <name> [--size <GiB>] [--instances N] --yes
-                    With --sync --from-spec <file>, it also receives each change straight from the other
-                    cluster, which confirms each commit only once this replica has it; run it again
-                    every month to renew the certificate it copies (docs/postgresql.md)
-  postgres-promote  Make a replica the main database, for when the other cluster is lost:
-                    --name <name> --yes (there is no undo)
-  mysql          Set up MySQL with a daily encrypted dump: --yes
-  mysql-create   Create a MySQL database: --name <name> [--size <GiB>] --yes
   mysql-backup   Save a dump of a MySQL database now: --name <name>
   mysql-backups  List the dumps that can be loaded: [--from-cluster <name>]
   mysql-restore  Create another MySQL database from a dump: --name <new> --from <name> [--at <moment>]
                  [--from-cluster <name>] [--size <GiB>] --yes
-  mysql-replica  Create a MySQL replica of a database of another cluster, which receives each change as it
-                 happens and that the other waits for on each commit (docs/mysql.md):
-                 --name <new> --from <name> --from-spec <file> [--size <GiB>] --yes
-  mysql-promote  Make a MySQL replica the main database: --name <name> --yes (there is no undo)
   failover   Make the cluster that stands by (a pair or standby section) the main one, when the main
              cluster is lost or on purpose: promotes its databases, starts its apps and sends the
              visitors to it (docs/standby.md). With pair, no spec changes. --yes; there is no undo
@@ -278,12 +260,9 @@ async function main(): Promise<void> {
       "env-file": { type: "string" },
       app: { type: "string" },
       file: { type: "string" },
-      database: { type: "string" },
       instances: { type: "string" },
       from: { type: "string" },
       "from-cluster": { type: "string" },
-      "from-spec": { type: "string" },
-      sync: { type: "boolean", default: false },
       remove: { type: "boolean", default: false },
       test: { type: "boolean", default: false },
       query: { type: "string" },
@@ -492,21 +471,6 @@ async function main(): Promise<void> {
       console.log(await ops.runMonitor(spec, baseDir, remove, (m) => console.error(m)));
       break;
     }
-    case "storage": {
-      const { installStorage, STORAGE, storageToken } = await import("./storage.js");
-      storageToken(spec);
-      if (!values.yes) {
-        console.log(`Would install the volume driver of ${spec.provider} in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
-        console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account.`);
-        console.log("Run it again with --yes to install it.");
-        break;
-      }
-      const dir = engine.workdir(spec);
-      const applied = await engine.loadApplied(dir);
-      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      console.log(await installStorage(applied, dir, (args, stdin) => engine.kubectl(dir, args, stdin)));
-      break;
-    }
     case "apps": {
       check(spec);
       const changes = await import("./cluster-changes.js");
@@ -556,33 +520,6 @@ async function main(): Promise<void> {
       console.log("The apps get it with apps --yes or apply; the ones that use it restart.");
       break;
     }
-    case "apps-env": {
-      const { parseEnvFile, databaseEnv, setAppEnv } = await import("./apps.js");
-      const names = (values.name ?? "").split(",").map((n) => n.trim()).filter(Boolean);
-      const known = (spec.apps ?? []).map((a) => a.name);
-      if (!names.length || names.some((n) => !known.includes(n))) throw new SpecError(`apps-env needs --name with apps of the spec, separated by commas: ${known.join(", ") || "it has none"}.`);
-      const declared = (spec.apps ?? []).filter((a) => names.includes(a.name) && (a.secrets || a.infisical || a.database));
-      if (declared.length) throw new SpecError(`${declared.map((a) => a.name).join(", ")} take their variables from secrets, infisical or database in the spec, and apps would undo this. Use secrets-set.`);
-      if (!values["env-file"]) throw new SpecError("apps-env needs --env-file <file> with KEY=value lines.");
-      const vars = parseEnvFile(await readFile(values["env-file"], "utf8"));
-      const dir = engine.workdir(spec);
-      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
-      if (values.database) {
-        const { POSTGRES } = await import("./postgres.js");
-        const secret = await run(["get", "secret", `${values.database}-app`, "-n", POSTGRES.namespace, "--ignore-not-found", "-o", "json"]);
-        if (!secret.trim()) throw new SpecError(`The cluster has no database '${values.database}'.`);
-        // The database of the cluster wins over the one the file names.
-        Object.assign(vars, databaseEnv(secret, POSTGRES.namespace));
-      }
-      if (!values.yes) {
-        console.log(`Would replace the secret variables of ${names.join(", ")} with ${Object.keys(vars).length}: ${Object.keys(vars).sort().join(", ")}.`);
-        console.log("Variables they had and the file does not are removed. The running apps restart, one replica at a time.");
-        console.log("Run it again with --yes to do it.");
-        break;
-      }
-      console.log(await setAppEnv(names, vars, run));
-      break;
-    }
     case "mysql-backup":
     case "mysql-backups":
     case "mysql-restore":
@@ -591,129 +528,6 @@ async function main(): Promise<void> {
     case "postgres-restore":
       await databaseCommand(command, spec, values);
       break;
-    case "mysql":
-    case "mysql-create":
-    case "mysql-replica":
-    case "mysql-promote": {
-      const my = await import("./mysql.js");
-      const { backupConfig } = await import("./backup.js");
-      const dir = engine.workdir(spec);
-      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
-      const opts = { log: (m: string) => console.error(m) };
-      const config = () => {
-        const found = backupConfig();
-        if (!found) throw new SpecError("MySQL needs the STARDUST_BACKUP_ variables for its dumps; see docs/mysql.md.");
-        return found;
-      };
-      if (command === "mysql") {
-        const backup = config();
-        if (!values.yes) {
-          console.log(`Would keep in cluster '${spec.name}' the key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD, to dump MySQL databases.`);
-          console.log("Run it again with --yes to do it.");
-          break;
-        }
-        console.log(await my.installMysql(spec, backup, run));
-        break;
-      }
-      if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
-      if (command === "mysql-promote") {
-        if (!values.yes) throw new SpecError(`mysql-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
-        const { mysqlPromote } = await import("./mysql-sync.js");
-        console.log(await mysqlPromote(values.name, run));
-        break;
-      }
-      if (command === "mysql-replica") {
-        if (!values["from-spec"] || !values.from) throw new SpecError("mysql-replica needs --from <name> and --from-spec <file>, the spec of the cluster that has the database: it changes that cluster too.");
-        const size = values.size === undefined ? 10 : Number(values.size);
-        if (!values.yes) {
-          console.log(`Would create MySQL replica '${values.name}' in cluster '${spec.name}' of '${values.from}' of the cluster of ${values["from-spec"]}, with a disk of ${size} GiB, about ${(size * my.MYSQL.usdPerGib).toFixed(2)} USD per month.`);
-          console.log("It also turns on, without a restart, change identities and semi-synchronous commits in that database. Run it again with --yes to do it.");
-          break;
-        }
-        const { mysqlSyncReplica } = await import("./mysql-sync.js");
-        const other = parseSpec(await readFile(values["from-spec"], "utf8"));
-        const otherDir = engine.workdir(other);
-        const otherApplied = await engine.loadApplied(otherDir);
-        if (!otherApplied) throw new SpecError(`Cluster '${other.name}' is not deployed from here. Run this where its plan and apply were run.`);
-        const peer = { spec: other, applied: otherApplied, addresses: await engine.nodeAddresses(otherDir), run: (args: string[], stdin?: string) => engine.kubectl(otherDir, args, stdin) };
-        console.log(await mysqlSyncReplica(spec, { name: values.name, size, from: values.from }, run, peer, await engine.nodeAddresses(dir), opts));
-        break;
-      }
-      const db = { name: values.name, size: values.size === undefined ? 10 : Number(values.size) };
-      my.checkDatabase(db);
-      if (!values.yes) {
-        console.log(`Would create MySQL database '${db.name}' in cluster '${spec.name}': 1 instance with a disk of ${db.size} GiB, about ${(db.size * my.MYSQL.usdPerGib).toFixed(2)} USD per month.`);
-        console.log("Run it again with --yes to create it.");
-        break;
-      }
-      console.log(await my.createDatabase(db, run, opts));
-      break;
-    }
-    case "postgres":
-    case "postgres-create":
-    case "postgres-replica":
-    case "postgres-promote": {
-      const pg = await import("./postgres.js");
-      const { backupConfig } = await import("./backup.js");
-      const dir = engine.workdir(spec);
-      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
-      const opts = { log: (m: string) => console.error(m) };
-      const config = () => {
-        const found = backupConfig();
-        if (!found) throw new SpecError("The databases need the STARDUST_BACKUP_ variables; see docs/postgresql.md.");
-        return found;
-      };
-      const applied = async () => {
-        const found = await engine.loadApplied(dir);
-        if (!found) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-        return found;
-      };
-      if (command === "postgres") {
-        const backup = config();
-        if (!values.yes) {
-          console.log(`Would install CloudNativePG and its backups plugin in cluster '${spec.name}', and cert-manager if it is missing.`);
-          console.log("The key of the backup storage and a key made from STARDUST_BACKUP_PASSWORD would be kept in the cluster.");
-          console.log("Run it again with --yes to install it.");
-          break;
-        }
-        console.log(await pg.installPostgres(await applied(), backup, run, opts));
-        break;
-      }
-      if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
-      if (command === "postgres-promote") {
-        if (!values.yes) throw new SpecError(`postgres-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
-        console.log(await pg.promoteDatabase(values.name, run, opts));
-        break;
-      }
-      const number = (value: string | undefined, fallback: number) => (value === undefined ? fallback : Number(value));
-      const db = { name: values.name, size: number(values.size, 10), instances: number(values.instances, 2) };
-      pg.checkDatabase(spec, db);
-      if (command === "postgres-replica" && !values.from) throw new SpecError("postgres-replica needs --from <name>; see postgres-backups.");
-      if (command === "postgres-replica" && values.sync) {
-        if (!values["from-spec"]) throw new SpecError("postgres-replica --sync needs --from-spec <file>, the spec of the cluster that has the database: it changes that cluster too.");
-        values["from-cluster"] ??= parseSpec(await readFile(values["from-spec"], "utf8")).name;
-      }
-      if (command === "postgres-replica" && !values["from-cluster"]) throw new SpecError("postgres-replica needs --from-cluster <name>, the cluster that has the database.");
-      if (!values.yes) {
-        console.log(`Would create ${command === "postgres-replica" ? "read-only replica" : "database"} '${db.name}' in cluster '${spec.name}': ${db.instances} instance(s) with a disk of ${db.size} GiB each, about ${(db.size * db.instances * pg.POSTGRES.usdPerGib).toFixed(2)} USD per month.`);
-        console.log("Run it again with --yes to create it.");
-        break;
-      }
-      const source = { ...db, from: values.from!, fromCluster: values["from-cluster"] };
-      if (command === "postgres-replica" && values.sync) {
-        const other = parseSpec(await readFile(values["from-spec"]!, "utf8"));
-        const otherDir = engine.workdir(other);
-        const otherApplied = await engine.loadApplied(otherDir);
-        if (!otherApplied) throw new SpecError(`Cluster '${other.name}' is not deployed from here. Run this where its plan and apply were run.`);
-        const peer = { spec: other, applied: otherApplied, addresses: await engine.nodeAddresses(otherDir), run: (args: string[], stdin?: string) => engine.kubectl(otherDir, args, stdin) };
-        console.log(await pg.syncReplica(await applied(), config(), source, run, peer, await engine.nodeAddresses(dir), opts));
-        break;
-      }
-      console.log(command === "postgres-create"
-        ? await pg.createDatabase(await applied(), db, run, opts)
-        : await pg.replicateDatabase(await applied(), config(), source, run, opts));
-      break;
-    }
     case "restore-state":
       console.log(await (await import("./operations.js")).runStateRestore(spec));
       break;

@@ -6,8 +6,8 @@ import { domainsOf, parseSpec, SpecError, type Spec } from "./spec.js";
 
 /**
  * A cluster that stands by for another one, in another cloud (`standby` in its
- * spec). `apply` keeps a copy in sync of the databases named, as
- * postgres-replica --sync and mysql-replica do, and renews what they need.
+ * spec). `apply` keeps a copy in sync of the databases named, and
+ * renews what they need.
  * While it stands by, its apps without a port (queues, schedulers) stay
  * stopped: its databases only read. `failover` makes it the main cluster.
  *

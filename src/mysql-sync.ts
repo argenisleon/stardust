@@ -163,7 +163,7 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
   if (peer.spec.name === spec.name) throw new SpecError("--from-spec is the spec of another cluster, the one that has the database.");
   checkDatabase(req);
   const installed = async (r: Kubectl) => (await r(["get", "secret", MYSQL.secret, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
-  if (!(await installed(run))) throw new SpecError("MySQL is not set up in this cluster. Run mysql first.");
+  if (!(await installed(run))) throw new SpecError("MySQL is not set up in this cluster: add the database to the platform section of the spec and run platform.");
   if (!(await installed(peer.run))) throw new SpecError(`MySQL is not set up in cluster '${peer.spec.name}'.`);
   if (!(await peer.run(["get", "cronjob", `${req.from}-backup`, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError(`Cluster '${peer.spec.name}' has no MySQL database '${req.from}'.`);
   requireOpen(peer, MYSQL_SYNC.port, `MySQL replica of ${req.from} in ${spec.name}`, ownAddresses);
@@ -247,7 +247,7 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
     `MySQL database '${req.name}' ${renewing ? "was renewed, and" : `is a replica of '${req.from}' of cluster '${peer.spec.name}', and`} receives each change as it happens.`,
     `'${req.from}' confirms a commit once '${req.name}' has received it; if this cluster does not answer in ${MYSQL_SYNC.timeoutMs / 1000} s, it goes on without it until it is back.`,
     `It has the users and passwords of '${req.from}': the apps here need no change when it is promoted.`,
-    `To make it the main one, when the other is lost: mysql-promote --name ${req.name} --yes`,
+    "To make it the main one, when the other is lost: failover, which promotes every database of this cluster.",
   ].join("\n");
 }
 

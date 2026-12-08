@@ -30,7 +30,7 @@ Before finishing, ask: could a user doing this from Claude Code, with only the s
 
 How the CLI commands map to MCP tools, for the ones that are not one to one:
 
-`apps` and `platform` are covered by `apps_plan`/`apps_apply` and `platform_plan`/`platform_apply` (`storage` is part of the platform). `apps-env`, which puts variables in the cluster without keeping them in the repository, has no tool on purpose: from the agent, variables go in the app's secrets file (`app_secrets_edit`).
+`apps` and `platform` are covered by `apps_plan`/`apps_apply` and `platform_plan`/`platform_apply` (`storage` is part of the platform). Variables go in the app's secrets file (`app_secrets_edit`; `secrets-set` from the CLI).
 
 Databases are covered by `database_backups`, `database_backup` and `database_restore_plan`/`database_restore`; creating them is the platform, and replicas in another cluster and their promotion are the standby section and `failover` (below).
 

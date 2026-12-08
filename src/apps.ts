@@ -315,7 +315,7 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
     const fromVault = await vaultVars(app, vaults);
     const fromFile = await fileVars(app, files, opts);
     const fromDb = app.database
-      ? await fromCluster(secrets, `${app.database}-app`, run, `App '${app.name}' uses database '${app.database}', which this cluster does not have. Create it with mysql-create or postgres-create.`, (raw) => databaseEnv(raw, DATABASES))
+      ? await fromCluster(secrets, `${app.database}-app`, run, `App '${app.name}' uses database '${app.database}', which this cluster does not have. Add it to the platform section of the spec and run platform.`, (raw) => databaseEnv(raw, DATABASES))
       : none;
     const fromRedis = app.redis
       ? await fromCluster(secrets, secretOf(app.redis), run, `App '${app.name}' uses Redis '${app.redis}', which this cluster does not have. Add it to platform.redis and run platform.`, redisEnv)
@@ -633,24 +633,3 @@ export const envSecret = (app: string, vars: Record<string, string>): Obj => ({
   metadata: { name: `${app}-env`, namespace: APPS.namespace, labels: { ...managed, [APPS.label]: app } },
   data: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, Buffer.from(v, "utf8").toString("base64")])),
 });
-
-/**
- * Replaces the secret `<app>-env` of each app with these variables and
- * restarts the apps that are running, so they read them.
- */
-export async function setAppEnv(names: string[], vars: Record<string, string>, run: Kubectl): Promise<string> {
-  // Before the first deployment of the apps, their namespace does not exist yet.
-  await run(["apply", "-f", "-"], JSON.stringify(deployerManifests()[0]));
-  await saveEnvSecrets(new Map(names.map((n) => [n, { vars }])), run);
-  const restarted: string[] = [];
-  for (const name of names) {
-    if (!(await run(["get", "deployment", name, "-n", APPS.namespace, "--ignore-not-found", "-o", "name"])).trim()) continue;
-    await run(["rollout", "restart", `deployment/${name}`, "-n", APPS.namespace]);
-    restarted.push(name);
-  }
-  for (const name of restarted) await run(["rollout", "status", `deployment/${name}`, "-n", APPS.namespace, "--timeout=10m"]);
-  return [
-    `Saved ${Object.keys(vars).length} variable(s) for ${names.join(", ")}.`,
-    restarted.length ? `Restarted ${restarted.join(", ")}.` : "No app was running yet; they read them when they start.",
-  ].join("\n");
-}

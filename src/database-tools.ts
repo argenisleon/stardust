@@ -103,8 +103,8 @@ export async function restore(spec: Spec, args: RestoreArgs, id: string): Promis
   const { dir } = await deployed(spec);
   await takeReview(dir, "database_restore", id, args);
   const done = await restoreNow(spec, args);
-  // The hint of the command line is apps-env; from the agent, the spec says it.
-  const lines = done.split("\n").filter((l) => !l.includes("apps-env"));
+  // In place of the hint of the command line, the one with the tools of the agent.
+  const lines = done.split("\n").filter((l) => !l.includes("on the app in the spec"));
   lines.push(`To use it, set database: ${args.name} on the app in the spec and add it to the platform section, then apps_plan and apps_apply.`);
   return lines.join("\n");
 }

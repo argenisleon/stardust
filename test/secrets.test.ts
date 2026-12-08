@@ -121,7 +121,7 @@ test("nothing changes when a secret cannot be read, and the preview says why wit
   assert.ok(!c.calls.some((x) => x.args[0] === "apply"), "nothing applied");
   await writeFile(path.join(dir, "x.env"), changeSecrets(undefined, PW, { set: { A: "1" } }).text);
   const s2 = spec("  - { name: web, image: ghcr.io/acme/shop, port: 80, secrets: x.env, database: shop }");
-  await assert.rejects(appEnvs(s2.apps!, c.run, { baseDir: dir, secretsPassword: PW }), /does not have\. Create it with mysql-create/);
+  await assert.rejects(appEnvs(s2.apps!, c.run, { baseDir: dir, secretsPassword: PW }), /does not have\. Add it to the platform section/);
   await assert.rejects(appEnvs(s2.apps!, c.run, { secretsPassword: PW }), /from the folder of its spec/);
 
   const ok = cluster(dbSecret);

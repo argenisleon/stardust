@@ -123,4 +123,4 @@ En el código son dos capas: `src/steps.ts` ordena y ejecuta pasos sin saber nad
 
 ## Sin `apply`
 
-`platform --yes` instala solo lo que falta de la sección, en un clúster que ya existe. Los comandos sueltos (`storage`, `mysql-create`, `postgres-create`…) siguen funcionando.
+`platform --yes` instala solo lo que falta de la sección, en un clúster que ya existe. Los comandos sueltos (`storage`, `mysql-create`, `postgres-create`…) se quitaron el 8 de diciembre de 2026: hacían lo mismo sin dejarlo escrito en el spec.

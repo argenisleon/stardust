@@ -117,7 +117,7 @@ export interface Options {
 /** Creates one that is not there. The disks must be installed (storage). */
 export async function createRedis(r: Redis, run: Kubectl, opts: Options = {}): Promise<void> {
   const { log = () => {}, password = () => randomBytes(24).toString("hex") } = opts;
-  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("Redis needs disks. Run storage first.");
+  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("Redis needs disks: add storage to the platform section of the spec and run platform.");
   if ((await run(["get", `statefulset/${r.name}`, `secret/${secretOf(r.name)}`, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) {
     throw new SpecError(`There is already something called '${r.name}' among the databases of this cluster. Nothing was changed.`);
   }

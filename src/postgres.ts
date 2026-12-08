@@ -305,14 +305,14 @@ export async function installPostgres(spec: Spec, config: BackupConfig, run: Kub
   await parts.certManager();
   await parts.operator();
   await parts.plugin();
-  return "PostgreSQL is ready. Create a database with postgres-create --name <name>.";
+  return "PostgreSQL is ready. Its databases are the ones of the platform section of the spec.";
 }
 
 /** Checks what would stop the install and downloads its manifests, before anything changes. */
 export async function preparePostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options & { disksComing?: boolean } = {}): Promise<PostgresParts> {
   const { log = () => {}, sleep = realSleep, request = fetch } = opts;
   // In apply the disks are a step of their own, which the databases wait for; cert-manager and the operator need none.
-  if (!opts.disksComing && !(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
+  if (!opts.disksComing && !(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks: add storage to the platform section of the spec and run platform.");
   // With another password, the databases that exist could not read their own backups.
   const old = (await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "jsonpath={.data.sse-key}"])).trim();
   if (old && Buffer.from(old, "base64").toString() !== encryptionKey(config.password)) throw new SpecError("STARDUST_BACKUP_PASSWORD is not the one the databases of this cluster are backed up with. Nothing was changed.");
@@ -362,7 +362,7 @@ async function requireInstalled(run: Kubectl, other?: string): Promise<void> {
   // Seen on 2026-12-07: a standby applied while its main cluster was still being created was told "this cluster".
   throw new SpecError(other
     ? `PostgreSQL is not installed in cluster '${other}', the one to follow. Wait until its apply has ended, or apply it, and try again.`
-    : "PostgreSQL is not installed in this cluster. Run postgres first.");
+    : "PostgreSQL is not installed in this cluster: add the database to the platform section of the spec and run platform.");
 }
 
 const exists = async (run: Kubectl, name: string) => (await run(["get", CLUSTERS, name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
@@ -412,7 +412,7 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
     return [
       `Database '${db.name}' is running as a replica of '${restore.archive}'. It cannot be written to.`,
       `It applies each change once the other cluster saves it, up to ${POSTGRES.archiveSeconds / 60} minute(s) later.`,
-      `To make it the main one, when the other is lost: postgres-promote --name ${db.name} --yes`,
+      "To make it the main one, when the other is lost: failover, which promotes every database of this cluster.",
     ].join("\n");
   }
   // Until there is a first full copy nothing can be recovered.
@@ -477,17 +477,6 @@ export async function restoreDatabase(spec: Spec, config: BackupConfig, req: Res
 }
 
 /**
- * A read-only database in this cluster that keeps up with one of another
- * cluster, from the changes that one saves in the bucket. The two clusters
- * never connect to each other, so it goes on with the other one unreachable.
- */
-export async function replicateDatabase(spec: Spec, config: BackupConfig, req: Omit<RestoreRequest, "at">, run: Kubectl, opts: Options = {}): Promise<string> {
-  // In the same cluster the instances of a database already do this, and faster.
-  if (!req.fromCluster || req.fromCluster === spec.name) throw new SpecError("postgres-replica needs --from-cluster <name> with another cluster, the one that has the database.");
-  return restoreDatabase(spec, config, { ...req, at: undefined }, run, opts, true);
-}
-
-/**
  * Makes a replica the main database. There is no way back: from here on it
  * and the one it followed are two different databases.
  */
@@ -531,7 +520,7 @@ export async function promoteDatabase(name: string, run: Kubectl, opts: Options 
       : "Its address, with the password, which is not the one of the database it followed:",
     `  kubectl -n ${namespace} get secret ${name}-app -o jsonpath='{.data.uri}' | base64 -d`,
     "The database it followed must not be written to again: what it gets from now on is not here.",
-    "If its cluster comes back, delete that database there and create it again with postgres-replica.",
+    "If its cluster comes back, that database must be copied again from this one: apply does it there, once told to replace its databases.",
   ].join("\n");
 }
 
@@ -718,6 +707,6 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
     `Database '${req.name}' ${renewing ? "was renewed, and" : `is running as a replica of '${req.from}' of cluster '${peer.spec.name}', and`} receives each change as it happens.`,
     `'${req.from}' confirms a commit only once '${req.name}' has it on disk; when this cluster is cut off, once a replica of its own has it.`,
     "Run this again every month: the certificate copied here expires when the other cluster renews its own.",
-    `To make it the main one, when the other is lost: postgres-promote --name ${req.name} --yes`,
+    "To make it the main one, when the other is lost: failover, which promotes every database of this cluster.",
   ].join("\n");
 }
