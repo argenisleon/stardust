@@ -90,4 +90,56 @@ También el 7 de diciembre, en `ewr`, con los usuarios de `vultr_setup`: **MySQL
 
 Esa prueba encontró que **un clúster nuevo no arrancaba**: `apply` desconectaba la ISO de Talos nada más instalar, Vultr reiniciaba los servidores de golpe y los binarios de etcd y kubelet quedaban corruptos en el disco (`exec format error`). Ya estaba corregido cuando se repitió: la ISO se desconecta solo de un nodo que ya se unió al clúster. En la repetición `apply` avisó de que ningún nodo se había unido todavía y dejó las ISO conectadas, como dice que hará.
 
-**Sin probar todavía:** la copia diaria programada de una base creada en Vultr (se probó la copia pedida a mano), el balanceador del API con 3 nodos de control, `rollout` de los nodos de trabajo, alta disponibilidad con 3 nodos de control y las demás regiones (y sus discos HDD).
+### Alta disponibilidad, discos HDD y `rollout`
+
+El 7 de diciembre de 2026, en `mia` (Miami): 3 nodos de control detrás del balanceador del API, 2 nodos de trabajo `small` y un Redis con un disco de 40 GiB. Con los usuarios de `vultr_setup`.
+
+| Paso | Resultado |
+|---|---|
+| `vultr_setup` con un usuario que ya existía, sin permiso para balanceadores | El plan dijo "its policy gains load balancers" y lo añadió; el `apply` creó el balanceador |
+| `plan` y `apply` | 10 min; los 5 nodos en `Ready`; el kubeconfig apunta al balanceador |
+| Redis con disco en una región sin NVMe | Disco de 40 GiB (HDD) creado y conectado en 19 s; escribió y leyó |
+| Apagar un nodo de control (`halt`) | El API respondió por el balanceador en 18 de 24 comprobaciones durante 163 s |
+| Encender ese nodo | No volvió: arrancó el instalador de la ISO. Con la ISO desconectada a mano, `Ready` a los 8 s |
+| `apply` otra vez, para que desconecte las ISO | Desconectó las 4 restantes **a la vez**; el API falló en 5 de 60 comprobaciones y ese `apply` terminó con error al instalar la plataforma. El clúster se recuperó solo |
+| `rollout` de `small` a `medium` con el Redis de una réplica | Se negó hasta dar `--allow-disruption`, como debe |
+| `rollout --allow-disruption` | 16 min 27 s: nodo temporal, cada nodo vaciado, redimensionado en su sitio y de vuelta, nodo temporal borrado. Redis conservó su dato |
+| `destroy --delete-volumes` | 39 recursos y 1 disco; la cuenta quedó sin servidores, discos, ISO, firewalls ni balanceadores |
+
+Lo que encontró, **sin arreglar todavía** (está en `TODO.md`):
+
+- **Un apagado brusco puede dejar una imagen corrupta en el disco del nodo**, y Kubernetes la sigue usando. La misma imagen (`csi-attacher`) funcionaba en tres nodos y daba fallo de segmento (código 139) en el nodo de control apagado con `halt` dos minutos después de descargarla; en otro nodo de control falló igual tras el reinicio de la ISO, sin confirmar la causa. Con los ayudantes del controlador de discos caídos, ningún disco se conecta ni se suelta: el primer `rollout` se detuvo antes de tocar una máquina ("these disks are still attached") y el Redis quedó en `ContainerCreating`. Se resolvió a mano: `kubectl cordon` de los dos nodos y borrar el pod `csi-vultr-controller-0` para que arrancara en el tercero.
+- **Un nodo detenido en el instalador no se rescata con `apply`**: la ISO solo se desconecta de un nodo que ya se unió, y ese no se une. Hay que desconectarla en el panel de Vultr (*Settings → Custom ISO → Remove ISO*).
+- **Las ISO se desconectan de todos los nodos a la vez**, con un reinicio de cada uno: en un clúster con datos es un corte breve de todo.
+- **Vultr limita cuántos usuarios se crean en un periodo** ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)): la prueba reutilizó los usuarios de un clúster ya destruido.
+- Después del `rollout`, `plan` propone actualizar la configuración de Talos de los 5 nodos, sin crear ni borrar nada. No se investigó.
+
+No se comprobó desde otra dirección que el balanceador del API rechace a quien no está en `adminCidrs`.
+
+### Imágenes tras un apagado brusco: una protección, sin demostrar
+
+containerd descomprime una imagen sin forzar su escritura al disco. Para que un corte de energía poco después de una descarga no deje la imagen con archivos vacíos, todos los nodos (en cualquier nube) llevan ahora en su configuración de Talos la opción de containerd `image_pull_with_sync_fs`, que sincroniza el disco al terminar cada descarga. Y un cambio de configuración que pida reinicio queda en espera hasta el siguiente reinicio del nodo (`staged_if_needing_reboot`), en vez de reiniciar los nodos durante un `apply`.
+
+Probado el 7 de diciembre de 2026 en `ewr`, con un nodo de control y uno de trabajo:
+
+| Paso | Resultado |
+|---|---|
+| `apply` del cambio en un clúster que ya corría | 15 s, sin reiniciar ningún nodo; la opción quedó en la configuración de containerd del nodo (`cri.toml`) |
+| Con la opción: 4 imágenes descargadas y la máquina apagada (`halt`) 35 s después | Las 4 funcionaron al volver |
+| Con la opción: 4 imágenes mayores (Python, Node, Go, PostgreSQL) y `halt` 3 s después de la última | Las 4 funcionaron al volver |
+| **Sin la opción**, mismo nodo: otras 4 imágenes y `halt` 3 s después | **Las 4 también funcionaron** |
+
+Repetido el mismo día en `mia`, donde apareció una de las corrupciones, con dos clústeres a la vez: uno con la opción y otro sin ella.
+
+| Paso, en los dos clústeres | Con la opción | Sin la opción |
+|---|---|---|
+| 4 imágenes y `halt` entre 16 y 53 s después | 4 de 4 bien | 4 de 4 bien |
+| 4 imágenes mayores y `halt` 2 s después de la última | 4 de 4 bien | 4 de 4 bien |
+| 8 imágenes en el nodo de control y su ISO desconectada 9 s después | 7 de 7 bien | 7 de 7 bien |
+| El servidor reiniciado (`reboot`) a los 5 s de empezar 4 descargas | 3 de 3 bien | 3 de 3 bien |
+
+En las dos últimas filas una imagen no cuenta, igual en los dos clústeres: un error de comillas en el comando de Python, y una etiqueta de Java que no existe.
+
+Es decir: **en 4 intentos y 2 regiones la corrupción no se reprodujo, ni con la opción ni sin ella, así que no está demostrado que la opción la evite ni cuál es la causa.** Lo visto en los dos incidentes (`exec format error` en etcd y kubelet tras desconectar la ISO recién instalado un clúster; código 139 en `csi-attacher` en dos nodos de control de `mia`) sigue sin explicación. Tampoco se comprobó si la opción estaba activa en las dos primeras rondas de `ewr`: el archivo suelto no se ve desde un pod, y la configuración combinada, donde sí aparece, se miró después. La opción queda como protección razonable y barata.
+
+**Sin probar todavía:** la copia diaria programada de una base creada en Vultr (se probó la copia pedida a mano), el `rollout` de los nodos de control, que el balanceador del API rechace otras direcciones, y las regiones `sao`, `scl`, `mex`, `fra` y `ams`.

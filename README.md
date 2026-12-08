@@ -171,7 +171,8 @@ bun run mcp
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
 | `cloudflare_setup_plan` / `cloudflare_setup_apply` | Con un token de Cloudflare que crea tokens, crea el de Cloudflare y el bucket de R2 con su llave para las copias, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-de-cloudflare)) | **Sí** |
 | `spaces_setup_plan` / `spaces_setup_apply` | Con un token de DigitalOcean de Spaces, crea el bucket de las copias en Spaces y una llave limitada a él, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-la-llave-de-spaces)) | **Sí** |
-| `vultr_setup_plan` / `vultr_setup_apply` | Con una llave de Vultr que administra usuarios, crea los usuarios de despliegue, autoescalado y discos con solo sus permisos, sus llaves, y mantiene su *Access Control* (las direcciones de los nodos tras cada `apply`), en dos pasos. Con el spec de un testigo en Vultr, crea su usuario y su llave ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-usuarios-de-vultr)) | **Sí** |
+| `gcp_setup_plan` / `gcp_setup_apply` | Con la sesión de `gcloud` de la persona, prepara el proyecto de Google Cloud: lo crea si falta, enlaza la facturación, activa las APIs, sube la imagen de Talos, crea el rol a medida del autoscaler y las cuentas de servicio con solo sus roles y sus claves, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-prepare-el-proyecto-de-google)) | **Sí** |
+| `vultr_setup_plan` / `vultr_setup_apply` | Con una llave de Vultr que administra usuarios, crea los usuarios de despliegue, autoescalado y discos con solo sus permisos, sus llaves, mantiene su *Access Control* (las direcciones de los nodos tras cada `apply`) y añade a su política lo que el spec pida después, en dos pasos. Con el spec de un testigo en Vultr, crea su usuario y su llave ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-usuarios-de-vultr)) | **Sí** |
 | `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` o según otro ambiente (`like`) | No |
 | `environment_new` | Escribe el spec de otro ambiente (producción a partir de prueba) en su propia carpeta, y dice lo que queda por decidir ([docs/ambientes.md](docs/ambientes.md)) | No |
 | `environment_diff` | En qué difieren dos ambientes: el spec, los nombres de sus variables secretas y lo que comparten por error | No |
@@ -197,12 +198,17 @@ bun run mcp
 | `cache_remove_plan` / `cache_remove` | Borrar la cache, en dos pasos; dice qué clústeres desplegados desde ahí la usan | **Sí** |
 | `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
-| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)) | No |
+| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
 | `telemetry_open` | Sirve el Grafana del testigo en esta computadora y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
+| `access_list` | Quién tiene un token del gateway, con su rol en cada clúster y hasta cuándo ([docs/acceso-remoto.md](docs/acceso-remoto.md)) | No |
+| `access_grant` | Da a una persona un token del gateway con un rol por clúster (`viewer`, `deployer`, `operator`): guarda su hash en `stardust-access.yaml` y muestra el token una vez en una página local | No (escribe ese archivo) |
+| `access_revoke` | Quita el token de una persona de `stardust-access.yaml`; deja de valer cuando el gateway lee la rama | No (escribe ese archivo) |
+
+**Gateway para el equipo.** `stardust gateway <copia del repositorio> --branch main` sirve estas mismas herramientas por HTTP a quien tenga un token, solo las que su rol permite, más `gateway_info` (quién es, sus roles y los specs del repositorio). Las rutas son del repositorio, despliega lo que está en la rama y nunca escribe en ella; crear o borrar máquinas, `failover`, las credenciales y el testigo quedan solo en el ordenador del dueño. Ver [docs/acceso-remoto.md](docs/acceso-remoto.md).
 
 El repositorio es también un plugin de Claude Code: incluye el servidor MCP y dos skills. [`stardust-design`](skills/stardust-design/SKILL.md) guía el diseño (requisitos, especificación, diagrama y costo), sin credenciales. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guía el despliegue: pide los tokens con solo los permisos que el spec necesita, en una página local y nunca en el chat, los comprueba, planifica, muestra el costo y aplica solo con la aprobación del usuario (ver [docs/flujo-usuario.md](docs/flujo-usuario.md); los permisos de cada token, en [docs/tokens.md](docs/tokens.md)).
 

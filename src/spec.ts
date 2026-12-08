@@ -174,7 +174,7 @@ const SpecObject = z
       .object({
         hetzner: z.object({ imageSelector: z.string().default("os=talos") }).strict().optional(),
         digitalocean: z.object({ sshKeys: z.array(z.string()).default([]) }).strict().optional(),
-        /** `zone` defaults to `<region>-a`; `image` is the name of the Talos image uploaded to the project. */
+        /** `zone` defaults to the first zone of the region (`<region>-a`, or `-b` in us-east1 and europe-west1); `image` is the name of the Talos image uploaded to the project. */
         gcp: z.object({ zone: z.string().optional(), image: z.string().optional() }).strict().optional(),
       })
       .strict()
@@ -282,7 +282,7 @@ function checkPlatform(spec: Raw, ctx: Ctx): void {
     names.add(db.name);
   }
   if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases and Redis need storage: true for their disks");
-  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean and Vultr for now");
+  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean, Vultr and Google Cloud for now");
   checkDiskSizes(spec, platform, ctx);
   const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
   platform.postgres.forEach((db, i) => {

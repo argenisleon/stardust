@@ -40,7 +40,7 @@ Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not 
 
 ## Databases and queues
 
-What the apps need inside the cluster goes in `platform` (DigitalOcean and Vultr, with `storage: true` for the disks; on Vultr only the regions `ewr` and `ams` have NVMe disks, and elsewhere a disk is at least 40 GiB, so give databases and Redis `size: 40` or more there); apps point at it by name:
+What the apps need inside the cluster goes in `platform` (DigitalOcean, Vultr and Google Cloud, with `storage: true` for the disks; on Google Cloud a disk is at least 10 GiB, so give databases and Redis `size: 10` or more there; on Vultr only the regions `ewr` and `ams` have NVMe disks, and elsewhere a disk is at least 40 GiB, so give databases and Redis `size: 40` or more there); apps point at it by name:
 
 ```yaml
 platform:

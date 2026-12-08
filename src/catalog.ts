@@ -54,10 +54,22 @@ export const ADDONS = {
  * Deployments those manifests create, as namespace/name. They run a single
  * replica, and a short pause in them does not take user workloads offline.
  */
-export const ADDON_DEPLOYMENTS = ["kubelet-serving-cert-approver/kubelet-serving-cert-approver", "kube-system/metrics-server"];
+// The deployer of the apps too: a pause in it only delays the next image (seen on Google Cloud on 2026-12-07,
+// where it stopped every rollout of a cluster with apps).
+export const ADDON_DEPLOYMENTS = ["kubelet-serving-cert-approver/kubelet-serving-cert-approver", "kube-system/metrics-server", "stardust-apps/stardust-deployer"];
 
 /** Namespaces of the databases operator and what it needs: a pause there does not take applications offline. */
 export const ADDON_NAMESPACES = ["cert-manager", "cnpg-system", "stardust-storage"];
+
+/** Time for a load balancer to stop using the nodes taken out of it. */
+export const DETACH_SECONDS = 30;
+
+/**
+ * The zone of a Google Cloud region when the spec names none: its first one. Not always "-a": us-east1 and
+ * europe-west1 have no zone a, and a cluster there failed to deploy (seen on 2026-12-07).
+ */
+const GCP_FIRST_ZONE: Record<string, string> = { "us-east1": "b", "europe-west1": "b" };
+export const gcpZone = (region: string, zone?: string): string => zone ?? `${region}-${GCP_FIRST_ZONE[region] ?? "a"}`;
 
 /**
  * Neutral sizes mapped to each provider. Prices are list prices used for

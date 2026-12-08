@@ -15,18 +15,31 @@ export const VULTR_ISO_VAR = "vultr_iso_url";
  * Where the ISO of that Talos version can be downloaded without a redirect, or undefined when the
  * factory serves it directly. Throws when the factory cannot be asked: the plan would fail later anyway.
  */
-export async function vultrIsoUrl(talosVersion: string, request: typeof fetch = fetch): Promise<string | undefined> {
-  const ask = async (url: string, init: RequestInit) => {
-    try {
-      return await request(url, { ...init, signal: AbortSignal.timeout(60_000) });
-    } catch (err) {
-      throw new Error(`Could not reach the Talos image factory (${FACTORY}) for the image of Vultr: ${(err as Error).message}`, { cause: err });
-    }
-  };
+const factoryAsk = (request: typeof fetch, of: string) => async (url: string, init: RequestInit) => {
+  try {
+    return await request(url, { ...init, signal: AbortSignal.timeout(60_000) });
+  } catch (err) {
+    throw new Error(`Could not reach the Talos image factory (${FACTORY}) for the image of ${of}: ${(err as Error).message}`, { cause: err });
+  }
+};
+
+/** The id the factory gives SCHEMATIC, which names its images. */
+async function schematicId(ask: ReturnType<typeof factoryAsk>): Promise<string> {
   const made = await ask(`${FACTORY}/schematics`, { method: "POST", body: SCHEMATIC });
   // SAFETY: the factory answers a schematic with its id; anything else is refused below.
   const id = made.ok ? ((await made.json()) as { id?: string }).id : undefined;
   if (!id) throw new Error(`The Talos image factory did not accept the schematic (HTTP ${made.status}).`);
+  return id;
+}
+
+/** Where the Google Cloud image of a Talos version is downloaded from, to be uploaded to a project once. */
+export async function gcpImageUrl(talosVersion: string, request: typeof fetch = fetch): Promise<string> {
+  return `${FACTORY}/image/${await schematicId(factoryAsk(request, "Google Cloud"))}/${talosVersion}/gcp-amd64.raw.tar.gz`;
+}
+
+export async function vultrIsoUrl(talosVersion: string, request: typeof fetch = fetch): Promise<string | undefined> {
+  const ask = factoryAsk(request, "Vultr");
+  const id = await schematicId(ask);
   const iso = await ask(`${FACTORY}/image/${id}/${talosVersion}/vultr-amd64.iso`, { method: "GET", redirect: "manual" });
   await iso.body?.cancel().catch(() => undefined);
   if (iso.status >= 300 && iso.status < 400) return iso.headers.get("location") ?? undefined;

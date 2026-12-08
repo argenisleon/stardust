@@ -13,6 +13,18 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 | Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
 
+## Gateway del equipo (fase 2 y siguientes)
+
+La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens con rol por clúster, herramientas filtradas, registro y la rama como fuente de verdad. Falta:
+
+- **`apps_plan` debería decir qué variables de `env` cambian**: en la prueba del gateway, cambiar `GREETING` mostró lo mismo que no cambiar nada, aunque `apps_apply` lo aplicó.
+- **Instalarlo dentro del clúster** desde `platform` (Deployment, Ingress con TLS, ServiceAccount con RBAC limitado, token de nube calculado por `requirements`), en vez de en una máquina aparte. Haría falta una imagen con `kubectl` y una etiqueta `vX.Y.Z` nueva.
+- **Apply con dos personas**: una opción por clúster para que quien aplica no pueda ser quien hizo el plan, en producción.
+- **OAuth 2.1** (el de la especificación de MCP) con GitHub o Google, para entrar sin pegar tokens y para usarlo desde claude.ai.
+- **`rollout` por el gateway**, leyendo el spec de la rama en vez del texto que manda el agente.
+- **Ids de plan que sobreviven a un reinicio**: hoy viven en memoria, y tras reiniciar el gateway hay que repetir el `_plan`.
+- **Límite de intentos** con tokens inválidos.
+
 ## Decisiones abiertas
 
 Hoy funcionan con un valor por defecto; cambiar si hace falta.
@@ -44,23 +56,23 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
 
 `cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, `spaces_setup` el bucket de Spaces y su llave, y `vultr_setup` los usuarios y llaves de Vultr (también el del testigo), cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
 
-- **Google Cloud:** crear las cuentas de servicio, darles los roles de `requirements` y sus claves JSON, desde la sesión de `gcloud` de la persona. En la prueba del 2026-12-07 se hizo a mano con `gcloud` (proyecto, facturación, APIs, imagen de Talos, cuentas y claves): son los pasos a automatizar.
 
 Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
 
 ## Google Cloud, tras la primera prueba (2026-12-07)
 
-- **Autoscaler con menos permisos:** hoy necesita `roles/compute.securityAdmin` solo para actualizar las reglas de firewall, que listan la IP pública de cada nodo; ese rol también deja crear y borrar firewalls. Opciones: un rol a medida con `compute.firewalls.get/update` y `compute.networks.updatePolicy`, o que las reglas usen la etiqueta del clúster en vez de las IPs (si el agente llega a los nodos por la red privada).
-- **Sacar un nodo del balanceador tarda 5 minutos:** el backend espera 300 s (`connectionDraining`) y OpenTofu se rinde a los 6, así que el agente lo logra al segundo intento. Poner `connection_draining_timeout_sec` acorde al tiempo que stardust ya espera al vaciar. Necesita una imagen nueva del agente.
-- **El agente no reconoce un nodo pendiente por su id de proveedor** en `NodeGroupForNode` (sí en `NodeGroupDeleteNodes`): Cluster Autoscaler registra `Nodegroup is nil for node "stardust://..."`. Necesita una imagen nueva del agente.
+- **`gcp_setup` en un proyecto nuevo:** crear el proyecto y enlazar la facturación no se probó en real: la cuenta de `gcloud` de las pruebas no tiene *Billing Account User* en ninguna cuenta de facturación (el plan lo detecta y lo explica). Para probarlo, quien administra la facturación de `stardust-pruebas` le da ese rol, y se repite con un proyecto nuevo, que se borra al terminar.
+
 - **Despliegue sin balanceador:** las direcciones de los nodos piden `roles/compute.loadBalancerAdmin`; bastaría `roles/compute.publicIpAdmin`. Medirlo en una prueba.
-- **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7` y las cuentas `stardust-deploy` y `stardust-autoscaler`), o solo sus claves. La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
+- **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-csi`), o solo sus claves. La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
+
 
 ## Para equipos
 
 - **Desplegar Goliiive desde GitHub Actions** ([docs/ci.md](docs/ci.md), ya probado en un repositorio de prueba): una identidad de máquina con acceso a `goliiive-infra`, sus dos secretos en el repositorio de Goliiive, y `deploy_workflow` cuando exista el clúster real. Necesita permiso para tocar ese repositorio.
 
 - **Suplente entre dos nubes, lo que falta:** solo `traffic: cloudflare` (ver arriba). Con PostgreSQL, MySQL, apps, el DNS y los avisos de un testigo, `failover` y la vuelta ya está probado.
+- **Vultr, apagados bruscos** (`docs/vultr.md`, "Alta disponibilidad, discos HDD y `rollout`"): (1) una imagen queda corrupta en el nodo tras un apagado o reinicio brusco y sus contenedores caen con código 139. Los nodos llevan ya `image_pull_with_sync_fs`, pero **no está demostrado que lo evite**: no se reprodujo en `ewr` ni en `mia`, con `halt`, con la ISO desconectada ni con `reboot` durante la descarga, ni con la opción ni sin ella. Falta reproducirlo (lo no probado: las imágenes de Talos justo tras instalar, un clúster de 3 nodos de control con discos, y el controlador de discos arrancando durante el reinicio), y detectar el caso (un contenedor de stardust que cae con 139 varias veces) para volver a descargar la imagen (`talosctl image remove`) o decir cómo. (2) Un nodo detenido en el instalador de la ISO no se rescata con `apply`. (3) `apply` desconecta las ISO de todos los nodos a la vez: hacerlo de uno en uno, esperando a cada nodo. (4) Tras un `rollout`, `plan` propone actualizar la configuración de Talos de todos los nodos: ver por qué.
 - **Usuarios de `vultr_setup`:** los tres probados en clústeres reales el 2026-12-07: despliegue y discos (`docs/standby.md`), y el autoscaler creciendo y encogiéndose (`docs/tokens.md`). Queda por borrar a mano en Vultr la llave `csi` y el usuario `stardust-pruebas` con su política `stardust-pruebas-k8s`, si ya no se usan.
 - **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.
 

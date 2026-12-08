@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { hasAutoscaling } from "./autoscaler.js";
-import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES, downsizeCheck } from "./catalog.js";
+import { ADDON_DEPLOYMENTS, ADDON_NAMESPACES, DETACH_SECONDS, downsizeCheck } from "./catalog.js";
 import * as engine from "./engine.js";
 import { checkFirewalls } from "./firewalls.js";
 import { attachedTo } from "./storage.js";
@@ -46,8 +46,6 @@ export interface RolloutPlan {
 
 /** Time for a load balancer to check new nodes and send them traffic (DigitalOcean: 5 good checks, 10 s apart). */
 const ATTACH_SECONDS = 70;
-/** Time for a load balancer to stop using the nodes taken out of it. */
-export const DETACH_SECONDS = 30;
 
 interface Group {
   size: Size;

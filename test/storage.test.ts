@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { tempDir } from "./tmp.js";
 import path from "node:path";
@@ -35,7 +36,7 @@ test("volumes need their own limited token and nodes that can share disks", () =
   assert.equal(storageToken(spec, env), "volumes-only");
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "main" }), /STARDUST_CSI_TOKEN is not set/);
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "x", STARDUST_CSI_TOKEN: "x" }), /same as/);
-  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean and Vultr/);
+  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean, Vultr and Google Cloud/);
 });
 
 test("the token only reaches the controller, and disks are tagged and kept by default", () => {
@@ -250,5 +251,52 @@ test("the Vultr disk controller runs on the control plane, whose addresses do no
   const v = controller(vultr());
   assert.deepEqual(v.nodeSelector, { "node-role.kubernetes.io/control-plane": "" });
   assert.ok(v.tolerations.some((t: { key?: string }) => t.key === "node-role.kubernetes.io/control-plane"));
-  assert.equal(controller(spec).nodeSelector, undefined, "DigitalOcean keys work from any address");
+  assert.deepEqual(controller(spec).nodeSelector, { "node-role.kubernetes.io/control-plane": "" }, "on DigitalOcean too: a worker that goes down would take it with it");
+});
+
+const gcp = (platform = "{ storage: true }") => parseSpec(`
+name: shop
+provider: gcp
+region: us-central1
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { size: small, count: 1 }
+pools: [{ name: web, size: small, count: 2 }]
+platform: ${platform}
+`);
+
+test("on Google Cloud the key reaches the controller as a file, and disks are labelled with the cluster", () => {
+  const items = storageManifests(gcp(), "{\"type\":\"service_account\"}") as any[];
+  assert.ok(find(items, "CSIDriver", "pd.csi.storage.gke.io"));
+  assert.equal(find(items, "StorageClass", "stardust").parameters.type, "pd-balanced");
+  const controller = find(items, "StatefulSet", "csi-gcp-controller").spec.template.spec;
+  assert.equal(controller.hostNetwork, true, "it asks the metadata server for the project and zone");
+  assert.deepEqual(controller.nodeSelector, { "node-role.kubernetes.io/control-plane": "" }, "a worker that goes down would take it, and every disk move, with it");
+  const plugin = controller.containers.find((c: any) => c.name === "csi-gcp-plugin");
+  assert.match(plugin.image, /^registry\.k8s\.io\/cloud-provider-gcp\/gcp-compute-persistent-disk-csi-driver:v[0-9.]+@sha256:[0-9a-f]{64}$/);
+  assert.ok(plugin.args.includes("--extra-labels=stardust-volumes=shop"));
+  assert.deepEqual(plugin.env, [{ name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/etc/stardust-csi/key.json" }]);
+  assert.ok(plugin.volumeMounts.some((m: any) => m.mountPath === "/etc/stardust-csi" && m.readOnly));
+  assert.deepEqual(controller.volumes.find((v: any) => v.name === "token").secret, { secretName: "csi-gcp-token", items: [{ key: "access-token", path: "key.json" }] });
+  const node = find(items, "DaemonSet", "csi-gcp-node").spec.template.spec;
+  assert.doesNotMatch(JSON.stringify(node), /csi-gcp-token/, "the node plugin only mounts");
+  assert.ok(node.volumes.some((v: any) => v.hostPath?.path === "/run/udev"));
+  assert.throws(() => storageToken(gcp(), { GOOGLE_CREDENTIALS: "k", STARDUST_CSI_TOKEN: "k" }), /same as GOOGLE_CREDENTIALS/);
+  assert.throws(() => storageToken(gcp(), {}), /service account key/);
+  assert.throws(() => gcp("{ storage: true, redis: [{ name: cache }] }"), /10 GiB/);
+});
+
+test("on Google Cloud destroy finds the disks of the cluster by their label, in every zone", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+  const key = JSON.stringify({ type: "service_account", client_email: "csi@p.iam.gserviceaccount.com", private_key: privateKey, project_id: "p" });
+  const asked: string[] = [];
+  const request = (async (url: string, init?: RequestInit) => {
+    if (url.startsWith("https://oauth2")) return new Response(JSON.stringify({ access_token: "t" }));
+    asked.push(`${init?.method} ${url.replace("https://compute.googleapis.com/compute/v1/projects/p", "")}`);
+    if (init?.method === "DELETE") return new Response("{}");
+    return new Response(JSON.stringify({ items: { "zones/us-central1-a": { disks: [{ name: "pvc-1", sizeGb: "10", zone: "https://x/zones/us-central1-a" }] }, "zones/us-east1-b": {} } }));
+  }) as typeof fetch;
+  const api = volumeApi("shop", { STARDUST_CSI_TOKEN: key }, request, "gcp");
+  assert.deepEqual(await api.list(), [{ id: "us-central1-a/pvc-1", name: "pvc-1", size_gigabytes: 10 }]);
+  await api.remove("us-central1-a/pvc-1");
+  assert.deepEqual(asked, [`GET /aggregated/disks?filter=${encodeURIComponent("labels.stardust-volumes=shop")}`, "DELETE /zones/us-central1-a/disks/pvc-1"]);
 });

@@ -24,7 +24,7 @@ export const APPS = {
   deployer: "stardust-deployer",
   registrySecret: "stardust-registry",
   // The agent image also carries the deployer.
-  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.15",
+  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.18",
   /** How long a replica with a port keeps serving after it is told to stop, while the nodes stop sending it requests. */
   drainSeconds: 10,
   /** On the pods of an app whose variables stardust keeps: changes when they change. */
@@ -319,10 +319,16 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
   return out;
 }
 
+/** Whether telemetry reads the app's own metrics, and where. */
+const describeMetrics = (app: App): string => {
+  if (!app.metrics) return "";
+  return app.metrics.enabled ? `its metrics read at :${app.metrics.port ?? app.port}${app.metrics.path}` : "its metrics not read";
+};
+
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
   const where = app.domain ? `at https://${app.domain}` : app.port === undefined ? "in the background" : "not published";
-  const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : ""].filter(Boolean).join(", ");
+  const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : "", describeMetrics(app)].filter(Boolean).join(", ");
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 

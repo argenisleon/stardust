@@ -76,6 +76,8 @@ export interface UserPlan {
   key: boolean;
   allow: string[];
   disallow: string[];
+  /** The policy of a user that exists lacks actions the spec now needs (a load balancer added, say). */
+  policy?: { id: string; actions: string[]; gains: string[] };
 }
 
 export interface VultrSetupPlan {
@@ -107,7 +109,9 @@ function vultr(key: string, request: Request, pause = RATE_LIMIT.ms): Call {
     const text = res.text;
     if (!res.ok) {
       const why = (() => { try { return (JSON.parse(text) as { error?: string }).error ?? text; } catch { return text; } })();
-      throw new SpecError(`Vultr answered ${method} ${path.split("?")[0]}: HTTP ${res.status} ${why}`.trim());
+      // Seen on 2026-12-07: after many users made in one day, Vultr refused new ones for hours.
+      const later = limited(res.status, text) ? ". Vultr limits how many users an account makes: it may refuse for hours after many in a day. What was made is kept; run it again later." : "";
+      throw new SpecError(`Vultr answered ${method} ${path.split("?")[0]}: HTTP ${res.status} ${why}`.trim() + later);
     }
     return (text ? JSON.parse(text) : undefined) as T;
   };
@@ -143,6 +147,28 @@ async function planRole(call: Call, spec: Holder, role: Role, env: Env, users: {
   return { role, ...(id ? { id } : {}), key: !set(env, role.env), allow: wanted.filter((c) => !current.includes(c)), disallow };
 }
 
+interface Policy { id: string; name: string; policy_document?: { Statement?: { Action?: string[] }[] } }
+
+/**
+ * What the policy stardust made for a user lacks of what the spec needs now. Only adds: an action the
+ * person gave it by hand stays. Undefined when it lacks nothing, or the policy is not one stardust made.
+ */
+function policyGap(role: Role, policies: Policy[]): UserPlan["policy"] {
+  const policy = policies.find((p) => p.name === role.user);
+  if (!policy) return undefined;
+  const has = (policy.policy_document?.Statement ?? []).flatMap((s) => s.Action ?? []);
+  const gains = role.permissions.filter((p) => actionsFor([p]).some((a) => !has.includes(a)));
+  return gains.length ? { id: policy.id, actions: [...new Set([...has, ...actionsFor(role.permissions)])], gains } : undefined;
+}
+
+const listPolicies = async (call: Call): Promise<Policy[]> => (await call<{ policies?: Policy[] } | undefined>("GET", "/policies?per_page=500"))?.policies ?? [];
+
+/** A user that exists, with what its policy lacks; a new one gets its whole policy when created. */
+function withPolicy(planned: UserPlan, policies: Policy[]): UserPlan {
+  const gap = planned.id ? policyGap(planned.role, policies) : undefined;
+  return gap ? { ...planned, policy: gap } : planned;
+}
+
 /** Says what setup would create or change, reading only. `nodes` lists the addresses of the cluster's nodes, when it answers. */
 export async function planVultrSetup(spec: Holder, env: Env = process.env, request: Request = fetch, nodes: () => Promise<string[] | undefined> = async () => undefined): Promise<VultrSetupPlan> {
   const list = roles(spec);
@@ -151,10 +177,11 @@ export async function planVultrSetup(spec: Holder, env: Env = process.env, reque
   const call = setupCall(env, request);
   const users = (await call<{ users?: { id: string; name: string }[] }>("GET", "/users?per_page=500")).users ?? [];
   const addresses = list.some((r) => r.from === "nodes") ? await nodes() : [];
+  const policies = await listPolicies(call);
   const plans: UserPlan[] = [];
   const notes: string[] = [];
   for (const role of list) {
-    const p = await planRole(call, spec, role, env, users, addresses);
+    const p = withPolicy(await planRole(call, spec, role, env, users, addresses), policies);
     if (set(env, role.env) && !p.id) {
       notes.push(`${role.env} is already set, and its user is not one stardust made (${role.user}): it is left as it is.`);
       continue;
@@ -171,9 +198,10 @@ export function describeVultrSetup(spec: Holder, plan: VultrSetupPlan): string[]
     const what = !u.id ? `Creates the service user ${u.role.user}, with a policy of only ${u.role.permissions.join(", ")}, and its key (${u.role.env})` : u.key ? `Creates a key (${u.role.env}) for the existing user ${u.role.user}` : `User ${u.role.user}: kept`;
     const allow = u.allow.length ? `; allows ${u.allow.join(", ")}` : "";
     const disallow = u.disallow.length ? `; stops allowing ${u.disallow.join(", ")} (no longer a node)` : "";
-    lines.push(`- ${what}${allow}${disallow}.`);
+    const policy = u.policy ? `; its policy gains ${u.policy.gains.join(", ")}, which the spec needs now` : "";
+    lines.push(`- ${what}${policy}${allow}${disallow}.`);
   }
-  const changes = plan.users.filter((u) => !u.id || u.key || u.allow.length || u.disallow.length);
+  const changes = plan.users.filter((u) => !u.id || u.key || u.policy || u.allow.length || u.disallow.length);
   if (!changes.length) lines.push("- Nothing to change.");
   return [...lines, ...plan.notes];
 }
@@ -224,11 +252,24 @@ async function applyUser(call: Call, u: UserPlan, lines: string[]): Promise<stri
   }
   if (u.key && !key) key = keyOf(await call<unknown>("POST", `/users/${id}/apikeys`, { name: "stardust", expire: false }));
   if (u.key && !key) throw new SpecError(`Vultr created no key for ${u.role.user}: create one in its panel and enter it with credentials.`);
+  await growPolicy(call, u, lines);
+  await setAccess(call, id, u, lines);
+  return key;
+}
+
+/** Adds to the policy of a user what the plan said it lacks. */
+async function growPolicy(call: Call, u: UserPlan, lines: string[]): Promise<void> {
+  if (!u.policy) return;
+  await call("PUT", `/policies/${u.policy.id}`, { name: u.role.user, description: `Made by stardust for ${u.role.env} of this cluster.`, policy_document: { Version: POLICY_VERSION, Statement: [{ Effect: "Allow", Action: u.policy.actions, Resource: "*" }] } });
+  lines.push(`Policy of ${u.role.user}: now also ${u.policy.gains.join(", ")}.`);
+}
+
+/** Leaves the Access Control of a user as the plan said. */
+async function setAccess(call: Call, id: string, u: UserPlan, lines: string[]): Promise<void> {
   for (const c of u.allow) await call("POST", `/users/${id}/ip-whitelist`, subnetOf(c));
   for (const c of u.disallow) await call("DELETE", `/users/${id}/ip-whitelist`, subnetOf(c));
   const changes = [...u.allow.map((a) => `+${a}`), ...u.disallow.map((a) => `-${a}`)];
   if (changes.length) lines.push(`Access Control of ${u.role.user}: ${changes.join(" ")}.`);
-  return key;
 }
 
 /** Creates or changes what planVultrSetup said and returns the keys to keep. The caller saves them; they are never printed. */
@@ -238,7 +279,7 @@ export async function runVultrSetup(spec: Holder, env: Env = process.env, reques
   const values: Record<string, string> = {};
   const lines: string[] = [];
   // Only Access Control: never a user or a key the person did not see in a plan.
-  const users = opts.onlyAccess ? plan.users.filter((u) => u.id && !u.key) : plan.users;
+  const users = opts.onlyAccess ? plan.users.filter((u) => u.id && !u.key).map(({ policy: _unseen, ...u }) => u) : plan.users;
   for (const u of users) {
     const key = await applyUser(call, u, lines);
     if (key) values[u.role.env] = key;

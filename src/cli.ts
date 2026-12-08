@@ -40,6 +40,10 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
                      STARDUST_CLOUDFLARE_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
   spaces-setup       Create the Spaces bucket of the backups and a key limited to it, with
                      STARDUST_DO_SPACES_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
+  gcp-setup          Prepare the Google Cloud project with your gcloud session: create it if missing
+                     (--project <id>), link billing (--billing-account <id> if you have several), enable the
+                     APIs, upload the Talos image, and create the service accounts with their roles and keys,
+                     which are kept: --yes (without it, says what it would do)
   vultr-setup        Create the Vultr users and keys that are not set, with STARDUST_VULTR_SETUP_KEY, and allow
                      the addresses of the nodes in their Access Control (again after apply): --yes.
                      With a witness spec, its one user and key, allowing its adminCidrs
@@ -110,6 +114,14 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
              Options: --no-surge, --allow-control-plane-outage, --allow-disruption
+
+Team access through the gateway (docs/acceso-remoto.md); <file> is stardust-access.yaml at the root of the
+repository of the specs, committed like them:
+  access     list (default) | grant --name <who> --role <cluster>=<viewer|deployer|operator> ... [--days N]
+             (* for every cluster; the token is printed once, only in a terminal) | revoke --name <who>
+  gateway    stardust gateway <checkout of the repository>: serve the MCP tools over HTTP to people with a
+             token, only the ones their role allows. [--branch <branch to follow>] [--port 8787]
+             [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
 `;
 
 function check(spec: Spec): void {
@@ -227,6 +239,8 @@ async function main(): Promise<void> {
       size: { type: "string" },
       write: { type: "boolean", default: false },
       "plan-id": { type: "string" },
+      project: { type: "string" },
+      "billing-account": { type: "string" },
       run: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
 
@@ -265,6 +279,11 @@ async function main(): Promise<void> {
       folder: { type: "string" },
       "infisical-env": { type: "string" },
       domain: { type: "string", multiple: true },
+      role: { type: "string", multiple: true },
+      days: { type: "string" },
+      host: { type: "string" },
+      port: { type: "string" },
+      access: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -282,6 +301,8 @@ async function main(): Promise<void> {
     await cacheCommand(file, values);
     return;
   }
+  const access = await import("./access-commands.js");
+  if (access.ACCESS_COMMANDS.has(command)) return access.runAccessCommand(command, file, positionals.slice(2), values);
   const environments = await import("./environments.js");
   if (environments.ENVIRONMENT_COMMANDS.has(command)) return environments.runEnvironmentCommand(command, file, positionals.slice(2), values);
   const text = await readFile(file, "utf8");
@@ -422,6 +443,9 @@ async function main(): Promise<void> {
       break;
     case "vultr-setup":
       await vultrSetupCommand(spec, file, Boolean(values.yes));
+      break;
+    case "gcp-setup":
+      await gcpSetupCommand(spec, file, Boolean(values.yes), { project: values.project, billingAccount: values["billing-account"] });
       break;
     case "monitor": {
       const ops = await import("./operations.js");
@@ -744,6 +768,12 @@ async function spacesSetupCommand(spec: Spec, file: string, yes: boolean): Promi
   const sp = await import("./spaces-setup.js");
   const dir = engine.workdir(spec);
   await setupCommand(spec, file, yes, { describe: async () => sp.describeSpacesSetup(spec, await sp.planSpacesSetup(spec, dir)), run: () => sp.runSpacesSetup(spec, dir) });
+}
+
+async function gcpSetupCommand(spec: Spec, file: string, yes: boolean, given: { project?: string; billingAccount?: string }): Promise<void> {
+  const g = await import("./gcp-setup.js");
+  const dir = engine.workdir(spec);
+  await setupCommand(spec, file, yes, { describe: async () => g.describeGcpSetup(spec, await g.planGcpSetup(spec, dir, given)), run: () => g.runGcpSetup(spec, dir, given) });
 }
 
 async function vultrSetupCommand(spec: Holder, file: string, yes: boolean): Promise<void> {

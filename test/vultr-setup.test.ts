@@ -147,3 +147,24 @@ test("a witness on Vultr gets one user with its permissions, allowing the adminC
   await assert.rejects(planVultrSetup(bare, env, v.request), /Add adminCidrs to the witness spec/);
   assert.deepEqual(roles(parseWitness("witness: { name: t, provider: hetzner, region: fsn1 }")), []);
 });
+
+test("a user that exists gets in its policy what the spec needs now, and keeps what it had", async () => {
+  const v = fakeVultr([{ id: "a", name: "stardust-shop", allowed: ["203.0.113.7/32"] }]);
+  const policies = [{ id: "p1", name: "stardust-shop", policy_document: { Statement: [{ Action: ["compute.instance.Read", "billing.Read"] }] } }];
+  const request = (async (url: string, init?: RequestInit) =>
+    String(url).includes("/policies?") ? new Response(JSON.stringify({ policies })) : v.request(url, init)) as typeof fetch;
+  const env = { STARDUST_VULTR_SETUP_KEY: "s", VULTR_API_KEY: "x", STARDUST_AUTOSCALER_TOKEN: "y", STARDUST_CSI_TOKEN: "z" };
+  const plan = await planVultrSetup(spec, env, request);
+  const deploy = plan.users.find((u) => u.role.user === "stardust-shop")!;
+  assert.ok(deploy.policy!.gains.includes("firewall groups"), deploy.policy!.gains.join());
+  assert.match(describeVultrSetup(spec, plan).join("\n"), /stardust-shop: kept; its policy gains [^\n]*firewall/);
+  await runVultrSetup(spec, env, request);
+  const put = v.calls.find((c) => c.method === "PUT" && c.path === "/policies/p1")!;
+  const actions = (put.body!.policy_document as { Statement: { Action: string[] }[] }).Statement[0]!.Action;
+  assert.ok(actions.includes("network.firewall.Create") && actions.includes("billing.Read"), "what the person added by hand stays");
+  const quiet = fakeVultr([{ id: "a", name: "stardust-shop", allowed: ["203.0.113.7/32"] }]);
+  const again = (async (url: string, init?: RequestInit) =>
+    String(url).includes("/policies?") ? new Response(JSON.stringify({ policies })) : quiet.request(url, init)) as typeof fetch;
+  await allowNodes(spec, async () => "198.51.100.4", env, again, { tries: 1, ms: 1 });
+  assert.ok(!quiet.calls.some((c) => c.method === "PUT"), "apply never changes a policy on its own: only a plan the person saw");
+});

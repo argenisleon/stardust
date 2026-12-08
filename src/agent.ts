@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
-import { DETACH_SECONDS } from "./rollout.js";
+import { DETACH_SECONDS } from "./catalog.js";
 import { expandLbs, expandNodes, makeNode, providerId, type Members, type Node, type Spec } from "./spec.js";
 
 /**
@@ -105,10 +105,16 @@ export class Autoscaler {
     return this.pools().map((p) => ({ id: p.name, minSize: p.autoscale!.min, maxSize: p.autoscale!.max, debug: `stardust pool ${p.name} (${p.size})` }));
   }
 
-  /** The autoscaled pool a Kubernetes node belongs to, if any. */
+  /**
+   * The autoscaled pool a Kubernetes node belongs to, if any. A node still being created has no Node object:
+   * Cluster Autoscaler names it by its provider id, and without this match it logged "Nodegroup is nil" (seen on 2026-12-07).
+   */
   groupForNode(name: string): string | undefined {
     for (const pool of this.pools()) {
-      for (const index of this.all(pool.name)) if (this.nodeName(pool.name, index) === name) return pool.name;
+      for (const index of this.all(pool.name)) {
+        const node = this.nodeName(pool.name, index);
+        if (node === name || providerId(this.spec.name, node) === name) return pool.name;
+      }
     }
     return undefined;
   }

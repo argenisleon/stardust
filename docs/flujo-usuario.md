@@ -59,7 +59,7 @@ La especificación de MCP prohíbe pedir datos sensibles con un formulario norma
 
 La página muestra lo mismo que `requirements`: para qué es cada token, qué marcar y el enlace del panel del proveedor.
 
-Los de Cloudflare (el token del monitor o del balanceador, y la llave de R2 de las copias) no hace falta crearlos a mano: con un token de instalación, `cloudflare_setup_plan` y `cloudflare_setup_apply` los crean y los guardan (ver [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). En Vultr, `vultr_setup_plan` y `vultr_setup_apply` crean los usuarios y sus llaves, y después de cada `apply` permiten las direcciones de los nodos ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)). Si las copias van a DigitalOcean Spaces, `spaces_setup_plan` y `spaces_setup_apply` crean el bucket y una llave limitada a él con un token de instalación de DigitalOcean ([tokens.md](tokens.md#que-stardust-cree-la-llave-de-spaces)). Los tokens de DigitalOcean y de Hetzner sí hay que crearlos a mano: sus APIs no dejan.
+Los de Cloudflare (el token del monitor o del balanceador, y la llave de R2 de las copias) no hace falta crearlos a mano: con un token de instalación, `cloudflare_setup_plan` y `cloudflare_setup_apply` los crean y los guardan (ver [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). En Vultr, `vultr_setup_plan` y `vultr_setup_apply` crean los usuarios y sus llaves, y después de cada `apply` permiten las direcciones de los nodos ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)). Si las copias van a DigitalOcean Spaces, `spaces_setup_plan` y `spaces_setup_apply` crean el bucket y una llave limitada a él con un token de instalación de DigitalOcean ([tokens.md](tokens.md#que-stardust-cree-la-llave-de-spaces)). En Google Cloud, `gcp_setup_plan` y `gcp_setup_apply` preparan el proyecto con la sesión de `gcloud` de la persona: lo crean si falta, enlazan la facturación, activan las APIs, suben la imagen de Talos y crean las cuentas de servicio con sus roles y sus claves ([tokens.md](tokens.md#que-stardust-prepare-el-proyecto-de-google)). Los tokens de DigitalOcean y de Hetzner sí hay que crearlos a mano: sus APIs no dejan.
 
 ## Dónde se guardan
 
@@ -93,7 +93,7 @@ Hay dos tipos de token por proveedor:
 
 Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad), solo obtiene los tokens del clúster. No puede borrar la cuenta, ni otros proyectos, ni DNS, ni backups.
 
-**Hecho:** el autoscaler recibe un token propio, `STARDUST_AUTOSCALER_TOKEN`, igual que los volúmenes usan `STARDUST_CSI_TOKEN`, y se rechaza si es igual al de despliegue. No puede ser solo de máquinas: el OpenTofu del agente lee todos los recursos del clúster y actualiza el balanceador del grupo (en DigitalOcean lista sus máquinas por id) y el firewall entre los nodos (los lista por dirección), y un droplet con tags necesita `tag: create`. Pero no puede crear ni borrar firewalls, balanceadores ni imágenes (en Google Cloud el único rol que deja actualizar un firewall también deja crearlo y borrarlo). Lista completa en [`tokens.md`](tokens.md). En Google Cloud es otra cuenta de servicio con `compute.instanceAdmin.v1`, `compute.publicIpAdmin`, `compute.securityAdmin` y `compute.viewer`; en Hetzner, otro token del mismo proyecto (no se puede limitar más, pero se revoca aparte).
+**Hecho:** el autoscaler recibe un token propio, `STARDUST_AUTOSCALER_TOKEN`, igual que los volúmenes usan `STARDUST_CSI_TOKEN`, y se rechaza si es igual al de despliegue. No puede ser solo de máquinas: el OpenTofu del agente lee todos los recursos del clúster y actualiza el balanceador del grupo (en DigitalOcean lista sus máquinas por id) y el firewall entre los nodos (los lista por dirección), y un droplet con tags necesita `tag: create`. Pero no puede crear ni borrar firewalls, balanceadores ni imágenes (en Google Cloud, con un rol a medida que solo deja actualizar las reglas). Lista completa en [`tokens.md`](tokens.md). En Google Cloud es otra cuenta de servicio con `compute.instanceAdmin.v1`, `compute.publicIpAdmin`, `compute.viewer` y el rol a medida `stardustFirewallRules`; en Hetzner, otro token del mismo proyecto (no se puede limitar más, pero se revoca aparte).
 
 ### Lo que permite cada proveedor
 
@@ -112,6 +112,8 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 ## Con un equipo
 
 Cuando despliega más de una persona, el agente ofrece `deploy_workflow`: los cambios del spec se proponen con un pull request, GitHub comenta el plan y el costo, y alguien con permiso de escritura aplica el plan revisado. Nadie tiene el token de despliegue en su ordenador; las credenciales y el acceso al clúster viven en Infisical. El primer despliegue sigue siendo desde un ordenador. Ver [ci.md](ci.md).
+
+Para que el equipo opere desde su propio agente sin tener las credenciales, el dueño levanta el **gateway** y da a cada persona un token con un rol por clúster (`access_grant`). Cada persona conecta su Claude Code al gateway y ve solo lo que su rol permite: planes, despliegue de apps, copias, telemetría. Ver [acceso-remoto.md](acceso-remoto.md).
 
 ## Con varios ambientes
 

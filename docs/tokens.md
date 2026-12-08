@@ -147,7 +147,9 @@ Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y 
 
 **Solo el plano de control.** En Vultr, el autoscaler y el controlador de discos, las únicas partes del clúster que llaman a su API, corren en los nodos del plano de control; el plugin de cada nodo solo monta los discos, sin llave. Así los nodos que el autoscaler agrega o quita nunca necesitan estar en *Access Control*. Esas direcciones solo se conocen con el clúster en marcha: si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, cuando los nodos se registran y antes de instalar los discos, y `rollout`, que puede reemplazar un nodo del plano de control, permite la nueva al terminar. Solo cambian *Access Control*, nunca crean usuarios ni llaves, y si fallan avisan sin detenerse; entonces `vultr_setup_plan` lo hace.
 
-**Vultr limita cada cuánto se crean usuarios.** Si responde `Rate limit hit` (visto al crear los usuarios de dos clústeres seguidos), `vultr_setup` espera 20 s y lo intenta de nuevo, hasta 5 veces; si aun así falla, repítalo unos minutos después: lo ya creado se conserva.
+**Vultr limita cuántos usuarios se crean en un periodo.** Si responde `Rate limit hit`, `vultr_setup` espera 20 s y lo intenta de nuevo, hasta 5 veces. El 7 de diciembre de 2026, tras crear unos 15 usuarios en un día, siguió rechazando durante más de 15 minutos, y otra prueba el mismo día, más de una hora (6 intentos, cada 10 minutos): no hay más que esperar, o usar los usuarios de un clúster que ya no existe.
+
+**La política sigue al spec.** Si el spec pide después algo que la política de un usuario no permite (un balanceador añadido, por ejemplo), `vultr_setup_plan` dice "its policy gains load balancers" y `vultr_setup_apply` lo añade. Solo añade: lo que usted le haya dado a mano se queda. `apply` nunca cambia una política por su cuenta. Probado ese día en un usuario real: el `apply` siguiente pudo crear su balanceador.
 
 **Un usuario de servicio nuevo no permite ninguna dirección.** Por eso el de discos permite también `adminCidrs`: `destroy` lista y borra los discos desde su computadora.
 
@@ -218,9 +220,29 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 | Token | Roles en el proyecto |
 |---|---|
 | `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin`, y `roles/compute.loadBalancerAdmin` si el spec tiene balanceador |
-| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.securityAdmin` (las reglas de firewall listan la dirección de cada nodo) y `roles/compute.viewer` |
+| `STARDUST_CSI_TOKEN` | Otra cuenta de servicio con `roles/compute.storageAdmin` (crea, amplía y borra discos) y `roles/compute.instanceAdmin.v1` (los conecta a las máquinas; sin él, `check` dice que faltan `compute.instances.attachDisk` y `detachDisk`) |
+| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.viewer` y el rol a medida `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (las reglas de firewall listan la dirección de cada nodo) |
+
+**El rol a medida** `stardustFirewallRules` tiene solo `compute.firewalls.update` y `compute.networks.updatePolicy` (Google pide el segundo para cambiar una regla; medido el 8 de diciembre de 2026). Deja al autoscaler cambiar las direcciones de las reglas, pero no crear ni borrar firewalls, como sí permitía `roles/compute.securityAdmin`, que usaba antes. Se crea una vez por proyecto:
+
+```sh
+gcloud iam roles create stardustFirewallRules --project PROYECTO --title "stardust firewall rules"   --permissions compute.firewalls.update,compute.networks.updatePolicy --stage GA
+```
 
 `GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
+
+### Que stardust prepare el proyecto de Google
+
+En vez de la consola, `gcp-setup` (`gcp_setup_plan` y `gcp_setup_apply` en el MCP) lo hace con la sesión de `gcloud` de la persona (`gcloud auth login`); stardust pide a `gcloud` un token de acceso y no lo guarda. Busca `gcloud` en el `PATH` y en las carpetas donde lo deja el instalador, o en `STARDUST_GCLOUD`.
+
+1. **El proyecto:** `GOOGLE_PROJECT`, o el que se le indique (`--project`), o uno nuevo con el nombre del clúster y un final al azar (los ids son únicos en todo Google). Si no existe, lo crea.
+2. **La facturación:** si el proyecto no tiene, enlaza la única cuenta de facturación que la persona pueda usar, o la que indique (`--billing-account`) si tiene varias. Para enlazarla hace falta el rol *Billing Account User* en esa cuenta: ver proyectos con facturación no basta.
+3. **Las APIs** de Compute Engine, Cloud Resource Manager, IAM y Cloud Storage, y la red `default` si no existe.
+4. **La imagen de Talos:** la baja de Image Factory (unos 240 MB), la sube a un bucket temporal, la importa y borra el bucket.
+5. **El rol a medida** `stardustFirewallRules` del autoscaler. Si se borró hace menos de 7 días, lo recupera: Google no deja usar ese id otra vez.
+6. **Una cuenta de servicio por clave que falte**, con solo los roles de `requirements`: `stardust-deploy` (`GOOGLE_CREDENTIALS`), `stardust-volumes` (`STARDUST_CSI_TOKEN`) y `stardust-autoscaler` (`STARDUST_AUTOSCALER_TOKEN`). Si ya existen (otro clúster del mismo proyecto), las usa y les hace una clave nueva. Guarda `GOOGLE_PROJECT` y las claves cifradas (o en Infisical), sin mostrarlas.
+
+Lo que ya está hecho no se repite: si se corta a medias, basta con volver a planear. Si la organización prohíbe las claves de cuentas de servicio (`iam.disableServiceAccountKeyCreation`, activa por defecto en las organizaciones creadas desde 2024), lo dice: hay que desactivarla para ese proyecto.
 
 ## Fuera de los proveedores
 
@@ -349,6 +371,7 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. El mismo día, con el usuario aparte que crea `vultr_setup`, limitado a exactamente `block storage`, `instances` y VFS: crear, conectar y borrar un disco funcionó. |
 | Vultr, autoscaler | Creada por `vultr_setup` el 2026-12-07 con solo `instances`, y leyó las instancias; sin probar en un clúster que crezca. |
 | Google Cloud, despliegue | **Probado con exactamente la lista** el 2026-12-07 (clúster `gt1`, con balanceadores): `apply` y `destroy`. |
+| Google Cloud, volúmenes | **Probado** el 2026-12-07 (clúster `gt2`): con exactamente esos dos roles, crear, conectar, mover, ampliar y borrar discos, y PostgreSQL sobre ellos. |
 | Google Cloud, autoscaler | **Probado** el 2026-12-07 (clúster `gt1`): creó y borró un nodo. Con solo `instanceAdmin.v1` y `viewer` no pudo crecer: le faltaban `compute.addresses.create` y `compute.firewalls.update`. |
 | Hetzner | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |

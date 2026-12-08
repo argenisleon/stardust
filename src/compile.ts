@@ -1,4 +1,4 @@
-import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
+import { ADDONS, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 import { cacheImageName, MIRROR_VAR } from "./cache/spec.js";
 import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
@@ -64,6 +64,19 @@ const restartCapped = (spec: Spec): boolean => {
 };
 
 /** The kubelet settings every node shares. */
+/**
+ * containerd unpacks an image without flushing it to the disk, so a machine that loses power in the
+ * minutes after a pull keeps the image with files full of zeros: its containers then end with code 139
+ * or "exec format error", and Kubernetes never pulls it again. Seen on Vultr on 2026-12-07 (a halt, and
+ * the reboot of detaching the ISO): the disk controller stopped, and no disk attached or detached.
+ * With this, containerd flushes the file system when a pull ends, before saying the image is there.
+ */
+const CRI_SYNC = {
+  path: "/etc/cri/conf.d/20-customization.part",
+  op: "create",
+  content: "[plugins.'io.containerd.cri.v1.images']\n  image_pull_with_sync_fs = true\n",
+};
+
 function kubeletPatch(spec: Spec): Obj {
   // Lets metrics-server reach kubelets over verified TLS.
   const kubelet: Obj = { extraArgs: { "rotate-server-certificates": "true" } };
@@ -355,7 +368,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
 
   // ---- Google Cloud --------------------------------------------------------
   if (used.includes("gcp")) {
-    const zone = spec.providers.gcp?.zone ?? `${spec.region}-a`;
+    const zone = gcpZone(spec.region, spec.providers.gcp?.zone);
     // Google only imports images from its own storage, so the Talos image is uploaded once, out of band.
     const image = spec.providers.gcp?.image ?? `talos-${talosVersion.replace(/\./g, "-")}`;
     // Where Google's load balancers and their health checks connect from.
@@ -407,6 +420,10 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         res("google_compute_health_check", key, { name, tcp_health_check: [{ port: p.target }] });
         res("google_compute_backend_service", key, {
           name, protocol: "TCP", port_name: `tcp${p.target}`, timeout_sec: 300,
+          // Google waits this long before a machine leaves the group, 300 s by default and once per port: past the
+          // 6 minutes OpenTofu waits, so rollout and the autoscaler failed to take a node out (seen on 2026-12-07).
+          // Stardust already drains the node and waits for the balancer before that.
+          connection_draining_timeout_sec: DETACH_SECONDS,
           health_checks: [`\${google_compute_health_check.${key}.id}`],
           backend: [{ group: `\${google_compute_instance_group.${lb.key}.self_link}` }],
         });
@@ -432,6 +449,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         network: { kubespan: { enabled: true, advertiseKubernetesNetworks: true } },
       } : {}),
       kubelet: kubeletPatch(spec),
+      files: [CRI_SYNC],
     },
     cluster: {
       discovery: { enabled: true },
@@ -469,6 +487,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
+      // A change that needs a reboot (as machine.files) waits for the next one, instead of rebooting
+      // every node of a running cluster at once in the middle of an apply. A new node takes it as it installs.
+      apply_mode: "staged_if_needing_reboot",
       config_patches: withMirrors(JSON.stringify({
         machine: {
           install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },
@@ -512,7 +533,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       required_providers: Object.assign({ talos: { source: "siderolabs/talos", version: "~> 0.12" } }, ...used.map((p) => versions[p])),
     },
     // Credentials and project come from the environment; the location comes from the spec.
-    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
+    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: gcpZone(spec.region, spec.providers.gcp?.zone) } } } : {}),
     // The mirrors of the cache's registry come from outside the spec: its address and password exist once it is created.
     ...(spec.cache ? { variable: { [MIRROR_VAR]: { type: "string", default: "", sensitive: true } }, locals: local } : imageVariables(used)),
     ...(Object.keys(data).length ? { data } : {}),
