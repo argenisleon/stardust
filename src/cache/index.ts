@@ -143,7 +143,7 @@ export async function awaitRegistry(m: Mirror, wait = { tries: 60, ms: 10_000 },
     // Not answering yet is expected at first: cloud-init installs updates and the registry.
     const down = await portsDown(m, request, 10_000);
     if (!down.length) return `Its registry answers at ${m.address}, ports ${MIRRORS[0]!.port} to ${MIRRORS.at(-1)!.port}.`;
-    if (i >= wait.tries) throw new EngineError(`The registry was created at ${m.address} but does not answer on port ${down.join(", ")} after ${Math.round((wait.tries * wait.ms) / 60_000)} minutes. Its console shows cloud-init's log. The clusters still deploy: their nodes pull from the registries themselves.`);
+    if (i >= wait.tries) throw new EngineError(`The registry was created at ${m.address} but does not answer on port ${down.join(", ")} after ${Math.round((wait.tries * wait.ms) / 60_000)} minutes. If its volume is over 90% full it stops on purpose: give registry.disk more in the cache spec and apply again. Otherwise its console shows cloud-init's log. The clusters still deploy: their nodes pull from the registries themselves.`);
     await sleep(wait.ms);
   }
 }
@@ -155,9 +155,22 @@ export async function awaitRegistry(m: Mirror, wait = { tries: 60, ms: 10_000 },
  */
 export async function useCache(spec: Spec, baseDir: string, clusterDir: string, request: typeof fetch = fetch): Promise<string | undefined> {
   const c = await cacheOf(spec, baseDir);
+  const read = (f: string) => readFile(path.join(clusterDir, f), "utf8").catch(() => undefined);
+  const before = await read(MIRROR_VARS);
   const mirrors = await writeMirrorVars(c, clusterDir, request);
-  if (!c) return undefined;
-  return `The machines boot from the Talos image that cache '${c.name}' keeps in the account: none is uploaded for this cluster.${MIRRORS_SAY[mirrors]}`;
+  // What the nodes that already run are told changes too, and nothing else in a plan or a rollout says so.
+  const running = (await read("applied.yaml")) !== undefined ? nodesChange(before, await read(MIRROR_VARS)) : "";
+  if (!c) return running.trim() || undefined;
+  return `The machines boot from the Talos image that cache '${c.name}' keeps in the account: none is uploaded for this cluster.${MIRRORS_SAY[mirrors]}${running}`;
+}
+
+/** What changing the mirrors means for the nodes of a cluster that runs: it reaches them without a restart. */
+function nodesChange(before: string | undefined, after: string | undefined): string {
+  if (before === after) return "";
+  const how = after === undefined ? "they stop asking the registry of the cache and pull from the registries themselves"
+    : before === undefined ? "they start pulling through the registry of the cache"
+      : "the registry of the cache they pull through has another address or password";
+  return ` This changes the configuration of the nodes that already run, without restarting them: ${how}.`;
 }
 
 /** How the nodes of the plan stand with the registry of the cache. */
@@ -167,8 +180,8 @@ const MIRRORS_SAY: Record<Mirrors, string> = {
   none: "",
   used: " They pull the container images through its registry, and from the registries themselves when it does not have one.",
   // Seen on 2026-12-08: with the machine of the registry off, a node took 2 min 31 s to pull a 2 MB image, waiting for it before going to the registry itself.
-  kept: " WARNING: its registry does not answer. The nodes keep it, and until it answers again each image they pull takes minutes longer: they wait for it before going to the registry itself. Apply the cache again (cache_plan, cache_apply) or see its machine.",
-  left: " WARNING: its registry does not answer, so this plan leaves the nodes without it: they pull from the registries themselves, as without a registry. Waiting for a registry that is down makes every pull take minutes. Plan again once it answers to give it to them.",
+  kept: " WARNING: its registry does not answer. If its machine is off, each image the nodes pull takes minutes longer until it answers again: they wait for it before going to the registry itself. If its volume is over 90% full it stopped on purpose and the nodes pull from the registries themselves at their usual speed: give registry.disk more in the cache spec. Either way, apply the cache again (cache_plan, cache_apply).",
+  left: " WARNING: its registry does not answer, so this plan leaves the nodes without it: they pull from the registries themselves, as without a registry. It stops answering when its machine is off or its volume is over 90% full (give registry.disk more in the cache spec). Plan again once it answers to give it to them.",
 };
 
 /**

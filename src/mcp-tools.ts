@@ -1338,8 +1338,8 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   await loadCredentials(target);
   // The spec comes as text: the cache it names is read from the server's folder, where its clusters are deployed from.
   const dir = engine.workdir(target);
-  await (await import("./cache/index.js")).useCache(target, process.cwd(), dir);
-  return { target, dir, rollout: (await previewRollout(target, dir, opts)).plan };
+  const cache = await (await import("./cache/index.js")).useCache(target, process.cwd(), dir);
+  return { target, dir, cache, rollout: (await previewRollout(target, dir, opts)).plan };
 }
 
 server.registerTool(
@@ -1352,8 +1352,10 @@ server.registerTool(
   },
   async ({ spec, surge, allowControlPlaneOutage }) => {
     try {
-      const { rollout } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
-      return rollout.blockers.length ? fail(new Error(formatRollout(rollout))) : text(formatRollout(rollout));
+      const { rollout, cache } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
+      // What the cache changes for the nodes is not a step of the rollout: said with it.
+      const shown = [formatRollout(rollout), ...(cache ? [cache] : [])].join("\n");
+      return rollout.blockers.length ? fail(new Error(shown)) : text(shown);
     } catch (err) {
       return fail(err);
     }

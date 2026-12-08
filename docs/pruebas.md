@@ -101,13 +101,13 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-08 | Vultr: la ISO de Talos desconectada de un servidor a la vez, y un nodo detenido en el instalador rescatado por `apply` | Vultr, ewr | 3 ISO desconectadas en el primer `apply` (7 min 37 s); el nodo en el instalador volvió `Ready` en cuanto cumplió 10 min; `plan` sin cambios | [vultr.md](vultr.md#la-iso-de-un-servidor-a-la-vez) |
 | 2026-12-08 | Vultr: `plan` con cambios justo tras el `apply` de un clúster con balanceador | Vultr, ewr | Causa: el orden de los servidores del balanceador. Con el arreglo, `plan` sin cambios en el mismo clúster | [vultr.md](vultr.md#alta-disponibilidad-discos-hdd-y-rollout) |
 | 2026-12-08 | Cache con fallos y autoescalado (agente 0.1.19, tokens limitados, cache por el MCP): despliegue solo desde la cache, autoescalado, imagen privada, registro apagado, agregarlo y quitarlo con `rollout`, `cache_fill`, y un `apply` cortado en PostgreSQL | DigitalOcean, nyc3 | Clúster completo desde la cache sola en 9 min 17 s; 2 nodos nuevos en 66 y 90 s; con el registro apagado, 2 min 31 s por una imagen de 2 MB (ahora `plan` avisa); `platform` repetido hizo la copia que faltaba | [cache.md](cache.md#prueba-del-registro-con-fallos) |
+| 2026-12-08 | Cache con dos regiones y dos versiones de Talos: dos clústeres a la vez, app con imagen privada por `apply`, reemplazo de la máquina del registro, disco del registro lleno y ampliado, borrado por el MCP | DigitalOcean, nyc3 y sfo3 | Dos clústeres en 2 min 23 s y 2 min 45 s; el disco lleno rompía las descargas (ahora la máquina para el registro al 90 % y los nodos van al origen); ampliar el disco lo devolvió en 27 s | [cache.md](cache.md#prueba-del-disco-lleno-y-de-dos-clústeres) |
 
 ## Sin probar todavía
 
 | Qué | Dónde |
 |---|---|
-| Registro de la cache: reemplazar su máquina conservando el disco, y el disco lleno | [cache.md](cache.md#prueba-del-registro-con-fallos) |
-| Cache: su token limitado, un clúster con solo `image: read`, y dos clústeres a la vez | [cache.md](cache.md#prueba) |
+| Cache: su token limitado, y un clúster con solo `image: read` | [cache.md](cache.md#prueba) |
 | Los pasos de `apply` en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | El gateway con una identidad de máquina de Infisical en su servidor; `database_restore` y `monitor_apply` por el gateway; con un clúster real, los ids de plan tras reiniciar, el límite de intentos detrás de Caddy, la opción de dos personas y `env changes` en `apps_plan` (solo tests) | [acceso-remoto.md](acceso-remoto.md#en-otra-máquina-detrás-de-caddy-y-con-el-acceso-de-infisical) |

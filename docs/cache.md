@@ -60,6 +60,7 @@ cache:
 - **Nadie más la usa:** responde solo con su contraseña y su certificado, que stardust genera y pone en la configuración de los nodos.
 - **Qué es:** una máquina `s-1vcpu-1gb` en la primera región de la cache, con una dirección fija y un disco propio. Corre el registro libre de Distribution, un proceso por cada registro de origen (puertos 5001 a 5004). Si la máquina se reemplaza, la dirección, el certificado, la contraseña y el disco se conservan, y los clústeres no cambian.
 - **Costo:** unos 8 USD al mes: 6 la máquina y 0.10 por GiB de disco.
+- **Si su disco se llena, deja de atender a propósito.** La máquina revisa su disco cada minuto y, por encima del 90 %, para los espejos: los nodos van directo al origen, a su velocidad normal, y `plan` avisa que el registro no responde. Suba `registry.disk` en el spec y aplique la cache: el disco crece sin perder nada y el registro vuelve solo en menos de un minuto. Sin esta guarda, un registro lleno entrega capas incompletas y los nodos se quedan reintentando contra él ([medido](#prueba-del-disco-lleno-y-de-dos-clústeres)).
 
 ### Llenarlo sin redesplegar
 
@@ -165,16 +166,22 @@ Lo que encontró, ya corregido:
 - Con el registro caído, cada descarga tardaba minutos: ahora `plan` lo comprueba y avisa.
 - Un `apply` cortado después de crear un PostgreSQL y antes de su primera copia lo dejaba corriendo sin copia, y repetir `platform` solo decía que ya existía. Ahora, al repetir, hace la copia que falta y lo dice ([plataforma.md](plataforma.md)).
 
-Sin probar del registro:
+### Prueba del disco lleno y de dos clústeres
 
-- Reemplazar la máquina (un cambio de su instalación) conservando el disco: se probó apagarla y encenderla.
-- El disco lleno.
-- Una app de stardust con imagen privada desplegada por `apply` en un clúster con registro: se probó con un pod y su secreto.
-- La vista previa de `rollout` dice que nada cambia cuando lo único que cambia es el registro de los nodos; al ejecutarlo sí lo aplica.
+El 8 de diciembre de 2026, con una cache de dos regiones (`nyc3`, `sfo3`), dos versiones de Talos (v1.14.7 y v1.14.6) y un registro con disco de 10 GiB.
 
-Sin probar de la cache:
+- **Dos clústeres a la vez de la misma cache**, uno en cada región y con distinta versión: creados en paralelo en 2 min 23 s y 2 min 45 s (1 nodo de control y 1 de trabajo, sin plataforma). Cada uno arrancó de la imagen de su versión en su región.
+- **Una app de stardust con imagen privada**, desplegada por `apply` con el token del registro: quedó corriendo, y su imagen no quedó guardada en la cache.
+- **Reemplazar la máquina del registro:** conservó la dirección, el certificado, la contraseña y los 15 repositorios guardados; volvió a responder en menos de 3 minutos.
+- **El disco lleno.** Con unos 16 GB de imágenes públicas pedidas a un disco de 10 GiB, la tercera falló con `unexpected commit digest`: el registro, sin espacio, entregó una capa incompleta, y el nodo siguió reintentando contra él sin ir al origen, hasta 10 veces en 4 minutos. Lo ya guardado se seguía sirviendo.
+- **Con la guarda del disco** (el arreglo): la máquina paró los espejos al ver el disco por encima del 90 %. La imagen atascada se bajó sola del origen en 1 min 53 s, y una imagen nueva en 0.7 s: un puerto cerrado se rechaza al instante, a diferencia de una máquina apagada.
+- **Ampliar el disco** de 10 a 20 GiB: `cache` lo aplicó en 27 s y el registro volvió a atender solo, con los 21 repositorios que tenía.
+- **Borrarla por el MCP:** `cache_remove_plan` nombró los dos clústeres que la usaban; destruidos estos, `cache_remove` borró sus 11 recursos. No quedó nada.
+
+Lo que encontró, ya corregido: el disco lleno rompía las descargas (ahora la guarda para el registro), y aplicar la cache con el disco lleno esperaba 10 minutos sin decir la causa (ahora el mensaje la nombra).
+
+Sin probar:
 
 - Un token limitado para la cache: las pruebas usaron uno más amplio, así que sus permisos no están medidos.
 - Un clúster con `cache` usando un token de despliegue que solo tenga `image: read` (se probó con el de despliegue limitado de 22 permisos, que también puede crear imágenes).
-- Dos clústeres a la vez de la misma cache, y una cache con varias regiones o versiones.
-- Por el MCP, `cache_remove_plan` y `cache_remove`: se probaron `cache_plan`, `cache_apply` y `cache_fill`; el borrado, por la CLI.
+- Que el registro vuelva a atender solo cuando el disco baja del 90 % sin ampliarlo: nada borra imágenes del registro, así que hoy solo vuelve ampliando el disco.

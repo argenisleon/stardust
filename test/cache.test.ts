@@ -146,7 +146,12 @@ test("a cache with a registry is a machine with one mirror per registry, a fixed
   assert.deepEqual(MIRRORS.map((m) => m.host), ["docker.io", "ghcr.io", "registry.k8s.io", "quay.io"]);
   assert.match(text("/etc/stardust-cache/docker-io.yml"), /remoteurl: https:\/\/registry-1\.docker\.io\n  ttl: 0/);
   assert.match(text("/etc/stardust-cache/ghcr-io.yml"), /addr: ":5002"[\s\S]*htpasswd/);
-  assert.match(text("/opt/stardust-cache/setup.sh"), /sha256sum -c -[\s\S]*enable --now stardust-registry@quay-io/);
+  assert.match(text("/opt/stardust-cache/setup.sh"), /sha256sum -c -[\s\S]*enable --now stardust-cache-guard\.timer/);
+  // A full volume must not break pulls: the mirrors stop, and start again when there is room.
+  assert.match(text("/opt/stardust-cache/guard.sh"), /-ge 90 \]; then systemctl stop "stardust-registry@\$mirror"; else systemctl start/);
+  assert.match(text("/opt/stardust-cache/guard.sh"), /for mirror in docker-io ghcr-io registry-k8s-io quay-io; do/);
+  assert.match(text("/opt/stardust-cache/guard.sh"), /resize2fs/);
+  assert.match(text("/etc/systemd/system/stardust-cache-guard.timer"), /OnUnitActiveSec=60s/);
   assert.match(text("/opt/stardust-cache/setup.sh"), /scsi-0DO_Volume_stardust-cache-cache/);
   assert.ok(files.find(([f]) => f.endsWith("htpasswd"))![1].includes("random_password.registry.bcrypt_hash"), "the password is not in the generated file");
   assert.doesNotMatch(registryConfig(MIRRORS[0]!), /username|password/, "it mirrors without credentials: private images are not kept");

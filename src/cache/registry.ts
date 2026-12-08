@@ -85,6 +85,48 @@ RestartSec=5
 WantedBy=multi-user.target
 `;
 
+/** How full the volume may get before the mirrors stop answering. */
+const FULL_PERCENT = 90;
+
+/**
+ * Keeps a full volume from breaking pulls. Seen on 2026-12-08: without room,
+ * the registry sends a layer cut short, the node refuses it for its digest and
+ * asks the registry again, never the registry of origin. So every minute this
+ * stops the mirrors while the volume is over ${FULL_PERCENT}% full: a closed port is
+ * refused at once and the node pulls from the registry itself. It also grows
+ * the filesystem to the volume, so a bigger \`disk\` in the spec brings them back.
+ */
+const GUARD = `#!/bin/sh
+set -u
+device=$(findmnt -n -o SOURCE ${REGISTRY.data}) || exit 0
+resize2fs "$device" >/dev/null 2>&1 || true
+used=$(df --output=pcent ${REGISTRY.data} | tail -1 | tr -dc 0-9)
+for mirror in ${MIRRORS.map((m) => idOf(m.host)).join(" ")}; do
+  if [ "\${used:-0}" -ge ${FULL_PERCENT} ]; then systemctl stop "stardust-registry@$mirror"; else systemctl start "stardust-registry@$mirror"; fi
+done
+`;
+
+const GUARD_UNIT = `[Unit]
+Description=stardust cache: stop the mirrors while their volume is full
+RequiresMountsFor=${REGISTRY.data}
+
+[Service]
+Type=oneshot
+ExecStart=/opt/stardust-cache/guard.sh
+`;
+
+const GUARD_TIMER = `[Unit]
+Description=stardust cache: watch the volume every minute
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+`;
+
 /** What the machine does on its first boot, after the packages: the volume, the registry and its services. */
 function setup(c: Cache): string {
   const device = `/dev/disk/by-id/scsi-0DO_Volume_${volumeName(c)}`;
@@ -103,7 +145,9 @@ echo '${REGISTRY.sha256}  /tmp/registry.tgz' | sha256sum -c -
 tar -xzf /tmp/registry.tgz -C /tmp registry
 install -m 0755 /tmp/registry /usr/local/bin/registry
 systemctl daemon-reload
-${MIRRORS.map((m) => `systemctl enable --now stardust-registry@${idOf(m.host)}`).join("\n")}
+# The guard starts the mirrors, now and after every boot, and only while the volume has room.
+systemctl enable --now stardust-cache-guard.timer
+systemctl start stardust-cache-guard.service
 `;
 }
 
@@ -122,6 +166,9 @@ function registryCloudInit(c: Cache): string {
     // The registry only reads bcrypt.
     file(`${REGISTRY.etc}/htpasswd`, `\${base64encode("${REGISTRY.user}:\${random_password.registry.bcrypt_hash}\\n")}`, "0600"),
     file("/etc/systemd/system/stardust-registry@.service", b64(UNIT)),
+    file("/opt/stardust-cache/guard.sh", b64(GUARD), "0700"),
+    file("/etc/systemd/system/stardust-cache-guard.service", b64(GUARD_UNIT)),
+    file("/etc/systemd/system/stardust-cache-guard.timer", b64(GUARD_TIMER)),
     file("/opt/stardust-cache/setup.sh", b64(setup(c)), "0700"),
     "runcmd:",
     "- [sh, /opt/stardust-cache/setup.sh]",
