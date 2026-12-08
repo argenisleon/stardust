@@ -341,6 +341,13 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     const droplets = mine.map((n) => `digitalocean_droplet.${n.key}`);
     checkAttached("base", "base", droplets);
     checkAttached("peers", "peers", droplets);
+    // DigitalOcean asks for an SSH key on a custom image, though Talos has no SSH. Without the user's, one of the
+    // cluster's own that nobody uses: the user uploads nothing (seen in the test with a new user, 2026-12-08).
+    const given = spec.providers.digitalocean?.sshKeys ?? [];
+    if (!given.length) {
+      res("tls_private_key", "do_ssh", { algorithm: "ED25519" });
+      res("digitalocean_ssh_key", "this", { name: `stardust-${spec.name}`, public_key: "${tls_private_key.do_ssh.public_key_openssh}" });
+    }
     for (const n of mine) {
       res("digitalocean_droplet", n.key, {
         name: n.name,
@@ -350,7 +357,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         region: n.region,
         image: `\${${talosImage}.id}`,
         tags: ["${digitalocean_tag.cluster.id}"],
-        ssh_keys: spec.providers.digitalocean?.sshKeys ?? [],
+        ssh_keys: given.length ? given : ["${digitalocean_ssh_key.this.fingerprint}"],
         // The tag-based firewall must exist before the droplet boots.
         depends_on: ["data.digitalocean_firewall.before"],
       });
@@ -533,7 +540,11 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     terraform: {
       ...(backend ? { backend } : {}),
       required_version: ">= 1.8.0",
-      required_providers: Object.assign({ talos: { source: "siderolabs/talos", version: "~> 0.12" } }, ...used.map((p) => versions[p])),
+      required_providers: Object.assign(
+        { talos: { source: "siderolabs/talos", version: "~> 0.12" } },
+        ...used.map((p) => versions[p]),
+        resource.tls_private_key ? { tls: { source: "hashicorp/tls", version: "~> 4.0" } } : {},
+      ),
     },
     // Credentials and project come from the environment; the location comes from the spec.
     ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: gcpZone(spec.region, spec.providers.gcp?.zone) } } } : {}),

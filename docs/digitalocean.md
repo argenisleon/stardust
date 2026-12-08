@@ -18,7 +18,7 @@ En DigitalOcean:
 
 1. Cree un **proyecto o equipo solo para pruebas**, para que sea fácil ver y borrar lo que stardust cree.
 2. Cree un token de API (API → Tokens → Generate New Token) con *Custom Scopes* y los permisos de [`tokens.md`](tokens.md#digitalocean); `bun run cli -- requirements` da la lista exacta para su spec. Con menos permisos, `apply` falla con un error 403.
-3. Tenga una llave SSH cargada en la cuenta (Settings → Security → SSH Keys). Talos no usa SSH, pero DigitalOcean la exige para crear máquinas desde una imagen propia. Copie su huella (*fingerprint*).
+3. No hace falta subir una llave SSH: DigitalOcean la pide para crear máquinas desde una imagen propia, aunque Talos no usa SSH, y sin `providers.digitalocean.sshKeys` el clúster crea una propia que nadie usa (el token necesita entonces `ssh_key: create, read, delete`). Si prefiere usar una de su cuenta, ponga su huella en `sshKeys`.
 
 ```bash
 git clone https://github.com/argenisleon/stardust && cd stardust
@@ -38,7 +38,7 @@ En `stardust.yaml`:
 
 - En `adminCidrs`, ponga su IP pública, por ejemplo `["198.51.100.23/32"]`. Solo esa IP podrá administrar el clúster.
   Compruebe antes que su IP no cambia: ejecute el `curl` de arriba varias veces. Si su red sale por varias IP, parte de las conexiones se rechazarán. Evite `0.0.0.0/0`: la API de Talos no pide autenticación hasta que cada nodo recibe su configuración.
-- En `providers.digitalocean.sshKeys`, ponga la huella de su llave SSH.
+- `providers.digitalocean.sshKeys` es opcional: quítelo para que el clúster cree su propia llave, o ponga la huella de una de su cuenta.
 
 ```bash
 bun run cli -- validate stardust.yaml

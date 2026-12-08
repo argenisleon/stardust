@@ -58,7 +58,7 @@ test("only what the spec creates is asked for", () => {
   const single = byName(spec("", "digitalocean", "[]"), "DIGITALOCEAN_TOKEN").permissions.join(" ");
   const hasLb = Object.keys(compile(spec("", "digitalocean", "[]")).resource).includes("digitalocean_loadbalancer");
   assert.equal(single.includes("load_balancer"), hasLb, "load balancer permissions only with a load balancer");
-  assert.ok(!single.includes("ssh_key"), "no SSH keys in the spec");
+  assert.ok(single.includes("ssh_key: create, read, delete"), "no SSH keys in the spec: the cluster makes its own");
   assert.ok(byName(spec("providers: { digitalocean: { sshKeys: ['123'] } }"), "DIGITALOCEAN_TOKEN").permissions.includes("ssh_key: read"));
   assert.deepEqual(names(spec()), ["DIGITALOCEAN_TOKEN"], "no platform and no apps: one token");
 });

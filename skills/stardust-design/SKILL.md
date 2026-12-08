@@ -84,7 +84,7 @@ pools:
     autoscale: { min: 2, max: 10 }   # optional: the cluster adds and removes nodes by load; count is then the initial size
 providers:
   digitalocean:
-    sshKeys: ["12345678"]        # required when any node is on DigitalOcean
+    sshKeys: ["12345678"]        # optional: an SSH key of the account; without it the cluster makes its own (Talos has no SSH)
   hetzner:
     imageSelector: os=talos      # label of the Talos snapshot; this is the default
 ```

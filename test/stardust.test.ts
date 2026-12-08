@@ -55,7 +55,7 @@ test("expands nodes and load balancers", () => {
 test("lint reports deploy blockers and risks", () => {
   const messages = (yaml: string) => lint(parseSpec(yaml)).map((f) => `${f.level}: ${f.message}`).join("\n");
   const base = (provider: string, region: string, cp = 1) => `name: a\nprovider: ${provider}\nregion: ${region}\nadminCidrs: ['0.0.0.0/0']\ncontrolPlane: { count: ${cp} }`;
-  assert.match(messages(base("digitalocean", "nyc3")), /error: DigitalOcean nodes need/);
+  assert.doesNotMatch(messages(base("digitalocean", "nyc3")), /error/, "without sshKeys the cluster makes its own key");
   assert.match(messages(base("vultr", "sao", 3)), /error: .*no load balancers in region 'sao'/);
   assert.match(messages(base("hetzner", "mars")), /warning: Region 'mars'/);
   assert.match(messages(base("hetzner", "nbg1")), /0\.0\.0\.0\/0/);
@@ -312,4 +312,16 @@ test("every node flushes an image to the disk when its pull ends", () => {
     assert.deepEqual(files.map((f: { path: string; op: string }) => [f.path, f.op]), [["/etc/cri/conf.d/20-customization.part", "create"]]);
     assert.match(files[0].content, /^\[plugins\.'io\.containerd\.cri\.v1\.images'\]\n  image_pull_with_sync_fs = true\n$/);
   }
+});
+
+test("on DigitalOcean without sshKeys the cluster makes an SSH key of its own, which its droplets name", () => {
+  const own = compile(example("digitalocean-ha")) as any;
+  assert.equal(own.resource.tls_private_key.do_ssh.algorithm, "ED25519");
+  assert.equal(own.resource.digitalocean_ssh_key.this.name, "stardust-orbit-us");
+  assert.deepEqual(own.resource.digitalocean_droplet.cp_1.ssh_keys, ["${digitalocean_ssh_key.this.fingerprint}"]);
+  assert.ok(own.terraform.required_providers.tls, "the tls provider makes the key");
+  const given = compile(example("digitalocean-small")) as any;
+  assert.deepEqual(given.resource.digitalocean_droplet.cp_1.ssh_keys, ["12345678"], "the user's key, when given");
+  assert.equal(given.resource.digitalocean_ssh_key, undefined);
+  assert.equal(given.terraform.required_providers.tls, undefined);
 });

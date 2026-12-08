@@ -230,7 +230,7 @@ Qué está probado en nubes reales, y qué no todavía: [`docs/pruebas.md`](docs
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no permite importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **Google Cloud:** la imagen de Talos subida una vez al proyecto; vea [`docs/google-cloud.md`](docs/google-cloud.md).
 - **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o stardust las toma de Infisical, con los tokens, si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/tokens.md#credenciales-en-infisical).
-- **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
+- **DigitalOcean:** nada más que el token. DigitalOcean pide una llave SSH en las imágenes propias aunque Talos no usa SSH: sin `providers.digitalocean.sshKeys`, el clúster crea una propia que nadie usa y `destroy` la borra.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde la fábrica de imágenes de Talos.
 
 ## Dónde vive el estado

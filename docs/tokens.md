@@ -53,7 +53,8 @@ Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Cust
 | `image: create, read, delete` | Sin `cache` en el spec (sube la imagen de Talos del clúster) |
 | `image: read` | Con `cache` en el spec: la imagen la guarda la cache y el clúster solo la lee |
 | `load_balancer: create, read, update, delete` | Si el spec tiene balanceador (3 nodos de control, o un grupo detrás de uno) |
-| `ssh_key: read` | Si el spec tiene `providers.digitalocean.sshKeys` |
+| `ssh_key: create, read, delete` | Sin `providers.digitalocean.sshKeys`: el clúster crea una llave SSH propia, que nadie usa (DigitalOcean pide una en las imágenes propias, aunque Talos no tenga SSH), y `destroy` la borra |
+| `ssh_key: read` | Si el spec tiene `providers.digitalocean.sshKeys` (llaves de la cuenta) |
 | `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
 
 No necesita `account: read`.
@@ -69,7 +70,7 @@ El OpenTofu del agente lee todos los recursos del clúster, crea y borra máquin
 | `firewall: read, update` | Siempre |
 | `image: read` | Siempre |
 | `load_balancer: read, update` | Si el grupo está detrás de un balanceador |
-| `ssh_key: read` | Si el spec tiene `sshKeys` |
+| `ssh_key: read` | Siempre: lee la llave que nombran los droplets, la de la cuenta o la propia del clúster |
 | `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
 
 No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.
