@@ -16,6 +16,18 @@ Sirve para comprobar que nada se rompió antes de dar por buena una versión (o 
 6. **Lo compartido se crea una vez:** un testigo para las métricas, los avisos, el monitor y el DNS de todos; una cache para DigitalOcean.
 7. **Lo que nunca se probó no va en el camino de lo demás.** Los casos **nuevos** van al final de su etapa: si fallan, la batería sigue.
 
+## Cada despliegue es una seguidilla
+
+Un clúster se crea **una vez** y se borra **una vez**; todo lo demás son operaciones encadenadas sobre las mismas máquinas. `bat-do`, por ejemplo, se crea en el paso 1.1 y recibe después, sin volver a empezar: versiones nuevas de la app, cambios de secretos y dominios, copias y restauraciones, dos cambios de tamaño, autoescalado de ida y vuelta, tres nodos apagados y encendidos, un `apply` cortado y, al final, su `destroy`.
+
+Para que la cadena no se rompa:
+
+- **Apagar y encender en vez de volver a crear.** Una falla se provoca apagando una máquina, matando un proceso o cerrando un puerto, y se deshace con `power_on`, con lo que el clúster hace solo, o repitiendo el `apply`: recuperarse es parte del caso.
+- **De vuelta a sano entre pasos.** Antes del siguiente, `status` sin nada pendiente y `plan` sin cambios. Si no lo están, eso es un hallazgo y se anota; no se sigue encima.
+- **Un paso deja lo que el siguiente necesita.** El grupo crecido por el autoescalado sirve para probar el plan viejo; el `failover` deja a Vultr de principal para sus casos de bases; el nodo apagado sirve para `status` y para `power_on`.
+- **Lo que no tiene vuelta va último**, y es un caso: borrar las máquinas en el panel (para `restore_state`) y `destroy`.
+- **Si un paso deja el clúster sin arreglo**, se arregla con stardust (`platform_apply`, `rollout`, `restore_state`) antes que crear otro: que se pueda es justo lo que se quiere saber. Solo si no se puede, se destruye, se crea de nuevo y se retoma desde el bloque siguiente (**Crear**, **Apps**, **Datos**… no dependen entre sí más que del primero).
+
 ## Resumen
 
 Los specs están en [`examples/bateria/`](../examples/bateria). Copie la carpeta fuera del repositorio antes de empezar: ahí se cambian las direcciones, los dominios y las imágenes marcados con `replace`, y ahí quedan los secretos y el estado.
