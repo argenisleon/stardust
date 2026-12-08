@@ -26,7 +26,7 @@ const MACHINE = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_comp
 export const machinesChanged = (c: Changes): string[] => [...c.update, ...c.replace, ...c.delete].filter((a) => MACHINE.test(a));
 
 /** How long the address Vultr downloads the Talos image from is valid (talos-image.ts). */
-export const IMAGE_ADDRESS_MS = 60 * 60_000;
+const IMAGE_ADDRESS_MS = 60 * 60_000;
 
 /** Why apply refuses a plan that changes running machines, or undefined when it does not or it was allowed. */
 export function offlineRefusal(c: Changes, allow: ApplyAllow): string | undefined {
@@ -39,10 +39,20 @@ export function offlineRefusal(c: Changes, allow: ApplyAllow): string | undefine
   ].join("\n");
 }
 
-/** Why apply refuses a plan whose Talos image address expired, or undefined when it has none or it is still valid. */
-export function expiredRefusal(expires: string | undefined, now: number): string | undefined {
-  if (!expires || now < Date.parse(expires)) return undefined;
-  return `Not applied: this plan creates the Talos image in Vultr from an address that expired at ${expires}, an hour after the plan, so Vultr could no longer download it. Nothing was changed. Run plan again, review it and apply that one.`;
+/**
+ * How long any plan can be applied. What was reviewed describes the cluster as
+ * it was then: a day later it has usually changed, and whoever approved it may
+ * no longer mean it.
+ */
+const PLAN_VALID_MS = 24 * 60 * 60_000;
+
+/** When a plan made at that moment stops being accepted: sooner when it creates Vultr's image. */
+export const planExpiry = (planned: number, image: boolean): string => new Date(planned + (image ? IMAGE_ADDRESS_MS : PLAN_VALID_MS)).toISOString();
+
+/** Why apply refuses a plan that expired, or undefined while it is valid. */
+export function expiredRefusal(expires: string, now: number): string | undefined {
+  if (now < Date.parse(expires)) return undefined;
+  return `Not applied: this plan expired at ${expires}. A plan is valid for a day, since the cluster and what was approved may have changed; and for an hour when it creates the Talos image in Vultr, whose address stops working then. Nothing was changed. Run plan again, review it and apply that one.`;
 }
 
 /** Why a standby refuses to delete its databases from before a failover: said before the machines, or by its step after them. */

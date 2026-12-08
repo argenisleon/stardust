@@ -22,7 +22,7 @@ En DigitalOcean:
 
 ```bash
 git clone https://github.com/argenisleon/stardust && cd stardust
-git checkout ccr-363c524a-4lltyw
+git checkout master
 bun install
 export DIGITALOCEAN_TOKEN=...   # el token de pruebas
 ```

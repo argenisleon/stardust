@@ -1,4 +1,6 @@
+import { AUTOSCALER } from "./autoscaler.js";
 import * as engine from "./engine.js";
+import { advice, type AdviceContext } from "./status-advice.js";
 import type { Spec } from "./spec.js";
 
 /**
@@ -17,7 +19,7 @@ interface K8sNode {
 interface ContainerStatus { name: string; ready: boolean; restartCount: number; state?: { waiting?: { reason?: string; message?: string }; terminated?: { reason?: string; exitCode?: number } }; lastState?: { terminated?: { reason?: string; exitCode?: number } } }
 interface Pod {
   metadata: { name: string; namespace: string; ownerReferences?: { kind: string }[] };
-  spec?: { nodeName?: string };
+  spec?: { nodeName?: string; containers?: { name: string; image?: string }[] };
   status?: { phase?: string; conditions?: Condition[]; containerStatuses?: ContainerStatus[]; initContainerStatuses?: ContainerStatus[] };
 }
 interface Workload { metadata: { name: string; namespace?: string }; spec?: { replicas?: number }; status?: { readyReplicas?: number; replicas?: number } }
@@ -105,7 +107,7 @@ function podsToShow(v: ClusterView, down: Set<string>) {
 }
 
 /** The text of status, with the problems first. */
-export function describeStatus(cluster: string, v: ClusterView): string {
+export function describeStatus(cluster: string, v: ClusterView, ctx?: AdviceContext): string {
   const nodes = v.nodes.map(nodeLine);
   const down = new Set(v.nodes.filter((n) => !isReady(n)).map((n) => n.metadata.name));
   const { shown, onDown, others } = podsToShow(v, down);
@@ -120,7 +122,14 @@ export function describeStatus(cluster: string, v: ClusterView): string {
     ...(shown.length ? ["", "Pods that are not well:", ...shown.map(({ p, why }) => `- ${p.metadata.namespace}/${p.metadata.name}${p.spec?.nodeName ? ` on ${p.spec.nodeName}` : ""}: ${why}`)] : []),
     ...(onDown ? ["", `${onDown} pod(s) that every node runs (network, disks) wait on the node that is down, until it is back.`] : []),
     ...(others ? ["", `${others} other pod(s) not well in namespaces stardust does not manage.`] : []),
+    ...todo(v, ctx),
   ].join("\n");
+}
+
+/** What to do about what was found, when it is something stardust has seen before (status-advice.ts). */
+function todo(v: ClusterView, ctx: AdviceContext | undefined): string[] {
+  const lines = ctx ? advice(v.pods, ctx) : [];
+  return lines.length ? ["", "What to do:", ...lines.map((l) => `- ${l}`)] : [];
 }
 
 type Run = (args: string[]) => Promise<string>;
@@ -161,5 +170,5 @@ export async function clusterStatus(spec: Spec): Promise<string> {
       "Look at the machines in the provider's panel; if they are on, check that adminCidrs has the address this computer goes out with.",
     ].join("\n");
   }
-  return describeStatus(spec.name, view);
+  return describeStatus(spec.name, view, { provider: spec.provider, agentImage: AUTOSCALER.agentImage });
 }

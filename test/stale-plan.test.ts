@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyReviewed, type PlanSummary } from "../src/engine.js";
 
-const summary = (create: string[] = [], update: string[] = []): PlanSummary => ({ planId: "x", create, update, replace: [], delete: [], warnings: [] });
+const summary = (create: string[] = [], update: string[] = []): PlanSummary => ({ planId: "x", create, update, replace: [], delete: [], warnings: [], expires: "2026-12-09T00:00:00.000Z" });
 const stale = () => Promise.reject(new Error("tofu apply failed:\n\nError: Saved plan is stale\n"));
 
 /** The steps of applyReviewed, recorded, with the plan that planning again gives. */

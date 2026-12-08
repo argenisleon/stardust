@@ -155,6 +155,19 @@ Cuando un error de un proveedor o del clúster dice poco por sí solo y stardust
 
 Cada caso salió de una prueba real; el siguiente que aparezca se agrega ahí en vez de al skill. Los textos solo tienen pruebas automáticas (`test/hints.test.ts`) con errores copiados o reconstruidos: el de Google Cloud y el del estado no se han visto con este párrafo en una nube real.
 
+## Lo que `status` reconoce
+
+`status` termina con una sección `What to do:` cuando encuentra algo que stardust ya vio en un clúster real (`src/status-advice.ts`). Lo lee del clúster, así que solo lo dice cuando aplica, en vez de que el skill cargue con "clústeres aplicados antes de tal fecha":
+
+| Lo que encuentra | Lo que dice |
+|---|---|
+| Piezas con la imagen del agente de un stardust anterior (el desplegador de las apps, el autoescalado, el vigía de nodos, el vigilante de los exportadores) | Cuáles y con qué versión, y que `plan` y `apply` con el spec actual las actualizan |
+| Lo mismo en Google Cloud, con un agente anterior a 0.1.20 | Que un cambio de máquinas suelta los discos de las bases (`Input/output error`) y cómo recuperarlas |
+| Volúmenes instalados sin el vigía de nodos (DigitalOcean, Vultr y Google Cloud) | Que una base espera unos 6 minutos en vez de 80 s cuando su máquina se apaga, y que `platform` lo agrega |
+| En Vultr, el controlador de los discos terminando con código 139 | Qué nodo acordonar y qué pod borrar |
+
+Solo tiene pruebas automáticas (`test/status-advice.test.ts`); con un clúster real que tenga alguno de esos casos está [sin probar](pruebas.md#sin-probar-todavía).
+
 ## Lo que `apply` se niega a hacer
 
 Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.
@@ -164,7 +177,7 @@ Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente 
 | El plan cambia de tamaño, reemplaza o borra máquinas que ya corren, todas a la vez | Se niega y nombra las máquinas | `rollout` hace el mismo cambio un nodo a la vez. Para aplicarlo tal cual (un clúster que nadie usa aún, o un primer `apply` que se cortó): `--allow-offline` (`allowOffline` en el MCP) |
 | Un clúster que perdió un failover vuelve como suplente y borraría sus bases de antes, con sus discos | Se niega antes de tocar las máquinas y nombra las bases | `--replace-databases` (`replaceDatabases`). Lo que ese clúster escribió después del failover se pierde ([standby.md](standby.md#volver-a-estar-protegido-a-como-suplente-de-b)) |
 | El plan del testigo borra el volumen de las métricas | `witness --plan-id` se niega | Devolver `telemetry.disk` a su tamaño las conserva. Para borrarlas: `--delete-metrics` (`deleteMetrics`) |
-| Un plan de Vultr que crea la imagen de Talos, de hace más de una hora | Se niega: Vultr ya no podría bajar la imagen | Ninguna opción: planificar de nuevo ([vultr.md](vultr.md#cómo-arranca-un-nodo)) |
+| Un plan vencido: un día después de hacerse, o una hora si crea la imagen de Talos en Vultr ([vultr.md](vultr.md#cómo-arranca-un-nodo)). El campo `expires` del plan dice cuándo | Se niega: el clúster y lo aprobado pueden haber cambiado, y Vultr ya no podría bajar la imagen | Ninguna opción: planificar de nuevo |
 
 Desde Claude Code, el skill indica al agente que no pase ninguna de esas opciones en la primera llamada ni por su cuenta: solo después de decir qué se pierde y de que la persona lo acepte. Lo que sigue dependiendo del agente es ese sí: el motor garantiza que la opción llegó, no quién la decidió.
 
