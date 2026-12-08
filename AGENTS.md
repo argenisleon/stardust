@@ -40,6 +40,6 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `cache` (a cache spec: the Talos image kept in the account and, with `registry`, the container images) is covered by `cache_plan`/`cache_apply`, `cache_remove_plan`/`cache_remove` and, for `--fill`, `cache_fill`; `requirements`, `credentials` and `check` take a cache spec too.
 
-`access` (list, grant, revoke) is covered by `access_list`, `access_grant` and `access_revoke`; `gateway` is the MCP server itself over HTTP, so it has no tool. A new tool must get its role in `TOOL_ACCESS` (`src/access.ts`), or `local` if the gateway must never offer it.
+`access` (list, grant, revoke, second-person) is covered by `access_list`, `access_grant`, `access_revoke` and `access_second_person`; `gateway` is the MCP server itself over HTTP, so it has no tool. A new tool must get its role in `TOOL_ACCESS` (`src/access.ts`), or `local` if the gateway must never offer it.
 
 `restore-state` is covered by `restore_state_plan`/`restore_state`. Every command a user needs has an MCP tool; keep it so.
