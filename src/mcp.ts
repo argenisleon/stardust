@@ -154,7 +154,7 @@ server.registerTool(
   },
 );
 
-const AFTER_PAGE = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
+const AFTER_PAGE = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call check: it says what is still missing and tries each one.";
 
 /**
  * Asks the client to open a local page: the link goes to the user, not to the
@@ -182,7 +182,7 @@ server.registerTool(
   "credentials",
   {
     title: "Enter credentials",
-    description: "Opens a page on the user's computer where they paste the tokens and keys the spec needs (the ones requirements lists); they are saved encrypted on that computer and never pass through the chat. Use it instead of ever asking for a token in the conversation. Returns before the user finishes: when they say they saved, call requirements to confirm.",
+    description: "Opens a page on the user's computer where they paste the tokens and keys the spec needs (the ones requirements lists); they are saved encrypted on that computer and never pass through the chat. Use it instead of ever asking for a token in the conversation. Returns before the user finishes: when they say they saved, call check, which says what is still missing and tries each one.",
     inputSchema: { spec: holderArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
@@ -198,8 +198,8 @@ server.registerTool(
 server.registerTool(
   "check",
   {
-    title: "Check credentials",
-    description: "Tries each token and key the spec needs against its provider, only reading: whether it is valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs. Creates nothing and costs nothing. Call it after credentials and before plan; if something failed, show it to the user and have them fix that token.",
+    title: "Check before deploying",
+    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (the SSH key on DigitalOcean, the Talos image on Hetzner and Google Cloud), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line and do not plan until there is none.",
     inputSchema: { spec: holderArg },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
@@ -207,8 +207,9 @@ server.registerTool(
     try {
       const parsed = await holderOf(spec);
       await loadCredentials(parsed);
-      const { checkCredentials, checkWitnessCredentials, formatChecks } = await import("./check.js");
-      return text(formatChecks("pools" in parsed ? await checkCredentials(parsed) : await checkWitnessCredentials(parsed)));
+      const { formatChecks } = await import("./check.js");
+      const { checkEverything } = await import("./preflight.js");
+      return text(formatChecks(await checkEverything(parsed)));
     } catch (err) {
       return fail(err);
     }
@@ -230,6 +231,13 @@ async function specOrFile(spec: string | undefined, specFile: string | undefined
 async function planFolder(dir: string): Promise<string | undefined> {
   const raw = await readFile(path.join(dir, PLAN_FOLDER), "utf8").catch(() => undefined);
   return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
+}
+
+/** apply runs kubectl only after the machines exist: without it, stop before creating any. */
+async function requireTools(): Promise<void> {
+  const { missingTools } = await import("./preflight.js");
+  const missing = await missingTools();
+  if (missing.length) throw new Error(missing.join("\n"));
 }
 
 /** What apply installs after the machines, and a failure now if its credentials are missing. */
@@ -254,13 +262,16 @@ server.registerTool(
       const { parsed, baseDir } = await specOrFile(spec, specFile);
       const f = findings(parsed);
       if (f.hasErrors) return fail(new Error(f.report));
+      await requireTools();
       await loadCredentials(parsed);
       const dir = engine.workdir(parsed);
       // What the platform needs is checked before any machine is created, as the CLI does.
       const platform = await platformNote(parsed);
       const summary = await engine.plan(parsed, dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
-      return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
+      // The warnings and the cost go with the plan: they are what the user approves.
+      const warnings = f.report === "No findings." ? [] : ["", f.report];
+      return text([JSON.stringify(summary, null, 2), ...platform, ...warnings, "", formatEstimate(estimate(parsed))].join("\n"));
     } catch (err) {
       return fail(err);
     }

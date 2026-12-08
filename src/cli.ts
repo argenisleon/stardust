@@ -28,7 +28,9 @@ Commands that only read the spec:
 Credentials kept encrypted on this machine, outside the repository (~/.stardust/credentials/<cluster>.enc,
 password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over them:
   credentials        Open a page on this computer to paste them, then wait until they are saved
-  check              Try each one against its provider, only reading: valid, missing or extra permissions
+  check              Try each one against its provider, only reading: valid, missing or extra permissions.
+                     Also that the images of the apps exist, the SSH key or Talos image the provider
+                     needs is there, and OpenTofu and kubectl are installed
   credentials-set    Keep tokens: --env-file <plain .env> and/or NAME=value ... (NAME=value stays in the
                      shell history: prefer --env-file, then delete that file)
   credentials-unset  Forget them: NAME ...
@@ -278,6 +280,9 @@ async function main(): Promise<void> {
     }
     case "plan": {
       check(spec);
+      // apply runs kubectl only after the machines exist: without it, stop before creating any.
+      const missing = await (await import("./preflight.js")).missingTools();
+      if (missing.length) throw new SpecError(missing.join("\n"));
       const summary = await engine.plan(spec, engine.workdir(spec));
       console.log(JSON.stringify(summary, null, 2));
       const { describePlatform, platformNeeds } = await import("./platform.js");
@@ -659,9 +664,10 @@ ${page.url}`);
 
 /** Tries each credential against its provider; fails the command if any would make the deployment fail. */
 async function checkCommand(spec: Holder): Promise<void> {
-  const { checkCredentials, checkWitnessCredentials, formatChecks } = await import("./check.js");
+  const { formatChecks } = await import("./check.js");
+  const { checkEverything } = await import("./preflight.js");
   await (await import("./credentials.js")).loadCredentials(spec);
-  const results = "pools" in spec ? await checkCredentials(spec) : await checkWitnessCredentials(spec);
+  const results = await checkEverything(spec);
   console.log(formatChecks(results));
   if (results.some((r) => r.status === "failed" || r.status === "missing")) process.exitCode = 1;
 }

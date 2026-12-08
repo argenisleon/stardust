@@ -24,8 +24,8 @@ a. Call `requirements`. It lists each token and key this spec needs: what it is 
 
 b. When they have created them, call `credentials`. It opens a page on their computer where they paste each one; tell them so, and wait until they say they saved. If the tool returns a link instead, show that link: it only works on their computer, once, for 10 minutes.
 
-c. Call `check`. It tries each token against its provider, only reading: nothing is created and nothing costs money. Then:
-   - `failed` or `missing`: tell the user which token, what is wrong and how to fix it (usually: create it again with the permissions requirements lists, and save it with `credentials`). Do not go on until `check` shows none.
+c. Call `check`. It tries each token against its provider and looks for everything else the deployment needs (step 2), only reading: nothing is created and nothing costs money. It also lists what is still missing, so there is no need to call `requirements` again. Then:
+   - `failed` or `missing`: tell the user which line, what is wrong and how to fix it (for a token, usually: create it again with the permissions requirements lists, and save it with `credentials`). Call `check` again after each fix, and do not go on until it shows none.
    - `warning`: the token works but has more permissions than needed. Explain the risk in one sentence and recommend replacing it; go on only if the user prefers to.
    - Create and delete permissions cannot be checked without creating something; `apply` will tell if one is missing.
 
@@ -38,21 +38,23 @@ d. **Secret variables of the apps** (passwords, API keys of the app itself), whe
 
 e. **Images of the apps**, when the spec has apps. The cluster runs the image each app names (in ghcr.io, or a public one in Docker Hub written in full, such as `docker.io/library/nginx:1.29`) and deploys every new version pushed to that tag, so the image must exist before `apply`. The user's own code goes to ghcr.io (`apps_workflow`); Docker Hub is for public images used as they are. A private Docker Hub image cannot be used: suggest moving it to ghcr.io.
    - If the app's repository has no workflow that publishes it, call `apps_workflow` with the app's name (and `context` when the app is a folder of a larger repository). Save what it returns in `.github/workflows/` of the app's repository, which may not be the one of the spec, and ask the user to commit and push it.
-   - Wait until the first run of that workflow ends well in GitHub (Actions tab) before planning: if the image is not there, the app cannot start.
+   - `check` looks up every image of every app (it has a line `image <name>` for each): one that `does not exist yet` means the first run of that workflow has not ended well in GitHub (Actions tab). Wait for it and call `check` again before planning: if the image is not there, the app cannot start. An image pinned to a digest (`@sha256:...`) is not looked up.
    - A private package needs `STARDUST_REGISTRY_USER` and `STARDUST_REGISTRY_TOKEN` (a classic token with only `read:packages`): `requirements` lists them and `credentials` saves them.
 
 ### 2. What stardust does not do yet
 
-Before planning, make sure of these and tell the user what is missing:
+The user prepares these once; stardust does not create them. `check` (step 1c) looks for each and fails its line when it is missing, so do not verify them yourself: tell the user what the failed line says and how to fix it.
 
-- **Hetzner:** a Talos snapshot labelled `os=talos` in the project (Hetzner cannot import an image from a URL).
-- **DigitalOcean:** an SSH key in the account, listed in `providers.digitalocean.sshKeys`.
-- **Google Cloud:** the Talos image uploaded once to the project (named `talos-v1-14-7` for Talos v1.14.7, or set `providers.gcp.image`).
-- OpenTofu installed where the MCP server runs, and kubectl for rollouts.
+- **Hetzner** (line `Talos image in Hetzner`): a Talos snapshot labelled `os=talos` in the project (Hetzner cannot import an image from a URL).
+- **DigitalOcean** (line `providers.digitalocean.sshKeys`): an SSH key in the account, listed in the spec by its id or fingerprint.
+- **Google Cloud** (line `Talos image in Google Cloud`): the Talos image uploaded once to the project (named `talos-v1-14-7` for Talos v1.14.7, or set `providers.gcp.image`).
+- **OpenTofu and kubectl** (lines `OpenTofu`, `kubectl`) installed where the MCP server runs, or their paths in `STARDUST_TOFU` and `STARDUST_KUBECTL`. `plan` also refuses to start without them. After installing one, the user restarts Claude Code if the server still does not find it.
+
+A line with `warning` that says "Could not check it" means the lookup itself failed (the network, the provider): try `check` again; if it stays, say so and go on only if the user is sure that item is in place. The Hetzner and Google Cloud lookups have not been tried against real accounts yet.
 
 ### 3. Plan and cost
 
-Call `validate`, then `plan` with `specFile`, the path of the spec file (not its text): `apply` reads from its folder the apps' secrets files and, for a standby, the spec of the main cluster. Summarize what will be created, and call out anything replaced or deleted. Call `estimate` and show the monthly cost; with autoscaled pools, show it at the minimum and at the maximum.
+Call `plan` with `specFile`, the path of the spec file (not its text): `apply` reads from its folder the apps' secrets files and, for a standby, the spec of the main cluster. Its answer has the changes, the warnings of the spec (the ones `validate` gives) and the monthly cost, with autoscaled pools at the minimum and at the maximum. Summarize what will be created, call out anything replaced or deleted, explain each warning in a sentence, and show the cost. No separate `validate` or `estimate` call is needed here.
 
 ### 4. Apply only on explicit approval
 

@@ -60,11 +60,13 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | PostgreSQL perdiendo el nodo del principal, con 2 y con 1 instancia, y el vigía de nodos | DigitalOcean, nyc3 | 2 instancias: 8 s de escrituras fallidas; 1 instancia: 62 s; 0 filas confirmadas perdidas. Encontró y arregló un `platform` que no terminaba una instalación cortada | [postgresql.md](postgresql.md#perder-el-nodo-del-principal-2026-12-07) |
 | 2026-12-07 | Tope de 30 s entre reinicios de un contenedor que termina (agente 0.1.9) | DigitalOcean, nyc3 | 9 reinicios en 5 min, cada 32 a 42 s (antes hasta 5 min) | [apps.md](apps.md#procesos-de-fondo) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
+| 2026-12-07 | `check` con lo que el despliegue necesita además de los tokens (imágenes de las apps, clave SSH, OpenTofu y kubectl), y `plan` con avisos y costo, por el CLI y el MCP | DigitalOcean, solo lecturas | Clave SSH e imagen inexistentes: 2 líneas fallidas; reales: ninguna. Sin los programas, `plan` no empieza | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 
 ## Sin probar todavía
 
 | Qué | Dónde |
 |---|---|
+| `check`: el snapshot de Talos en Hetzner, la imagen de Talos en Google Cloud y una imagen privada de una app | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente en dos nubes distintas | [standby.md](standby.md) |

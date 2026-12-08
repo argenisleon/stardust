@@ -164,11 +164,11 @@ bun run mcp
 | `scale` | Especificación nueva, costo antes y después, diagrama con los nodos afectados | No |
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
 | `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
-| `check` | Prueba cada token contra su proveedor, solo leyendo | No |
+| `check` | Prueba, solo leyendo, todo lo que el despliegue necesita: cada token contra su proveedor, que exista la imagen de cada app, la clave SSH (DigitalOcean) o la imagen de Talos (Hetzner, Google Cloud), y que OpenTofu y kubectl estén instalados | No |
 | `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
-| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
+| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, los avisos del spec y el costo mensual. No empieza si falta OpenTofu o kubectl. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |

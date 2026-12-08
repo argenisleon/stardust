@@ -4,7 +4,7 @@ Qué credenciales pide stardust, qué permisos marcar en cada una y cuáles se c
 
 La lista exacta para **su** spec la da `requirements` (MCP, o `bun run cli -- requirements stardust.yaml`): solo pide lo que ese spec crea. Esta página es la referencia completa; si difiere de `requirements`, manda `requirements` (sale de `src/requirements.ts`) y esta página está desactualizada. Un test (`test/requirements.test.ts`) comprueba que cada permiso de DigitalOcean, Vultr, Cloudflare y del testigo que el código pide aparece aquí.
 
-Después de crearlos, `check` prueba cada token contra su proveedor, solo leyendo: si es válido, si le falta algún permiso de lectura y si tiene permisos de más.
+Después de crearlos, `check` prueba cada token contra su proveedor, solo leyendo: si es válido, si le falta algún permiso de lectura y si tiene permisos de más. Con los mismos tokens, y sin pedir ningún permiso nuevo, busca también la clave SSH de DigitalOcean (`ssh_key: read`, que el spec con `sshKeys` ya pide), el snapshot de Talos en Hetzner y la imagen de Talos en Google Cloud. En Google Cloud, leer imágenes (`compute.images.get`) no está en la lista de permisos: si la cuenta no lo tiene, esa búsqueda se omite sin fallar.
 
 ## Dónde vive cada token
 

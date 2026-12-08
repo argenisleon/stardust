@@ -167,7 +167,7 @@ interface ServiceAccount {
 const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
 /** An access token for the service account (OAuth 2.0 JWT bearer grant). */
-async function googleToken(key: ServiceAccount, request: Fetch): Promise<string> {
+export async function googleToken(key: ServiceAccount, request: Fetch): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const tokenUri = key.token_uri ?? "https://oauth2.googleapis.com/token";
   const claims = { iss: key.client_email, scope: "https://www.googleapis.com/auth/cloud-platform", aud: tokenUri, iat: now, exp: now + 600 };
@@ -183,7 +183,7 @@ async function googleToken(key: ServiceAccount, request: Fetch): Promise<string>
   return ((await res.json()) as { access_token: string }).access_token;
 }
 
-function parseServiceAccount(text: string): ServiceAccount | string {
+export function parseServiceAccount(text: string): ServiceAccount | string {
   try {
     const key = JSON.parse(text) as ServiceAccount & { type?: string };
     if (key.type !== "service_account" || !key.client_email || !key.private_key) return "It is not the JSON key of a service account.";
@@ -227,7 +227,8 @@ async function checkBackups(env: Env, request: Fetch): Promise<CheckResult> {
 }
 
 async function checkRegistry(spec: Spec, env: Env, request: Fetch): Promise<CheckResult> {
-  const image = spec.apps![0]!.image;
+  // Docker Hub is never sent the token, so only an image in ghcr.io tries it.
+  const image = (spec.apps!.find((a) => a.image.startsWith("ghcr.io/")) ?? spec.apps![0]!).image;
   try {
     await resolveDigest(image, { username: env.STARDUST_REGISTRY_USER!, password: env.STARDUST_REGISTRY_TOKEN! }, request);
     return result("STARDUST_REGISTRY_TOKEN", "ok", `It can pull ${image}.`);
@@ -309,6 +310,6 @@ export async function checkWitnessCredentials(w: Witness, env: Env = process.env
 export function formatChecks(results: CheckResult[]): string {
   const lines = results.map((r) => `${r.name}: ${r.status}. ${r.detail}`);
   const bad = results.filter((r) => r.status === "failed" || r.status === "missing").length;
-  lines.push("", bad ? `${bad} credential${bad > 1 ? "s" : ""} would make the deployment fail.` : "Nothing found that would make the deployment fail.");
+  lines.push("", bad ? `${bad} of these would make the deployment fail.` : "Nothing found that would make the deployment fail.");
   return lines.join("\n");
 }
