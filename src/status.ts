@@ -35,36 +35,57 @@ const GUARD_TAINT = "node.kubernetes.io/out-of-service";
 /** The namespaces stardust installs into; pods elsewhere are the user's own and only counted. */
 const OURS = /^(kube-system|stardust-[a-z-]+|databases|cnpg-system|cert-manager)$/;
 
+const isReady = (n: K8sNode) => n.status?.conditions?.find((c) => c.type === "Ready")?.status === "True";
+const isControlPlane = (n: K8sNode) => n.metadata.labels?.["node-role.kubernetes.io/control-plane"] !== undefined;
+const guarded = (n: K8sNode) => Boolean(n.spec?.taints?.some((t) => t.key === GUARD_TAINT));
+
+function readiness(n: K8sNode): string {
+  if (isReady(n)) return "Ready";
+  const reason = n.status?.conditions?.find((c) => c.type === "Ready")?.reason;
+  return reason ? `NOT READY (${reason})` : "NOT READY";
+}
+
 function nodeLine(n: K8sNode) {
-  const ready = n.status?.conditions?.find((c) => c.type === "Ready");
-  const role = n.metadata.labels?.["node-role.kubernetes.io/control-plane"] !== undefined ? "control plane" : "worker";
-  const marks = [
-    ready?.status === "True" ? "Ready" : `NOT READY${ready?.reason ? ` (${ready.reason})` : ""}`,
-    ...(n.spec?.unschedulable ? ["no new pods (cordoned)"] : []),
-    ...(n.spec?.taints?.some((t) => t.key === GUARD_TAINT) ? ["marked out of service by the node guard: its machine looks off"] : []),
-  ];
-  return { line: `- ${n.metadata.name} (${role}): ${marks.join("; ")}`, bad: ready?.status !== "True" || marks.length > 1 };
+  const marks = [readiness(n)];
+  if (n.spec?.unschedulable) marks.push("no new pods (cordoned)");
+  if (guarded(n)) marks.push("marked out of service by the node guard: its machine looks off");
+  return { line: `- ${n.metadata.name} (${isControlPlane(n) ? "control plane" : "worker"}): ${marks.join("; ")}`, bad: marks.length > 1 || !isReady(n) };
+}
+
+/** A finished pod, or a job's that waits its turn: not a problem. */
+const quiet = (p: Pod) => p.status?.phase === "Succeeded" || (Boolean(p.metadata.ownerReferences?.some((o) => o.kind === "Job")) && p.status?.phase !== "Failed");
+
+function lastExit(c: ContainerStatus): string {
+  const last = c.lastState?.terminated;
+  if (last?.exitCode === undefined) return "";
+  return `, last exit code ${last.exitCode}${last.reason ? ` (${last.reason})` : ""}`;
+}
+
+/** The first container that waits for something other than its pod starting: CrashLoopBackOff, an image that does not pull. */
+function waiting(p: Pod): string | undefined {
+  const statuses = [...(p.status?.initContainerStatuses ?? []), ...(p.status?.containerStatuses ?? [])];
+  const c = statuses.find((x) => x.state?.waiting?.reason && x.state.waiting.reason !== "PodInitializing");
+  return c ? `${c.state!.waiting!.reason} in ${c.name}${lastExit(c)}, ${c.restartCount} restart(s)` : undefined;
+}
+
+function pending(p: Pod): string {
+  const sched = p.status?.conditions?.find((c) => c.type === "PodScheduled" && c.status === "False");
+  // The scheduler adds why preempting would not help: nothing the user acts on.
+  return sched?.message ? `Pending: ${sched.message.split(" preemption:")[0]!.slice(0, 200)}` : "Pending";
+}
+
+function notReady(p: Pod): string | undefined {
+  const names = (p.status?.containerStatuses ?? []).filter((c) => !c.ready).map((c) => c.name);
+  return names.length ? `running but not ready: ${names.join(", ")}` : undefined;
 }
 
 /** Why a pod is not well, in a few words; undefined when it is. */
 function podTrouble(p: Pod): string | undefined {
-  if (p.status?.phase === "Succeeded" || p.metadata.ownerReferences?.some((o) => o.kind === "Job") && p.status?.phase !== "Failed") return undefined;
-  const statuses = [...(p.status?.initContainerStatuses ?? []), ...(p.status?.containerStatuses ?? [])];
-  for (const c of statuses) {
-    const w = c.state?.waiting;
-    if (w?.reason && w.reason !== "PodInitializing") {
-      const last = c.lastState?.terminated;
-      return `${w.reason} in ${c.name}${last?.exitCode !== undefined ? `, last exit code ${last.exitCode}${last.reason ? ` (${last.reason})` : ""}` : ""}, ${c.restartCount} restart(s)`;
-    }
-  }
-  if (p.status?.phase === "Pending") {
-    const sched = p.status.conditions?.find((c) => c.type === "PodScheduled" && c.status === "False");
-    // The scheduler adds why preempting would not help: nothing the user acts on.
-    return `Pending${sched?.message ? `: ${sched.message.split(" preemption:")[0]!.slice(0, 200)}` : ""}`;
-  }
-  if (p.status?.phase !== "Running") return p.status?.phase ?? "unknown";
-  const notReady = (p.status.containerStatuses ?? []).filter((c) => !c.ready).map((c) => c.name);
-  return notReady.length ? `running but not ready: ${notReady.join(", ")}` : undefined;
+  if (quiet(p)) return undefined;
+  const phase = p.status?.phase;
+  if (phase === "Pending") return waiting(p) ?? pending(p);
+  if (phase === "Running") return waiting(p) ?? notReady(p);
+  return waiting(p) ?? phase ?? "unknown";
 }
 
 const ready = (w: Workload) => `${w.status?.readyReplicas ?? 0} of ${w.spec?.replicas ?? w.status?.replicas ?? 0} ready`;
@@ -86,7 +107,7 @@ function podsToShow(v: ClusterView, down: Set<string>) {
 /** The text of status, with the problems first. */
 export function describeStatus(cluster: string, v: ClusterView): string {
   const nodes = v.nodes.map(nodeLine);
-  const down = new Set(v.nodes.filter((n) => n.status?.conditions?.find((c) => c.type === "Ready")?.status !== "True").map((n) => n.metadata.name));
+  const down = new Set(v.nodes.filter((n) => !isReady(n)).map((n) => n.metadata.name));
   const { shown, onDown, others } = podsToShow(v, down);
   const dbs = [...v.postgres.map(pgLine), ...v.databases.map(workloadLine)];
   const problems = nodes.filter((n) => n.bad).length + shown.length + v.apps.filter(short).length + v.databases.filter(short).length + v.postgres.filter(pgShort).length;
