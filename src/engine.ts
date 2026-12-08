@@ -56,15 +56,26 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
     } catch (err) {
       const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
       if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
-      throw new EngineError(`tofu ${args[0]} failed:\n${e.stderr || e.stdout || e.message}`);
+      const text = e.stderr || e.stdout || e.message;
+      throw new EngineError(`tofu ${args[0]} failed:\n${text}${tofuHint(text)}`);
     }
   };
   return REPEATABLE.has(args[0]!) ? retryUnreachable(once) : once();
 }
 
+/**
+ * What to do about a provider error that says too little by itself. A DigitalOcean token made before 2026-12-08
+ * cannot create the cluster's own SSH key, and DigitalOcean only answers 403 (seen in the new-user test).
+ */
+export function tofuHint(text: string): string {
+  if (/Error creating SSH Key[\s\S]*\b403\b/.test(text)) {
+    return "\n\nThe DigitalOcean token cannot create SSH keys. Add the scope ssh_key: create, read, delete to it (Custom Scopes; tokens made before 2026-12-08 lack it) and enter it again with credentials, or name an SSH key of the account in providers.digitalocean.sshKeys. Then plan and apply again: what was created stays and is reused.";
+  }
+  return "";
+}
+
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
 
-/** Runs kubectl against the cluster of a working directory, optionally feeding it a manifest. */
 /**
  * `kubectl apply` reads and then creates: two steps of apply that make the same object at once (the namespace of
  * the databases, seen on 2026-12-08) leave one with AlreadyExists. Applying again is safe and finds it there.
