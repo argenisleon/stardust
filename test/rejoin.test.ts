@@ -92,3 +92,12 @@ test("a newer takeover here keeps this cluster's databases, whatever the other's
   assert.deepEqual(await replaceRetired("a", a.run, { name: "b", run: b.run }, [tienda], () => {}), []);
   assert.ok(!a.calls.some((c) => /^(patch|delete)/.test(c)));
 });
+
+test("a MySQL copy that a failover promoted here goes too, once the other cluster took over back", async () => {
+  // b was promoted on the 6th; a took over back on the 8th, so b's copy is from before that.
+  const promoted = { "stardust.dev/replica-of": "a/ventas", "stardust.dev/cloned": "true", "stardust.dev/promoted": "true", ...takenFromA };
+  const b = cluster({ ventas: { notes: promoted } });
+  const a = cluster({ ventas: { notes: { [TOOK_OVER]: "b", [TOOK_OVER_AT]: "2026-12-08T10:00:00.000Z" } } });
+  assert.equal((await replaceRetired("b", b.run, { name: "a", run: a.run }, [ventas], () => {})).length, 1);
+  assert.ok(b.calls.includes("delete statefulset ventas -n databases --ignore-not-found --wait=true --timeout=10m"));
+});

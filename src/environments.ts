@@ -72,6 +72,10 @@ function adapt(doc: YAML.Document, source: Spec, from: string, to: string, o: Ne
     doc.delete("standby");
     changed.push(`the standby section was left out: '${o.name}' is a cluster of its own, not a copy that follows another`);
   }
+  if (source.pair) {
+    doc.delete("pair");
+    changed.push(`the pair section was left out: '${o.name}' is a cluster of its own, with its own databases`);
+  }
   for (const at of [["platform", "telemetry", "witness"], ["monitor", "witness"]]) {
     const value = doc.getIn(at);
     if (typeof value !== "string" || from === to) continue;

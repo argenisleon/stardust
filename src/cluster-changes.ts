@@ -52,7 +52,9 @@ export async function applyAppsChange(t: Target, id: string, opts: { email?: str
   const { dir, run } = await deployed(t.spec);
   await takeReview(dir, "apps", id, await inputs(t));
   const { deployApps, registryAuthFor } = await import("./apps.js");
-  const said = await deployApps(t.spec, run, { ...opts, auth: registryAuthFor(t.spec), baseDir: t.baseDir });
+  // Of a pair that stands by, its apps without a port stay stopped (pair.ts).
+  const { spec } = await (await import("./pair.js")).resolvePair(t.spec, t.baseDir);
+  const said = await deployApps(spec, run, { ...opts, auth: registryAuthFor(t.spec), baseDir: t.baseDir });
   await engine.saveAppliedSection(t.spec, dir, "apps");
   return said;
 }
@@ -60,12 +62,16 @@ export async function applyAppsChange(t: Target, id: string, opts: { email?: str
 export async function previewPlatformChange(t: Target): Promise<string> {
   const { dir } = await deployed(t.spec);
   const { describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
-  if (!describePlatform(t.spec).length) throw new SpecError("The spec has no platform section, so there is nothing to install.");
+  const pair = await import("./pair.js");
+  // Of a pair that stands by: its databases of the pair are copies, which apply makes, not the platform.
+  const resolved = await pair.resolvePair(t.spec, t.baseDir);
+  if (!describePlatform(resolved.spec).length) throw new SpecError("The spec has no platform section, so there is nothing to install.");
   // Throws, before anything is shown as possible, when a credential it needs is missing.
-  platformNeeds(t.spec);
+  platformNeeds(resolved.spec);
   return [
+    ...pair.describeRole(resolved),
     `Would install in cluster '${t.spec.name}' what is missing, in these steps, several at once when they do not need each other:`,
-    ...platformPlan(t.spec),
+    ...platformPlan(resolved.spec),
     "Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed.",
     ...(t.spec.platform?.redis.length ? ["A Redis that already exists only gets the memory of the spec, if it changed: it restarts for a few seconds and keeps its jobs."] : []),
     idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply"),
@@ -76,7 +82,8 @@ export async function applyPlatformChange(t: Target, id: string): Promise<string
   const { dir, run } = await deployed(t.spec);
   await takeReview(dir, "platform", id, await inputs(t));
   const { applyPlatform } = await import("./platform.js");
-  const lines = await applyPlatform(t.spec, run, { dir, baseDir: t.baseDir });
+  const { spec } = await (await import("./pair.js")).resolvePair(t.spec, t.baseDir);
+  const lines = await applyPlatform(spec, run, { dir, baseDir: t.baseDir });
   await engine.saveAppliedSection(t.spec, dir, "platform");
   return lines.join("\n");
 }

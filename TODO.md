@@ -13,6 +13,16 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 | Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
 
+## Resiliencia entre nubes: del failover manual al automático
+
+Plan acordado el 2026-12-08, en este orden; cada paso se apoya en el anterior y lleva su prueba real en dos nubes antes de darse por probado.
+
+1. **El papel fuera del archivo (`pair`).** Hecho y [probado en DigitalOcean](docs/standby.md#prueba-de-la-pareja) el 2026-12-08: los dos specs llevan `pair`, el papel se lee de los clústeres y cada uno abre solo el puerto de sus bases al otro. Falta: probarlo entre dos nubes y con `traffic` (en [docs/pruebas.md](docs/pruebas.md#sin-probar-todavía)); y bajar de cuatro a tres las rondas de `plan` y `apply` para crear la pareja, haciendo que el `apply` del segundo espere a que el primero abra su firewall.
+2. **Aprobar el failover desde el aviso.** Que el mensaje de ntfy traiga el plan resumido y un enlace para aprobar, y el agente dentro del suplente lo ejecute. Hoy `failover` solo se puede desde la computadora del dueño (`local` en `src/access.ts`). Necesita imagen nueva del agente.
+3. **Que el principal se detenga solo** cuando no puede renovar su permiso con el testigo (un permiso con vencimiento): para sus apps y deja las bases en solo lectura. Una sola autoridad da el permiso (un testigo); el segundo testigo solo sirve DNS. Antes hay que medir qué hace hoy cada base cuando el suplente no responde: MySQL sigue sola a los 5 s (`src/mysql-sync.ts`); PostgreSQL, sin comprobar.
+4. **Failover automático, opcional** y apagado por defecto: lo mismo que el paso 2, pero aprueba el testigo. Decidirlo con la experiencia de uso de los pasos 1 a 3. Cuatro pruebas: el principal apagado, aislado solo del suplente, aislado solo del testigo, y el testigo caído.
+5. **Suplente más barato.** Mínimo: el suplente solo con las réplicas y sus grupos de apps en el mínimo, que crecen con el autoscaler (casi solo probar y documentar). En frío: una orden que despliega en otra nube, restaura la última copia y mueve el DNS, con un simulacro mensual automático.
+
 ## Gateway del equipo (fase 2 y siguientes)
 
 La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens con rol por clúster, herramientas filtradas, registro y la rama como fuente de verdad. También: ids de plan guardados en disco, límite de intentos, apply con dos personas y `env changes` en `apps_plan`. Falta:

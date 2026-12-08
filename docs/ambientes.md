@@ -37,6 +37,7 @@ Escribe `prod/stardust.yaml` como copia del de prueba, con sus comentarios, y ca
 | `domain` de cada app | El que se dé con `--domain <app>=<dominio>` |
 | `infisical.environment` de cada app | El mismo de `--infisical-env`, en el proyecto de la app |
 | `standby` | Se quita: el ambiente nuevo no es la copia de otro clúster |
+| `pair` | Se quita: el ambiente nuevo tiene sus propias bases, sin pareja |
 | Rutas a un testigo (`monitor`, `telemetry`) | Se reescriben para llegar al mismo archivo desde la carpeta nueva |
 
 No crea nada en ningún proveedor ni cuesta dinero. **Se niega** si los dos ambientes compartirían algo: el nombre, la carpeta, un dominio o el ambiente de Infisical de los tokens.

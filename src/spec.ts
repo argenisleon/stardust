@@ -123,6 +123,13 @@ const DbSize = z.number().int().min(1).max(16384).default(10);
 /** Another spec, from the folder of this one: both are deployed from the same place. */
 const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
 
+/**
+ * Sends the visitors of the domains of the apps to the cluster that works
+ * (traffic/): `cloudflare` is Cloudflare Load Balancing; `{ witness: [specs] }`
+ * is DNS answered by those witnesses, each in a provider of its own.
+ */
+const Traffic = z.union([z.literal("cloudflare"), z.object({ witness: z.array(SpecPath).min(1) }).strict()]);
+
 const Platform = z.object({
   /** Volumes on the disks of the provider (DigitalOcean, Vultr); databases need them. */
   storage: z.boolean().default(false),
@@ -202,11 +209,23 @@ const SpecObject = z
       /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
       databases: z.array(DbName).min(1),
       /**
-       * Sends the visitors of the domains of the apps to the cluster that works
-       * (traffic/): `cloudflare` is Cloudflare Load Balancing; `{ witness: [specs] }`
-       * is DNS answered by those witnesses, each in a provider of its own.
+       * Who sends the visitors of the domains of the apps to the cluster that works.
        */
-      traffic: z.union([z.literal("cloudflare"), z.object({ witness: z.array(SpecPath).min(1) }).strict()]).optional(),
+      traffic: Traffic.optional(),
+    }).strict().optional(),
+    /**
+     * This cluster and another, in another cloud, hold the same databases: one
+     * is the main cluster and the other stands by for it (pair.ts). Both specs
+     * carry the section, each naming the other, and neither says which is the
+     * main one: that is read from the clusters, so a failover changes no file.
+     */
+    pair: z.object({
+      /** The spec of the other cluster, from the folder of this one. Deployed from the same place. */
+      with: SpecPath,
+      /** Databases of the `platform` of both clusters, PostgreSQL or MySQL. */
+      databases: z.array(DbName).min(1),
+      /** As standby.traffic. */
+      traffic: Traffic.optional(),
     }).strict().optional(),
     /**
      * Where the `monitor` command makes this cluster report the state of its
@@ -313,6 +332,23 @@ function checkStandby(spec: Raw, ctx: Ctx): void {
   if (standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
 }
 
+/** The PostgreSQL and MySQL databases of the platform: the ones a pair can share. */
+const copiable = (platform: Raw["platform"]): Set<string> => new Set(platform ? [...platform.mysql, ...platform.postgres].map((d) => d.name) : []);
+
+const hasDomain = (spec: Raw): boolean => (spec.apps ?? []).some((a) => a.domain);
+
+function checkPair(spec: Raw, ctx: Ctx): void {
+  const pair = spec.pair;
+  if (!pair) return;
+  if (spec.standby) issue(ctx, ["pair"], "give pair or standby, not both: with pair, which cluster stands by is read from the clusters");
+  const own = copiable(spec.platform);
+  pair.databases.forEach((name, i) => {
+    if (!own.has(name)) issue(ctx, ["pair", "databases", i], `'${name}' is not a PostgreSQL or MySQL database of platform: both clusters of a pair list it there`);
+    if (pair.databases.indexOf(name) !== i) issue(ctx, ["pair", "databases", i], `'${name}' is listed twice`);
+  });
+  if (pair.traffic && !hasDomain(spec)) issue(ctx, ["pair", "traffic"], "no app has a domain to send visitors to");
+}
+
 function checkPools(spec: Raw, ctx: Ctx): void {
   const seen = new Set<string>();
   spec.pools.forEach((pool, i) => {
@@ -327,7 +363,7 @@ function checkPools(spec: Raw, ctx: Ctx): void {
 }
 
 export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
-  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPools, checkCache]) check(spec, ctx);
+  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPair, checkPools, checkCache]) check(spec, ctx);
 });
 
 export type Spec = z.infer<typeof SpecSchema>;

@@ -94,9 +94,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  happens and that the other waits for on each commit (docs/mysql.md):
                  --name <new> --from <name> --from-spec <file> [--size <GiB>] --yes
   mysql-promote  Make a MySQL replica the main database: --name <name> --yes (there is no undo)
-  failover   Make a cluster with a standby section the main one, when the main cluster is lost or
-             on purpose: promotes its databases, starts its apps and sends the visitors to it
-             (docs/standby.md). --yes; there is no undo
+  failover   Make the cluster that stands by (a pair or standby section) the main one, when the main
+             cluster is lost or on purpose: promotes its databases, starts its apps and sends the
+             visitors to it (docs/standby.md). With pair, no spec changes. --yes; there is no undo
   monitor    Watch from outside that the database replicas of this cluster stay in sync, and
              alert when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
              From Cloudflare, or from a witness with monitor: { witness: <file> } in the spec.
@@ -397,14 +397,19 @@ async function main(): Promise<void> {
       check(spec);
       // Before anything is planned: the cache it names must keep its image where its machines are.
       const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), engine.workdir(spec));
-      const summary = await engine.plan(spec, engine.workdir(spec));
+      const pair = await import("./pair.js");
+      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+      const summary = await engine.plan(await pair.openToPeer(spec, path.dirname(path.resolve(file))), engine.workdir(spec));
       if (cache) console.error(cache);
       console.log(JSON.stringify(summary, null, 2));
       await ci.afterPlan(spec, values);
+      // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
+      const role = await pair.planRole(spec, path.dirname(path.resolve(file)));
+      for (const line of role.lines) console.error(line);
       const { describeClusterSteps } = await import("./cluster-steps.js");
-      for (const line of describeClusterSteps(spec, await engine.loadApplied(engine.workdir(spec)))) console.error(line);
+      for (const line of describeClusterSteps(role.spec, await engine.loadApplied(engine.workdir(spec)))) console.error(line);
       // Before the machines are created, not after.
-      (await import("./platform.js")).platformNeeds(spec);
+      (await import("./platform.js")).platformNeeds(role.spec);
       if (spec.apps?.length) console.error("Run apps without --yes to see the changes in the apps.");
       break;
     }
@@ -426,18 +431,22 @@ async function main(): Promise<void> {
       break;
     case "platform": {
       const { applyPlatform, describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
-      if (!describePlatform(spec).length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
-      platformNeeds(spec);
+      // Of a pair that stands by: its databases of the pair are copies, which apply makes, not the platform.
+      const pair = await import("./pair.js");
+      const resolved = await pair.resolvePair(spec, path.dirname(path.resolve(file)));
+      if (!describePlatform(resolved.spec).length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
+      platformNeeds(resolved.spec);
+      for (const line of pair.describeRole(resolved)) console.error(line);
       if (!values.yes) {
         console.log(`Would install in cluster '${spec.name}' what is missing, in these steps, several at once when they do not need each other:`);
-        for (const line of platformPlan(spec)) console.log(line);
+        for (const line of platformPlan(resolved.spec)) console.log(line);
         console.log("Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed. Run it again with --yes to do it.");
         break;
       }
       const dir = engine.workdir(spec);
       const applied = await engine.loadApplied(dir);
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      const lines = await applyPlatform(resolved.spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
       await engine.saveAppliedSection(spec, dir, "platform");
       console.log(lines.join("\n"));
       break;
@@ -504,7 +513,9 @@ async function main(): Promise<void> {
         if (auth) console.log("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
         break;
       }
-      console.log(await deployApps(spec, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
+      // Of a pair that stands by, its apps without a port stay stopped (pair.ts).
+      const { spec: asItIs } = await (await import("./pair.js")).resolvePair(spec, path.dirname(path.resolve(file)));
+      console.log(await deployApps(asItIs, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
       await engine.saveAppliedSection(spec, dir, "apps");
       break;
     }
@@ -736,14 +747,16 @@ async function main(): Promise<void> {
       // New machines boot from the image of the cache it names: it must keep it where they are.
       const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), dir);
       if (cache) console.error(cache);
-      const { plan: rollout } = await previewRollout(spec, dir, options);
+      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+      const target = await (await import("./pair.js")).openToPeer(spec, path.dirname(path.resolve(file)));
+      const { plan: rollout } = await previewRollout(target, dir, options);
       if (!values.run) {
         console.log(formatRollout(rollout));
         if (rollout.blockers.length) process.exitCode = 1;
         break;
       }
       if (rollout.id !== values["rollout-id"]) throw new SpecError(`--rollout-id does not match the current rollout (${rollout.id || "blocked"}). Review it again without --run.`);
-      await executeRollout(spec, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
+      await executeRollout(target, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
       console.log("Rollout complete.");
       break;
     }

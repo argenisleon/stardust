@@ -382,7 +382,7 @@ const CLOUDFLARE_USES = {
 
 function cloudflareCredentials(spec: Spec): Requirement[] {
   const uses = [
-    ...(spec.standby?.traffic === "cloudflare" ? [CLOUDFLARE_USES.traffic] : []),
+    ...((spec.standby ?? spec.pair)?.traffic === "cloudflare" ? [CLOUDFLARE_USES.traffic] : []),
     ...(spec.monitor === "cloudflare" ? [CLOUDFLARE_USES.monitor] : []),
   ];
   if (!uses.length) return [];

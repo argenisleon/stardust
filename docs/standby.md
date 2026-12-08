@@ -24,6 +24,92 @@ apps:                      # las mismas que A, con los mismos dominios
 
 A necesita en su spec el puerto de cada base (`inbound`) abierto a los nodos de B. Si falta, `apply` de B dice qué poner.
 
+## Pareja: los dos specs iguales, sin editar nada tras un failover
+
+> **[Probado en DigitalOcean](#prueba-de-la-pareja) el 8 de diciembre de 2026**, entre dos regiones, con PostgreSQL y MySQL: ida y vuelta completa (A → B → A) sin editar ningún spec. Sin probar: entre dos nubes, con `traffic`, con el principal apagado durante el failover, y un `failover` que queda a medias (estos dos últimos solo con pruebas automáticas).
+
+Con `standby`, el archivo dice quién es el suplente, y después de cada `failover` hay que editar los dos specs. Con `pair`, los dos specs llevan lo mismo y ninguno dice quién es el principal: stardust lo lee de los clústeres.
+
+```yaml
+# a.yaml                                  # b.yaml
+platform:                                 platform:
+  storage: true                             storage: true
+  postgres: [{ name: tienda, size: 10 }]    postgres: [{ name: tienda, size: 10 }]
+pair:                                     pair:
+  with: b.yaml                              with: a.yaml
+  databases: [tienda]                       databases: [tienda]
+  traffic: { witness: [testigo.yaml] }      traffic: { witness: [testigo.yaml] }
+```
+
+Las bases de `pair.databases` van en `platform` en los dos specs, con el mismo motor. `traffic` es opcional, igual que en `standby`. Un spec lleva `pair` o `standby`, no los dos.
+
+**Cómo se decide el papel.** `plan` y `apply` miran las bases de la pareja en los dos clústeres:
+
+| Lo que encuentra | Papel de este clúster |
+|---|---|
+| Ninguno de los dos tiene las bases | Principal: el primero que se aplica las crea |
+| El otro las tiene y este no | Suplente: las copia en sincronía |
+| Las de este son copias | Suplente |
+| Las de este aceptan escrituras y el otro no tomó el control | Principal |
+| Las dos aceptan escrituras y el otro tomó el control después (`failover`) | Suplente: borra las suyas, con sus discos, y las copia de nuevo |
+
+`plan` dice el papel antes de aplicar, por ejemplo `Pair with 'a': 'b' stands by ('a' holds the databases)`, y avisa cuando `apply` borraría bases.
+
+**El ciclo completo, sin tocar archivos:**
+
+1. `plan` y `apply` de A: queda de principal. Espere a que termine antes de planear B.
+2. `plan` y `apply` de B: crea sus máquinas y se detiene, porque el firewall de A todavía no deja pasar a los nodos de B.
+3. `plan` y `apply` de A otra vez: solo cambia su firewall. A sigue en marcha.
+4. `plan` y `apply` de B otra vez: copia las bases y queda de suplente.
+5. `failover b.yaml`: B pasa a principal. No se edita ningún spec.
+6. Cuando A responde, `plan` y `apply` de A, tal como está: queda de suplente. `plan` avisa que borra sus bases de antes del failover.
+
+**El puerto de las bases se abre solo.** Con `standby` hay que escribir en el spec del principal las líneas de `inbound` con las direcciones de los nodos del suplente. Con `pair`, cada `plan` y cada `rollout` lee las direcciones de los nodos del otro clúster y abre a ellas el puerto de las bases de la pareja (30432 para PostgreSQL, 30306 para MySQL), en los dos sentidos. Por eso los pasos 2 a 4: las direcciones de B no existen hasta que B se crea. Si el otro clúster cambia de nodos, el siguiente `plan` de este actualiza las direcciones. Las reglas de `inbound` que el spec ya tenga se conservan.
+
+**Cuando no puede saberlo, se niega y no cambia nada:**
+
+- Este clúster no responde.
+- El otro no responde y este no tiene todavía las bases: crearlas vacías podría dejar dos principales.
+- Los dos tienen bases que aceptan escrituras y ninguno tomó el control del otro.
+- Las bases del otro son copias de las de este, y este ya no las tiene: haga `failover` al otro primero.
+
+Si el otro no responde pero este ya es el principal, sigue y lo avisa. En `plan`, un papel que no se puede leer es solo un aviso: el plan de las máquinas se muestra igual, porque puede ser lo que hace falta para recuperar el clúster.
+
+**Un `failover` que quedó a medias** (promovió las bases y falló al arrancar las apps o al mover a los visitantes) se repite con el mismo spec y termina lo que faltaba.
+
+**Límites:**
+
+- Los dos clústeres se despliegan desde la misma carpeta, como con `standby`: stardust lee el otro con el estado que dejó su `apply` allí.
+- Desde otro lugar (el gateway del equipo, GitHub Actions) stardust no ve el otro clúster y decide solo con las bases de este. Es correcto una vez que el suplente ya tiene sus copias; el primer `apply` de cada clúster hágalo desde la carpeta de los dos. Un `plan` hecho desde allí conserva las direcciones del otro clúster que dejó el último `apply`, así que no cierra el puerto.
+- Si el autoscaler del suplente pone la copia de una base en un nodo nuevo, el principal no lo deja pasar hasta su siguiente `plan` y `apply`. El monitor avisa de la réplica sin sincronía.
+- La copia toma el tamaño de disco y las instancias que la base tiene en el spec del principal.
+- Un Redis no se copia: cada spec lleva el suyo.
+- Sin probar: pasar de `standby` a `pair` en clústeres que ya corren.
+- Para pasar de `standby` a `pair`: en el spec del suplente, ponga las bases en `platform` y cambie `standby: { of: ... }` por `pair: { with: ... }`; en el del principal, agregue `pair`. No cambia nada en los clústeres.
+
+### Prueba de la pareja
+
+En DigitalOcean, el 8 de diciembre de 2026: `pr-a` en nyc3 y `pr-b` en tor1, cada uno con 1 nodo de control y 2 de trabajo, PostgreSQL `tienda` (2 instancias) y MySQL `ventas`, una app web y una de fondo. Los dos specs con `pair` y sin ninguna línea de `inbound`. Ningún archivo se editó en toda la prueba.
+
+| Paso | Resultado |
+|---|---|
+| `plan` y `apply` de A | `plan` dijo que A era el principal. Creado en 8 min, con sus bases y sus dos apps |
+| `plan` y `apply` de B | `plan` dijo que B quedaba de suplente. Creó las máquinas en 7 min y se detuvo: el firewall de A no dejaba pasar a sus nodos, y decía repetir A |
+| `plan` y `apply` de A otra vez | El plan solo cambiaba el firewall (1 recurso). 1 min; A siguió en marcha |
+| `plan` y `apply` de B otra vez | Sin cambios de máquinas. Copió las dos bases en 6 min; la app de fondo quedó parada |
+| Datos | 100 filas de PostgreSQL y 5 de MySQL escritas en A estaban en B a los 3 s; B rechazó una escritura |
+| `failover a.yaml` | Se negó: A ya era el principal |
+| `failover b.yaml` | 111 s. Paró las apps de A, promovió las dos bases y arrancó la app de fondo de B. B aceptó escrituras (150 y 7 filas) |
+| `plan` y `apply` de A, sin tocar su spec | `plan` dijo que A quedaba de suplente y que borraría sus bases con sus discos. Sin cambios de máquinas. En 4 min 17 s borró las dos bases viejas y las copió de B: 150 y 7 filas |
+| `failover a.yaml` (el regreso) | 73 s. A aceptó escrituras (175 y 8 filas) |
+| `plan` y `apply` de B, sin tocar su spec | B quedó de suplente en 5 min 27 s: borró sus bases, que ya habían sido promovidas una vez, y las copió de A: 175 y 8 filas |
+| `destroy` de los dos | 1 min cada uno: 14 recursos y 3 discos borrados en cada clúster. En la cuenta no quedó ninguna máquina, disco ni firewall de la prueba |
+
+Lo que encontró, y se cambió:
+
+- **Un MySQL que ya había sido promovido no podía volver a ser suplente.** Se encontró al escribir las pruebas automáticas, antes de la nube: `apply` lo veía como una copia y se negaba. Ahora lo reemplaza, como al de PostgreSQL. El último paso de la tabla lo comprueba.
+- **El primer `apply` de un clúster de pareja avisaba sin motivo** que los puertos podían responder solo en las direcciones privadas y pedía aplicar otra vez. Buscaba `kube-proxy` antes de que existiera; el clúster ya arranca con esa opción. Ya no avisa.
+
 ## Qué hace `apply` de B
 
 En este orden, después de las máquinas y la platform:

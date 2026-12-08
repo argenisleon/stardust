@@ -595,6 +595,32 @@ export function notAllowed(applied: Spec, port: number, addresses: string[]): st
 }
 
 /**
+ * Refuses, before anything changes, when the firewall of the cluster that has
+ * the database does not let this cluster's nodes reach its port, and says how
+ * to open it: a cluster of a pair does it by itself on its next plan (pair.ts),
+ * any other needs the lines in its spec.
+ */
+export function requireOpen(peer: Pick<Peer, "spec" | "applied">, port: number, note: string, ownAddresses: string[]): void {
+  const missing = notAllowed(peer.applied, port, ownAddresses);
+  if (!missing.length) return;
+  const said = `The firewall of cluster '${peer.spec.name}' does not let ${missing.join(", ")} reach port ${port}.`;
+  if (peer.spec.pair) {
+    throw new SpecError([
+      `${said} As one of a pair, '${peer.spec.name}' opens it to this cluster's nodes by itself:`,
+      `run plan and apply of '${peer.spec.name}' again (they change only its firewall, and it keeps running), then plan and apply of this cluster. Nothing was changed.`,
+    ].join("\n"));
+  }
+  throw new SpecError([
+    `${said} In its spec, have:`,
+    "inbound:",
+    `  - port: ${port}`,
+    `    note: ${note}`,
+    `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
+    "Then change that cluster, which keeps running (rollout_plan and rollout_run, or rollout on the command line), and run this again. Nothing was changed.",
+  ].join("\n"));
+}
+
+/**
  * The app user's secret of the other database, for this one: the same user and
  * password, and the addresses of this database. The apps here use it as they
  * are, before and after a promotion.
@@ -635,17 +661,7 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
   if ((await there(".spec.replica.enabled")) === "true") throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' is itself a replica; follow the main one.`);
   // With one instance a commit would wait for this replica alone, and stop whenever this cluster is cut off.
   if (Number(await there(".spec.instances")) < 2) throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' has one instance. It needs 2, so that its writes go on when this cluster is cut off.`);
-  const missing = notAllowed(peer.applied, SYNC.port, ownAddresses);
-  if (missing.length) {
-    throw new SpecError([
-      `The firewall of cluster '${peer.spec.name}' does not let ${missing.join(", ")} reach port ${SYNC.port}. In its spec, have:`,
-      "inbound:",
-      `  - port: ${SYNC.port}`,
-      `    note: Replica of ${req.from} in ${spec.name}`,
-      `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
-      "Then change that cluster, which keeps running (rollout_plan and rollout_run, or rollout on the command line), and run this again. Nothing was changed.",
-    ].join("\n"));
-  }
+  requireOpen(peer, SYNC.port, `Replica of ${req.from} in ${spec.name}`, ownAddresses);
 
   const renewing = await exists(run, req.name);
   if (renewing) {

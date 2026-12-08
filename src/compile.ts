@@ -463,7 +463,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       // kube-proxy in nftables mode serves node ports only on the primary address, the private one
       // where there is a private network. An inbound port must answer on the public one too; the
       // provider firewall still lets in only the ports and addresses the spec lists.
-      ...(spec.inbound?.length ? { proxy: { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } } } : {}),
+      // A cluster of a pair has it from the start: the port of its databases opens to the other later (pair.ts).
+      ...(spec.inbound?.length || spec.pair ? { proxy: { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } } } : {}),
     },
   };
 

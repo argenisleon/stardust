@@ -386,8 +386,11 @@ export function kubeProxyPatch(command: string[]): object[] | undefined {
 }
 
 async function openNodePorts(dir: string): Promise<string> {
-  const command = JSON.parse((await kubectl(dir, ["get", "daemonset", "kube-proxy", "-n", "kube-system", "-o", "jsonpath={.spec.template.spec.containers[0].command}"])) || "[]") as string[];
-  const patch = kubeProxyPatch(command);
+  const found = await kubectl(dir, ["get", "daemonset", "kube-proxy", "-n", "kube-system", "--ignore-not-found", "-o", "jsonpath={.spec.template.spec.containers[0].command}"]);
+  // A cluster just created has no kube-proxy yet: it starts with the option, from the machine configuration.
+  // Seen on 2026-12-08 with the first apply of a pair, which warned for nothing.
+  if (!found.trim()) return "";
+  const patch = kubeProxyPatch(JSON.parse(found) as string[]);
   if (!patch) return "";
   await kubectl(dir, ["patch", "daemonset", "kube-proxy", "-n", "kube-system", "--type=json", "-p", JSON.stringify(patch)]);
   await kubectl(dir, ["rollout", "status", "daemonset/kube-proxy", "-n", "kube-system", "--timeout=5m"]);
@@ -396,7 +399,7 @@ async function openNodePorts(dir: string): Promise<string> {
 
 export async function settle(spec: Spec, dir: string, previous?: Spec): Promise<string> {
   const messages = [await settleState(spec, dir)];
-  if (spec.inbound?.length) {
+  if (spec.inbound?.length || spec.pair) {
     try {
       messages.push(await openNodePorts(dir));
     } catch (err) {

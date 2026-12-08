@@ -123,7 +123,8 @@ export function describeClusterSteps(spec: Spec, previous: Spec | undefined): st
   return [
     "After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:",
     ...numbered(steps).map((line, i) => line + after(steps[i]!)),
-    ...(spec.standby ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost."] : []),
+    // Of a pair, the line of its role says so only when it applies (pair.ts).
+    ...(spec.standby && !spec.pair ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost."] : []),
   ];
 }
 
@@ -168,11 +169,29 @@ export async function applyWithApps(dir: string, planId: string, opts: DeployOpt
   checkEmail(opts.email);
   const previous = await engine.loadApplied(dir);
   const machines = await engine.apply(dir, planId);
-  const applied = await engine.loadApplied(dir);
-  if (!applied) return { text: machines, appsFailed: false };
+  const last = await engine.loadApplied(dir);
+  if (!last) return { text: machines, appsFailed: false };
+  const role = await inRole(last, opts.baseDir);
+  if (!role.spec) return { text: [machines, ...role.lines].join("\n"), appsFailed: true };
   const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);
   const began = performance.now();
   // A step that fails stops what needs it; the others go on, so a second apply has less to do.
-  const results = await runPlan(planSteps(clusterSteps(applied, previous, { dir, run, opts })), { concurrency: AT_ONCE });
-  return { text: [machines, ...report(results, performance.now() - began)].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
+  const results = await runPlan(planSteps(clusterSteps(role.spec, previous, { dir, run, opts })), { concurrency: AT_ONCE });
+  return { text: [machines, ...role.lines, ...report(results, performance.now() - began)].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
+}
+
+/**
+ * Of a pair: whether the cluster is the main one or stands by is read now, from
+ * both clusters, and its spec is read that way (pair.ts). When it cannot be
+ * read there is no spec: nothing inside the cluster is touched, and it says why.
+ */
+async function inRole(applied: Spec, baseDir: string | undefined): Promise<{ spec?: Spec; lines: string[] }> {
+  if (!applied.pair) return { spec: applied, lines: [] };
+  const pair = await import("./pair.js");
+  try {
+    const resolved = await pair.resolvePair(applied, baseDir);
+    return { spec: resolved.spec, lines: pair.describeRole(resolved) };
+  } catch (err) {
+    return { lines: [`Warning: the cluster was changed, but its platform and its apps were left as they were, because its role in the pair could not be read: ${(err as Error).message}\nFix that and run apply again.`] };
+  }
 }

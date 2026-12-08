@@ -109,7 +109,7 @@ Vultr tiene su guía, con lo probado y sus límites: [`docs/vultr.md`](docs/vult
 
 Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
-La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. Un [clúster suplente](docs/standby.md) (`standby` en su spec) mantiene esas copias solo, toma el lugar del principal con `failover` y puede tener Cloudflare delante de los dos. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder; vive en Cloudflare o en un [testigo](docs/witness.md) en un tercer proveedor.
+La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. Un [clúster suplente](docs/standby.md) (`standby` en su spec) mantiene esas copias solo, toma el lugar del principal con `failover` y puede tener Cloudflare delante de los dos. Con [`pair`](docs/standby.md#pareja-los-dos-specs-iguales-sin-editar-nada-tras-un-failover) en los dos specs, ninguno dice quién es el principal: stardust lo lee de los clústeres y un `failover` no obliga a editar archivos. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder; vive en Cloudflare o en un [testigo](docs/witness.md) en un tercer proveedor.
 
 La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. `apply` las despliega después de las máquinas. Vea [docs/apps.md](docs/apps.md) ([probado en DigitalOcean](docs/apps.md#prueba-en-digitalocean)).
 
@@ -179,7 +179,7 @@ bun run mcp
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio | No |
-| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
+| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps, un suplente o una pareja, el archivo. Con `pair`, dice si el clúster quedaría de principal o de suplente | No |
 | `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables de `env` con su valor antes y después, nombres de las secretas, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
@@ -191,8 +191,8 @@ bun run mcp
 | `platform_apply` | Instala lo que falta, y da a un PostgreSQL existente las instancias del spec, con ese identificador; nunca borra una base de datos ni un Redis | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
-| `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador | No |
-| `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace | **Sí** |
+| `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador. Con `pair`, se niega si ya es el principal | No |
+| `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace. Con `pair` no cambia ningún spec | **Sí** |
 | `monitor_plan` / `monitor_apply` | Vigilar desde fuera que las réplicas sigan al día (o dejar de vigilar), en dos pasos | **Sí** |
 | `cache_plan` / `cache_apply` | Crear o cambiar la cache: la imagen de Talos guardada en la cuenta del proveedor, de la que arrancan los clústeres que la nombran (`cache: <archivo>`) sin subir una cada uno y, con `registry`, una máquina que guarda copia de las imágenes de contenedores que bajan los nodos. Con plan y costo; solo DigitalOcean por ahora | **Sí** |
 | `cache_fill` | Con una cache con registro y un clúster en marcha: hace que el registro baje y guarde todas las imágenes que tienen los nodos de ese clúster, para que redesplegarlo no dependa de los registros de origen | No |

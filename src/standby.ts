@@ -10,6 +10,9 @@ import { parseSpec, SpecError, type Spec } from "./spec.js";
  * postgres-replica --sync and mysql-replica do, and renews what they need.
  * While it stands by, its apps without a port (queues, schedulers) stay
  * stopped: its databases only read. `failover` makes it the main cluster.
+ *
+ * A cluster of a pair (pair.ts) that stands by is read as one with this
+ * section, and keeps its `pair`: that is how the messages here tell them apart.
  */
 
 const NS = "databases";
@@ -202,7 +205,10 @@ async function mysqlCopies(c: Copy, dbs: Database[]): Promise<string[]> {
   return lines;
 }
 
-const promoted = (spec: Spec, name: string) => new SpecError([
+const promoted = (spec: Spec, name: string) => new SpecError(spec.pair ? [
+  `'${name}' of cluster '${spec.name}' accepts writes, and other databases of its pair still follow: a failover stopped half way.`,
+  "Run failover again with this spec: it goes on with the ones left. Nothing was changed.",
+].join("\n") : [
   `'${name}' of cluster '${spec.name}' accepts writes, so it cannot follow another. Either:`,
   `  - a failover made this cluster the main one: take standby out of its spec and put its databases in its platform (failover printed how); or`,
   `  - this was the main cluster, and the one in standby.of took over in a failover that did not mark it (from before this was done).`,
@@ -281,6 +287,14 @@ export async function failover(spec: Spec, run: Kubectl, main: { spec: Spec; run
 
   const pgs = dbs.filter((d) => d.engine === "postgres").map((d) => `{ name: ${d.name}, size: ${d.size}, instances: ${d.instances} }`);
   const mys = dbs.filter((d) => d.engine === "mysql").map((d) => `{ name: ${d.name}, size: ${d.size} }`);
+  if (spec.pair) {
+    lines.push(
+      "",
+      `Cluster '${spec.name}' is the main one of the pair. No spec needs a change.`,
+      `To be protected again, run plan and apply of '${main.spec.name}' once it answers: it becomes the standby. Its ${dbs.map((d) => d.name).join(", ")} from before the failover are deleted, disks included, and copied again from this cluster. Or destroy it, and pair this cluster with a new one in another cloud.`,
+    );
+    return lines.join("\n");
+  }
   lines.push(
     "",
     `Cluster '${spec.name}' is the main one. In its spec, take out the standby section and add to platform:`,

@@ -281,10 +281,12 @@ async function planFolder(dir: string): Promise<string | undefined> {
 }
 
 /** The steps apply does after the machines, and a failure now if the credentials of the platform are missing. */
-async function stepsNote(spec: Spec, dir: string): Promise<string[]> {
+async function stepsNote(given: Spec, dir: string, baseDir?: string): Promise<string[]> {
+  // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
+  const { spec, lines } = await (await import("./pair.js")).planRole(given, baseDir);
   (await import("./platform.js")).platformNeeds(spec);
   const { describeClusterSteps } = await import("./cluster-steps.js");
-  return describeClusterSteps(spec, await engine.loadApplied(dir));
+  return [...lines, ...describeClusterSteps(spec, await engine.loadApplied(dir))];
 }
 
 server.registerTool(
@@ -305,11 +307,12 @@ server.registerTool(
       // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
       await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
       // What the platform needs is checked before any machine is created, as the CLI does.
-      const platform = await stepsNote(parsed, dir);
+      const platform = await stepsNote(parsed, dir, baseDir);
       // And the cache it names must keep its image where its machines are.
       const cache = await (await import("./cache/index.js")).useCache(parsed, baseDir, dir);
       if (cache) platform.unshift(cache);
-      const summary = await engine.plan(parsed, dir);
+      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+      const summary = await engine.plan(await (await import("./pair.js")).openToPeer(parsed, baseDir), dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
       return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
     } catch (err) {
@@ -894,8 +897,8 @@ server.registerTool(
   "failover_plan",
   {
     title: "Failover plan",
-    description: "For a cluster with a standby section: says what making it the main cluster would do (stop the apps of the main one if it answers, promote the database copies, start its apps, send the visitors to it) and returns an id. Changes nothing. Use it when the main cluster is lost, or to move on purpose; show it whole to the user before failover.",
-    inputSchema: { specFile: z.string().describe("Path of the spec of the standby cluster (the one with the standby section)") },
+    description: "For the cluster that stands by for another (a pair section, or a standby section): says what making it the main cluster would do (stop the apps of the main one if it answers, promote the database copies, start its apps, send the visitors to it) and returns an id. Changes nothing. Use it when the main cluster is lost, or to move on purpose; show it whole to the user before failover. With a pair, which cluster stands by is read from the clusters: it refuses the one that is already the main one, unless a failover to it stopped half way, which it would finish.",
+    inputSchema: { specFile: z.string().describe("Path of the spec of the cluster that stands by: of a pair, the one that is not the main cluster now (plan of either says which)") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
@@ -913,8 +916,8 @@ server.registerTool(
   "failover",
   {
     title: "Failover",
-    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, the standby section must come out of this cluster's spec and its databases go in its platform section; the old main cluster can then stand by for this one (its apply replaces its old databases with copies), or be destroyed.",
-    inputSchema: { specFile: z.string().describe("Path of the spec of the standby cluster"), planId: reviewId },
+    description: "Makes the standby cluster the main one, as failover_plan described. There is no undo: the old main cluster must not be used again. Only call it with the id of a failover_plan, after the user said explicitly to fail over to that cluster. Afterwards, with a pair section no spec changes: the old main cluster becomes the standby when its plan and apply are run again, which deletes its databases from before and copies them from this one (its plan says so). With a standby section instead, it must come out of this cluster's spec and its databases go in its platform section; the old main cluster can then stand by for this one, or be destroyed.",
+    inputSchema: { specFile: z.string().describe("Path of the spec of the cluster that stands by"), planId: reviewId },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
@@ -1332,11 +1335,13 @@ const rolloutOptions = {
 };
 
 async function rolloutFor(specText: string, opts: { surge: boolean; allowControlPlaneOutage: boolean }) {
-  const target = parseSpec(specText);
-  const f = findings(target);
+  const given = parseSpec(specText);
+  const f = findings(given);
   if (f.hasErrors) throw new Error(f.report);
-  await loadCredentials(target);
-  // The spec comes as text: the cache it names is read from the server's folder, where its clusters are deployed from.
+  await loadCredentials(given);
+  // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts). The spec comes as
+  // text: the other's, and the cache it names, are read from the server's folder, where its clusters are deployed from.
+  const target = await (await import("./pair.js")).openToPeer(given, process.cwd());
   const dir = engine.workdir(target);
   const cache = await (await import("./cache/index.js")).useCache(target, process.cwd(), dir);
   return { target, dir, cache, rollout: (await previewRollout(target, dir, opts)).plan };

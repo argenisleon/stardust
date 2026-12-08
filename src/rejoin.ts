@@ -58,7 +58,8 @@ export function supersedes(theirs: Mark | undefined, mine: Mark | undefined, clu
 /** Whether this database here accepts writes: an old main one, or one promoted here. */
 async function writable(run: Kubectl, db: Db, notes: Record<string, string>): Promise<boolean> {
   if (db.engine === "postgres") return (await run(["get", ...objectOf(db), ...inDb, "-o", "jsonpath={.spec.replica.enabled}"])).trim() !== "true";
-  // A copy being made, not yet following, is marked as one: the copy goes on with it.
+  // A copy a failover promoted accepts writes; one being made, not yet following, is still a copy: the copy goes on with it.
+  if (notes["stardust.dev/promoted"] === "true") return true;
   return notes["stardust.dev/cloned"] !== "true" && !notes["stardust.dev/replica-of"];
 }
 
