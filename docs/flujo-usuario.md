@@ -159,6 +159,25 @@ Lo que encontró, de más a menos grave:
 
 Costo de la prueba: unos 0,15 USD de DigitalOcean y unos 4 USD del agente. No se probó: otro proveedor, una app propia que use la base, ni una persona que se equivoque con los permisos de un token.
 
+### Segunda prueba: WordPress en Vultr (8 de diciembre de 2026)
+
+La misma preparación, con el plugin de la rama principal de ese momento. La persona pidió "un WordPress en Vultr con MySQL, barato pero que no se caiga si una máquina falla, sin dominio todavía".
+
+| Paso | Lo que hizo el agente | Resultado |
+|---|---|---|
+| Diseño | Dos opciones con costo (1 o 3 nodos de control, 71 y 121 USD al mes) y recomendó la barata explicando qué pasa si falla cada máquina; descubrió por `validate` que MySQL no tiene réplicas y que las apps no tienen disco | Bien; la telemetría por defecto añadía una máquina en DigitalOcean a un blog en Vultr, y la persona no tenía cuenta allí |
+| Imágenes de WordPress | Propuso guardarlas en R2 con un plugin, dentro de una imagen propia | Bien, pero WordPress sin disco es un límite de stardust |
+| Credenciales | Pidió solo las dos de instalación (`STARDUST_VULTR_SETUP_KEY` y `STARDUST_CLOUDFLARE_SETUP_TOKEN`); vio que el bucket de R2 ya existía y preguntó antes de usarlo | La petición de abrir la página quedó sin respuesta (`Request timed out`); con `showLink` funcionó |
+| `vultr_setup` | Vultr respondió `Rate limit hit` al crear los usuarios (la cuenta había creado muchos ese día); el agente no insistió, dijo qué quedó hecho y dio dos caminos | No se desplegó |
+
+Encontró, además:
+
+- **Las variables de la base con otro nombre.** WordPress pide `WORDPRESS_DB_*` y `database:` da `DB_*`; `env` solo tenía valores fijos, así que la contraseña no podía llegar. Se resuelve con `$(DB_PASSWORD)` en `env`, que Kubernetes llena: probado el mismo día en DigitalOcean con `wordpress:6.8-apache` y una MySQL; las cuatro variables llegaron con su valor y la página de instalación respondió 200 (conectó con la base). Ahora está en el skill de diseño y en [apps.md](apps.md).
+- **Un cliente que no contesta la petición de abrir la página** dejaba al agente esperando hasta el error. Ahora, a los 3 minutos sin respuesta, `credentials` y `app_secrets_edit` dan el enlace.
+- **Una cuenta de token sin `ssh_key: create`** (los creados antes de la llave SSH propia del clúster) hace fallar el `apply` con el 403 de DigitalOcean, sin decir qué permiso falta. Avisado a la sesión que hizo ese cambio.
+
+No se probó: el despliegue en Vultr (por el límite de usuarios), ni WordPress con sus imágenes en R2.
+
 ## Pasos para implementarlo
 
 1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.

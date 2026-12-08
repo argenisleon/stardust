@@ -38,6 +38,9 @@ La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens c
 Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026).
 
 - **Quitar el bucket de R2 de los backups y su token** (`cloudflare_setup` los crea): `backups_remove` hoy solo borra el de Spaces.
+- **Disco para las apps** (WordPress, cualquier app que guarde archivos): hoy no tienen, y lo que escriben se pierde al reiniciar. Decidir entre un disco por app (una sola réplica, o un disco compartido que DigitalOcean y Vultr no dan), o documentar el bucket de objetos como la forma de stardust.
+- **La telemetría por defecto** necesita una cuenta de DigitalOcean aunque el clúster esté en otra nube: el skill la pone sin preguntar. Decidir si en ese caso se pregunta primero, o si el testigo puede ir en la nube del clúster.
+- **Repetir la prueba en Vultr** cuando la cuenta vuelva a dejar crear usuarios, hasta el despliegue.
 
 ## Decisiones abiertas
 

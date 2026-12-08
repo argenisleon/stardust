@@ -112,6 +112,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-08 | `status`: un clúster sano, con su nodo de trabajo apagado y de vuelta | DigitalOcean, nyc3 | Vio el nodo apagado y la marca del vigía, la app y el Redis sin réplicas listas y por qué esperaba cada pod; todo bien al volver | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
 | 2026-12-08 | `power-on` con el token de despliegue limitado, y `backups-remove` contra Spaces | DigitalOcean, nyc3 | Encendió solo la máquina apagada y todo volvió en 1 min 34 s; borró un bucket con dos archivos y su llave | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
 | 2026-12-08 | Telemetría y avisos de un clúster en Google Cloud enviando a un testigo de DigitalOcean, por el MCP | Google Cloud, us-central1 + DigitalOcean, sfo3 (testigo) | Métricas completas (4 100 series); avisos de reinicios a los 3 min y de réplicas a los 10 min, y su «resuelto» | [telemetria.md](telemetria.md#avisos-y-tres-clústeres-en-un-testigo) |
+| 2026-12-08 | Usuario nuevo: WordPress con MySQL en Vultr | Vultr, ewr | No se desplegó: Vultr limitó la creación de usuarios. Encontró las variables de la base con otro nombre (arreglado con `$(VAR)`, probado con WordPress en DigitalOcean) y que las apps no tienen disco | [flujo-usuario.md](flujo-usuario.md#segunda-prueba-wordpress-en-vultr-8-de-diciembre-de-2026) |
 
 ## Sin probar todavía
 

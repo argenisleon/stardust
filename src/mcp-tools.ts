@@ -203,6 +203,9 @@ server.registerTool(
 );
 
 // A client run without a person (claude -p, for one) refuses to open a page on its own, with nothing shown.
+/** How long a client may take to answer the request to open a page; a person reading it needs a while. */
+const ELICIT_WAIT_MS = 3 * 60_000;
+
 const NOT_OPENED = "The page was not opened; nothing was saved. If the user says they saw no request to open it (a client without a person in front, such as claude -p, refuses on its own), call this tool again with showLink: true and show them the link.";
 
 /** For the tools that open a page: the link to show instead, when the client did not open it. */
@@ -219,12 +222,15 @@ async function offerPage(page: CredentialsPage, what: string, after: string, o: 
   const elicitationId = randomUUID();
   const notify = live.server.createElicitationCompletionNotifier(elicitationId);
   void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
+  // A client that never answers (seen with claude -p fed a stream, 2026-12-08) must not leave the agent without
+  // the page: past the wait, the link is given to show, and the page stays open for it.
   const answer = await live.server.elicitInput({
     mode: "url",
     message: `Open a page on this computer to ${what}. ${o.why ?? "They are saved encrypted and never pass through the chat."}`,
     url: page.url,
     elicitationId,
-  });
+  }, { timeout: ELICIT_WAIT_MS }).catch((err: Error) => (/timed out/i.test(err.message) ? undefined : Promise.reject(err)));
+  if (!answer) return `The client did not answer the request to open the page. Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
   if (answer.action === "accept") return `The page is open in the user's browser. ${after}`;
   page.close();
   return o.declined ? o.declined() : NOT_OPENED;
