@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { kubernetesApi } from "./in-cluster.js";
+import { kubernetesApi, runRounds } from "./in-cluster.js";
 import { decide, GUARD, GUARD_PROVIDERS, guardPatch, parseNodes, suspects, type GuardAction, type GuardProvider, type Machine, type NodeView } from "./node-guard.js";
 
 /** Entry point of the node guard, which runs from the agent image next to the disk driver. */
@@ -67,26 +67,5 @@ async function round(): Promise<void> {
   for (const action of decide(nodes, machines, now)) await act(action, machines);
 }
 
-const state = { stopping: false, wake: undefined as (() => void) | undefined, last: undefined as string | undefined };
-process.on("SIGTERM", () => {
-  state.stopping = true;
-  state.wake?.();
-});
-
 log("stardust node guard watching for nodes whose machine is powered off");
-while (!state.stopping) {
-  try {
-    await round();
-    state.last = undefined;
-  } catch (err) {
-    const message = (err as Error).message.split("\n")[0];
-    if (message !== state.last) log(`could not check the nodes: ${message}`);
-    state.last = message;
-  }
-  await new Promise<void>((resolve) => {
-    state.wake = resolve;
-    setTimeout(resolve, GUARD.intervalMs);
-  });
-}
-log("stopped");
-process.exit(0);
+await runRounds(round, GUARD.intervalMs, log, "check the nodes");

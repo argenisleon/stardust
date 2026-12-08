@@ -1,6 +1,6 @@
 # Telemetría
 
-> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. Sin probar: varios clústeres en el mismo testigo.
+> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. Sin probar: varios clústeres en el mismo testigo, y lo que se agregó después (el vigilante de exporters, los puertos llamados `metrics` y el campo `metrics` de las apps), que solo tiene pruebas sin nube.
 
 Las métricas de los clústeres (CPU, memoria, disco y red de cada nodo; CPU, memoria y reinicios de cada pod; uso de los volúmenes; PostgreSQL, MySQL y Redis) se guardan en el [testigo](witness.md), fuera de los clústeres, y se ven en Grafana. Un clúster caído no se lleva consigo las métricas que explican por qué cayó.
 
@@ -29,13 +29,38 @@ platform:
 
 y `platform_plan` / `platform_apply` (o `plan` y `apply`, que instalan la plataforma). La ruta va desde la carpeta del spec del clúster, como la de `monitor`.
 
+Con eso se mide solo todo lo que hay y lo que se agregue después: cada nodo (también los que crea el autoscaler), cada pod, PostgreSQL, cada MySQL y Redis, y cualquier contenedor con un puerto llamado `metrics`. Dos partes se pueden apagar:
+
+```yaml
+platform:
+  telemetry:
+    witness: vigia.yaml
+    metricsPorts: false   # no leer los puertos llamados metrics sin anotaciones (por omisión, true)
+    exporters: false      # sin exporters de MySQL y Redis ni su vigilante (por omisión, true)
+```
+
+**Las métricas propias de una app** (formato Prometheus) se piden en su entrada de `apps`:
+
+```yaml
+apps:
+  - { name: web, image: ghcr.io/acme/shop, port: 8080, metrics: {} }                    # en su puerto, en /metrics
+  - { name: worker, image: ghcr.io/acme/shop, command: [work], metrics: { port: 9100, path: /stats } }
+  - { name: ruidosa, image: ghcr.io/acme/otra, port: 8080, metrics: { enabled: false } } # que no se lea aunque tenga un puerto metrics
+```
+
+stardust pone en sus pods las anotaciones `prometheus.io/scrape`, `prometheus.io/port` y `prometheus.io/path`, y declara el puerto cuando no es el de la app. Una app sin `port` necesita `metrics.port`. Agregarlo o cambiarlo reemplaza las réplicas de la app una vez, como una imagen nueva (`apps_plan` / `apps_apply`).
+
+El skill de diseño pone la telemetría en todo clúster de producción y escribe el spec del testigo si no existe; quitar la línea `telemetry` la apaga.
+
 Para dejar de enviar métricas, se quita `telemetry` del spec del clúster y se aplica de nuevo: se borra lo que se instaló en el clúster y las métricas ya enviadas siguen en el testigo.
 
 ## Costo
 
 Con telemetría el testigo usa una máquina de 2 GB (`s-1vcpu-2gb`, 12 USD al mes en vez de 6) y un volumen propio (0,10 USD por GiB al mes: 2 USD con 20 GiB). El plan muestra el total.
 
-En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memoria, más 10 m y 32 MiB por cada nodo y por cada base MySQL o Redis.
+En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memoria, más 10 m y 32 MiB por cada nodo y por cada base MySQL o Redis, y 10 m y 64 MiB el vigilante de exporters.
+
+`estimate` (y el diseño) muestra una nota con el costo del testigo cuando el spec tiene `platform.telemetry`, porque no es parte del clúster: se paga una vez para todos los clústeres que le envían.
 
 ## Qué se instala
 
@@ -59,7 +84,9 @@ Los dos se descargan comprobando su suma publicada. El único puerto abierto sig
 | Las métricas de los kubelets | CPU y memoria de cada contenedor, uso de cada volumen. |
 | PostgreSQL | Sus propias métricas (CloudNativePG las publica). |
 | Un exporter por base MySQL y por Redis | Conexiones, consultas, memoria, llaves. Leen la contraseña del secreto de su base. |
-| Las apps que lo pidan | Con las anotaciones `prometheus.io/scrape: "true"` y `prometheus.io/port` en sus pods; ese puerto tiene que estar entre los `ports` del contenedor. |
+| `stardust-exporters` (el vigilante) | Cada 30 s mira las bases MySQL y Redis del clúster: crea el exporter de una base nueva y borra el de una que ya no está, sin esperar a que se aplique la plataforma. Corre con la imagen del agente y solo puede listar los `statefulsets` y crear o borrar `deployments` del espacio de nombres `databases`; no lee sus secretos. Un exporter que ya existe no lo toca: lo actualiza `platform_apply`. |
+| Las apps que lo pidan | Con `metrics` en su entrada de `apps`, o con las anotaciones `prometheus.io/scrape: "true"` y `prometheus.io/port` en sus pods; ese puerto tiene que estar entre los `ports` del contenedor. |
+| Los puertos llamados `metrics` | Cualquier contenedor de cualquier espacio de nombres con un puerto llamado `metrics` se lee sin anotaciones (trabajo `metrics-ports`), en `/metrics`. Los pods con `prometheus.io/scrape: "false"` quedan fuera. |
 
 Cada métrica lleva la etiqueta `cluster` con el nombre del clúster, así que varios clústeres comparten el testigo y el panel deja elegir cuál ver.
 
@@ -102,6 +129,8 @@ Consultas útiles:
 | «keeps no telemetry» | El spec del testigo no tiene `telemetry`. Agregarlo y aplicar el testigo antes que el clúster. |
 | «has keys made from another STARDUST_BACKUP_PASSWORD» | La contraseña de esta computadora no es la del testigo. |
 | «No data» | El clúster aún no aplicó `platform.telemetry`, o `vmagent` no llega al testigo: `kubectl -n stardust-telemetry logs deploy/vmagent`. |
+| Una base nueva sin métricas | El vigilante tarda hasta 30 s más lo que tarda el exporter en arrancar. Si no llega: `kubectl -n stardust-telemetry logs deploy/stardust-exporters`. Con `ImagePullBackOff`, la imagen del agente de esta versión de stardust no está publicada; `platform_apply` igual crea los exporters de las bases que existen. |
+| El panel de una app vacío | La app no responde en ese puerto y esa ruta, o su contenedor no declara el puerto: `kubectl -n apps port-forward deploy/<app> 9100` y abrir `/metrics`. |
 | Grafana responde 502 | Grafana no arrancó en el testigo (en la primera creación tarda unos minutos en instalarse). |
 
 ## Probado
@@ -149,4 +178,6 @@ Lo que encontró, ya corregido:
 ## Sin probar todavía
 
 - Varios clústeres enviando al mismo testigo.
+- El vigilante de exporters en un clúster real (necesita la imagen 0.1.15 del agente): una base creada o borrada fuera de `platform_apply`.
+- El trabajo `metrics-ports` y el campo `metrics` de las apps con una app real que publique métricas.
 - El volumen lleno: qué pasa cuando las métricas no caben en `disk`.

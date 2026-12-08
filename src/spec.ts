@@ -98,6 +98,17 @@ const App = z.object({
   database: Name.optional(),
   /** A Redis of the platform: the app gets how to reach it as REDIS_URL and REDIS_HOST, REDIS_PORT, REDIS_PASSWORD. */
   redis: Name.optional(),
+  /**
+   * Its own Prometheus metrics, kept with the cluster's when platform.telemetry
+   * is on (telemetry.ts): `port` (the app's when not given) and `path`. Pods
+   * with a container port named metrics are scraped even without this;
+   * `enabled: false` stops it.
+   */
+  metrics: z.object({
+    enabled: z.boolean().default(true),
+    port: Port.optional(),
+    path: z.string().regex(/^\/\S*$/, "must be a path such as /metrics").default("/metrics"),
+  }).strict().optional(),
   /** Not for passwords: these are stored in the spec. */
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
 }).strict();
@@ -125,7 +136,16 @@ const Platform = z.object({
    * Sends the metrics of the nodes, pods and databases to a witness that keeps
    * them (telemetry.ts), by the path to its spec, from the folder of this one.
    */
-  telemetry: z.object({ witness: SpecPath }).strict().optional(),
+  telemetry: z.object({
+    witness: SpecPath,
+    /** Scrapes, without annotations, every container port named metrics in any namespace. */
+    metricsPorts: z.boolean().default(true),
+    /**
+     * An exporter for each MySQL and Redis; a watcher in the cluster adds and
+     * removes them as the databases come and go, between applies too.
+     */
+    exporters: z.boolean().default(true),
+  }).strict().optional(),
 }).strict();
 
 const SpecObject = z
@@ -210,6 +230,10 @@ function checkInbound(spec: Raw, ctx: Ctx): void {
   });
 }
 
+function checkAppMetrics(app: NonNullable<Raw["apps"]>[number], i: number, ctx: Ctx): void {
+  if (app.metrics?.enabled && app.port === undefined && app.metrics.port === undefined) issue(ctx, ["apps", i, "metrics", "port"], "an app without port needs metrics.port: where its metrics are served");
+}
+
 function checkApps(spec: Raw, ctx: Ctx): void {
   const apps = new Set<string>();
   const domains = new Set<string>();
@@ -221,6 +245,7 @@ function checkApps(spec: Raw, ctx: Ctx): void {
     if (app.replicas !== undefined && app.autoscale) issue(ctx, ["apps", i, "replicas"], "give replicas or autoscale, not both");
     if (app.port === undefined && app.domain) issue(ctx, ["apps", i, "domain"], "an app without port cannot have a domain");
     if (app.port === undefined && app.healthcheck) issue(ctx, ["apps", i, "healthcheck"], "an app without port cannot have a healthcheck");
+    checkAppMetrics(app, i, ctx);
     if (app.autoscale && app.autoscale.min > app.autoscale.max) issue(ctx, ["apps", i, "autoscale"], "min must not be greater than max");
   });
 }

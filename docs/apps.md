@@ -36,6 +36,7 @@ apps:
 | `stopSeconds` | Segundos para terminar su trabajo después de recibir la orden de apagarse (SIGTERM) | 30 |
 | `domain` | Publica la app en `https://<domain>` con certificado de Let's Encrypt | Solo se alcanza desde dentro del clúster |
 | `healthcheck` | Ruta que responde 200 cuando la réplica puede atender | Cuenta como lista en cuanto abre el puerto |
+| `metrics` | Sus métricas propias, en formato Prometheus, para la [telemetría](telemetria.md): `{}` las lee en su `port` y `/metrics`; `{ port, path }` en otro puerto o ruta (una app sin `port` lo necesita); `{ enabled: false }` no las lee aunque tenga un puerto llamado `metrics` | Solo se leen si algún puerto del contenedor se llama `metrics` |
 | `cpu`, `memory` | Lo que pide cada réplica. La memoria es también su límite | `100m` y `256Mi` |
 | `replicas` | Número fijo de réplicas | 2 |
 | `autoscale` | Entre `min` y `max` réplicas, para mantener el uso de CPU cerca de `cpuPercent` (70) | Réplicas fijas |

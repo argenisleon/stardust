@@ -92,7 +92,7 @@ server.registerTool(
   "estimate",
   {
     title: "Estimate cost",
-    description: "Estimates the monthly cost of a spec from list prices, per item and per currency.",
+    description: "Estimates the monthly cost of a spec from list prices, per item and per currency. Notes say what it leaves out, such as the witness that keeps the metrics of platform.telemetry: show them with the table.",
     inputSchema: { spec: specArg },
     annotations: readOnly,
   },
@@ -513,7 +513,7 @@ server.registerTool(
   "platform_plan",
   {
     title: "Platform plan",
-    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). Use it when platform was added to the spec of a cluster already deployed, or the instances of a database changed; show it to the user before platform_apply.",
+    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). Use it when platform was added to the spec of a cluster already deployed, the instances of a database changed, or telemetry was added, changed or taken out (with telemetry, an exporter for each MySQL and Redis and a watcher that keeps them as databases come and go; metricsPorts and exporters turn parts off); show it to the user before platform_apply.",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },

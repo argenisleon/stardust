@@ -1,6 +1,7 @@
 import { CATALOG, instanceFor, nodeExtrasMonthly, nodeMonthly } from "./catalog.js";
 import { diskOf } from "./disks.js";
 import { expandLbs, type Provider, type Spec } from "./spec.js";
+import { TELEMETRY_MACHINE } from "./witness/spec.js";
 
 const instances = (n: number): string => (n === 1 ? "1 instance" : `${n} instances`);
 
@@ -69,9 +70,15 @@ export function estimate(spec: Spec): Estimate {
   }, spec);
 }
 
-/** What a standby's estimate leaves out: its copies are described in the main cluster's spec. */
+/** What the estimate leaves out: a standby's copies, described in the main cluster's spec, and the witness telemetry is kept on. */
 function withNotes(e: Estimate, spec: Spec): Estimate {
-  if (spec.standby) e.notes = [`Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${diskGibMonthly(spec).toFixed(3).replace(/0$/, "")} per GiB a month.`];
+  const notes: string[] = [];
+  if (spec.standby) notes.push(`Not included: the disks of the copies of ${spec.standby.databases.join(", ")}, as many GiB as in the spec of the main cluster (${spec.standby.of}), at ${diskGibMonthly(spec).toFixed(3).replace(/0$/, "")} per GiB a month.`);
+  if (spec.platform?.telemetry) {
+    const { monthly, volumeGiB } = TELEMETRY_MACHINE;
+    notes.push(`Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory.`);
+  }
+  if (notes.length) e.notes = notes;
   return e;
 }
 
