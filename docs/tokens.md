@@ -182,7 +182,11 @@ Spec con `credentials: { infisical: staging }` en una carpeta enlazada a un proy
 | `apply` con el arreglo | Desconectó la ISO de los 2 nodos que aún la tenían; volvieron `Ready` y el `plan` no recreó ningún servidor. |
 | `rollout` `medium` → `large` con el arreglo | Completo en 2 min 23 s: el nodo volvió solo desde su disco, y al final `rollout` comprobó *Access Control* (la dirección no cambia: Vultr la conserva al cambiar de tamaño). |
 
-Sin probar: que el agente 0.1.11 desconecte la ISO de un nodo que crea el autoscaler.
+| Agente 0.1.11 con un nodo que creó el autoscaler | Desconectó la ISO **antes** de que Talos terminara de instalarse: Vultr lo reinició y el disco quedó vacío ("Custom OS selected. Please mount an ISO" en la consola). El nodo nunca se registró, y el autoscaler no lo reemplazó porque el grupo estaba en su máximo contándolo. Arreglado (agente 0.1.13): la ISO se desconecta solo cuando el nodo está `Ready`, que significa que Talos ya corre desde el disco; `apply` espera hasta 5 minutos y dice cuáles dejó, el agente espera en segundo plano hasta 15. Las versiones 0.1.11 y 0.1.12 tienen el error. |
+| `apply` con un nodo nuevo, con el arreglo | Creó `vlb-web-4`, esperó a que se uniera, desconectó su ISO y volvió `Ready` desde su disco. |
+| Agente 0.1.13 con un nodo que creó el autoscaler | Creó `vlb-web-5`, esperó a que se uniera y desconectó su ISO 2 min 23 s después de crearlo; volvió `Ready` desde su disco y los 3 pods de carga corrieron. |
+
+Al terminar: `destroy` borró los 34 recursos, se borraron los 3 usuarios con sus políticas y las 3 llaves de Infisical, y la cuenta de Vultr quedó sin servidores, ISOs, firewalls, discos ni balanceadores de la prueba.
 
 ## Google Cloud
 
