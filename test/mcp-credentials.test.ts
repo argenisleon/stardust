@@ -20,7 +20,10 @@ async function connect(capabilities: Record<string, unknown>) {
 
 const firstText = (result: any): string => result.content[0].text;
 
-test("a client that opens links gets the page through elicitation, and is told when it is done", async () => {
+// Each test starts the MCP server as a process, twice in the second: more than the 5 s default when the suite runs in parallel.
+const SERVER_TESTS = 30_000;
+
+test("a client that opens links gets the page through elicitation, and is told when it is done", { timeout: SERVER_TESTS }, async () => {
   const client = await connect({ elicitation: { url: {} } });
   let completed = "";
   client.setNotificationHandler(ElicitationCompleteNotificationSchema, (n) => void (completed = n.params.elicitationId));
@@ -47,7 +50,7 @@ test("a client that opens links gets the page through elicitation, and is told w
   }
 });
 
-test("a client that declines opens nothing, and one without elicitation gets the link to show", async () => {
+test("a client that declines opens nothing, and one without elicitation gets the link to show", { timeout: SERVER_TESTS }, async () => {
   const declining = await connect({ elicitation: { url: {} } });
   declining.setRequestHandler(ElicitRequestSchema, async () => ({ action: "decline" }));
   try {
