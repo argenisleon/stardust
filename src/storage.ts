@@ -111,7 +111,9 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     nodeHostPaths: [["udev-socket", "/run/udev"], ["sys", "/sys"]],
     // Both ask the metadata server of the machine for the project, the zone and the machine.
     controllerOnHostNetwork: true,
-    controllerOnControlPlane: false,
+    // A StatefulSet pod on a worker that goes down is never recreated, and with it no disk moves: MySQL stayed
+    // down 30 minutes (seen on 2026-12-07). The control plane does not go away with the autoscaler or a crash.
+    controllerOnControlPlane: true,
     guard: "gcp",
   },
 };

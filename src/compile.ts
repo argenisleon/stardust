@@ -1,4 +1,4 @@
-import { ADDONS, CATALOG, DETACH_SECONDS, instanceFor } from "./catalog.js";
+import { ADDONS, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
@@ -361,7 +361,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
 
   // ---- Google Cloud --------------------------------------------------------
   if (used.includes("gcp")) {
-    const zone = spec.providers.gcp?.zone ?? `${spec.region}-a`;
+    const zone = gcpZone(spec.region, spec.providers.gcp?.zone);
     // Google only imports images from its own storage, so the Talos image is uploaded once, out of band.
     const image = spec.providers.gcp?.image ?? `talos-${talosVersion.replace(/\./g, "-")}`;
     // Where Google's load balancers and their health checks connect from.
@@ -518,7 +518,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       required_providers: Object.assign({ talos: { source: "siderolabs/talos", version: "~> 0.12" } }, ...used.map((p) => versions[p])),
     },
     // Credentials and project come from the environment; the location comes from the spec.
-    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
+    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: gcpZone(spec.region, spec.providers.gcp?.zone) } } } : {}),
     ...imageVariables(used),
     ...(Object.keys(data).length ? { data } : {}),
     resource,

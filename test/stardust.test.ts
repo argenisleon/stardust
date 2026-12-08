@@ -223,6 +223,7 @@ test("the API load balancer on Vultr only lets administrators and nodes in", () 
 test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {
   const tf = compile(example("gcp-ha")) as any;
   assert.deepEqual(tf.provider.google, { region: "us-central1", zone: "us-central1-a" });
+  assert.equal((compile({ ...example("gcp-ha"), region: "us-east1" }) as any).provider.google.zone, "us-east1-b", "us-east1 has no zone a");
   assert.equal(tf.resource.google_compute_instance.cp_1.machine_type, "e2-custom-2-4096");
   assert.equal(tf.resource.google_compute_instance.cp_1.boot_disk[0].initialize_params[0].image, "talos-v1-14-7");
   assert.equal(tf.resource.google_compute_instance.cp_1.network_interface[0].access_config[0].nat_ip, "${google_compute_address.cp_1.address}");

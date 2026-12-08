@@ -65,6 +65,13 @@ export const ADDON_NAMESPACES = ["cert-manager", "cnpg-system", "stardust-storag
 export const DETACH_SECONDS = 30;
 
 /**
+ * The zone of a Google Cloud region when the spec names none: its first one. Not always "-a": us-east1 and
+ * europe-west1 have no zone a, and a cluster there failed to deploy (seen on 2026-12-07).
+ */
+const GCP_FIRST_ZONE: Record<string, string> = { "us-east1": "b", "europe-west1": "b" };
+export const gcpZone = (region: string, zone?: string): string => zone ?? `${region}-${GCP_FIRST_ZONE[region] ?? "a"}`;
+
+/**
  * Neutral sizes mapped to each provider. Prices are list prices used for
  * estimates only; the provider's invoice is the source of truth.
  */

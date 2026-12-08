@@ -54,7 +54,7 @@ Stardust busca la imagen `talos-<versión con guiones>` (por ejemplo `talos-v1-1
 providers:
   gcp:
     image: mi-imagen-talos
-    zone: us-central1-b      # por defecto, <región>-a
+    zone: us-central1-b      # por defecto, la primera zona de la región: <región>-a, o -b en us-east1 y europe-west1
 ```
 
 ## 3. Desplegar

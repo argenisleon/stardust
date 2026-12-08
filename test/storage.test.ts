@@ -270,6 +270,7 @@ test("on Google Cloud the key reaches the controller as a file, and disks are la
   assert.equal(find(items, "StorageClass", "stardust").parameters.type, "pd-balanced");
   const controller = find(items, "StatefulSet", "csi-gcp-controller").spec.template.spec;
   assert.equal(controller.hostNetwork, true, "it asks the metadata server for the project and zone");
+  assert.deepEqual(controller.nodeSelector, { "node-role.kubernetes.io/control-plane": "" }, "a worker that goes down would take it, and every disk move, with it");
   const plugin = controller.containers.find((c: any) => c.name === "csi-gcp-plugin");
   assert.match(plugin.image, /^registry\.k8s\.io\/cloud-provider-gcp\/gcp-compute-persistent-disk-csi-driver:v[0-9.]+@sha256:[0-9a-f]{64}$/);
   assert.ok(plugin.args.includes("--extra-labels=stardust-volumes=shop"));
