@@ -219,6 +219,8 @@ En DigitalOcean, el 8 de diciembre de 2026, todo por el MCP: testigo `vigia` en 
 
 No se provocaron el disco de un nodo ni la memoria de un nodo: son la misma consulta que el volumen, con otra métrica.
 
+**Un clúster en Google Cloud**, el mismo día y por el MCP: testigo en sfo3 y clúster `gnl` en us-central1 (1 nodo de control y 1 nodo), con una cuenta de servicio con solo los tres roles de `requirements`. El clúster se creó en 2 min 54 s y sus métricas llegaron al testigo de DigitalOcean por el 443: los cinco trabajos arriba y 4 100 series. Un contenedor que termina al arrancar dio «contenedor que reinició 3 veces o más» a los 3 min y «réplicas que faltan» a los 10 min, como debe; al borrarlo, «(resuelto)». `destroy` y `witness_remove` no dejaron máquinas, direcciones ni discos.
+
 ### Dos clústeres y el volumen lleno
 
 En DigitalOcean, el 8 de diciembre de 2026, **todo por el MCP** (un cliente que lanza `src/mcp.ts` y llama una herramienta por vez, con los tokens guardados cifrados): testigo `vigia` en sfo3 (`disk: 10`) y dos clústeres en nyc3 de 1 nodo de control y 1 nodo, `tel-do` con una Redis y `mcpapps-do` con una app de Pushgateway.
@@ -263,6 +265,5 @@ Lo que encontró, ya corregido:
 ## Sin probar todavía
 
 - Más de tres clústeres en un testigo de 2 GB. Con tres usó el 48 % de la memoria; a unos 4 puntos por clúster pequeño, caben unos diez, pero no se midió.
-- Un clúster en Google Cloud enviando al testigo (las llaves de prueba de Google Cloud ya no existían).
 - Los avisos por correo: solo se probó ntfy.
 - Las reglas de disco y memoria de un nodo con un nodo de verdad lleno.

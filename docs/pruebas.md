@@ -110,6 +110,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-08 | Un usuario nuevo con solo los skills y el MCP: diseño, tokens, despliegue de una app con PostgreSQL, un nodo apagado y borrado | DigitalOcean, nyc3 | Todo el ciclo funcionó; encontró que `credentials` no tenía salida en un cliente sin persona (arreglado) y 5 mejoras | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
 | 2026-12-08 | `status`: un clúster sano, con su nodo de trabajo apagado y de vuelta | DigitalOcean, nyc3 | Vio el nodo apagado y la marca del vigía, la app y el Redis sin réplicas listas y por qué esperaba cada pod; todo bien al volver | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
 | 2026-12-08 | `power-on` con el token de despliegue limitado, y `backups-remove` contra Spaces | DigitalOcean, nyc3 | Encendió solo la máquina apagada y todo volvió en 1 min 34 s; borró un bucket con dos archivos y su llave | [flujo-usuario.md](flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026) |
+| 2026-12-08 | Telemetría y avisos de un clúster en Google Cloud enviando a un testigo de DigitalOcean, por el MCP | Google Cloud, us-central1 + DigitalOcean, sfo3 (testigo) | Métricas completas (4 100 series); avisos de reinicios a los 3 min y de réplicas a los 10 min, y su «resuelto» | [telemetria.md](telemetria.md#avisos-y-tres-clústeres-en-un-testigo) |
 
 ## Sin probar todavía
 
@@ -122,7 +123,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `pair` entre dos nubes, con `traffic`, con el principal apagado durante el `failover`, un `failover` a medias que se repite, y pasar de `standby` a `pair` en clústeres que ya corren | [standby.md](standby.md#pareja-los-dos-specs-iguales-sin-editar-nada-tras-un-failover) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría: más de tres clústeres en un testigo de 2 GB, un clúster en Google Cloud, avisos por correo | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: más de tres clústeres en un testigo de 2 GB, avisos por correo | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |
