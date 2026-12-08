@@ -40,6 +40,10 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
                      STARDUST_CLOUDFLARE_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
   spaces-setup       Create the Spaces bucket of the backups and a key limited to it, with
                      STARDUST_DO_SPACES_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
+  gcp-setup          Prepare the Google Cloud project with your gcloud session: create it if missing
+                     (--project <id>), link billing (--billing-account <id> if you have several), enable the
+                     APIs, upload the Talos image, and create the service accounts with their roles and keys,
+                     which are kept: --yes (without it, says what it would do)
   vultr-setup        Create the Vultr users and keys that are not set, with STARDUST_VULTR_SETUP_KEY, and allow
                      the addresses of the nodes in their Access Control (again after apply): --yes.
                      With a witness spec, its one user and key, allowing its adminCidrs
@@ -199,6 +203,8 @@ async function main(): Promise<void> {
       size: { type: "string" },
       write: { type: "boolean", default: false },
       "plan-id": { type: "string" },
+      project: { type: "string" },
+      "billing-account": { type: "string" },
       run: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
 
@@ -399,6 +405,9 @@ async function main(): Promise<void> {
       break;
     case "vultr-setup":
       await vultrSetupCommand(spec, file, Boolean(values.yes));
+      break;
+    case "gcp-setup":
+      await gcpSetupCommand(spec, file, Boolean(values.yes), { project: values.project, billingAccount: values["billing-account"] });
       break;
     case "monitor": {
       const ops = await import("./operations.js");
@@ -719,6 +728,12 @@ async function spacesSetupCommand(spec: Spec, file: string, yes: boolean): Promi
   const sp = await import("./spaces-setup.js");
   const dir = engine.workdir(spec);
   await setupCommand(spec, file, yes, { describe: async () => sp.describeSpacesSetup(spec, await sp.planSpacesSetup(spec, dir)), run: () => sp.runSpacesSetup(spec, dir) });
+}
+
+async function gcpSetupCommand(spec: Spec, file: string, yes: boolean, given: { project?: string; billingAccount?: string }): Promise<void> {
+  const g = await import("./gcp-setup.js");
+  const dir = engine.workdir(spec);
+  await setupCommand(spec, file, yes, { describe: async () => g.describeGcpSetup(spec, await g.planGcpSetup(spec, dir, given)), run: () => g.runGcpSetup(spec, dir, given) });
 }
 
 async function vultrSetupCommand(spec: Holder, file: string, yes: boolean): Promise<void> {

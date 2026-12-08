@@ -37,11 +37,12 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 `cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, `spaces_setup` el bucket de Spaces y su llave, y `vultr_setup` los usuarios y llaves de Vultr (también el del testigo), cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
 
-- **Google Cloud:** crear las cuentas de servicio, darles los roles de `requirements` y sus claves JSON, desde la sesión de `gcloud` de la persona. En la prueba del 2026-12-07 se hizo a mano con `gcloud` (proyecto, facturación, APIs, imagen de Talos, cuentas y claves): son los pasos a automatizar.
 
 Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
 
 ## Google Cloud, tras la primera prueba (2026-12-07)
+
+- **`gcp_setup` en un proyecto nuevo:** crear el proyecto y enlazar la facturación no se probó en real: la cuenta de `gcloud` de las pruebas no tiene *Billing Account User* en ninguna cuenta de facturación (el plan lo detecta y lo explica). Para probarlo, quien administra la facturación de `stardust-pruebas` le da ese rol, y se repite con un proyecto nuevo, que se borra al terminar.
 
 - **Despliegue sin balanceador:** las direcciones de los nodos piden `roles/compute.loadBalancerAdmin`; bastaría `roles/compute.publicIpAdmin`. Medirlo en una prueba.
 - **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-csi`), o solo sus claves. La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.

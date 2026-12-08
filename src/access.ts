@@ -66,6 +66,8 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   cloudflare_setup_apply: "local",
   spaces_setup_plan: "local",
   spaces_setup_apply: "local",
+  gcp_setup_plan: "local",
+  gcp_setup_apply: "local",
   vultr_setup_plan: "local",
   vultr_setup_apply: "local",
   failover_plan: "local",

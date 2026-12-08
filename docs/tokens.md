@@ -214,6 +214,19 @@ gcloud iam roles create stardustFirewallRules --project PROYECTO --title "stardu
 
 `GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
 
+### Que stardust prepare el proyecto de Google
+
+En vez de la consola, `gcp-setup` (`gcp_setup_plan` y `gcp_setup_apply` en el MCP) lo hace con la sesión de `gcloud` de la persona (`gcloud auth login`); stardust pide a `gcloud` un token de acceso y no lo guarda. Busca `gcloud` en el `PATH` y en las carpetas donde lo deja el instalador, o en `STARDUST_GCLOUD`.
+
+1. **El proyecto:** `GOOGLE_PROJECT`, o el que se le indique (`--project`), o uno nuevo con el nombre del clúster y un final al azar (los ids son únicos en todo Google). Si no existe, lo crea.
+2. **La facturación:** si el proyecto no tiene, enlaza la única cuenta de facturación que la persona pueda usar, o la que indique (`--billing-account`) si tiene varias. Para enlazarla hace falta el rol *Billing Account User* en esa cuenta: ver proyectos con facturación no basta.
+3. **Las APIs** de Compute Engine, Cloud Resource Manager, IAM y Cloud Storage, y la red `default` si no existe.
+4. **La imagen de Talos:** la baja de Image Factory (unos 240 MB), la sube a un bucket temporal, la importa y borra el bucket.
+5. **El rol a medida** `stardustFirewallRules` del autoscaler. Si se borró hace menos de 7 días, lo recupera: Google no deja usar ese id otra vez.
+6. **Una cuenta de servicio por clave que falte**, con solo los roles de `requirements`: `stardust-deploy` (`GOOGLE_CREDENTIALS`), `stardust-volumes` (`STARDUST_CSI_TOKEN`) y `stardust-autoscaler` (`STARDUST_AUTOSCALER_TOKEN`). Si ya existen (otro clúster del mismo proyecto), las usa y les hace una clave nueva. Guarda `GOOGLE_PROJECT` y las claves cifradas (o en Infisical), sin mostrarlas.
+
+Lo que ya está hecho no se repite: si se corta a medias, basta con volver a planear. Si la organización prohíbe las claves de cuentas de servicio (`iam.disableServiceAccountKeyCreation`, activa por defecto en las organizaciones creadas desde 2024), lo dice: hay que desactivarla para ese proyecto.
+
 ## Fuera de los proveedores
 
 | Credencial | Permisos |

@@ -781,6 +781,55 @@ server.registerTool(
   },
 );
 
+server.registerTool(
+  "gcp_setup_plan",
+  {
+    title: "Google Cloud project plan",
+    description: "For a spec on Google Cloud: says what stardust would prepare in the Google Cloud project with the user's own gcloud session (gcloud installed and `gcloud auth login` done), instead of the manual steps: create the project if it does not exist, link a billing account, enable the APIs, make sure the network 'default' exists, upload the Talos image, create the custom role of the autoscaler, and one service account per credential not set yet (deploy, disks, autoscaler) with only the roles requirements lists, each with a new JSON key. Returns an id; changes nothing. Call it when requirements lists GOOGLE_CREDENTIALS or the other Google keys as missing, or the user has no project yet. The project is GOOGLE_PROJECT if set, else `project`, else a new id from the cluster name; pass `billingAccount` only when the plan says the user has several.",
+    inputSchema: {
+      specFile: specFileArg,
+      project: z.string().optional().describe("Project id to use or create, when GOOGLE_PROJECT is not set."),
+      billingAccount: z.string().optional().describe("Billing account id (XXXXXX-XXXXXX-XXXXXX) to link, when the plan says there are several."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, project, billingAccount }) => {
+    try {
+      const { describeGcpSetup, gcpSetupDone, planGcpSetup } = await import("./gcp-setup.js");
+      const t = await targetAt(specFile);
+      const plan = await planGcpSetup(t.spec, engine.workdir(t.spec), { project, billingAccount });
+      const lines = describeGcpSetup(t.spec, plan);
+      if (gcpSetupDone(plan)) return text([...lines, "Nothing to do: the project is ready. Next: check."].join("\n"));
+      return text(await reviewed(t, "gcp_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`], plan.project));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "gcp_setup_apply",
+  {
+    title: "Google Cloud project apply",
+    description: "Does in Google Cloud what gcp_setup_plan described, with the user's gcloud session, and keeps GOOGLE_PROJECT and the new keys (encrypted, or in the linked Infisical project); never shows them. Uploading the Talos image takes a few minutes. Only call it with the id of a gcp_setup_plan the user approved. Then call check. If it stops halfway, plan again: it goes on from where it is.",
+    inputSchema: { specFile: specFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { chosenProject, runGcpSetup } = await import("./gcp-setup.js");
+      const t = await targetAt(specFile);
+      const dir = engine.workdir(t.spec);
+      await approved(t, "gcp_setup", planId, await chosenProject(dir));
+      const { values, lines } = await runGcpSetup(t.spec, dir);
+      const saved = Object.keys(values).length ? [await newCredentialsKeeper(t.spec, t.baseDir).save(values)] : [];
+      return text([...lines, ...saved, "Next: check, to try the new keys."].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
 /** A cluster spec, or a witness spec, with its credentials loaded and the folder of its reviews. */
 async function holderAt(specFile: string): Promise<{ spec: Holder; specText: string; baseDir: string; dir: string }> {
   const full = path.resolve(specFile);

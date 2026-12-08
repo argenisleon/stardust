@@ -22,6 +22,8 @@ Por nodo se suman unos 3,65 USD de IP pública y 5 USD de disco (50 GB). Cada ba
 
 ## 1. Credenciales
 
+**Lo más fácil:** `stardust gcp-setup cluster.yaml` (o `gcp_setup_plan` y `gcp_setup_apply` desde el agente) hace este paso y el siguiente con su sesión de `gcloud`: crea el proyecto si falta, enlaza la facturación, activa las APIs, sube la imagen y crea las cuentas de servicio con sus claves ([tokens.md](tokens.md#que-stardust-prepare-el-proyecto-de-google)). A mano:
+
 Cree una cuenta de servicio con los roles de [`tokens.md`](tokens.md#google-cloud) en el proyecto (o *Compute Admin*, más amplio, para una prueba) y descargue su clave en JSON. Con escalado automático, otra cuenta de servicio para el autoscaler. El proyecto necesita la facturación activada y las APIs de Compute Engine y de Cloud Resource Manager (`gcloud services enable compute.googleapis.com cloudresourcemanager.googleapis.com`); `check` usa la segunda para comprobar los permisos.
 
 ```bash
@@ -149,6 +151,17 @@ Sin probar en Google: un suplente completo con `failover` y DNS, otras regiones 
 - **Autoescalado real** (`gt3`: 1 nodo de control, pool `web` de 1 a 2 detrás de un balanceador), con el rol a medida (`stardustFirewallRules`) en lugar de `securityAdmin`: con 3 pods que no cabían, `gt3-web-2` quedó en `Ready` a los **87 s**, al primer intento, y las reglas pasaron a tener su dirección. Sin carga, se quitó a los 13 min 14 s (10 de ellos, la espera de Cluster Autoscaler): la máquina, su dirección y su nodo de Kubernetes se borraron y las reglas volvieron a 2 direcciones. Ningún 403 en el registro del autoscaler.
 - `check` ya no pide al autoscaler crear ni borrar firewalls, solo actualizarlos.
 - `destroy` borró los 20 recursos; no quedó nada.
+
+### `gcp_setup`: preparar el proyecto sin pasos a mano
+
+**2026-12-08**, por el MCP como lo haría un agente, con la sesión de `gcloud` de la persona.
+
+- **Proyecto nuevo:** el plan para un proyecto que no existía (`gsb-c6848c`) se detuvo en la facturación: la cuenta de `gcloud` de las pruebas no puede usar ninguna cuenta de facturación (no tiene *Billing Account User*, aunque ve `stardust-pruebas` con facturación). El mensaje lo explica y dice qué hacer. Crear el proyecto y enlazar la facturación queda sin probar (ver `TODO.md`).
+- **`stardust-pruebas` con lo hecho a mano borrado** (las 3 cuentas de servicio, el rol a medida y la imagen de Talos), para el clúster `gsb` con volúmenes y autoescalado. El plan dijo: recuperar el rol (borrado hace minutos; Google no deja crear otro con el mismo id durante 7 días), crear las 3 cuentas con sus roles y claves, y subir la imagen. `gcp_setup_apply` lo hizo en **4 min 19 s**, al primer intento; casi todo fue la imagen. No quedó ningún bucket temporal.
+- `check` aceptó las 3 claves nuevas, con todos los permisos, y un segundo plan dijo que no quedaba nada por hacer.
+- `gcloud` no estaba en el `PATH`: stardust lo encontró en la carpeta del instalador.
+- Al primer intento, Google respondió 429 a la lista de cuentas de facturación: la sesión de `gcloud` comparte una cuota con todos los usuarios de `gcloud`. Ahora se reintenta.
+- Las claves se usaron en el despliegue del suplente en Google (abajo).
 
 ## Lo más incierto
 
