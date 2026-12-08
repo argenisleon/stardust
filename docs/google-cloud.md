@@ -9,7 +9,7 @@ Stardust usa Google Cloud como máquinas planas: instancias de Compute Engine, r
 - **Red privada.** En Google la IP pública no está en la máquina, sino traducida por la nube. Por eso los nodos se hablan por la red privada de Google, sin WireGuard, y la IP pública queda para administrar el clúster.
 - **IP reservadas.** Cada nodo tiene una dirección reservada, para que no cambie cuando un cambio de tamaño apaga y enciende la máquina.
 - **Balanceador en el puerto 443.** El balanceador de Google que funciona con Talos (proxy TCP) no acepta el puerto 6443, así que la API de Kubernetes de un clúster con 3 nodos de plano de control se publica en el 443.
-- **Acceso a la API.** Con 3 nodos de plano de control, el balanceador publica la API en internet sin aplicar `adminCidrs`; solo la protegen sus credenciales. `validate` lo avisa.
+- **Acceso a la API.** Con 3 nodos de plano de control, una política de Cloud Armor delante del balanceador solo deja llegar a la API a `adminCidrs` y a los nodos. Cuesta 5 USD al mes más 1 USD por regla (una por cada 10 direcciones, más la que rechaza el resto); `cost` y `plan` lo incluyen. Google cobra además 0,75 USD por millón de peticiones, que no se incluye. El autoscaler añade y quita de la política la dirección de cada nodo. [Probado](#acceso-a-la-api-solo-desde-admincidrs-y-los-nodos).
 - **Costo.** Además de la máquina se cobran aparte, por nodo, la IP pública y el disco. `cost` los incluye.
 
 | Tamaño | Tipo | USD/mes aprox. (us-central1) |
@@ -189,6 +189,20 @@ Los nodos no necesitan el balanceador (se hablan por la red privada), pero `appl
 - El primer intento perdió 80 s: cada prueba del balanceador pasaba por los reintentos de `kubectl`. Ahora es un solo intento.
 - `destroy` funcionó con el kubeconfig apuntando al nodo. No quedó nada.
 - En un clúster con plataforma o apps, lo de dentro dura más que la espera del balanceador, así que al terminar ya responde.
+
+### Acceso a la API solo desde `adminCidrs` y los nodos
+
+**2026-12-08**, con el agente 0.1.24, en el proyecto `stardust-pruebas` (clúster `gha`: 3 nodos de control y un grupo `web` de 2 a 3 con autoescalado, dos balanceadores).
+
+- **Despliegue:** `apply` creó los 36 recursos, con la política `gha-api` unida al balanceador de la API, en 4 min 38 s. La política quedó con una regla que permite las 7 direcciones (las 2 de `adminCidrs` y las 5 de los nodos) y otra que rechaza el resto.
+- **Desde una dirección de `adminCidrs`:** la API respondió por el balanceador (HTTP 401 sin credenciales) unos 2 minutos después de terminar `apply`, lo que tarda el balanceador de Google en empezar a responder.
+- **Desde fuera:** desde 5 lugares (Brasil, Indonesia, Rusia y dos de Estados Unidos, con check-host.net) la conexión se cortó sin respuesta.
+- **Desde los nodos:** un pod llegó a la API por el balanceador (HTTP 401): los nodos salen con su dirección pública, que es la que lista la política.
+- **Autoescalado:** con un pod que no cabía, `gha-web-3` quedó en `Ready` en unos 100 s y la política pasó a 8 direcciones. Al quitar la carga, borró un nodo (`gha-web-1`) a los 13 min 20 s y la política volvió a 7 direcciones; la API siguió respondiendo y el registro del autoscaler no tuvo ningún rechazo.
+- **Permisos, medidos con `check`:** a la cuenta de despliegue le bastan los roles que ya tenía (`securityAdmin` y `loadBalancerAdmin` cubren crear, cambiar, borrar y unir la política). Al autoscaler le basta `compute.securityPolicies.update` en su rol a medida; no necesita unir la política al balanceador.
+- **`gcp_setup` en un proyecto que ya tenía el rol:** le añadió el permiso que faltaba. Con una cuenta de `gcloud` que no es dueña del proyecto, Google respondió 403 y no cambió nada.
+
+Sin probar: más de 10 direcciones (dos reglas de permitir), cambiar `adminCidrs` con el clúster en marcha, y un clúster creado con un agente anterior al 0.1.24 (su autoscaler no conoce la política: hay que actualizarlo con `rollout` antes de que escale).
 
 ## Lo más incierto
 

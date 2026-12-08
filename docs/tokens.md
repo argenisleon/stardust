@@ -226,12 +226,12 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 |---|---|
 | `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin` y `roles/compute.publicIpAdmin` (la dirección reservada de cada nodo). Si el spec tiene balanceador, `roles/compute.loadBalancerAdmin` en vez de `publicIpAdmin`: ya lo incluye (así se probó `gt1` el 2026-12-07) |
 | `STARDUST_CSI_TOKEN` | Otra cuenta de servicio con `roles/compute.storageAdmin` (crea, amplía y borra discos) y `roles/compute.instanceAdmin.v1` (los conecta a las máquinas; sin él, `check` dice que faltan `compute.instances.attachDisk` y `detachDisk`) |
-| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.viewer` y el rol a medida `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (las reglas de firewall listan la dirección de cada nodo) |
+| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.viewer` y el rol a medida `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (las reglas de firewall y, con 3 nodos de control, la política de acceso de la API listan la dirección de cada nodo) |
 
-**El rol a medida** `stardustFirewallRules` tiene solo `compute.firewalls.update` y `compute.networks.updatePolicy` (Google pide el segundo para cambiar una regla; medido el 8 de diciembre de 2026). Deja al autoscaler cambiar las direcciones de las reglas, pero no crear ni borrar firewalls, como sí permitía `roles/compute.securityAdmin`, que usaba antes. Se crea una vez por proyecto:
+**El rol a medida** `stardustFirewallRules` tiene solo `compute.firewalls.update`, `compute.networks.updatePolicy` (Google pide el segundo para cambiar una regla) y `compute.securityPolicies.update` (la política de acceso de la API; los tres medidos el 8 de diciembre de 2026). Deja al autoscaler cambiar las direcciones de las reglas y de la política, pero no crear ni borrar firewalls ni políticas, como sí permitía `roles/compute.securityAdmin`, que usaba antes. Se crea una vez por proyecto:
 
 ```sh
-gcloud iam roles create stardustFirewallRules --project PROYECTO --title "stardust firewall rules"   --permissions compute.firewalls.update,compute.networks.updatePolicy --stage GA
+gcloud iam roles create stardustFirewallRules --project PROYECTO --title "stardust firewall rules"   --permissions compute.firewalls.update,compute.networks.updatePolicy,compute.securityPolicies.update --stage GA
 ```
 
 `GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
@@ -244,7 +244,7 @@ En vez de la consola, `gcp-setup` (`gcp_setup_plan` y `gcp_setup_apply` en el MC
 2. **La facturación:** si el proyecto no tiene, enlaza la única cuenta de facturación que la persona pueda usar, o la que indique (`--billing-account`) si tiene varias. Para enlazarla hace falta el rol *Billing Account User* en esa cuenta: ver proyectos con facturación no basta.
 3. **Las APIs** de Compute Engine, Cloud Resource Manager, IAM y Cloud Storage, y la red `default` si no existe.
 4. **La imagen de Talos:** la baja de Image Factory (unos 240 MB), la sube a un bucket temporal, la importa y borra el bucket.
-5. **El rol a medida** `stardustFirewallRules` del autoscaler. Si se borró hace menos de 7 días, lo recupera: Google no deja usar ese id otra vez.
+5. **El rol a medida** `stardustFirewallRules` del autoscaler. Si se borró hace menos de 7 días, lo recupera: Google no deja usar ese id otra vez. Si ya existe y le falta un permiso (un rol creado antes del 8 de diciembre de 2026 no tiene `compute.securityPolicies.update`), se lo añade.
 6. **Una cuenta de servicio por clave que falte**, con solo los roles de `requirements`: `stardust-deploy` (`GOOGLE_CREDENTIALS`), `stardust-volumes` (`STARDUST_CSI_TOKEN`) y `stardust-autoscaler` (`STARDUST_AUTOSCALER_TOKEN`). Si ya existen (otro clúster del mismo proyecto), las usa y les hace una clave nueva. Guarda `GOOGLE_PROJECT` y las claves cifradas (o en Infisical), sin mostrarlas.
 
 Lo que ya está hecho no se repite: si se corta a medias, basta con volver a planear. Si la organización prohíbe las claves de cuentas de servicio (`iam.disableServiceAccountKeyCreation`, activa por defecto en las organizaciones creadas desde 2024), lo dice: hay que desactivarla para ese proyecto.
