@@ -99,7 +99,7 @@ Lo que encontró, además de los permisos:
 - **PostgreSQL** (`blog`, 2 instancias de 10 GiB y copias en Cloudflare R2): `platform` tardó 4 min 9 s, con la primera copia completa. Con 500 filas, al borrar el pod principal la réplica aceptó escrituras a los 10 s, y el viejo principal volvió como réplica en su disco con las 501 filas. `postgres-backups` listó la copia.
 - **`destroy`:** sin `--delete-volumes` se negó y listó los 3 discos (32 GiB, unos 3,20 USD al mes); con él, borró 28 recursos y los 3 discos en 2 min 55 s. No quedó nada.
 
-Sin probar en Google: una réplica o un suplente entre clústeres, otras regiones y precios fuera de Estados Unidos.
+Sin probar en Google: un suplente completo con `failover` y DNS, otras regiones (salvo us-east1) y precios fuera de Estados Unidos.
 
 ### Autoscaler con el agente 0.1.16
 
@@ -122,6 +122,24 @@ Sin probar en Google: una réplica o un suplente entre clústeres, otras regione
 - **Apagar un nodo** (`gcloud compute instances stop` del que tenía MySQL y Redis): Google apaga en orden, así que Talos vació el nodo y los discos se soltaron solos. MySQL y Redis volvieron en el otro nodo a los 1 min 40 s, con sus datos.
 - **El vigía de nodos apagados** preguntó a Google con la clave de los discos: Google dio la máquina por `TERMINATED` y el vigía marcó el nodo a los 49 s de dejar de responder. Al encenderla, el nodo volvió en 28 s y el vigía le quitó la marca. Aquí no hizo falta, porque los discos ya se habían soltado; sirve cuando una máquina se cae sin apagarse en orden, algo que Google no permite provocar.
 - **`destroy --delete-volumes`:** 16 recursos y 6 discos en 2 min 20 s; no quedó nada.
+
+### Un nodo que se cae sin vaciarse, y una réplica entre clústeres
+
+**2026-12-07**, con el agente 0.1.17 y luego 0.1.18.
+
+**Caída sin vaciar** (clúster `gt5`: 1 nodo de control, 2 `web`, MySQL con 200 filas). `talosctl shutdown --force` apaga sin vaciar el nodo; aun así Talos detiene los pods antes de apagarse.
+
+- **Sin el vigía, la primera vez, MySQL no volvió en 30 minutos.** El controlador de discos de Google corría en el nodo caído. Kubernetes nunca recrea el pod de un StatefulSet cuyo nodo no responde, así que no quedó nadie que moviera discos: el disco de MySQL siguió conectado a la máquina apagada. A los 6 minutos Kubernetes dejó de esperar, pero sin controlador no se pudo conectar en el otro nodo.
+- **Al encender el vigía** marcó el nodo en 2 s (la máquina ya estaba `TERMINATED`). El controlador se recreó en otro nodo y MySQL volvió con sus 200 filas a los 56 s.
+- **Arreglado:** en Google el controlador de discos corre ahora en el plano de control, que no se apaga con el autoscaler. Con eso, otra caída igual del nodo de MySQL: volvió en el otro nodo a los **34 s**, con sus 200 filas. No hizo falta el vigía: con el controlador vivo, el disco se soltó mientras Talos se apagaba.
+- Lo que no se pudo provocar en Google es un corte de luz: ni `stop` ni `shutdown --force` dejan los discos sin soltar si el controlador sigue vivo. Para ese caso queda el vigía, probado al marcar y desmarcar.
+
+**Réplica de PostgreSQL entre clústeres** (`gt6` en us-central1, `gt7` en us-east1, copias en Cloudflare R2):
+
+- `gt7` en **us-east1, que no tiene zona `a`**: stardust usaba `<región>-a` por defecto y no habría podido desplegarse ahí ni en europe-west1. Arreglado: la primera zona que la región sí tiene (`-b` en esas dos); el agente lo usa desde la versión 0.1.18. Con eso, `gt7` se desplegó en 2 min 41 s.
+- `postgres` en `gt7` en 65 s y `postgres-replica` desde las copias de `gt6` en 2 min 6 s. Con 400 filas en `gt6`, 100 más llegaron a `gt7` a los 34 s.
+- Tras destruir `gt6` y sus discos (1 min 39 s), `postgres-promote` en `gt7` tardó 66 s; la base tenía las 500 filas y aceptó escrituras.
+- `destroy` de los dos, con sus discos: no quedó nada.
 
 ## Lo más incierto
 
