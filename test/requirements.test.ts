@@ -110,7 +110,7 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   const { witnessRequirements } = await import("../src/requirements.js");
   const witness = [
     ...(["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!),
-    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30 } })[0]!,
+    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30, alerts: { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 } } })[0]!,
   ];
   const vultrDisks = requirements(spec("platform: { storage: true }", "vultr"));
   assert.equal(vultrDisks.find((r) => r.name === "STARDUST_CSI_TOKEN")!.create, "https://my.vultr.com/settings/#settingsapi");

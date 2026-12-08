@@ -142,6 +142,19 @@ const clusterRole = (name: string, rules: Obj[]): Obj[] => [
 
 const watch = ["get", "list", "watch"];
 
+/**
+ * vmagent and kube-state-metrics may run on the control plane, and leave a
+ * node that stopped answering after 30 s instead of 5 minutes: with the only
+ * worker down they kept nothing running, the cluster sent nothing, and no
+ * alert could say why (seen on 2026-12-08).
+ */
+const keepReporting = {
+  tolerations: [
+    { key: "node-role.kubernetes.io/control-plane", operator: "Exists", effect: "NoSchedule" },
+    ...["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"].map((key) => ({ key, operator: "Exists", effect: "NoExecute", tolerationSeconds: 30 })),
+  ],
+};
+
 function vmagent(cluster: string, witness: Endpoint, switches: TelemetrySwitches): Obj[] {
   const selector = { "app.kubernetes.io/name": "vmagent" };
   return [
@@ -158,6 +171,7 @@ function vmagent(cluster: string, witness: Endpoint, switches: TelemetrySwitches
           metadata: { labels: { ...labels, ...selector } },
           spec: {
             serviceAccountName: "vmagent",
+            ...keepReporting,
             securityContext: { fsGroup: 65534 },
             containers: [{
               name: "vmagent", image: TELEMETRY.vmagent,
@@ -236,6 +250,7 @@ function kubeStateMetrics(): Obj[] {
           metadata: { labels: { ...labels, ...selector } },
           spec: {
             serviceAccountName: "kube-state-metrics",
+            ...keepReporting,
             containers: [{
               name: "kube-state-metrics", image: TELEMETRY.kubeStateMetrics,
               args: [`--resources=${KSM_RESOURCES.join(",")}`, "--port=8080", "--telemetry-port=8081"],
@@ -421,6 +436,20 @@ export interface TelemetryOptions {
 }
 
 /** Installs or updates telemetry, and an exporter per MySQL and Redis; removes those of databases that are gone. */
+/**
+ * node-exporter on every node, or what is missing: a node that is down never
+ * runs it, and that must not fail the apply that may be needed to recover
+ * (it waited 5 minutes and failed with a worker powered off, 2026-12-08).
+ */
+async function nodeExporterMissing(run: Kubectl): Promise<string> {
+  try {
+    await run(["rollout", "status", "daemonset/node-exporter", "-n", namespace, "--timeout=2m"]);
+    return "";
+  } catch {
+    return " node-exporter does not run on every node yet (a node that is down or still joining); its metrics come when it does.";
+  }
+}
+
 export async function installTelemetry(spec: Spec, w: Witness, run: Kubectl, opts: TelemetryOptions): Promise<string[]> {
   const log = opts.log ?? (() => {});
   log(`Sending the metrics to witness '${w.name}'`);
@@ -430,9 +459,9 @@ export async function installTelemetry(spec: Spec, w: Witness, run: Kubectl, opt
   await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
   await syncExporters(run, dbs);
   for (const d of ["vmagent", "kube-state-metrics"]) await run(["rollout", "status", `deployment/${d}`, "-n", namespace, "--timeout=5m"]);
-  await run(["rollout", "status", "daemonset/node-exporter", "-n", namespace, "--timeout=5m"]);
+  const missing = await nodeExporterMissing(run);
   const exporters = !dbs ? ", without exporters for the databases" : dbs.length ? `, with exporters for ${dbs.map((d) => d.name).join(", ")}` : "";
-  return [`Telemetry: sent to witness '${w.name}' (${opts.endpoint.url})${exporters}.`];
+  return [`Telemetry: sent to witness '${w.name}' (${opts.endpoint.url})${exporters}.${missing}`];
 }
 
 /** Takes telemetry out of the cluster: the metrics already sent stay on the witness. */

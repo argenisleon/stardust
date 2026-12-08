@@ -106,6 +106,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-08 | Cache con fallos y autoescalado (agente 0.1.19, tokens limitados, cache por el MCP): despliegue solo desde la cache, autoescalado, imagen privada, registro apagado, agregarlo y quitarlo con `rollout`, `cache_fill`, y un `apply` cortado en PostgreSQL | DigitalOcean, nyc3 | Clúster completo desde la cache sola en 9 min 17 s; 2 nodos nuevos en 66 y 90 s; con el registro apagado, 2 min 31 s por una imagen de 2 MB (ahora `plan` avisa); `platform` repetido hizo la copia que faltaba | [cache.md](cache.md#prueba-del-registro-con-fallos) |
 | 2026-12-08 | Cache con dos regiones y dos versiones de Talos: dos clústeres a la vez, app con imagen privada por `apply`, reemplazo de la máquina del registro, disco del registro lleno y ampliado, borrado por el MCP | DigitalOcean, nyc3 y sfo3 | Dos clústeres en 2 min 23 s y 2 min 45 s; el disco lleno rompía las descargas (ahora la máquina para el registro al 90 % y los nodos van al origen); ampliar el disco lo devolvió en 27 s | [cache.md](cache.md#prueba-del-disco-lleno-y-de-dos-clústeres) |
 | 2026-12-08 | Tokens limitados de la cache: el de la cache con solo sus permisos (crear, cambiar y borrar), y un clúster desplegado con un token que solo lee imágenes | DigitalOcean, nyc3 | Los dos alcanzan; crear una imagen con el de despliegue da 403 | [tokens.md](tokens.md#digitalocean_token-de-una-cache) |
+| 2026-12-08 | Avisos de las métricas y tres clústeres en un testigo, por el MCP: volumen lleno, base caída, contenedor en bucle, nodo apagado | DigitalOcean, sfo3 (testigo) + nyc3 | Cada aviso llegó y se resolvió; un clúster con su único nodo caído no enviaba nada y `platform_apply` fallaba (corregidos); testigo al 48 % de memoria con tres | [telemetria.md](telemetria.md#avisos-y-tres-clústeres-en-un-testigo) |
 
 ## Sin probar todavía
 
@@ -118,7 +119,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `pair` entre dos nubes, con `traffic`, con el principal apagado durante el `failover`, un `failover` a medias que se repite, y pasar de `standby` a `pair` en clústeres que ya corren | [standby.md](standby.md#pareja-los-dos-specs-iguales-sin-editar-nada-tras-un-failover) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría: más de dos clústeres en un testigo de 2 GB | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: más de tres clústeres en un testigo de 2 GB, un clúster en Google Cloud, avisos por correo | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

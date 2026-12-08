@@ -1,4 +1,5 @@
 import type { Witness } from "./spec.js";
+import { alertRules } from "./alerts.js";
 
 /**
  * Telemetry on the witness (docs/telemetria.md): VictoriaMetrics keeps the
@@ -21,6 +22,9 @@ export const TELEMETRY_RELEASES = {
     sha256: "ab62d8122404cc7510778d4f1c8cd7e8414b95f781a7a3d13f89f07ebb9382a6",
   },
 };
+
+/** The rules of the alerts on the witness, read by its server. */
+export const ALERTS_FILE = "/etc/stardust-witness/alerts.json";
 
 /** Where the volume is mounted, and the folders in it. */
 const TELEMETRY_DATA = "/var/lib/stardust-telemetry";
@@ -220,5 +224,7 @@ export function telemetryFiles(w: Witness): [path: string, content: string, mode
     ["/etc/stardust-witness/grafana/dashboards/stardust.yaml", GRAFANA_DASHBOARDS, "0644"],
     ["/etc/stardust-witness/grafana/dashboards/stardust.json", JSON.stringify(dashboard()), "0644"],
     ["/opt/stardust-witness/telemetry-setup.sh", telemetrySetup(w), "0700"],
+    // The server reads its rules from here; without the file it alerts on none.
+    ...(w.telemetry!.alerts.enabled ? [[ALERTS_FILE, JSON.stringify(alertRules(w.telemetry!.alerts)), "0644"] as [string, string, string]] : []),
   ];
 }

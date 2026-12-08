@@ -40,11 +40,19 @@ const WitnessSchema = z.object({
     /**
      * Keeps the metrics of the clusters that send them (platform.telemetry of
      * their specs) and shows them in Grafana (telemetry.ts): `disk` GiB of a
-     * volume of their own, kept `retention` days.
+     * volume of their own, kept `retention` days. `alerts` tells by the
+     * witness's channels when a node, volume, database or pod is in trouble
+     * (alerts.ts), with these thresholds.
      */
     telemetry: z.object({
       disk: z.number().int().min(10).max(1000).default(20),
       retention: z.number().int().min(7).max(3650).default(30),
+      alerts: z.object({
+        enabled: z.boolean().default(true),
+        diskPercent: z.number().int().min(50).max(99).default(85),
+        memoryPercent: z.number().int().min(50).max(99).default(90),
+        restarts: z.number().int().min(1).max(100).default(3),
+      }).strict().default({}),
     }).strict().optional(),
   }).strict().refine((w) => !w.telemetry || w.provider === "digitalocean", { message: "telemetry is only available on DigitalOcean for now", path: ["telemetry"] }),
 }).strict();
