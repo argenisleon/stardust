@@ -116,4 +116,19 @@ Lo que encontró, **sin arreglar todavía** (está en `TODO.md`):
 
 No se comprobó desde otra dirección que el balanceador del API rechace a quien no está en `adminCidrs`.
 
+### Imágenes tras un apagado brusco: una protección, sin demostrar
+
+containerd descomprime una imagen sin forzar su escritura al disco. Para que un corte de energía poco después de una descarga no deje la imagen con archivos vacíos, todos los nodos (en cualquier nube) llevan ahora en su configuración de Talos la opción de containerd `image_pull_with_sync_fs`, que sincroniza el disco al terminar cada descarga. Y un cambio de configuración que pida reinicio queda en espera hasta el siguiente reinicio del nodo (`staged_if_needing_reboot`), en vez de reiniciar los nodos durante un `apply`.
+
+Probado el 7 de diciembre de 2026 en `ewr`, con un nodo de control y uno de trabajo:
+
+| Paso | Resultado |
+|---|---|
+| `apply` del cambio en un clúster que ya corría | 15 s, sin reiniciar ningún nodo; la opción quedó en la configuración de containerd del nodo (`cri.toml`) |
+| Con la opción: 4 imágenes descargadas y la máquina apagada (`halt`) 35 s después | Las 4 funcionaron al volver |
+| Con la opción: 4 imágenes mayores (Python, Node, Go, PostgreSQL) y `halt` 3 s después de la última | Las 4 funcionaron al volver |
+| **Sin la opción**, mismo nodo: otras 4 imágenes y `halt` 3 s después | **Las 4 también funcionaron** |
+
+Es decir: **no se pudo reproducir la corrupción, así que no está demostrado que la opción la evite.** Las dos corrupciones vistas fueron en otras condiciones: una en las imágenes del propio Talos (etcd y kubelet, que esta opción no cubre) al reiniciar por la ISO justo tras instalar, y otra en `mia`, en nodos de control. Tampoco se comprobó si la opción estaba activa en las dos primeras rondas: el archivo suelto no se ve desde un pod, y la configuración combinada, donde sí aparece, se miró después. Queda como protección razonable; la causa sigue sin confirmar.
+
 **Sin probar todavía:** la copia diaria programada de una base creada en Vultr (se probó la copia pedida a mano), el `rollout` de los nodos de control, que el balanceador del API rechace otras direcciones, y las regiones `sao`, `scl`, `mex`, `fra` y `ams`.
