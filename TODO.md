@@ -25,8 +25,11 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 
 `apply` ya hace lo de dentro del clúster como pasos con dependencias (`src/steps.ts`, `src/cluster-steps.ts`; [plataforma.md](docs/plataforma.md#los-pasos-de-apply)), todavía uno a la vez.
 
-- **Prueba real de los pasos.** Un `apply` completo en DigitalOcean (discos, MySQL, PostgreSQL, Redis y una app con dominio) para confirmar que nada cambió y anotar el tiempo de cada paso; también uno que falle a medias, para ver el aviso. Anotarlo en `docs/plataforma.md` y `docs/pruebas.md`.
-- **Fase 2: pasos a la vez.** Con esos tiempos, correr cert-manager, CloudNativePG y Traefik mientras se instalan los discos. Antes hay que separar dos cosas que hoy van juntas: la comprobación de la instalación de PostgreSQL lee la clase de discos (por eso cert-manager espera a los discos), y Traefik se instala después de comprobar las imágenes y los secretos de las apps, que leen las bases. También hay que decidir cómo se muestra el progreso de varios pasos a la vez.
+Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026)): 16 min 31 s, de los que 8 min 11 s son las máquinas y 8 min 20 s lo de dentro. Por lo que ahorra cada cosa:
+
+- **No subir la imagen de Talos con cada clúster** (4 min 39 s de cada `apply` nuevo): hoy `digitalocean_custom_image.talos` es de cada clúster. Compartir una por cuenta, región y versión de Talos, sin que `destroy` de un clúster se la quite a otro.
+- **Fase 2: pasos a la vez.** Los operadores de PostgreSQL (cert-manager, CloudNativePG y el plugin: 2 min 54 s) pueden correr mientras se instalan los discos y MySQL (1 min 39 s), y Traefik (19 s) también: ahorra cerca de 2 minutos. Antes hay que separar la comprobación de la instalación de PostgreSQL, que lee la clase de discos (por eso cert-manager espera a los discos). También hay que decidir cómo se muestra el progreso de varios pasos a la vez.
+- **El balanceador** (2 min 22 s): ver si `apply` espera por él antes de seguir con lo de dentro, y si puede no esperar.
 - **Sin decidir:** no esperar la primera copia completa de PostgreSQL antes de desplegar las apps (la base estaría unos minutos sin copia restaurable), y crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
 - **Vultr y Google Cloud:** las máquinas tardan más del doble que en DigitalOcean (4 min 41 s y 5 min 32 s contra 1 min 50 s). En Vultr, una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar.
 

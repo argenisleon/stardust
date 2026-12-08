@@ -89,27 +89,28 @@ test("PostgreSQL is installed part by part, and each database after all of them"
 test("the apps come after the databases they use and what publishes them, never at once with cert-manager", () => {
   const s = spec(`platform: { storage: true, mysql: [{ name: tienda }], postgres: [{ name: blog }], redis: [{ name: cola }] }\n${APPS[3]}`);
   const needs = Object.fromEntries(stepsOf(s).map((x) => [x.id, x.needs]));
-  assert.deepEqual(needs.ingress, ["postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
-  assert.deepEqual(needs.apps, ["ingress", "postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
+  assert.deepEqual(needs["apps-check"], ["postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
+  assert.deepEqual(needs.ingress, ["apps-check", "postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
+  assert.deepEqual(needs.apps, ["apps-check", "ingress", "postgres:blog", "redis:cola", "mysql:tienda", "cert-manager"]);
   // Without a domain nothing is published.
-  assert.deepEqual(ids(stepsOf(spec("apps:\n  - { name: jobs, image: ghcr.io/acme/jobs }"))), ["apps"]);
+  assert.deepEqual(ids(stepsOf(spec("apps:\n  - { name: jobs, image: ghcr.io/acme/jobs }"))), ["apps-check", "apps"]);
 });
 
 test("the apps are a step when the spec has the section, or the cluster had apps to delete", () => {
   const none = spec("");
   const withApps = spec(APPS[2]!);
   assert.deepEqual(ids(stepsOf(none)), []);
-  assert.deepEqual(ids(stepsOf(spec("apps: []"))), ["apps"]);
-  assert.deepEqual(stepsOf(none, withApps).map((x) => x.title), ["Apps: delete the ones the cluster has"]);
+  assert.deepEqual(ids(stepsOf(spec("apps: []"))), ["apps-check", "apps"]);
+  assert.deepEqual(stepsOf(none, withApps).map((x) => x.title).slice(1), ["Apps: delete the ones the cluster has"]);
 });
 
 test("a standby follows after its platform, and the traffic after its apps", () => {
   const s = spec(`platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda], traffic: cloudflare }\n${APPS[2]}`, "digitalocean", "tor1");
   const steps = stepsOf(s);
-  assert.deepEqual(steps.map((x) => `${x.group}/${x.id}`), ["platform/storage", "platform/telemetry", "standby/standby", "apps/ingress", "apps/apps", "traffic/traffic"]);
+  assert.deepEqual(steps.map((x) => `${x.group}/${x.id}`), ["platform/storage", "platform/telemetry", "standby/standby", "apps/apps-check", "apps/ingress", "apps/apps", "traffic/traffic"]);
   const needs = Object.fromEntries(steps.map((x) => [x.id, x.needs]));
   assert.deepEqual(needs.standby, ["storage", "telemetry"]);
-  assert.deepEqual(needs.traffic, ["standby", "ingress", "apps"]);
+  assert.deepEqual(needs.traffic, ["standby", "apps-check", "ingress", "apps"]);
 });
 
 test("on Vultr with the setup key, the nodes are allowed before the volumes", () => {
@@ -136,8 +137,9 @@ test("plan lists the steps apply runs, numbered", () => {
     "  4. The backups plugin of PostgreSQL",
     "  5. PostgreSQL 'blog' (2 x 10 GiB)",
     "  6. No telemetry: taken out, if the cluster had it",
-    "  7. Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS",
-    "  8. Apps: web",
+    "  7. Check that the images of the apps exist and their secret variables can be read",
+    "  8. Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS",
+    "  9. Apps: web",
   ]);
   assert.deepEqual(describeClusterSteps(spec(""), undefined), [], "nothing to do after the machines");
 });

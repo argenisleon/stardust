@@ -79,12 +79,13 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Primer despliegue en Google Cloud con cuentas de servicio limitadas: 3 nodos de control tras el balanceador, balanceador del grupo, autoescalado de ida y vuelta, `destroy` | Google Cloud, us-central1 | 35 recursos en 5 min 32 s; nodo nuevo en `Ready` en 2 min. Encontró que al autoscaler le faltaban los permisos de direcciones y de firewall, y que `check` no lo veía | [google-cloud.md](google-cloud.md#probado) |
 | 2026-12-08 | Telemetría automática (agente 0.1.15): campo `metrics` de las apps, puertos llamados `metrics`, vigilante de exporters con una Redis creada y borrada fuera de `platform_apply` | DigitalOcean, sfo3 (testigo) + nyc3 | `gw` leída y `quiet` no; un pod con puerto `metrics` leído sin anotaciones; exporter puesto a los 8 s y quitado a 1 s; quitar `telemetry` no dejó nada | [telemetria.md](telemetria.md#medición-automática) |
 | sin fecha | `check` con el token real de despliegue | DigitalOcean | No necesita `account: read` | [flujo-usuario.md](flujo-usuario.md#pasos-para-implementarlo) |
+| 2026-12-07 | Los pasos de `apply` dentro del clúster, con el tiempo de cada uno, y un paso que falla | DigitalOcean, nyc3 | `apply` en 16 min 31 s (8 min 11 s las máquinas, 8 min 20 s los pasos); PostgreSQL, 5 min 21 s; el fallo nombró el paso y los que no se hicieron | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 
 ## Sin probar todavía
 
 | Qué | Dónde |
 |---|---|
-| Los pasos de `apply` dentro del clúster: un `apply` real con los tiempos por paso, y uno que falle a medias | [plataforma.md](plataforma.md#los-pasos-de-apply) |
+| Los pasos de `apply`: un fallo en un paso de la plataforma, y los pasos en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |

@@ -1,6 +1,6 @@
 # Plataforma: todo con un solo `apply`
 
-> **Probado en DigitalOcean el 4 de diciembre de 2026:** un `apply` creó 3 máquinas, los discos, una MySQL, un PostgreSQL de 2 instancias y 2 apps conectadas a ellas (una con secretos cifrados) en **12 minutos**; la mayor parte es instalar el operador de PostgreSQL y su primera copia. Repetir `platform --yes` tardó 12 s y no cambió nada. Quitar el PostgreSQL del spec lo conservó, con aviso.
+> **Probado en DigitalOcean el 4 de diciembre de 2026:** un `apply` creó 3 máquinas, los discos, una MySQL, un PostgreSQL de 2 instancias y 2 apps conectadas a ellas (una con secretos cifrados) en **12 minutos**; la mayor parte es instalar el operador de PostgreSQL y su primera copia (los tiempos de cada paso, medidos el 7 de diciembre, están en [los pasos de `apply`](#probado-en-digitalocean-el-7-de-diciembre-de-2026)). Repetir `platform --yes` tardó 12 s y no cambió nada. Quitar el PostgreSQL del spec lo conservó, con aviso.
 
 La sección `platform` de `stardust.yaml` dice qué necesita el clúster además de las máquinas. `apply` lo instala en este orden: **máquinas → discos → MySQL → PostgreSQL → Redis → apps**. `plan` muestra ese orden como una lista numerada de pasos, y `apply` dice al final cuánto tardó cada uno ([los pasos](#los-pasos-de-apply)).
 
@@ -53,14 +53,40 @@ After the machines, apply does these steps inside the cluster, one after another
   7. PostgreSQL 'blog' (2 x 10 GiB)
   8. Redis 'cola' (256Mi of memory, 1 GiB of disk)
   9. No telemetry: taken out, if the cluster had it
-  10. Apps: web
+  10. Check that the images of the apps exist and their secret variables can be read
+  11. Apps: web
 ```
 
 Cada paso declara cuáles necesita antes (los discos antes de cualquier base; cert-manager, el operador y el plugin de copias antes de un PostgreSQL; las bases que usa una app antes de la app) y no termina hasta que lo que instala está listo. Hoy se ejecutan **uno a la vez**, en el orden de la lista, que es el orden que `apply` siempre tuvo.
 
 Al terminar, `apply` escribe `Time of each step:` con lo que tardó cada paso. Si un paso falla, los que siguen no arrancan: `apply` dice cuál falló, por qué y cuáles no se hicieron, y las máquinas quedan creadas. Se corrige la causa y se repite `platform --yes` y luego `apps --yes`; cada paso salta lo que ya está.
 
-> **Sin probar en una nube todavía.** Los pasos se probaron con las pruebas automáticas (el orden, los ciclos, los fallos, y que ninguna base va antes que los discos). Falta un `apply` real que confirme que nada cambió y deje los tiempos por paso; con ellos se decide qué pasos correr a la vez (ver [TODO.md](../TODO.md)).
+### Probado en DigitalOcean el 7 de diciembre de 2026
+
+Un clúster nuevo en `nyc3`: 1 nodo de control y 2 de trabajo (`small`), un balanceador, discos, una MySQL, un PostgreSQL de 2 instancias, un Redis y 2 apps, una con dominio. El `apply` completo tardó **16 min 31 s**: 8 min 11 s las máquinas y 8 min 20 s los pasos de dentro del clúster. Todo quedó arriba: 3 nodos `Ready`, las tres bases, Traefik y las apps con sus réplicas.
+
+| Paso | Tiempo |
+|---|---|
+| Discos | 31 s |
+| MySQL: lo que comparten sus bases | 7 s |
+| MySQL `tienda` | 1 min 1 s |
+| cert-manager | 1 min 27 s |
+| CloudNativePG | 40 s |
+| Plugin de copias de PostgreSQL | 47 s |
+| PostgreSQL `blog` (2 instancias, con su primera copia) | 2 min 27 s |
+| Redis `cola` | 23 s |
+| Telemetría (no había: nada que quitar) | 1 s |
+| Traefik, cert-manager y el emisor de Let's Encrypt | 19 s |
+| Apps `hello` y `worker` | 37 s |
+
+Lo que mostró:
+
+- **PostgreSQL es la mitad de lo de dentro:** 5 min 21 s entre cert-manager, el operador, el plugin y la base. MySQL, 1 min 8 s.
+- **De las máquinas, lo más lento es subir la imagen de Talos a la cuenta: 4 min 39 s**, y se sube de nuevo con cada clúster. El balanceador tardó 2 min 22 s y las máquinas 32 s.
+- **Un paso que falla.** Un segundo `apply` con una imagen que no existe (`plan` sin cambios en las máquinas) repitió los pasos de la plataforma en 31 s sin cambiar nada, y paró en la comprobación de las apps: dijo la causa (`... does not exist yet. Push it first.`), el paso que falló y los dos que no se hicieron (Traefik y las apps). Las apps que ya corrían siguieron igual.
+- `destroy --delete-volumes` borró los 15 recursos y los 4 discos; no quedó nada en la cuenta.
+
+Sin probar: un fallo en un paso de la plataforma (se probó en el de las apps), los pasos en Vultr y Google Cloud, un suplente y el tráfico, y la telemetría como paso.
 
 En el código son dos capas: `src/steps.ts` ordena y ejecuta pasos sin saber nada de clústeres, y `src/cluster-steps.ts` convierte un spec en los pasos de dentro del clúster. Esa segunda capa es la que otra herramienta (Pulumi, por ejemplo) podría reemplazar algún día; lo que se hace a pedido (`rollout`, copias, restauraciones, `failover`, el autoescalado, el testigo, `destroy`) queda fuera de ella.
 

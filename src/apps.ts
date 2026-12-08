@@ -397,17 +397,24 @@ async function checkApps(spec: Spec, run: Kubectl, opts: DeployOptions): Promise
 }
 
 /**
- * The apps as steps (steps.ts), in the order they run: what publishes them,
- * when one has a domain, then the apps. Building them reads and changes
- * nothing; the first to run checks the images and the secret variables.
+ * The apps as steps (steps.ts), in the order they run: the check of their
+ * images and secret variables, what publishes them when one has a domain,
+ * then the apps. Building them reads and changes nothing.
  */
 export function appSteps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): Step[] {
   const apps = spec.apps ?? [];
   const checked = once(() => checkApps(spec, run, opts));
-  const ingress: Step = {
-    id: "ingress", title: "Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS", needs: [],
+  // A step of its own, so an image that does not exist is not said to be a failure of what publishes the apps.
+  const check: Step = {
+    id: "apps-check", title: "Check that the images of the apps exist and their secret variables can be read", needs: [],
     run: async () => {
       await checked();
+      return [];
+    },
+  };
+  const ingress: Step = {
+    id: "ingress", title: "Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS", needs: ["apps-check"],
+    run: async () => {
       opts.log?.("Installing the ingress controller and cert-manager");
       await installIngress(run, opts.email, opts.sleep);
       return [];
@@ -415,9 +422,10 @@ export function appSteps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): St
   };
   const published = apps.some((a) => a.domain);
   return [
+    check,
     ...(published ? [ingress] : []),
     {
-      id: "apps", title: apps.length ? `Apps: ${apps.map((a) => a.name).join(", ")}` : "Apps: delete the ones the cluster has", needs: published ? ["ingress"] : [],
+      id: "apps", title: apps.length ? `Apps: ${apps.map((a) => a.name).join(", ")}` : "Apps: delete the ones the cluster has", needs: ["apps-check", ...(published ? ["ingress"] : [])],
       run: async () => [await rollOut(spec, run, opts, await checked())],
     },
   ];
