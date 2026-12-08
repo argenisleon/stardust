@@ -58,12 +58,23 @@ export function googleApi(token: string, request: Request = fetch, sleep = (ms: 
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(60_000),
     });
+  // A connection Google closed is tried again when only reading (an ECONNRESET seen on 2026-12-08).
+  const sent = async (method: string, url: string, body?: unknown): Promise<Response> => {
+    for (let i = 0; ; i++) {
+      try {
+        return await send(method, url, body);
+      } catch (err) {
+        if (method !== "GET" || i >= 2) throw err;
+        await sleep(2_000);
+      }
+    }
+  };
   const call = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
-    let res = await send(method, url, body);
+    let res = await sent(method, url, body);
     // gcloud's session counts against a quota shared by every gcloud user: a 429 passes in a minute (seen on 2026-12-08).
     for (let i = 0; res.status === 429 && i < 6; i++) {
       await sleep(15_000);
-      res = await send(method, url, body);
+      res = await sent(method, url, body);
     }
     const text = await res.text();
     if (!res.ok) throw new GoogleError(res.status, text, `${method} ${url.replace(/\?.*$/, "")}`);

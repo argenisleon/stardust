@@ -161,6 +161,7 @@ Sin probar en Google: un suplente completo con `failover` y DNS, otras regiones 
 - `check` aceptó las 3 claves nuevas, con todos los permisos, y un segundo plan dijo que no quedaba nada por hacer.
 - `gcloud` no estaba en el `PATH`: stardust lo encontró en la carpeta del instalador.
 - Al primer intento, Google respondió 429 a la lista de cuentas de facturación: la sesión de `gcloud` comparte una cuota con todos los usuarios de `gcloud`. Ahora se reintenta.
+- Con las cuentas ya creadas, `gcp-setup` por el CLI para el principal `gsa` solo hizo una clave nueva para cada una. Una vez falló con `ECONNRESET` al leer la facturación, antes de crear nada; ahora las lecturas se reintentan.
 - Las claves se usaron en el despliegue del suplente en Google (abajo).
 
 ## Lo más incierto
