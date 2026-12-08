@@ -178,10 +178,10 @@ El 8 de diciembre de 2026, con una cache de dos regiones (`nyc3`, `sfo3`), dos v
 - **Ampliar el disco** de 10 a 20 GiB: `cache` lo aplicó en 27 s y el registro volvió a atender solo, con los 21 repositorios que tenía.
 - **Borrarla por el MCP:** `cache_remove_plan` nombró los dos clústeres que la usaban; destruidos estos, `cache_remove` borró sus 11 recursos. No quedó nada.
 
+- **Tokens limitados.** Con un token de solo los permisos que `requirements` lista para la cache: creada con su registro en 3 min 33 s, cambiada en 34 s (disco de 10 a 20 GiB y una región más para la imagen) y borrada. Con un token de despliegue que solo lee imágenes (DigitalOcean le rechazó crear una, 403): un clúster con balanceador desplegado desde la cache en 2 min 50 s y destruido.
+
 Lo que encontró, ya corregido: el disco lleno rompía las descargas (ahora la guarda para el registro), y aplicar la cache con el disco lleno esperaba 10 minutos sin decir la causa (ahora el mensaje la nombra).
 
 Sin probar:
 
-- Un token limitado para la cache: las pruebas usaron uno más amplio, así que sus permisos no están medidos.
-- Un clúster con `cache` usando un token de despliegue que solo tenga `image: read` (se probó con el de despliegue limitado de 22 permisos, que también puede crear imágenes).
 - Que el registro vuelva a atender solo cuando el disco baja del 90 % sin ampliarlo: nada borra imágenes del registro, así que hoy solo vuelve ampliando el disco.

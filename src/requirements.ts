@@ -464,7 +464,8 @@ export function requirements(spec: Spec): Requirement[] {
 
 /**
  * What a cache spec needs (cache/): a token that keeps images in the account.
- * Not measured with a limited token yet: the test of 2026-12-07 used a wider one.
+ * Measured on 2026-12-08 with a token of only these: it created the cache with its registry,
+ * grew its volume, added a region to its image and deleted it all.
  */
 export function cacheRequirements(c: Cache): Requirement[] {
   return [{

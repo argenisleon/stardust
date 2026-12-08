@@ -37,7 +37,6 @@ Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y
 Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026)): 16 min 31 s, de los que 8 min 11 s son las máquinas y 8 min 20 s lo de dentro. Por lo que ahorra cada cosa:
 
 - **Hecho en DigitalOcean: la cache** ([cache.md](docs/cache.md)) guarda la imagen de Talos en la cuenta; con ella el mismo `apply` tardó 7 min 45 s. Falta de la cache:
-  - **Medir los permisos** del token de la cache con un token limitado (hace falta crear uno en DigitalOcean con los permisos de `requirements`), y un clúster con `cache` y solo `image: read`. El de autoescalado limitado (15 permisos) sí se probó.
   - **Hecho: el registro** de las imágenes de contenedores ([cache.md](docs/cache.md#el-registro)), con autoescalado, llenado (`cache --fill`) y la comprobación de que responde antes de cada plan. El disco lleno lo vigila la propia máquina, que para el registro al 90 %.
   - **Nada borra imágenes viejas del registro:** cuando el disco se llena hay que ampliarlo. Ver si conviene borrar lo que lleva más tiempo sin pedirse.
   - **Los nodos esperan minutos a un registro caído.** `plan` ya lo avisa; ver si Talos deja acortar esa espera en la configuración de los espejos.

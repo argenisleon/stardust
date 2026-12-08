@@ -100,7 +100,7 @@ El spec de una cache ([cache.md](cache.md)) guarda su token aparte del de los cl
 | `block_storage: create, read, update, delete`, `block_storage_action: create, read` | Con `registry`: el volumen de las imágenes |
 | `sizes: read`, `vpc: read` | Con `registry` |
 
-**Sin medir todavía con un token limitado:** la prueba del 7 de diciembre de 2026 usó un token más amplio. La lista sale de lo que hace OpenTofu con la imagen.
+**Medido el 8 de diciembre de 2026** con un token de solo estos permisos: creó la cache con su registro, le amplió el disco, añadió una región a la imagen y la borró entera. El de despliegue con `image: read` también: DigitalOcean le rechazó crear una imagen (403) y con él se desplegó y se destruyó un clúster con balanceador que arranca de la cache. Sin medir: si sobra alguno (no se quitaron uno a uno), y qué permisos agrega el panel por su cuenta al marcar estos.
 
 ### Lo que hace el panel por su cuenta
 
