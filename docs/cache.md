@@ -9,6 +9,8 @@ Guarda dos cosas:
 - **La imagen de Talos** de la que arrancan las máquinas. Sin cache, cada clúster sube la suya a la cuenta, y eso tarda entre 2 y 5 minutos de cada primer `apply`. Con cache se sube una vez y todos los clústeres que la nombran arrancan de ella.
 - **Las imágenes de contenedores**, si se le pide un [registro](#el-registro): una máquina propia que guarda copia de lo que bajan los nodos.
 
+El skill de diseño la pone sin preguntar cuando se van a crear clústeres más de una vez en la cuenta (producción, una pareja o un suplente, prueba y producción). `validate` y `plan` avisan cuando un clúster de DigitalOcean con `pair` o `standby` no tiene cache.
+
 ## Cómo se usa
 
 La cache tiene su propio archivo, como el testigo, porque varios clústeres apuntan a ella:

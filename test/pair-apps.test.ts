@@ -130,3 +130,11 @@ test("failover of a pair without databases: stops the old main's apps, moves the
   assert.doesNotMatch(said, /Promoted|databases are still there/);
   assert.match(said, /main one of the pair\. No spec needs a change[\s\S]*it becomes the standby, and its apps without a port stay stopped/);
 });
+
+test("lint: a pair or standby on DigitalOcean without a cache is told to keep the Talos image in the account", async () => {
+  const { lint } = await import("../src/lint.js");
+  const hint = (s: Spec) => lint(s).map((f) => f.message).find((m) => m.startsWith("No cache"));
+  assert.match(hint(a) ?? "", /regions: \[nyc3\]/);
+  assert.equal(hint(parseSpec(text("a", "b").replace("name: a\n", "name: a\ncache: cache.yaml\n"))), undefined);
+  assert.equal(hint(parseSpec(text("a", "b").replace(/pair: .*\n/, ""))), undefined);
+});
