@@ -1,12 +1,12 @@
 import { checkEmail, ingressWarnings, installIngress, type Kubectl } from "./ingress.js";
 import { FOLLOW } from "./deployer.js";
-import * as engine from "./engine.js";
 import { authFromDockerConfig, dockerConfig, parseImage, pinned, REGISTRY_ENV, resolveDigest, type Fetch, type RegistryAuth } from "./registry.js";
 import path from "node:path";
 import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
 import { describeSource, infisicalVars } from "./infisical.js";
 import { redisEnv, secretOf } from "./redis.js";
 import { SpecError, type App, type Spec } from "./spec.js";
+import { once, planSteps, runPlan, type Step } from "./steps.js";
 
 /** Where the databases of the cluster keep how to reach them (postgres.ts, mysql.ts). */
 const DATABASES = "databases";
@@ -246,82 +246,6 @@ const withCertificates = (stale: string[]) => [
 export const appsToApply = (applied: Spec | undefined, previous: Spec | undefined): applied is Spec =>
   applied !== undefined && (applied.apps !== undefined || (previous?.apps?.length ?? 0) > 0);
 
-/**
- * `apply`: the machines of a reviewed plan, then the apps of the spec in that
- * plan. When only the apps fail, the machines stay changed and it says so.
- */
-export async function applyWithApps(dir: string, planId: string, opts: DeployOptions = {}): Promise<{ text: string; appsFailed: boolean }> {
-  checkEmail(opts.email);
-  const previous = await engine.loadApplied(dir);
-  const parts = [await engine.apply(dir, planId)];
-  const applied = await engine.loadApplied(dir);
-  const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);
-  for (const step of afterMachines(dir, run, opts)) {
-    if (!applied || !step.when(applied, previous)) continue;
-    opts.log?.(step.log);
-    try {
-      parts.push(...(await step.run(applied)));
-    } catch (err) {
-      const message = (err as Error).message;
-      parts.push(step.warning(step.whole ? message : message.split("\n")[0]!));
-      return { text: parts.join("\n"), appsFailed: true };
-    }
-  }
-  return { text: parts.join("\n"), appsFailed: false };
-}
-
-/** What apply does once the machines are there, in order; it stops at the first that fails. */
-interface Step {
-  when: (applied: Spec, previous: Spec | undefined) => boolean;
-  log: string;
-  run: (applied: Spec) => Promise<string[]>;
-  warning: (reason: string) => string;
-  /** The whole error, not only its first line: it may say what to change. */
-  whole?: boolean;
-}
-
-const indented = (title: string, lines: string[]) => [title, ...lines.map((l) => `  ${l}`)];
-
-function afterMachines(dir: string, run: Kubectl, opts: DeployOptions): Step[] {
-  return [
-    {
-      // Before the disks: their driver calls Vultr from the nodes, which must be allowed first.
-      when: (s) => s.provider === "vultr" && !!process.env.STARDUST_VULTR_SETUP_KEY?.trim(),
-      log: "Allowing the nodes in Vultr's Access Control",
-      run: async (s) => (await import("./vultr-setup.js")).allowNodes(s, (args) => run(args)),
-      warning: (r) => `Warning: ${r}`,
-    },
-    {
-      // The apps may need its disks and databases, so it goes first.
-      when: (s) => !!s.platform,
-      log: "Installing the platform",
-      run: async (s) => indented("Platform:", await (await import("./platform.js")).applyPlatform(s, run, { dir, log: opts.log, baseDir: opts.baseDir })),
-      warning: (r) => `Warning: the cluster was changed, but its platform was not installed, nor its apps: ${r}\nFix that and run the platform command with --yes, then apps --yes.`,
-    },
-    {
-      // The copies of the main cluster's databases, before the apps that use them.
-      when: (s) => !!s.standby,
-      log: "Following the databases of the main cluster",
-      run: async (s) => indented("Standby:", await (await import("./standby.js")).standbyStep(s, dir, run, opts)),
-      warning: (r) => `Warning: the cluster was changed, but it does not follow the main cluster's databases, and its apps were not deployed: ${r}\nFix that and run apply again.`,
-      whole: true,
-    },
-    {
-      when: (s, previous) => appsToApply(s, previous),
-      log: "Deploying the apps",
-      run: async (s) => [await deployApps(s, run, opts)],
-      warning: (r) => `Warning: the cluster was changed, but its apps were not deployed: ${r}\nFix that and run the apps command with --yes.`,
-    },
-    {
-      // Once the apps answer here, the traffic may be sent to them.
-      when: (s) => !!s.standby?.traffic,
-      log: "Putting the traffic in front of both clusters",
-      run: async (s) => indented("Visitors:", await (await import("./standby.js")).trafficStep(s, dir, { baseDir: opts.baseDir })),
-      warning: (r) => `Warning: the cluster and its apps are ready, but visitors are not sent to it: ${r}\nFix that and run apply again.`,
-    },
-  ];
-}
-
 /** Reasons the applications would not work as the spec says. */
 export function appWarnings(spec: Spec): string[] {
   const apps = spec.apps ?? [];
@@ -454,25 +378,65 @@ export interface DeployOptions {
   secretsPassword?: string;
 }
 
-/** Makes the applications of the cluster the ones in the spec. */
-export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): Promise<string> {
-  const apps = spec.apps ?? [];
-  const log = opts.log ?? (() => {});
-  const apply = (items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
-  const ready = (name: string) => run(["rollout", "status", `deployment/${name}`, "-n", APPS.namespace, "--timeout=5m"]);
+/** What is checked and read before touching anything. */
+interface Checked {
+  auth: RegistryAuth | undefined;
+  images: Map<string, string>;
+  envs: Map<string, Held>;
+}
 
-  // Before touching anything: every image must exist and be readable.
+async function checkApps(spec: Spec, run: Kubectl, opts: DeployOptions): Promise<Checked> {
+  const apps = spec.apps ?? [];
+  // Every image must exist and be readable.
   checkEmail(opts.email);
   const auth = opts.auth ?? (await storedAuth(run));
   const images = new Map<string, string>();
   for (const app of apps) images.set(app.name, pinned(parseImage(app.image), await resolveDigest(app.image, auth, opts.fetch)));
   // And every secret variable must be readable.
-  const envs = await appEnvs(apps, run, opts);
+  return { auth, images, envs: await appEnvs(apps, run, opts) };
+}
 
-  if (apps.some((a) => a.domain)) {
-    log("Installing the ingress controller and cert-manager");
-    await installIngress(run, opts.email, opts.sleep);
-  }
+/**
+ * The apps as steps (steps.ts), in the order they run: what publishes them,
+ * when one has a domain, then the apps. Building them reads and changes
+ * nothing; the first to run checks the images and the secret variables.
+ */
+export function appSteps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): Step[] {
+  const apps = spec.apps ?? [];
+  const checked = once(() => checkApps(spec, run, opts));
+  const ingress: Step = {
+    id: "ingress", title: "Traefik, cert-manager and the Let's Encrypt issuer, to publish the apps over HTTPS", needs: [],
+    run: async () => {
+      await checked();
+      opts.log?.("Installing the ingress controller and cert-manager");
+      await installIngress(run, opts.email, opts.sleep);
+      return [];
+    },
+  };
+  const published = apps.some((a) => a.domain);
+  return [
+    ...(published ? [ingress] : []),
+    {
+      id: "apps", title: apps.length ? `Apps: ${apps.map((a) => a.name).join(", ")}` : "Apps: delete the ones the cluster has", needs: published ? ["ingress"] : [],
+      run: async () => [await rollOut(spec, run, opts, await checked())],
+    },
+  ];
+}
+
+/** Makes the applications of the cluster the ones in the spec. */
+export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions = {}): Promise<string> {
+  // It stops at the first step that fails, as before.
+  const results = await runPlan(planSteps(appSteps(spec, run, opts)), { stopOnFailure: true });
+  const failed = results.find((r) => r.status === "failed");
+  if (failed) throw failed.error!;
+  return results.flatMap((r) => r.lines).join("\n");
+}
+
+async function rollOut(spec: Spec, run: Kubectl, opts: DeployOptions, { auth, images, envs }: Checked): Promise<string> {
+  const apps = spec.apps ?? [];
+  const log = opts.log ?? (() => {});
+  const apply = (items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
+
   log("Installing the deployer");
   await apply([...deployerManifests(), ...(opts.auth ? [registrySecret(opts.auth)] : [])]);
   if (envs.size) {
@@ -488,19 +452,7 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
     log(`Deleting ${withCertificates(stale).join(", ")}`);
     await run(["delete", ...withCertificates(stale), "-n", APPS.namespace, "--ignore-not-found"]);
   }
-  // After deleting the HPA of an app that no longer scales on its own, which would undo it.
-  for (const app of apps) {
-    // While the cluster stands by its databases only read: queues and schedulers would fail.
-    const replicas = spec.standby && app.port === undefined ? 0 : fixedReplicas(app);
-    if (replicas !== undefined) await run(["scale", `deployment/${app.name}`, "-n", APPS.namespace, `--replicas=${replicas}`]);
-  }
-  for (const app of apps) await ready(app.name);
-  let following = apps.length ? "New images are deployed within a minute of being pushed." : "";
-  try {
-    await ready(APPS.deployer);
-  } catch (err) {
-    following = `Warning: the deployer did not start, so new images will not be deployed: ${(err as Error).message.split("\n")[0]}`;
-  }
+  const following = await settle(spec, run);
   const stopped = spec.standby ? apps.filter((a) => a.port === undefined) : [];
   return [
     ...(apps.length ? ["Running:", ...apps.map((a) => `  ${describe(a)}`)] : ["No apps are running."]),
@@ -508,6 +460,25 @@ export async function deployApps(spec: Spec, run: Kubectl, opts: DeployOptions =
     following,
     ...appWarnings(spec).map((w) => `Warning: ${w}`),
   ].filter(Boolean).join("\n");
+}
+
+/** Sets the replicas and waits until every app and the deployer run. Returns what to say of new images. */
+async function settle(spec: Spec, run: Kubectl): Promise<string> {
+  const apps = spec.apps ?? [];
+  const ready = (name: string) => run(["rollout", "status", `deployment/${name}`, "-n", APPS.namespace, "--timeout=5m"]);
+  // After deleting the HPA of an app that no longer scales on its own, which would undo it.
+  for (const app of apps) {
+    // While the cluster stands by its databases only read: queues and schedulers would fail.
+    const replicas = spec.standby && app.port === undefined ? 0 : fixedReplicas(app);
+    if (replicas !== undefined) await run(["scale", `deployment/${app.name}`, "-n", APPS.namespace, `--replicas=${replicas}`]);
+  }
+  for (const app of apps) await ready(app.name);
+  try {
+    await ready(APPS.deployer);
+  } catch (err) {
+    return `Warning: the deployer did not start, so new images will not be deployed: ${(err as Error).message.split("\n")[0]}`;
+  }
+  return apps.length ? "New images are deployed within a minute of being pushed." : "";
 }
 
 /** The GitHub Actions workflow that builds the image of an app and pushes it where the cluster looks. */

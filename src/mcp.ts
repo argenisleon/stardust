@@ -233,20 +233,18 @@ async function planFolder(dir: string): Promise<string | undefined> {
   return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
 }
 
-/** What apply installs after the machines, and a failure now if its credentials are missing. */
-async function platformNote(spec: Spec): Promise<string[]> {
-  const { describePlatform, platformNeeds } = await import("./platform.js");
-  const pieces = describePlatform(spec);
-  if (!pieces.length) return [];
-  platformNeeds(spec);
-  return [`apply then installs: ${pieces.join(", ")}.`];
+/** The steps apply does after the machines, and a failure now if the credentials of the platform are missing. */
+async function stepsNote(spec: Spec, dir: string): Promise<string[]> {
+  (await import("./platform.js")).platformNeeds(spec);
+  const { describeClusterSteps } = await import("./cluster-steps.js");
+  return describeClusterSteps(spec, await engine.loadApplied(dir));
 }
 
 server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id and the resources to create, update, replace and delete. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
     inputSchema: { spec: specArg.optional(), specFile: specFileArg.optional() },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
@@ -260,7 +258,7 @@ server.registerTool(
       // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
       await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
       // What the platform needs is checked before any machine is created, as the CLI does.
-      const platform = await platformNote(parsed);
+      const platform = await stepsNote(parsed, dir);
       const summary = await engine.plan(parsed, dir);
       await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
       return text([JSON.stringify(summary, null, 2), ...platform].join("\n"));
@@ -274,7 +272,7 @@ server.registerTool(
   "apply",
   {
     title: "Apply",
-    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then deploys the apps of the spec in that plan. Only call this after the user has seen the plan and explicitly approved that plan id.",
+    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then does the steps plan listed inside the cluster (platform, standby, apps, traffic), one after another. Its answer ends with the time each step took; when a step fails it names it and the steps not done because of it, and the machines stay changed. Only call this after the user has seen the plan and explicitly approved that plan id.",
     inputSchema: {
       cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
       planId: z.string().describe("The id returned by plan"),
@@ -283,7 +281,8 @@ server.registerTool(
   },
   async ({ cluster, planId }) => {
     try {
-      const { applyWithApps, registryAuthFor } = await import("./apps.js");
+      const { registryAuthFor } = await import("./apps.js");
+      const { applyWithApps } = await import("./cluster-steps.js");
       const dir = engine.workdir({ name: cluster } as Spec);
       const planned = await plannedSpec(dir);
       if (planned) await loadCredentials(planned);
@@ -513,7 +512,7 @@ server.registerTool(
   "platform_plan",
   {
     title: "Platform plan",
-    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). Use it when platform was added to the spec of a cluster already deployed, the instances of a database changed, or telemetry was added, changed or taken out (with telemetry, an exporter for each MySQL and Redis and a watcher that keeps them as databases come and go; metricsPorts and exporters turn parts off); show it to the user before platform_apply.",
+    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, as the numbered steps platform_apply runs in order, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). Use it when platform was added to the spec of a cluster already deployed, the instances of a database changed, or telemetry was added, changed or taken out (with telemetry, an exporter for each MySQL and Redis and a watcher that keeps them as databases come and go; metricsPorts and exporters turn parts off); show it to the user before platform_apply.",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },

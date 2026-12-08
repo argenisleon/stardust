@@ -59,13 +59,13 @@ export async function applyAppsChange(t: Target, id: string, opts: { email?: str
 
 export async function previewPlatformChange(t: Target): Promise<string> {
   const { dir } = await deployed(t.spec);
-  const { describePlatform, platformNeeds } = await import("./platform.js");
-  const pieces = describePlatform(t.spec);
-  if (!pieces.length) throw new SpecError("The spec has no platform section, so there is nothing to install.");
+  const { describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
+  if (!describePlatform(t.spec).length) throw new SpecError("The spec has no platform section, so there is nothing to install.");
   // Throws, before anything is shown as possible, when a credential it needs is missing.
   platformNeeds(t.spec);
   return [
-    `Would install in cluster '${t.spec.name}' what is missing of: ${pieces.join(", ")}.`,
+    `Would install in cluster '${t.spec.name}' what is missing, in these steps, one after another:`,
+    ...platformPlan(t.spec),
     "Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed.",
     ...(t.spec.platform?.redis.length ? ["A Redis that already exists only gets the memory of the spec, if it changed: it restarts for a few seconds and keeps its jobs."] : []),
     idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply"),

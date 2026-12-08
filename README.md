@@ -178,11 +178,11 @@ bun run mcp
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio | No |
-| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
-| `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
+| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
+| `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
-| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis, telemetría) falta instalar o cambió, y las instancias de un PostgreSQL que cambiaron en el spec, con un identificador | No |
+| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis, telemetría) falta instalar o cambió, como la lista numerada de pasos que `platform_apply` ejecuta en orden, y las instancias de un PostgreSQL que cambiaron en el spec, con un identificador | No |
 | `database_backups` | Copias de las bases PostgreSQL o MySQL que se pueden recuperar | No |
 | `database_backup` | Guarda una copia completa de una base ahora | No (no cambia datos) |
 | `database_restore_plan` | Qué crearía restaurar una copia en una base **nueva**, y su costo, con un identificador | No |

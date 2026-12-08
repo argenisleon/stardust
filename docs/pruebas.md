@@ -84,6 +84,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
+| Los pasos de `apply` dentro del clúster: un `apply` real con los tiempos por paso, y uno que falle a medias | [plataforma.md](plataforma.md#los-pasos-de-apply) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |

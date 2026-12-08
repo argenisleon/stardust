@@ -2,12 +2,14 @@ import { CATALOG } from "./catalog.js";
 import { backupConfig, type BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
 import { SpecError, type Spec } from "./spec.js";
+import type { PostgresParts } from "./postgres.js";
+import { numbered, once, planSteps, runPlan, type Step } from "./steps.js";
 import { installStorage, storageToken } from "./storage.js";
 
 /**
  * The `platform` section of the spec: what `apply` installs after the machines
- * and before the apps, in this order: volumes, MySQL, PostgreSQL, Redis, telemetry. Each step can
- * run again. Databases are created once; one that leaves the spec is kept, and
+ * and before the apps, as steps (steps.ts) in this order: volumes, MySQL, PostgreSQL, Redis,
+ * telemetry. Each step can run again. Databases are created once; one that leaves the spec is kept, and
  * `apply` says so: deleting data is never a side effect of editing the file.
  */
 
@@ -28,6 +30,7 @@ const ofKind = async (run: Kubectl, kind: string, namespace: string, label?: str
 };
 
 type Existing = { mysql: string[]; postgres: string[]; redis: string[] };
+type Redis = NonNullable<Spec["platform"]>["redis"][number];
 type Engine = keyof Existing;
 const ENGINES: Record<Engine, string> = { mysql: "MySQL", postgres: "PostgreSQL", redis: "Redis" };
 
@@ -52,19 +55,12 @@ function checkNames(spec: Spec, before: Existing): void {
   }
 }
 
-async function applyRedis(spec: Spec, before: Existing, run: Kubectl, log: (message: string) => void): Promise<string[]> {
+async function applyRedis(r: Redis, before: Existing, run: Kubectl, log: (message: string) => void): Promise<string[]> {
   const { createRedis, resizeRedis } = await import("./redis.js");
-  const lines: string[] = [];
-  for (const r of spec.platform!.redis) {
-    // Its memory follows the spec: the way out when a queue fills up. Its disk does not.
-    if (before.redis.includes(r.name)) {
-      lines.push(await resizeRedis(r, run, { log }));
-      continue;
-    }
-    await createRedis(r, run, { log });
-    lines.push(`Redis '${r.name}': created, ${r.memory} of memory, ${r.size} GiB of disk.`);
-  }
-  return lines;
+  // Its memory follows the spec: the way out when a queue fills up. Its disk does not.
+  if (before.redis.includes(r.name)) return [await resizeRedis(r, run, { log })];
+  await createRedis(r, run, { log });
+  return [`Redis '${r.name}': created, ${r.memory} of memory, ${r.size} GiB of disk.`];
 }
 
 /** Variables it needs, checked before anything changes. */
@@ -112,57 +108,148 @@ async function telemetryStep(spec: Spec, run: Kubectl, opts: PlatformOptions, en
   return t.installTelemetry(spec, w, run, { endpoint, password: env.STARDUST_BACKUP_PASSWORD!.trim(), log: opts.log });
 }
 
-/** Installs what the spec asks for and is missing. Returns one line per piece. */
-export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOptions): Promise<string[]> {
+/** Never deleted here: removing a line of the spec must not remove data. */
+function keptNote(spec: Spec, before: Existing): string[] {
+  const p = spec.platform!;
+  // The copies a standby keeps are its standby section's (the old main's own are replaced there).
+  const wanted = new Set([...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name).concat(spec.standby?.databases ?? []));
+  const kept = (Object.keys(ENGINES) as Engine[]).flatMap((e) => before[e].map((n) => `${ENGINES[e]} '${n}'`)).filter((d) => !wanted.has(d.split("'")[1]!));
+  return kept.length ? [`Kept, though the spec does not list them: ${kept.join(", ")}. Delete them by hand if they are no longer needed.`] : [];
+}
+
+/** What the steps of the platform share. `start` checks and reads the cluster once, before anything changes. */
+interface Shared {
+  spec: Spec;
+  run: Kubectl;
+  log: (message: string) => void;
+  start: () => Promise<{ config: BackupConfig | undefined; before: Existing }>;
+  /** The step of the volumes, when the spec has it: what every database needs. */
+  disks: string[];
+}
+
+function mysqlSteps({ spec, run, log, start, disks }: Shared): Step[] {
+  const dbs = spec.platform!.mysql;
+  if (!dbs.length) return [];
+  return [
+    {
+      id: "mysql", title: "MySQL: what its databases share, with where their backups go", needs: disks,
+      run: async () => {
+        const { config } = await start();
+        await (await import("./mysql.js")).installMysql(spec, config!, run);
+        return [];
+      },
+    },
+    ...dbs.map((db): Step => ({
+      id: `mysql:${db.name}`, title: `MySQL '${db.name}' (${db.size} GiB)`, needs: ["mysql", ...disks],
+      run: async () => {
+        const { before } = await start();
+        if (before.mysql.includes(db.name)) return [`MySQL '${db.name}': already there.`];
+        log(`Creating MySQL '${db.name}'`);
+        await (await import("./mysql.js")).createDatabase({ name: db.name, size: db.size }, run, { log });
+        return [`MySQL '${db.name}': created, ${db.size} GiB.`];
+      },
+    })),
+  ];
+}
+
+function postgresSteps({ spec, run, log, start, disks }: Shared): Step[] {
+  const dbs = spec.platform!.postgres;
+  if (!dbs.length) return [];
+  // Nothing to install when it is there whole. Its checks and downloads come before its first part changes anything.
+  const install = once(async () => {
+    const { config } = await start();
+    const pg = await import("./postgres.js");
+    if (await pg.postgresInstalled(run)) return undefined;
+    log("Installing PostgreSQL");
+    return pg.preparePostgres(spec, config!, run, { log });
+  });
+  const part = (id: string, title: string, needs: string[], which: keyof PostgresParts): Step => ({
+    id, title, needs,
+    run: async () => {
+      await (await install())?.[which]();
+      return [];
+    },
+  });
+  return [
+    // It needs the disks only because the checks of the install, which read them, run with it.
+    part("cert-manager", "cert-manager, for the certificates PostgreSQL uses inside the cluster", disks, "certManager"),
+    part("cloudnative-pg", "CloudNativePG, the PostgreSQL operator", ["cert-manager"], "operator"),
+    part("postgres-backups", "The backups plugin of PostgreSQL", ["cloudnative-pg"], "plugin"),
+    ...dbs.map((db): Step => ({
+      id: `postgres:${db.name}`, title: `PostgreSQL '${db.name}' (${db.instances} x ${db.size} GiB)`, needs: ["postgres-backups", ...disks],
+      run: async () => {
+        const { before } = await start();
+        const pg = await import("./postgres.js");
+        const wanted = { name: db.name, size: db.size, instances: db.instances };
+        // Its instances follow the spec; its disk does not.
+        if (before.postgres.includes(db.name)) return [await pg.scaleDatabase(spec, wanted, run, { log })];
+        log(`Creating PostgreSQL '${db.name}'`);
+        await pg.createDatabase(spec, wanted, run, { log });
+        return [`PostgreSQL '${db.name}': created, ${db.instances} x ${db.size} GiB.`];
+      },
+    })),
+  ];
+}
+
+const redisSteps = ({ spec, run, log, start, disks }: Shared): Step[] =>
+  spec.platform!.redis.map((r) => ({
+    id: `redis:${r.name}`, title: `Redis '${r.name}' (${r.memory} of memory, ${r.size} GiB of disk)`, needs: disks,
+    run: async () => applyRedis(r, (await start()).before, run, log),
+  }));
+
+/**
+ * The platform as steps, in the order they run: one at a time, as before they
+ * were steps. Building them reads and changes nothing; each step waits until
+ * what it installs is ready.
+ */
+export function platformSteps(spec: Spec, run: Kubectl, opts: PlatformOptions): Step[] {
   const p = spec.platform;
   if (!p) return [];
   const log = opts.log ?? (() => {});
   const env = opts.env ?? process.env;
-  const config = platformNeeds(spec, env);
-  const lines: string[] = [];
-  const before = await existing(run);
-  checkNames(spec, before);
-
-  if (p.storage) {
-    log("Installing volumes");
-    const said = await installStorage(spec, opts.dir, run, env);
-    // What is left for the user, as the Access Control of Vultr, comes after the first line.
-    lines.push(["Volumes: ready.", ...said.split("\n").slice(1)].join(" "));
-  }
-  if (p.mysql.length) {
-    const my = await import("./mysql.js");
-    await my.installMysql(spec, config!, run);
-    for (const db of p.mysql) {
-      if (before.mysql.includes(db.name)) {
-        lines.push(`MySQL '${db.name}': already there.`);
-        continue;
-      }
-      log(`Creating MySQL '${db.name}'`);
-      await my.createDatabase({ name: db.name, size: db.size }, run, { log });
-      lines.push(`MySQL '${db.name}': created, ${db.size} GiB.`);
-    }
-  }
-  if (p.postgres.length) {
-    const pg = await import("./postgres.js");
-    await pg.ensurePostgres(spec, config!, run, log);
-    for (const db of p.postgres) {
-      if (before.postgres.includes(db.name)) {
-        // Its instances follow the spec; its disk does not.
-        lines.push(await pg.scaleDatabase(spec, { name: db.name, size: db.size, instances: db.instances }, run, { log }));
-        continue;
-      }
-      log(`Creating PostgreSQL '${db.name}'`);
-      await pg.createDatabase(spec, { name: db.name, size: db.size, instances: db.instances }, run, { log });
-      lines.push(`PostgreSQL '${db.name}': created, ${db.instances} x ${db.size} GiB.`);
-    }
-  }
-  if (p.redis.length) lines.push(...(await applyRedis(spec, before, run, log)));
-  // After the databases, so each gets its exporter.
-  lines.push(...(await telemetryStep(spec, run, opts, env)));
-  // Never deleted here: removing a line of the spec must not remove data.
-  // The copies a standby keeps are its standby section's (the old main's own are replaced there).
-  const wanted = new Set([...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name).concat(spec.standby?.databases ?? []));
-  const kept = (Object.keys(ENGINES) as Engine[]).flatMap((e) => before[e].map((n) => `${ENGINES[e]} '${n}'`)).filter((d) => !wanted.has(d.split("'")[1]!));
-  if (kept.length) lines.push(`Kept, though the spec does not list them: ${kept.join(", ")}. Delete them by hand if they are no longer needed.`);
-  return lines;
+  const start = once(async () => {
+    const config = platformNeeds(spec, env);
+    const before = await existing(run);
+    checkNames(spec, before);
+    return { config, before };
+  });
+  const shared: Shared = { spec, run, log, start, disks: p.storage ? ["storage"] : [] };
+  const storage: Step = {
+    id: "storage", title: `Volumes on ${CATALOG.providers[spec.provider].label} disks`, needs: [],
+    run: async () => {
+      await start();
+      log("Installing volumes");
+      const said = await installStorage(spec, opts.dir, run, env);
+      // What is left for the user, as the Access Control of Vultr, comes after the first line.
+      return [["Volumes: ready.", ...said.split("\n").slice(1)].join(" ")];
+    },
+  };
+  const databases = [...mysqlSteps(shared), ...postgresSteps(shared), ...redisSteps(shared)];
+  const telemetry: Step = {
+    id: "telemetry",
+    title: p.telemetry ? `T${describeTelemetry(p.telemetry).slice(1)}` : "No telemetry: taken out, if the cluster had it",
+    // After the databases, so each gets its exporter.
+    needs: databases.map((s) => s.id).filter((id) => id.includes(":")),
+    // The last step of the platform, so it also says what was kept.
+    run: async () => {
+      const { before } = await start();
+      return [...(await telemetryStep(spec, run, opts, env)), ...keptNote(spec, before)];
+    },
+  };
+  return [...(p.storage ? [storage] : []), ...databases, telemetry];
 }
+
+/** What `apply` would install, as the numbered steps it runs: for `platform` without --yes. */
+export function platformPlan(spec: Spec): string[] {
+  return numbered(planSteps(platformSteps(spec, async () => "", { dir: "" })).steps);
+}
+
+/** Installs what the spec asks for and is missing. Returns one line per piece. */
+export async function applyPlatform(spec: Spec, run: Kubectl, opts: PlatformOptions): Promise<string[]> {
+  // It stops at the first step that fails, as before.
+  const results = await runPlan(planSteps(platformSteps(spec, run, opts)), { stopOnFailure: true });
+  const failed = results.find((r) => r.status === "failed");
+  if (failed) throw failed.error!;
+  return results.flatMap((r) => r.lines);
+}
+

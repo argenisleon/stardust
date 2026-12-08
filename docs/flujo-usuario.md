@@ -40,8 +40,8 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 | 1 | `requirements` (hecha) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
 | 2 | `credentials` (hecha) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
 | 3 | `check` (hecha) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. | "DigitalOcean: válido; le falta `load_balancer:create`". |
-| 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan y el costo. |
-| 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. | El resultado. |
+| 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan de las máquinas, la lista numerada de los pasos que `apply` hará dentro del clúster (discos, cada base, apps) y el costo. |
+| 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. Crea las máquinas y luego hace esos pasos, uno tras otro. | El resultado y cuánto tardó cada paso. Si un paso falla: cuál, por qué y cuáles no se hicieron. |
 
 En diseño, todo clúster de producción lleva `platform.telemetry` por omisión (el skill escribe el spec del testigo si falta y muestra su costo; quitar la línea la apaga). Si el spec pide `platform.telemetry`, el testigo que nombra se crea antes (`witness_plan` / `witness_apply`, con `telemetry` en su spec) y `apply` lo lee desde la carpeta del spec. Después, `telemetry_query` responde preguntas sobre la carga y `telemetry_open` da la dirección de Grafana ([telemetria.md](telemetria.md)). Las bases que aparezcan después tienen su exporter sin aplicar de nuevo, y las métricas propias de una app se piden con `metrics` en su entrada de `apps`.
 

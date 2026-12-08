@@ -318,24 +318,18 @@ async function main(): Promise<void> {
       const summary = await engine.plan(spec, engine.workdir(spec));
       console.log(JSON.stringify(summary, null, 2));
       await ci.afterPlan(spec, values);
-      const { describePlatform, platformNeeds } = await import("./platform.js");
-      const pieces = describePlatform(spec);
-      if (pieces.length) {
-        console.error(`apply then installs: ${pieces.join(", ")}.`);
-        // Before the machines are created, not after.
-        platformNeeds(spec);
-      }
-      if (spec.standby) {
-        console.error(`apply then follows, in sync, ${spec.standby.databases.join(", ")} of the cluster of ${spec.standby.of}${spec.standby.traffic ? `, and puts ${spec.standby.traffic === "cloudflare" ? "Cloudflare" : "the DNS of the witnesses"} in front of both clusters` : ""}.`);
-        console.error(`If that cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost.`);
-      }
-      if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
+      const { describeClusterSteps } = await import("./cluster-steps.js");
+      for (const line of describeClusterSteps(spec, await engine.loadApplied(engine.workdir(spec)))) console.error(line);
+      // Before the machines are created, not after.
+      (await import("./platform.js")).platformNeeds(spec);
+      if (spec.apps?.length) console.error("Run apps without --yes to see the changes in the apps.");
       break;
     }
     case "apply": {
       const planId = values["plan-id"] ?? reviewedPlanId;
       if (!planId) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
-      const { applyWithApps, registryAuthFor } = await import("./apps.js");
+      const { registryAuthFor } = await import("./apps.js");
+      const { applyWithApps } = await import("./cluster-steps.js");
       const result = await applyWithApps(engine.workdir(spec), planId, { email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
       console.log(result.text);
       await ci.afterApply(spec);
@@ -348,12 +342,12 @@ async function main(): Promise<void> {
       console.log(await engine.destroy(engine.workdir(spec), values["keep-volumes"] ? "keep" : values["delete-volumes"] ? "delete" : undefined));
       break;
     case "platform": {
-      const { applyPlatform, describePlatform, platformNeeds } = await import("./platform.js");
-      const pieces = describePlatform(spec);
-      if (!pieces.length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
+      const { applyPlatform, describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
+      if (!describePlatform(spec).length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
       platformNeeds(spec);
       if (!values.yes) {
-        console.log(`Would install in cluster '${spec.name}' what is missing of: ${pieces.join(", ")}.`);
+        console.log(`Would install in cluster '${spec.name}' what is missing, in these steps, one after another:`);
+        for (const line of platformPlan(spec)) console.log(line);
         console.log("Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed. Run it again with --yes to do it.");
         break;
       }

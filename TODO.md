@@ -21,6 +21,15 @@ Hoy funcionan con un valor por defecto; cambiar si hace falta.
 
 Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y stardust los toma al arrancar (`docs/tokens.md`, "Credenciales en Infisical"), en vez del llavero del sistema. Goliiive: organización `goliiive`; sus variables de Laravel ya estaban en el proyecto `goliiive-laravel`, y `goliiive-infra` (vacío) es para los tokens de stardust.
 
+## Tiempo de despliegue
+
+`apply` ya hace lo de dentro del clúster como pasos con dependencias (`src/steps.ts`, `src/cluster-steps.ts`; [plataforma.md](docs/plataforma.md#los-pasos-de-apply)), todavía uno a la vez.
+
+- **Prueba real de los pasos.** Un `apply` completo en DigitalOcean (discos, MySQL, PostgreSQL, Redis y una app con dominio) para confirmar que nada cambió y anotar el tiempo de cada paso; también uno que falle a medias, para ver el aviso. Anotarlo en `docs/plataforma.md` y `docs/pruebas.md`.
+- **Fase 2: pasos a la vez.** Con esos tiempos, correr cert-manager, CloudNativePG y Traefik mientras se instalan los discos. Antes hay que separar dos cosas que hoy van juntas: la comprobación de la instalación de PostgreSQL lee la clase de discos (por eso cert-manager espera a los discos), y Traefik se instala después de comprobar las imágenes y los secretos de las apps, que leen las bases. También hay que decidir cómo se muestra el progreso de varios pasos a la vez.
+- **Sin decidir:** no esperar la primera copia completa de PostgreSQL antes de desplegar las apps (la base estaría unos minutos sin copia restaurable), y crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
+- **Vultr y Google Cloud:** las máquinas tardan más del doble que en DigitalOcean (4 min 41 s y 5 min 32 s contra 1 min 50 s). En Vultr, una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar.
+
 ## Menos pasos en los paneles
 
 `cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, `spaces_setup` el bucket de Spaces y su llave, y `vultr_setup` los usuarios y llaves de Vultr (también el del testigo), cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
