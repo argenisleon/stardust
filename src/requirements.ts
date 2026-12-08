@@ -432,14 +432,20 @@ const spacesSetupCredential = (): Requirement => ({
   note: "Choose \"Custom Scopes\". Spaces costs 5 USD a month per account, with 250 GiB included. Delete the token when the key is created.",
 });
 
+/** A backup credential of a standby: the main cluster's value, not one of its own. */
+const sameAsMain = (r: Requirement): Requirement => ({ ...r, note: `The same as in the main cluster (standby.of): the copies are made from its backups.${r.note ? ` ${r.note}` : ""}` });
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
   const backups = !!p && (p.mysql.length > 0 || p.postgres.length > 0);
+  // A standby makes its copies from the main cluster's backups, so it needs the same keys and password; its own
+  // bucket (cloudflare_setup, spaces_setup) would be the wrong one. Seen on 2026-12-08: apply of a standby stopped.
+  const copies = !backups && !!spec.standby?.databases.length;
   const cloudflare = cloudflareCredentials(spec);
   return [
     ...deployCredentials(spec),
     ...(p?.storage ? [storageCredential(spec.provider)] : []),
-    ...(backups ? backupCredentials() : []),
+    ...(backups ? backupCredentials() : copies ? backupCredentials().map(sameAsMain) : []),
     ...appCredentials(spec),
     ...cloudflare,
     ...(backups || cloudflare.length ? [cloudflareSetupCredential()] : []),
