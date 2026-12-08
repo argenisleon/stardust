@@ -33,7 +33,7 @@ Los clústeres con nodos en varios proveedores quedan fuera: un disco de Digital
 - **Vultr no tiene etiquetas en los discos.** El controlador nombra cada disco como su volumen, así que stardust le hace usar el prefijo `stardust-<clúster>-pvc`, y `destroy` encuentra los discos del clúster por ese nombre.
 - **La llave** (`STARDUST_CSI_TOKEN`) es la de otro usuario de Vultr, con `block storage`, `instances` y `VFS: list, read` (el controlador lista los sistemas de archivos antes de crear un disco). El controlador llama a Vultr desde los nodos, así que *Access Control* debe permitir sus direcciones. Al instalar los discos, `apply` las lista; hay que añadirlas a mano, y otra vez cuando se añadan o reemplacen nodos. Hasta entonces las reclamaciones quedan en `Pending`.
 - **El controlador pregunta al servicio de metadatos** de Vultr en qué región corre, así que usa la red del nodo.
-- **Sin vigía de nodos apagados** ([más abajo](#vigía-de-nodos-apagados)): solo conoce DigitalOcean. Si un nodo se apaga, Kubernetes suelta sus discos a los 6 minutos.
+- **El [vigía de nodos apagados](#vigía-de-nodos-apagados)** pregunta a Vultr desde el agente 0.1.12, con la llave de los discos (que ya puede leer las instancias), y corre solo en el plano de control, que es desde donde Vultr acepta esa llave.
 
 **Probado el 7 de diciembre de 2026** en `ewr` ([vultr.md](vultr.md#probado)): un disco se creó, se conectó y se escribió en 15 s; pasó a otro nodo con sus datos; se amplió en caliente de 1 a 2 GiB en 68 s; un Redis de la plataforma cambió de nodo con su disco en 19 s; y `destroy` encontró los 3 discos por su nombre y los borró. Falta lo de las fases 2 y 4 (`rollout`, un nodo apagado, bases de datos con copias) y las regiones con HDD.
 
@@ -204,6 +204,16 @@ Desde el agente 0.1.8, con `platform.storage`, corre `stardust-node-guard` en el
 - Cuando el nodo vuelve a responder, quita la marca (solo la suya).
 
 Solo puede leer y cambiar las marcas de los nodos. Un clúster creado antes lo recibe con `platform --yes` (o `platform_plan` y `platform_apply`).
+
+En **Vultr** hace lo mismo desde el agente 0.1.12, preguntando por la instancia con la etiqueta del nodo: solo `stopped` cuenta como apagada. Probado el 7 de diciembre de 2026 en `ewr`, con MySQL en un nodo de trabajo:
+
+| Paso | Resultado |
+|---|---|
+| Apagar el servidor del nodo de MySQL (`halt`) | Nodo marcado a los 94 s; MySQL listo en el otro nodo a los 123 s, con sus 6 filas |
+| Encender el servidor | No volvió: seguía con la ISO de Talos conectada y arrancó el instalador ([vultr.md](vultr.md#cómo-arranca-un-nodo)) |
+| Desconectar la ISO a mano | Nodo en `Ready` y sin la marca a los 23 s |
+
+En Vultr tarda más en marcar que en DigitalOcean (94 s frente a 42 s): la instancia tarda en figurar como `stopped` después del `halt`.
 
 ## Problemas encontrados
 
