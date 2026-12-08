@@ -109,7 +109,9 @@ function vultr(key: string, request: Request, pause = RATE_LIMIT.ms): Call {
     const text = res.text;
     if (!res.ok) {
       const why = (() => { try { return (JSON.parse(text) as { error?: string }).error ?? text; } catch { return text; } })();
-      throw new SpecError(`Vultr answered ${method} ${path.split("?")[0]}: HTTP ${res.status} ${why}`.trim());
+      // Seen on 2026-12-07: after many users made in one day, Vultr refused new ones for hours.
+      const later = limited(res.status, text) ? " Vultr limits how many users an account makes: it may refuse for hours after many in a day. What was made is kept; run it again later." : "";
+      throw new SpecError(`Vultr answered ${method} ${path.split("?")[0]}: HTTP ${res.status} ${why}`.trim() + later);
     }
     return (text ? JSON.parse(text) : undefined) as T;
   };
