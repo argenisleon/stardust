@@ -13,4 +13,4 @@ pools:
     count: 2
 providers:
   digitalocean:
-    sshKeys: ["12345678"]   # the ID or fingerprint of any SSH key in your account
+    sshKeys: ["12345678"]   # optional: an SSH key of your account; without it the cluster makes its own, which nobody uses

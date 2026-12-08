@@ -3,7 +3,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import { CATALOG } from "../catalog.js";
 import { pingKey } from "../monitor/check.js";
-import { Name, SpecError } from "../spec.js";
+import { Ipv4Cidr, Name, SpecError } from "../spec.js";
 
 /**
  * The witness: a small machine in a provider where neither cluster is, which
@@ -27,6 +27,11 @@ const WitnessSchema = z.object({
     provider: z.enum(WITNESS_PROVIDERS),
     region: z.string().min(1),
     /**
+     * Where the witness is managed from (this computer's addresses). Only vultr_setup uses them: a new
+     * Vultr user allows no address, so they go in the Access Control of the witness's user.
+     */
+    adminCidrs: z.array(Ipv4Cidr).min(1).optional(),
+    /**
      * Answers the DNS of a zone delegated to it, for the traffic of standby
      * clusters (traffic/witness.ts): `zone` holds the domains of the apps;
      * `nameserver` is the host name, outside the zone, that points to the witness.
@@ -35,11 +40,19 @@ const WitnessSchema = z.object({
     /**
      * Keeps the metrics of the clusters that send them (platform.telemetry of
      * their specs) and shows them in Grafana (telemetry.ts): `disk` GiB of a
-     * volume of their own, kept `retention` days.
+     * volume of their own, kept `retention` days. `alerts` tells by the
+     * witness's channels when a node, volume, database or pod is in trouble
+     * (alerts.ts), with these thresholds.
      */
     telemetry: z.object({
       disk: z.number().int().min(10).max(1000).default(20),
       retention: z.number().int().min(7).max(3650).default(30),
+      alerts: z.object({
+        enabled: z.boolean().default(true),
+        diskPercent: z.number().int().min(50).max(99).default(85),
+        memoryPercent: z.number().int().min(50).max(99).default(90),
+        restarts: z.number().int().min(1).max(100).default(3),
+      }).strict().default({}),
     }).strict().optional(),
   }).strict().refine((w) => !w.telemetry || w.provider === "digitalocean", { message: "telemetry is only available on DigitalOcean for now", path: ["telemetry"] }),
 }).strict();

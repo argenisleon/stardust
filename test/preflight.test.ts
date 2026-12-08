@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import type { Fetch } from "../src/check.js";
-import { checkEverything, checkPrerequisites, missingTools, type Probe } from "../src/preflight.js";
+import { checkBeforePlan } from "../src/plan-checks.js";
+import { checkEverything, checkPrerequisites, type Probe } from "../src/preflight.js";
 import { parseSpec } from "../src/spec.js";
 import { parseWitness } from "../src/witness/spec.js";
 
@@ -43,14 +44,31 @@ test("a program that is not installed is found before any machine is created", a
   assert.equal(byName(results, "kubectl")!.status, "failed");
   assert.match(byName(results, "kubectl")!.detail, /STARDUST_KUBECTL/);
 
-  assert.deepEqual(await missingTools({}, installed), []);
-  const missing = await missingTools({ STARDUST_TOFU: "/opt/tofu" }, notInstalled("/opt/tofu"));
-  assert.equal(missing.length, 1);
-  assert.match(missing[0]!, /OpenTofu: Not found \('\/opt\/tofu'\)/);
-
   // A program that is there but exits with an error is still installed.
   const failing: Probe = async () => { throw new Error("exit code 1"); };
-  assert.deepEqual(await missingTools({}, failing), []);
+  assert.ok((await checkPrerequisites(spec(), {}, web(() => undefined).fetchFn, failing)).every((r) => r.status === "ok"));
+});
+
+test("plan refuses for the same things check finds, in its one message, and not for a check that could not be made", async () => {
+  const env = { VULTR_API_KEY: "k", STARDUST_TOFU: "/opt/tofu" };
+  const fine = web(() => undefined).fetchFn;
+  await assert.rejects(
+    checkBeforePlan(spec(), false, env, fine, notInstalled("/opt/tofu")),
+    /Not planned: 1 of what check tries would make apply fail[\s\S]*OpenTofu: failed\. Not found \('\/opt\/tofu'\)[\s\S]*--skip-check/,
+  );
+  const apps = "apps: [{ name: web, image: ghcr.io/acme/web:1, port: 80 }]";
+  const noImage = web((url) => (url.includes("/manifests/") ? { status: 404 } : undefined)).fetchFn;
+  await assert.rejects(checkBeforePlan(spec("vultr", apps), false, env, noImage, installed), /image ghcr\.io\/acme\/web:1: failed/);
+  // The registry does not answer: nothing is known of the image, so plan goes on and says it was not tried.
+  const down: Fetch = async (url, init) => {
+    if (String(url).includes("ghcr.io")) throw new Error("fetch failed");
+    return fine(url, init);
+  };
+  const lines = await checkBeforePlan(spec("vultr", apps), false, env, down, installed);
+  assert.match(lines.join("\n"), /image ghcr\.io\/acme\/web:1: not tried\. Could not check it: fetch failed/);
+  // Skipped: no program is looked for either.
+  const never: Probe = async () => assert.fail("a program was run");
+  assert.match((await checkBeforePlan(spec(), true, {}, fine, never))[0]!, /nothing tried \(skip-check\)/);
 });
 
 test("every image of the apps is looked up, public ones too, and one pinned to a digest is not", async () => {
@@ -120,10 +138,11 @@ test("Google Cloud needs the Talos image in the project, under the name the spec
   assert.equal(byName(await checkPrerequisites(s, { GOOGLE_CREDENTIALS: key }, google(403).fetchFn, installed), name), undefined, "it cannot tell without the permission");
 });
 
-test("a check that cannot be made warns and lets the others run", async () => {
+test("a check that cannot be made says so, as those of the credentials do, and lets the others run", async () => {
   const down: Fetch = async () => { throw new Error("getaddrinfo ENOTFOUND api.hetzner.cloud"); };
   const results = await checkPrerequisites(spec("hetzner"), { HCLOUD_TOKEN: "t" }, down, installed);
-  assert.equal(byName(results, "Talos image in Hetzner")!.status, "warning");
+  assert.equal(byName(results, "Talos image in Hetzner")!.status, "failed");
+  assert.match(byName(results, "Talos image in Hetzner")!.detail, /^Could not check it: /);
   assert.equal(byName(results, "kubectl")!.status, "ok");
 });
 
@@ -152,27 +171,8 @@ test("the MCP plan stops before OpenTofu runs when a program apply needs is not 
   try {
     const out = (await client.callTool({ name: "plan", arguments: { spec: readFileSync("examples/digitalocean-small.yaml", "utf8") } })) as { isError?: boolean; content: { text: string }[] };
     assert.equal(out.isError, true);
-    assert.match(out.content[0]!.text, /OpenTofu: Not found \('stardust-no-such-tofu'\)/);
-    assert.match(out.content[0]!.text, /kubectl: Not found \('stardust-no-such-kubectl'\).*STARDUST_KUBECTL/);
-  } finally {
-    await client.close();
-  }
-});
-
-test("the MCP plan stops, before reaching the provider, when a program it needs is not installed", async () => {
-  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
-  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
-  const { readFileSync } = await import("node:fs");
-  const { tempDir } = await import("./tmp.js");
-  const client = new Client({ name: "test", version: "1" });
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/TOKEN|PASSWORD|API_KEY/.test(k))) as Record<string, string>;
-  const absent = { STARDUST_TOFU: "stardust-no-such-tofu", STARDUST_KUBECTL: "stardust-no-such-kubectl" };
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--no-env-file", "src/mcp.ts"], env: { ...env, ...absent, STARDUST_HOME: tempDir("stardust-mcp-") } }));
-  try {
-    const out = (await client.callTool({ name: "plan", arguments: { spec: readFileSync("examples/digitalocean-small.yaml", "utf8") } })) as { isError?: boolean; content: { text: string }[] };
-    assert.equal(out.isError, true);
-    assert.match(out.content[0]!.text, /OpenTofu: Not found \('stardust-no-such-tofu'\)/);
-    assert.match(out.content[0]!.text, /kubectl: Not found \('stardust-no-such-kubectl'\)/);
+    assert.match(out.content[0]!.text, /^Not planned: [\s\S]*OpenTofu: failed\. Not found \('stardust-no-such-tofu'\)/);
+    assert.match(out.content[0]!.text, /kubectl: failed\. Not found \('stardust-no-such-kubectl'\).*STARDUST_KUBECTL/);
   } finally {
     await client.close();
   }

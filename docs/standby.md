@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago) y dos nubes distintas. Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Y el 7 de diciembre, [entre dos nubes](#prueba-entre-dos-nubes): el principal en DigitalOcean y el suplente en Vultr. Y el 8, [en Google Cloud](#en-google-cloud-con-el-dns-de-un-testigo). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago). Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -23,6 +23,92 @@ apps:                      # las mismas que A, con los mismos dominios
 ```
 
 A necesita en su spec el puerto de cada base (`inbound`) abierto a los nodos de B. Si falta, `apply` de B dice qué poner.
+
+## Pareja: los dos specs iguales, sin editar nada tras un failover
+
+> **[Probado en DigitalOcean](#prueba-de-la-pareja) el 8 de diciembre de 2026**, entre dos regiones, con PostgreSQL y MySQL: ida y vuelta completa (A → B → A) sin editar ningún spec. Sin probar: entre dos nubes, con `traffic`, con el principal apagado durante el failover, y un `failover` que queda a medias (estos dos últimos solo con pruebas automáticas).
+
+Con `standby`, el archivo dice quién es el suplente, y después de cada `failover` hay que editar los dos specs. Con `pair`, los dos specs llevan lo mismo y ninguno dice quién es el principal: stardust lo lee de los clústeres.
+
+```yaml
+# a.yaml                                  # b.yaml
+platform:                                 platform:
+  storage: true                             storage: true
+  postgres: [{ name: tienda, size: 10 }]    postgres: [{ name: tienda, size: 10 }]
+pair:                                     pair:
+  with: b.yaml                              with: a.yaml
+  databases: [tienda]                       databases: [tienda]
+  traffic: { witness: [testigo.yaml] }      traffic: { witness: [testigo.yaml] }
+```
+
+Las bases de `pair.databases` van en `platform` en los dos specs, con el mismo motor. `traffic` es opcional, igual que en `standby`. Un spec lleva `pair` o `standby`, no los dos.
+
+**Cómo se decide el papel.** `plan` y `apply` miran las bases de la pareja en los dos clústeres:
+
+| Lo que encuentra | Papel de este clúster |
+|---|---|
+| Ninguno de los dos tiene las bases | Principal: el primero que se aplica las crea |
+| El otro las tiene y este no | Suplente: las copia en sincronía |
+| Las de este son copias | Suplente |
+| Las de este aceptan escrituras y el otro no tomó el control | Principal |
+| Las dos aceptan escrituras y el otro tomó el control después (`failover`) | Suplente: borra las suyas, con sus discos, y las copia de nuevo |
+
+`plan` dice el papel antes de aplicar, por ejemplo `Pair with 'a': 'b' stands by ('a' holds the databases)`, y avisa cuando `apply` borraría bases. En ese caso `apply` se niega, sin cambiar nada, salvo con `--replace-databases` (`replaceDatabases` en el MCP).
+
+**El ciclo completo, sin tocar archivos:**
+
+1. `plan` y `apply` de A: queda de principal. Espere a que termine antes de planear B.
+2. `plan` y `apply` de B: crea sus máquinas y se detiene, porque el firewall de A todavía no deja pasar a los nodos de B.
+3. `plan` y `apply` de A otra vez: solo cambia su firewall. A sigue en marcha.
+4. `plan` y `apply` de B otra vez: copia las bases y queda de suplente.
+5. `failover b.yaml`: B pasa a principal. No se edita ningún spec.
+6. Cuando A responde, `plan` y `apply --replace-databases` de A, tal como está: queda de suplente. `plan` avisa que borra sus bases de antes del failover, y sin esa opción `apply` se niega.
+
+**El puerto de las bases se abre solo.** Con `standby` hay que escribir en el spec del principal las líneas de `inbound` con las direcciones de los nodos del suplente. Con `pair`, cada `plan` y cada `rollout` lee las direcciones de los nodos del otro clúster y abre a ellas el puerto de las bases de la pareja (30432 para PostgreSQL, 30306 para MySQL), en los dos sentidos. Por eso los pasos 2 a 4: las direcciones de B no existen hasta que B se crea. Si el otro clúster cambia de nodos, el siguiente `plan` de este actualiza las direcciones. Las reglas de `inbound` que el spec ya tenga se conservan.
+
+**Cuando no puede saberlo, se niega y no cambia nada:**
+
+- Este clúster no responde.
+- El otro no responde y este no tiene todavía las bases: crearlas vacías podría dejar dos principales.
+- Los dos tienen bases que aceptan escrituras y ninguno tomó el control del otro.
+- Las bases del otro son copias de las de este, y este ya no las tiene: haga `failover` al otro primero.
+
+Si el otro no responde pero este ya es el principal, sigue y lo avisa. En `plan`, un papel que no se puede leer es solo un aviso: el plan de las máquinas se muestra igual, porque puede ser lo que hace falta para recuperar el clúster.
+
+**Un `failover` que quedó a medias** (promovió las bases y falló al arrancar las apps o al mover a los visitantes) se repite con el mismo spec y termina lo que faltaba.
+
+**Límites:**
+
+- Los dos clústeres se despliegan desde la misma carpeta, como con `standby`: stardust lee el otro con el estado que dejó su `apply` allí.
+- Desde otro lugar (el gateway del equipo, GitHub Actions) stardust no ve el otro clúster y decide solo con las bases de este. Es correcto una vez que el suplente ya tiene sus copias; el primer `apply` de cada clúster hágalo desde la carpeta de los dos. Un `plan` hecho desde allí conserva las direcciones del otro clúster que dejó el último `apply`, así que no cierra el puerto.
+- Si el autoscaler del suplente pone la copia de una base en un nodo nuevo, el principal no lo deja pasar hasta su siguiente `plan` y `apply`. El monitor avisa de la réplica sin sincronía.
+- La copia toma el tamaño de disco y las instancias que la base tiene en el spec del principal.
+- Un Redis no se copia: cada spec lleva el suyo.
+- Sin probar: pasar de `standby` a `pair` en clústeres que ya corren.
+- Para pasar de `standby` a `pair`: en el spec del suplente, ponga las bases en `platform` y cambie `standby: { of: ... }` por `pair: { with: ... }`; en el del principal, agregue `pair`. No cambia nada en los clústeres.
+
+### Prueba de la pareja
+
+En DigitalOcean, el 8 de diciembre de 2026: `pr-a` en nyc3 y `pr-b` en tor1, cada uno con 1 nodo de control y 2 de trabajo, PostgreSQL `tienda` (2 instancias) y MySQL `ventas`, una app web y una de fondo. Los dos specs con `pair` y sin ninguna línea de `inbound`. Ningún archivo se editó en toda la prueba.
+
+| Paso | Resultado |
+|---|---|
+| `plan` y `apply` de A | `plan` dijo que A era el principal. Creado en 8 min, con sus bases y sus dos apps |
+| `plan` y `apply` de B | `plan` dijo que B quedaba de suplente. Creó las máquinas en 7 min y se detuvo: el firewall de A no dejaba pasar a sus nodos, y decía repetir A |
+| `plan` y `apply` de A otra vez | El plan solo cambiaba el firewall (1 recurso). 1 min; A siguió en marcha |
+| `plan` y `apply` de B otra vez | Sin cambios de máquinas. Copió las dos bases en 6 min; la app de fondo quedó parada |
+| Datos | 100 filas de PostgreSQL y 5 de MySQL escritas en A estaban en B a los 3 s; B rechazó una escritura |
+| `failover a.yaml` | Se negó: A ya era el principal |
+| `failover b.yaml` | 111 s. Paró las apps de A, promovió las dos bases y arrancó la app de fondo de B. B aceptó escrituras (150 y 7 filas) |
+| `plan` y `apply` de A, sin tocar su spec | `plan` dijo que A quedaba de suplente y que borraría sus bases con sus discos. Sin cambios de máquinas. En 4 min 17 s borró las dos bases viejas y las copió de B: 150 y 7 filas |
+| `failover a.yaml` (el regreso) | 73 s. A aceptó escrituras (175 y 8 filas) |
+| `plan` y `apply` de B, sin tocar su spec | B quedó de suplente en 5 min 27 s: borró sus bases, que ya habían sido promovidas una vez, y las copió de A: 175 y 8 filas |
+| `destroy` de los dos | 1 min cada uno: 14 recursos y 3 discos borrados en cada clúster. En la cuenta no quedó ninguna máquina, disco ni firewall de la prueba |
+
+Lo que encontró, y se cambió:
+
+- **Un MySQL que ya había sido promovido no podía volver a ser suplente.** Se encontró al escribir las pruebas automáticas, antes de la nube: `apply` lo veía como una copia y se negaba. Ahora lo reemplaza, como al de PostgreSQL. El último paso de la tabla lo comprueba.
+- **El primer `apply` de un clúster de pareja avisaba sin motivo** que los puertos podían responder solo en las direcciones privadas y pedía aplicar otra vez. Buscaba `kube-proxy` antes de que existiera; el clúster ya arranca con esa opción. Ya no avisa.
 
 ## Qué hace `apply` de B
 
@@ -87,6 +173,8 @@ Cuando A vuelve a responder, puede quedar como suplente de B en lugar de destrui
 
 El `apply` de A encuentra sus bases de antes del failover, que aceptan escrituras y no pueden seguir a B. Si la base de B tiene la marca de que tomó el control de A, **las borra junto con sus discos** y las copia otra vez desde B. Lo que A haya escrito después del failover se pierde. Solo pasa si A no respondía durante el failover y sus apps volvieron a escribir; el `plan` de A lo avisa antes.
 
+Como eso no se puede deshacer, `apply` solo borra con `--replace-databases` (`replaceDatabases: true` en el MCP). Sin la opción se niega antes de tocar las máquinas, nombra las bases y no cambia nada; con el mismo id de plan y la opción, sigue. Las pruebas de abajo son anteriores a esta opción (2026-12-08): hoy esos `apply` de A la necesitan.
+
 Sin esa marca no borra nada y se detiene. También se detiene si la toma de control de A es más reciente que la de B: así una marca vieja, de un failover anterior en el otro sentido, no puede borrar la base que hoy es la principal.
 
 Otra opción es destruir A y crear un suplente en otra nube con `standby: { of: b.yaml, ... }`. Su `apply` deja a B de principal.
@@ -123,6 +211,111 @@ En DigitalOcean, el 6 de diciembre de 2026: `dn-a` en nyc3 (principal), `dn-b` e
 Lo que se cambió: el `plan` de un suplente ahora dice que lo escrito en él después del failover se pierde (antes solo decía que borraba la base).
 
 Sin probar: con `traffic: cloudflare` (A queda desactivado en su balanceador tras el failover, y falta comprobar que `apply` lo vuelve a activar como suplente).
+
+### Prueba entre dos nubes
+
+El 7 de diciembre de 2026: el principal `xc-a` en DigitalOcean (`nyc3`) y el suplente `xc-b` en Vultr (`ewr`), cada uno con 1 nodo de control y 2 de trabajo. PostgreSQL `tienda` de 1 GiB con 2 instancias y 100 filas; sin apps ni `traffic`.
+
+| Paso | Resultado |
+|---|---|
+| `apply` del principal, con PostgreSQL | 7 min 45 s |
+| `apply` del suplente en Vultr, hasta tener los nodos | 5 min 4 s |
+| `apply` del suplente, crear la copia | 2 min 40 s; quedó con las 100 filas |
+| Escribir una fila en DigitalOcean | En Vultr al momento; Vultr figura como réplica síncrona (`sync`) del principal |
+| Escribir en Vultr antes del `failover` | Rechazado: solo lee |
+| Apagar los 2 nodos de trabajo del principal y `failover` en Vultr | 142 s; las 101 filas estaban, y aceptó escrituras |
+| `destroy` de los dos, con sus discos | Vultr: 27 recursos y 4 discos. DigitalOcean: 14 recursos y 2 discos en 41 s |
+
+Lo que hubo que hacer a mano, y lo que enseñó:
+
+- **Las direcciones de los nodos de Vultr** hay que permitirlas a la llave de sus discos antes de que el suplente pueda crear la copia ([vultr.md](vultr.md)). `apply` las lista; la copia espera hasta entonces.
+- **El principal necesita 2 instancias** de la base. Se creó con 1, y stardust no cambia las instancias de una base que ya existe: se subió a 2 en el clúster con `kubectl`.
+- **Aplicar el suplente mientras el principal se está creando** falla con un aviso que decía "este clúster" cuando hablaba del principal. Ahora nombra al principal y dice que se espere a su `apply`.
+- **`destroy` del principal apagado** dice que se use `restore-state` y después `destroy`, y así funcionó. Un `destroy` cortado a medias dejó la carpeta sin su estado; `restore-state` lo recuperó de la copia en disco.
+
+#### Con apps, visitantes y la vuelta
+
+El mismo día, el caso completo: `xd-a` en DigitalOcean (`nyc3`) y `xd-b` en Vultr (`ewr`), cada uno con un balanceador delante de 2 nodos de trabajo, la app `hello` en `tienda2.stardust-prueba.goliiive.com` sobre PostgreSQL `tienda`, y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`).
+
+| Paso | Resultado |
+|---|---|
+| `apply` del suplente en Vultr: copia, app, certificado copiado y zona al testigo | Todo en un `apply`; el DNS quedó apuntando al principal |
+| Apagar los 3 servidores del principal | El DNS del testigo pasó a Vultr a los 26 s |
+| Visitar la app en Vultr antes del `failover` | 200 por HTTPS, con el certificado del dominio; escribir en la base, rechazado |
+| `failover` en Vultr | 139 s; las 100 filas estaban y aceptó 50 más |
+| El dominio por un resolver público (1.1.1.1) | Apunta a Vultr y responde 200 con certificado válido |
+| Encender el principal viejo | Su API volvió a los 70 s; el DNS siguió en Vultr |
+| La vuelta: `apply` de Vultr como principal y del viejo como suplente suyo | 33 s y 2 min 39 s; borró su base vieja con sus discos y copió las 150 filas; el DNS sigue en Vultr, con DigitalOcean de respaldo |
+| `destroy` de los dos y del testigo | DigitalOcean: 15 recursos y 2 discos. Vultr: 33 recursos y 2 discos. Nada quedó en ninguna de las dos nubes ni en Cloudflare |
+
+Lo que enseñó:
+
+- **El balanceador de Vultr no respondía**: el firewall permitía su dirección pública, que no es desde donde llega a los nodos. Corregido ([vultr.md](vultr.md)).
+- **Let's Encrypt da 5 certificados por semana para un mismo dominio.** Las pruebas anteriores los habían gastado con `tienda.stardust-prueba…`, y el principal se quedó sin certificado; el suplente lo dijo ("the main cluster has no certificate yet"). Se siguió con otro nombre. En una prueba repetida, cambie de nombre de dominio.
+- **El comando `apps` no actualizaba el spec aplicado** que el suplente compara: tras cambiar el dominio con `apps`, el suplente dijo que el principal no servía ese dominio hasta que se hizo un `apply` completo del principal. Arreglado después: `apps` y `platform` dejan su sección en el spec aplicado (probado en un clúster solo: el dominio nuevo quedó en el spec aplicado; no se repitió con un suplente).
+- **Aplicar el suplente mientras el principal se aplica** falla al leer su estado. Hay que esperar a que termine.
+
+#### Con MySQL y los avisos del testigo
+
+El mismo día: `xm-a` en DigitalOcean (`nyc3`) con MySQL `ventas`, `xm-b` en Vultr (`ewr`) como su suplente, y los dos con `monitor: { witness: testigo.yaml }`, un testigo en DigitalOcean (`sfo3`) que avisa por ntfy. El clúster de Vultr se desplegó con los usuarios y llaves que crea `vultr_setup` ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)), no con llaves hechas a mano.
+
+| Paso | Resultado |
+|---|---|
+| Crear el testigo | 2 min 34 s |
+| `apply` del principal con MySQL, y abrir su puerto 30306 a los 3 nodos de Vultr (`inbound`) | 4 min 18 s y 41 s |
+| `apply` del suplente: MySQL `ventas` como copia en sincronía | La copia quedó con las 10 filas. Antes se detuvo 5 minutos con el disco en `Pending`: ver abajo |
+| `monitor` en los dos | 4 s cada uno |
+| Apagar el MySQL del suplente | Aviso "xm-b: sin sincronía" a los 17 s: `MySQL ventas: no recibe de xm-a/ventas` |
+| Encenderlo de nuevo | "xm-b: resuelto" a los 54 s |
+| Apagar los 3 servidores del principal | "xm-b: sin sincronía" a los 45 s; "xm-a: no responde" a los 2 min 46 s |
+| `failover` en Vultr | 113 s; las 10 filas estaban y aceptó otra. Un minuto después, "xm-b: resuelto" |
+| `destroy` del suplente con su disco | 27 recursos y 1 disco, tras el arreglo de abajo |
+| `destroy` del principal apagado | Se negó: no puede leer el estado de un clúster que no responde. Con `restore-state` antes, sí |
+
+Lo que enseñó:
+
+- **`apply` decía que Vultr ya permitía todos los nodos, y no permitía ninguno.** En un clúster nuevo, las máquinas existen antes de que los nodos se registren; `apply` no leyó ninguno y lo dio por hecho. El disco de MySQL quedó en `Pending` con `Unauthorized IP address`. Ahora `apply` espera a los nodos del spec (hasta 3 minutos) y, si faltan, lo avisa y dice que se llame a `vultr_setup_plan`.
+- **`destroy` no podía listar los discos** con la llave que creó `vultr_setup`: su usuario solo permitía los nodos, y `destroy` llama a Vultr desde la computadora. Ahora ese usuario permite también las direcciones de `adminCidrs`.
+- **El principal no avisó** de que se quedó sin réplica durante los 23 s que el MySQL del suplente estuvo apagado: su revisión de cada minuto no cayó en ese intervalo. Avisó el suplente.
+- **Un principal apagado no se puede destruir sin `restore-state`**: `destroy` lo dice.
+
+Repetido después con dos clústeres nuevos (`xn-a` y `xn-b`), ya con los arreglos, para lo que la primera vez no se llegó a comprobar:
+
+| Paso | Resultado |
+|---|---|
+| `vultr-setup --yes` antes del primer `apply` | El usuario de discos nació permitiendo las direcciones de `adminCidrs` |
+| Primer `apply` en Vultr | Permitió solo las 3 direcciones de los nodos (`Access Control of stardust-xn-b-disks: +…`); el disco de MySQL quedó `Bound` sin ningún paso a mano |
+| Escribir en la copia de Vultr | Rechazada 5 veces de 5 (`mysql` terminó con error; su texto no quedó anotado) y la copia siguió con sus 5 filas; `read_only` y `super_read_only` en 1 |
+| Apagar la copia y escribir en el principal | El primer commit tardó 6,1 s (la espera a la réplica) y el siguiente menos de 1 s: el principal no se detiene |
+| Encender la copia | A los 18 s tenía las mismas 8 filas y el principal volvía a contar una réplica semisíncrona |
+| Destruir el suplente y crearlo de nuevo con el mismo nombre | El `apply` permitió las 3 direcciones nuevas y quitó las 3 de los nodos anteriores |
+| `destroy` del suplente y del principal | A la primera: 27 recursos y 1 disco en Vultr, 14 y 1 en DigitalOcean |
+
+Los tiempos de commit incluyen la llamada por `kubectl exec` (2,4 s con la réplica conectada), así que solo sirven para comparar entre sí.
+
+Sin probar entre dos nubes: `traffic: cloudflare`.
+
+#### En Google Cloud, con el DNS de un testigo
+
+El 8 de diciembre de 2026: el principal `gsa` en Google Cloud (`us-central1`) y el suplente `gsb` en Google Cloud (`us-east1`), cada uno con 1 nodo de control y 2 de trabajo detrás de un balanceador, la app `hello` en `tienda-g.stardust-prueba.goliiive.com` sobre PostgreSQL `tienda` (2 instancias de 10 GiB, copias en R2), y `traffic: { witness: [testigo.yaml] }` con un testigo en DigitalOcean (`sfo3`). Las cuentas de servicio y sus claves las hizo `gcp_setup` ([google-cloud.md](google-cloud.md#gcp_setup-preparar-el-proyecto-sin-pasos-a-mano)).
+
+| Paso | Resultado |
+|---|---|
+| `apply` del principal | Máquinas, volúmenes y PostgreSQL en 7 min 51 s; las apps fallaron por un corte de red de este computador al bajar cert-manager y `apps` las desplegó en 49 s |
+| `apply` del suplente, primera vez | Máquinas en 3 min 29 s; se detuvo porque le faltaban las claves de las copias, que `requirements` no pedía y `credentials` no dejaba guardar (arreglado, abajo) |
+| Abrir el puerto 30432 del principal con `rollout` | 27 s, sin tocar nodos. **Soltó los discos de PostgreSQL del principal** (abajo) |
+| `apply` del suplente, con el principal reparado | 59 s: copia en sincronía (`sync` en el principal), app, certificado copiado y zona en el testigo |
+| Apagar las 3 máquinas del principal (`instances stop`) | El DNS del testigo pasó al suplente a los 26 s |
+| El suplente antes del `failover` | 200 por HTTPS con el certificado del dominio; escribir, rechazado |
+| `failover` | 136 s; las 150 filas estaban y aceptó 50 más |
+| El dominio por un resolver público (1.1.1.1) | Apunta al suplente y responde 200 con certificado válido |
+| `destroy` de los dos y del testigo | 3 min 6 s y 3 min 19 s, a la vez, con sus discos; el testigo en 39 s. Nada quedó en Google, DigitalOcean ni Cloudflare |
+
+Lo que encontró:
+
+- **OpenTofu soltaba los discos de las máquinas de Google.** El controlador de discos los conecta, OpenTofu no los conoce y, en cualquier `apply`, `rollout` o cambio del autoscaler, los quitaba de la máquina. Kubernetes seguía creyéndolos conectados y PostgreSQL daba `Input/output error`. Arreglado (agente 0.1.20): las máquinas de Google ignoran los discos conectados; el plan del principal, con los discos puestos, ya no cambia las máquinas. Para recuperar una base así basta con borrar sus pods: el controlador vuelve a conectar los discos; volvió con sus 100 filas.
+- **Un suplente necesita las claves de copias del principal**, `STARDUST_BACKUP_*` con los mismos valores: hace la copia desde ellas. `requirements` no las pedía si el suplente no tenía bases propias, y `credentials` se negaba a guardarlas. Arreglado: las pide, con la nota de que son las del principal, y no ofrece `cloudflare_setup` ni `spaces_setup`, que crearían otro bucket.
+- Como en las otras nubes, el principal necesita el `inbound` que dice el suplente, y el `apply` del suplente se repite después.
 
 ## Límites
 

@@ -146,6 +146,31 @@ ${clock}`);
   assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, command: [] }"), /command/);
 });
 
+test("an app's own metrics: annotations vmagent reads, a port of their own, or kept out", () => {
+  const pod = (app: string) => find(appManifests(spec(app).apps![0]!, `ghcr.io/acme/shop@${DIGEST}`), "Deployment").spec.template;
+  const same = pod("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: {} }");
+  assert.deepEqual(same.metadata.annotations, { "prometheus.io/scrape": "true", "prometheus.io/port": "3000", "prometheus.io/path": "/metrics" });
+  assert.deepEqual(same.spec.containers[0].ports, [{ containerPort: 3000 }]);
+  // A worker serves them on a port of its own, which the container must declare.
+  const worker = pod("  - { name: jobs, image: ghcr.io/acme/shop, command: [work], metrics: { port: 9100, path: /stats } }");
+  assert.deepEqual(worker.metadata.annotations, { "prometheus.io/scrape": "true", "prometheus.io/port": "9100", "prometheus.io/path": "/stats" });
+  assert.deepEqual(worker.spec.containers[0].ports, [{ name: "metrics", containerPort: 9100 }]);
+  // Off: a port named metrics is not read either.
+  const off = pod("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: { enabled: false } }");
+  assert.deepEqual(off.metadata.annotations, { "prometheus.io/scrape": "false" });
+  assert.equal(pod(shop).metadata.annotations, undefined);
+  assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, metrics: {} }"), /without port needs metrics.port/);
+  assert.doesNotThrow(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, metrics: { enabled: false } }"));
+});
+
+test("the plan of the apps says whose metrics are read, since adding them replaces the replicas once", async () => {
+  const said = (app: string) => previewApps(spec(app), cluster().run);
+  assert.match(await said("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: {} }"), /its metrics read at :3000\/metrics/);
+  assert.match(await said("  - { name: web, image: ghcr.io/acme/shop, command: [w], metrics: { port: 9100, path: /stats } }"), /its metrics read at :9100\/stats/);
+  assert.match(await said("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: { enabled: false } }"), /its metrics not read/);
+  assert.doesNotMatch(await said(shop), /metrics/);
+});
+
 test("the deployer can only change deployments of its namespace", () => {
   const items = deployerManifests() as any[];
   assert.ok(!items.some((i) => i.kind.startsWith("ClusterRole")));
@@ -295,6 +320,24 @@ test("the preview names what would be deleted and changes nothing", async () => 
   assert.match(await previewApps(none, cluster(["Deployment/shop"]).run), /^Cluster 'a' would have no apps\.\nWould DELETE[^\n]*deployment\/shop\./);
   assert.deepEqual(await staleObjects(spec(shop), cluster(["Deployment/shop", "Ingress/shop"]).run), []);
   assert.match(await previewApps(none, cluster().run), /nothing to do/);
+  // Promoting a version: the reviewer sees the image that runs now.
+  const runs = (image: string) => async () => JSON.stringify({ items: [{ kind: "Deployment", metadata: { name: "shop", annotations: { "stardust.dev/image": image } } }] });
+  const changed = await previewApps(spec(shop), runs("ghcr.io/acme/shop:old"));
+  assert.ok(changed.includes("    image changes: it runs ghcr.io/acme/shop:old"), changed);
+  assert.doesNotMatch(await previewApps(spec(shop), runs(spec(shop).apps![0]!.image)), /image changes/);
+});
+
+test("the preview says which plain variables change, and nothing when they are the same", async () => {
+  const app = spec(shop).apps![0]!;
+  const want: Record<string, string> = { ...(app.port !== undefined ? { PORT: String(app.port) } : {}), ...app.env };
+  const runs = (env: Record<string, string>) => async () =>
+    JSON.stringify({ items: [{ kind: "Deployment", metadata: { name: "shop", annotations: { "stardust.dev/image": app.image } }, spec: { template: { spec: { containers: [{ name: "app", env: Object.entries(env).map(([name, value]) => ({ name, value })) }] } } } }] });
+  assert.doesNotMatch(await previewApps(spec(shop), runs(want)), /env changes/);
+  const first = "MODE";
+  const out = await previewApps(spec(shop), runs({ ...want, [first]: "old", GONE: "1" }));
+  assert.ok(out.includes("    env changes: removes GONE; MODE: old -> production"), out);
+  const { [first]: _, ...without } = want;
+  assert.match(await previewApps(spec(shop), runs(without)), new RegExp(`env changes: adds ${first}=`));
 });
 
 test("the workflow pushes the tag the cluster follows and one that never moves", () => {
@@ -337,4 +380,12 @@ test("apply deploys the apps when the spec has the section, or the cluster had a
   assert.equal(appsToApply(none, undefined), false, "a cluster without apps is left alone");
   assert.equal(appsToApply(none, some), true, "removing the section deletes the apps it had");
   assert.equal(appsToApply(undefined, some), false);
+});
+
+test("each branch that is built has a workflow file of its own, so a branch per environment fits in one repository", async () => {
+  const { workflowFile } = await import("../src/apps.js");
+  assert.equal(workflowFile("web"), ".github/workflows/build-web.yml");
+  assert.equal(workflowFile("web", "main"), ".github/workflows/build-web.yml");
+  assert.equal(workflowFile("web", "develop"), ".github/workflows/build-web-develop.yml");
+  assert.equal(workflowFile("web", "release/1.x"), ".github/workflows/build-web-release-1.x.yml");
 });

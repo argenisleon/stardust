@@ -58,7 +58,7 @@ test("only what the spec creates is asked for", () => {
   const single = byName(spec("", "digitalocean", "[]"), "DIGITALOCEAN_TOKEN").permissions.join(" ");
   const hasLb = Object.keys(compile(spec("", "digitalocean", "[]")).resource).includes("digitalocean_loadbalancer");
   assert.equal(single.includes("load_balancer"), hasLb, "load balancer permissions only with a load balancer");
-  assert.ok(!single.includes("ssh_key"), "no SSH keys in the spec");
+  assert.ok(single.includes("ssh_key: create, read, delete"), "no SSH keys in the spec: the cluster makes its own");
   assert.ok(byName(spec("providers: { digitalocean: { sshKeys: ['123'] } }"), "DIGITALOCEAN_TOKEN").permissions.includes("ssh_key: read"));
   assert.deepEqual(names(spec()), ["DIGITALOCEAN_TOKEN"], "no platform and no apps: one token");
 });
@@ -66,7 +66,7 @@ test("only what the spec creates is asked for", () => {
 test("volumes need their own token, and databases the backup storage", () => {
   assert.deepEqual(names(spec("platform: { storage: true }")), ["DIGITALOCEAN_TOKEN", "STARDUST_CSI_TOKEN"]);
   const dbs = spec("platform: { storage: true, postgres: [{ name: blog }] }");
-  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION"]);
+  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION", "STARDUST_CLOUDFLARE_SETUP_TOKEN", "STARDUST_DO_SPACES_SETUP_TOKEN"]);
   assert.equal(byName(dbs, "STARDUST_CSI_TOKEN").kept, "cluster");
   assert.ok(byName(dbs, "STARDUST_BACKUP_REGION").optional);
 });
@@ -80,10 +80,17 @@ test("apps ask for the registry token only as optional, and the secrets password
   assert.match(byName(withSecrets, "STARDUST_SECRETS_PASSWORD").purpose, /secrets\/web\.env/);
 });
 
+test("on Google Cloud, a deploy without load balancers asks for publicIpAdmin, and one with them for loadBalancerAdmin alone", () => {
+  const roles = (pools: string) => byName(spec("", "gcp", pools), "GOOGLE_CREDENTIALS").permissions;
+  assert.deepEqual(roles("[{ name: web, count: 2 }]"), ["roles/compute.instanceAdmin.v1", "roles/compute.securityAdmin", "roles/compute.publicIpAdmin"]);
+  const withLb = roles("[{ name: web, count: 2, loadBalancer: { ports: [{ listen: 80, target: 30080 }] } }]");
+  assert.ok(withLb.includes("roles/compute.loadBalancerAdmin") && !withLb.includes("roles/compute.publicIpAdmin"), withLb.join(", "));
+});
+
 test("each provider asks for its own credentials, with how to limit them", () => {
   assert.deepEqual(names(spec("", "hetzner")), ["HCLOUD_TOKEN"]);
   assert.match(byName(spec("", "hetzner"), "HCLOUD_TOKEN").note!, /project only for this cluster/);
-  assert.deepEqual(names(spec("", "vultr")), ["VULTR_API_KEY"]);
+  assert.deepEqual(names(spec("", "vultr")), ["VULTR_API_KEY", "STARDUST_VULTR_SETUP_KEY"]);
   assert.match(byName(spec("", "vultr"), "VULTR_API_KEY").note!, /Access Control/);
   assert.deepEqual(names(spec("", "gcp")), ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT"]);
   assert.equal(byName(spec("", "gcp"), "GOOGLE_PROJECT").secret, false);
@@ -103,9 +110,11 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   const { witnessRequirements } = await import("../src/requirements.js");
   const witness = [
     ...(["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!),
-    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30 } })[0]!,
+    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30, alerts: { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 } } })[0]!,
   ];
-  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...witness]) {
+  const vultrDisks = requirements(spec("platform: { storage: true }", "vultr"));
+  assert.equal(vultrDisks.find((r) => r.name === "STARDUST_CSI_TOKEN")!.create, "https://my.vultr.com/settings/#settingsapi");
+  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...vultrDisks, ...witness]) {
     for (const p of r.permissions) assert.ok(doc.includes(`\`${p}\``), `${r.name}: ${p} is not in docs/tokens.md`);
   }
 });
@@ -125,7 +134,7 @@ test("Cloudflare is asked for only with traffic or monitor on cloudflare, with t
   assert.ok(!names(spec()).includes("STARDUST_CLOUDFLARE_TOKEN"));
   assert.ok(!names(spec("monitor: { witness: testigo.yaml }")).includes("STARDUST_CLOUDFLARE_TOKEN"));
   const monitor = spec("monitor: cloudflare");
-  assert.deepEqual(names(monitor).filter((n) => /CLOUDFLARE|MONITOR/.test(n)), ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT", "STARDUST_MONITOR_FROM", "STARDUST_MONITOR_TO"]);
+  assert.deepEqual(names(monitor).filter((n) => /CLOUDFLARE|MONITOR/.test(n)), ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT", "STARDUST_MONITOR_FROM", "STARDUST_MONITOR_TO", "STARDUST_CLOUDFLARE_SETUP_TOKEN"]);
   assert.match(byName(monitor, "STARDUST_CLOUDFLARE_TOKEN").permissions.join(";"), /Workers Scripts: Edit/);
   assert.doesNotMatch(byName(monitor, "STARDUST_CLOUDFLARE_TOKEN").permissions.join(";"), /Load Balanc/);
 });
@@ -136,4 +145,20 @@ test("a witness asks for its provider's token with the reserved address, and the
   assert.match(list[0]!.permissions.join(";"), /reserved_ip: create, read, update, delete/);
   assert.deepEqual(list.filter((r) => !r.optional).map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
   assert.equal(witnessRequirements({ name: "t", provider: "vultr", region: "ewr" })[0]!.name, "VULTR_API_KEY");
+});
+
+test("a standby asks for the main cluster's backup keys, which make its copies, and not for a bucket of its own", () => {
+  const b = parseSpec(`
+name: shop-b
+provider: gcp
+region: us-east1
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: { storage: true }
+standby: { of: a.yaml, databases: [tienda] }`);
+  const names = requirements(b).map((r) => r.name);
+  for (const n of ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD"]) assert.ok(names.includes(n), n);
+  assert.match(requirements(b).find((r) => r.name === "STARDUST_BACKUP_PASSWORD")!.note!, /same as in the main cluster/);
+  assert.ok(!names.includes("STARDUST_CLOUDFLARE_SETUP_TOKEN") && !names.includes("STARDUST_DO_SPACES_SETUP_TOKEN"));
 });

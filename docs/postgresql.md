@@ -129,6 +129,25 @@ Cómo se comporta:
 - **Volver a A tras promover B** es lo mismo de antes: borrar la base en A y crearla como réplica de B, ahora con `--sync` en sentido contrario.
 - **Por qué no `dataDurability: preferred`**: CloudNativePG no lo admite con réplicas de fuera del clúster. La prioridad `FIRST` con la réplica local detrás da el mismo efecto.
 
+## Cambiar las instancias
+
+Las instancias de una base que ya existe siguen al spec: cambie `instances` y ejecute `apply`, o `platform --yes` (con el agente, `platform_plan` y `platform_apply`). Sirve para dar a una base creada con una instancia la segunda que exige un [clúster suplente](standby.md).
+
+- Cada instancia va en un nodo distinto: pedir más instancias que nodos fuera del plano de control se rechaza antes de cambiar nada.
+- Una base que un suplente sigue en sincronía no baja de 2: se niega y lo dice.
+- El disco no cambia con `size`: sigue siendo el que se creó.
+
+Probado en DigitalOcean (`nyc3`) el 7 de diciembre de 2026, con una base de 1 GiB y 100 filas en un clúster de 2 nodos `web`:
+
+| Paso | Resultado |
+|---|---|
+| De 1 a 2 instancias con `platform --yes` | 68 s; la segunda instancia en el otro nodo, las 100 filas, presupuesto de interrupción activado y la marca `safe-to-evict` en los dos pods |
+| Repetirlo sin cambios | "already there", sin tocar nada |
+| De 2 a 1 | 15 s; las 100 filas |
+| El spec aplicado | Quedó con `instances: 2`, y un `plan` después no mostró cambios |
+
+Sin probar: con un suplente siguiéndola (la negativa a bajar de 2 solo está en las pruebas automáticas), y de 2 a 3.
+
 ## Decisiones
 
 - **Retención de 30 días**, como en la copia diaria. Una base restaurada usa otra ruta, y el complemento no limpia las rutas anteriores (incidencia 1253): se borran a mano.

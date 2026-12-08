@@ -19,7 +19,7 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 2. Stardust lo traduce a los tipos de máquina de cada proveedor y genera la configuración de OpenTofu.
 3. Escalar es cambiar el YAML: `count` para escalado horizontal, `size` para vertical.
 4. Nada cambia en la nube hasta `apply` o `rollout --run`, que solo aceptan un plan ya revisado.
-5. Un clúster en marcha se cambia con `rollout`, que lo mantiene en línea.
+5. Un clúster en marcha se cambia con `rollout`, que lo mantiene en línea. `apply` se niega a un plan que cambia de golpe máquinas que ya corren, salvo con `--allow-offline` ([qué más se niega a hacer](docs/flujo-usuario.md#lo-que-apply-se-niega-a-hacer)).
 
 **Un clúster por proveedor.** Cada clúster vive en un solo proveedor y región. Para estar en varios proveedores se crea un clúster en cada uno (un archivo de especificación por clúster) y el tráfico se reparte entre ellos con DNS o un balanceador delante. Así cada clúster es más simple, no hay latencia entre nubes dentro de un clúster y el diseño es compatible con Cluster API si stardust lo adopta más adelante.
 
@@ -105,11 +105,15 @@ pools:
         - { listen: 443, target: 30443 }
 ```
 
+Vultr tiene su guía, con lo probado y sus límites: [`docs/vultr.md`](docs/vultr.md).
+
 Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud.
 
-La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. Un [clúster suplente](docs/standby.md) (`standby` en su spec) mantiene esas copias solo, toma el lugar del principal con `failover` y puede tener Cloudflare delante de los dos. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder; vive en Cloudflare o en un [testigo](docs/witness.md) en un tercer proveedor.
+La sección opcional `inbound` abre más puertos en todos los nodos, cada uno solo a las direcciones que se indiquen: `inbound: [{ port: 30432, note: "Réplica en B", from: ["198.51.100.4/32"] }]`. La usa la [réplica síncrona](docs/postgresql.md#réplica-síncrona-en-otro-clúster) de PostgreSQL entre clústeres. Un [clúster suplente](docs/standby.md) (`standby` en su spec) mantiene esas copias solo, toma el lugar del principal con `failover` y puede tener Cloudflare delante de los dos. Con [`pair`](docs/standby.md#pareja-los-dos-specs-iguales-sin-editar-nada-tras-un-failover) en los dos specs, ninguno dice quién es el principal: stardust lo lee de los clústeres y un `failover` no obliga a editar archivos. El [monitor](docs/monitor.md) avisa por correo si una de esas réplicas se desconecta o si un clúster deja de responder; vive en Cloudflare o en un [testigo](docs/witness.md) en un tercer proveedor.
 
 La sección opcional `apps` declara las aplicaciones que corren en el clúster, con su dominio, recursos y réplicas; el clúster despliega cada imagen nueva que GitHub Actions sube. `apply` las despliega después de las máquinas. Vea [docs/apps.md](docs/apps.md) ([probado en DigitalOcean](docs/apps.md#prueba-en-digitalocean)).
+
+Para tener **prueba y producción**, cada ambiente es un clúster con su spec en su carpeta. `env-new` crea uno a partir de otro y `env-diff` dice en qué difieren; `credentials: { infisical: staging }` dice de qué ambiente de Infisical toma sus tokens cada uno. Vea [docs/ambientes.md](docs/ambientes.md).
 
 | Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
 |---|---|---|---|---|
@@ -163,34 +167,53 @@ bun run mcp
 | `estimate` | Costo mensual estimado | No |
 | `scale` | Especificación nueva, costo antes y después, diagrama con los nodos afectados | No |
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
-| `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
-| `check` | Prueba, solo leyendo, todo lo que el despliegue necesita: cada token contra su proveedor, que exista la imagen de cada app, la clave SSH (DigitalOcean) o la imagen de Talos (Hetzner, Google Cloud), y que OpenTofu y kubectl estén instalados | No |
-| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` | No |
+| `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora. Con `showLink`, devuelve el enlace para mostrarlo en vez de pedir al cliente que abra la página (para un cliente que la rechaza solo, como `claude -p`) | No |
+| `check` | Prueba, solo leyendo, todo lo que el despliegue necesita: cada token contra su proveedor, que exista la imagen de cada app, una clave de `sshKeys` (DigitalOcean) o la imagen de Talos (Hetzner, Google Cloud), y que OpenTofu y kubectl estén instalados | No |
+| `cloudflare_setup_plan` / `cloudflare_setup_apply` | Con un token de Cloudflare que crea tokens, crea el de Cloudflare y el bucket de R2 con su llave para las copias, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-de-cloudflare)) | **Sí** |
+| `spaces_setup_plan` / `spaces_setup_apply` | Con un token de DigitalOcean de Spaces, crea el bucket de las copias en Spaces y una llave limitada a él, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-la-llave-de-spaces)) | **Sí** |
+| `gcp_setup_plan` / `gcp_setup_apply` | Con la sesión de `gcloud` de la persona, prepara el proyecto de Google Cloud: lo crea si falta, enlaza la facturación, activa las APIs, sube la imagen de Talos, crea el rol a medida del autoscaler y las cuentas de servicio con solo sus roles y sus claves, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-prepare-el-proyecto-de-google)) | **Sí** |
+| `vultr_setup_plan` / `vultr_setup_apply` | Con una llave de Vultr que administra usuarios, crea los usuarios de despliegue, autoescalado y discos con solo sus permisos, sus llaves, mantiene su *Access Control* (las direcciones de los nodos tras cada `apply`) y añade a su política lo que el spec pida después, en dos pasos. Con el spec de un testigo en Vultr, crea su usuario y su llave ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-usuarios-de-vultr)) | **Sí** |
+| `app_secrets` | Nombres de las variables secretas de cada app (nunca los valores), del archivo cifrado o de Infisical, y las que faltan según un `.env.example` o según otro ambiente (`like`) | No |
+| `environment_new` | Escribe el spec de otro ambiente (producción a partir de prueba) en su propia carpeta, y dice lo que queda por decidir ([docs/ambientes.md](docs/ambientes.md)) | No |
+| `environment_diff` | En qué difieren dos ambientes: el spec, los nombres de sus variables secretas y lo que comparten por error | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
-| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; se guardan cifradas en el repositorio | No |
-| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, los avisos del spec y el costo mensual. No empieza si falta OpenTofu o kubectl. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps o un suplente, el archivo | No |
-| `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
-| `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
+| `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
+| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio. Acepta `showLink` como `credentials` | No |
+| `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps, un suplente o una pareja, el archivo. Con `pair`, dice si el clúster quedaría de principal o de suplente. Antes prueba lo mismo que `check` (credenciales, imágenes de las apps, la imagen de Talos, OpenTofu y kubectl), y no planifica si algo haría fallar `apply` (`skipCheck` lo salta); trae los avisos del spec y termina con el costo mensual | No |
+| `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron. Se niega, sin cambiar nada, a un plan que cambia de golpe máquinas que ya corren (salvo con `allowOffline`), a borrar las bases de un clúster que perdió una conmutación (salvo con `replaceDatabases`) y a un plan de Vultr con la imagen de Talos de hace más de una hora | **Sí** |
+| `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables de `env` con su valor antes y después, nombres de las secretas, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
-| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis) falta instalar, con un identificador | No |
+| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis, telemetría) falta instalar o cambió, como la lista numerada de pasos que `platform_apply` ejecuta en orden, y las instancias de un PostgreSQL que cambiaron en el spec, con un identificador | No |
 | `database_backups` | Copias de las bases PostgreSQL o MySQL que se pueden recuperar | No |
 | `database_backup` | Guarda una copia completa de una base ahora | No (no cambia datos) |
 | `database_restore_plan` | Qué crearía restaurar una copia en una base **nueva**, y su costo, con un identificador | No |
 | `database_restore` | Crea esa base nueva con los datos de la copia; nunca escribe sobre otra | **Sí** |
-| `platform_apply` | Instala lo que falta con ese identificador; nunca borra una base de datos ni un Redis | **Sí** |
+| `platform_apply` | Instala lo que falta, y da a un PostgreSQL existente las instancias del spec, con ese identificador; nunca borra una base de datos ni un Redis | **Sí** |
 | `rollout_plan` | Pasos para cambiar un clúster en marcha sin salir de línea, o por qué no se puede | No |
 | `rollout_run` | Ejecuta esos pasos, nodo por nodo | **Sí** |
-| `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador | No |
-| `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace | **Sí** |
+| `failover_plan` | Qué haría convertir el clúster en espera en el principal, con un identificador. Con `pair`, se niega si ya es el principal | No |
+| `failover` | Lo hace con ese identificador: promueve las copias, arranca las apps, manda las visitas; no se deshace. Con `pair` no cambia ningún spec | **Sí** |
 | `monitor_plan` / `monitor_apply` | Vigilar desde fuera que las réplicas sigan al día (o dejar de vigilar), en dos pasos | **Sí** |
-| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
+| `cache_plan` / `cache_apply` | Crear o cambiar la cache: la imagen de Talos guardada en la cuenta del proveedor, de la que arrancan los clústeres que la nombran (`cache: <archivo>`) sin subir una cada uno y, con `registry`, una máquina que guarda copia de las imágenes de contenedores que bajan los nodos. Con plan y costo; solo DigitalOcean por ahora | **Sí** |
+| `cache_fill` | Con una cache con registro y un clúster en marcha: hace que el registro baje y guarde todas las imágenes que tienen los nodos de ese clúster, para que redesplegarlo no dependa de los registros de origen | No |
+| `cache_remove_plan` / `cache_remove` | Borrar la cache, en dos pasos; dice qué clústeres desplegados desde ahí la usan | **Sí** |
+| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo. `witness_apply` se niega a un plan que borra el volumen de las métricas, salvo con `deleteMetrics` | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
-| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)) | No |
+| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` (el testigo además avisa si un nodo, volumen, base o pod tiene problemas) ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
 | `telemetry_open` | Sirve el Grafana del testigo en esta computadora y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
+| `status` | Cómo está el clúster ahora: nodos (y si el vigía marcó una máquina apagada), apps y bases con sus réplicas listas, y los pods que no están bien, con el motivo | No |
+| `power_on_plan` / `power_on` | Qué máquinas del clúster están apagadas en el proveedor, y encenderlas con ese identificador | **Sí** (`power_on`) |
+| `backups_remove_plan` / `backups_remove` | Tras `destroy`: qué hay en el bucket de Spaces de los backups, y borrarlo con su llave, en dos pasos | **Sí** (`backups_remove`) |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
+| `access_list` | Quién tiene un token del gateway, con su rol en cada clúster y hasta cuándo ([docs/acceso-remoto.md](docs/acceso-remoto.md)) | No |
+| `access_grant` | Da a una persona un token del gateway con un rol por clúster (`viewer`, `deployer`, `operator`): guarda su hash en `stardust-access.yaml` y muestra el token una vez en una página local | No (escribe ese archivo) |
+| `access_revoke` | Quita el token de una persona de `stardust-access.yaml`; deja de valer cuando el gateway lee la rama | No (escribe ese archivo) |
+| `access_second_person` | Activa (o quita) en un clúster que quien aplica un plan por el gateway no pueda ser quien lo hizo | No (escribe ese archivo) |
+
+**Gateway para el equipo.** `stardust gateway <copia del repositorio> --branch main` sirve estas mismas herramientas por HTTP a quien tenga un token, solo las que su rol permite, más `gateway_info` (quién es, sus roles y los specs del repositorio). Guarda los ids de plan en disco, limita los intentos con tokens que no valen y puede exigir que aplique una persona distinta de la que hizo el plan (`access_second_person`). Las rutas son del repositorio, despliega lo que está en la rama y nunca escribe en ella; crear o borrar máquinas, `failover`, las credenciales y el testigo quedan solo en el ordenador del dueño. Ver [docs/acceso-remoto.md](docs/acceso-remoto.md).
 
 El repositorio es también un plugin de Claude Code: incluye el servidor MCP y dos skills. [`stardust-design`](skills/stardust-design/SKILL.md) guía el diseño (requisitos, especificación, diagrama y costo), sin credenciales. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guía el despliegue: pide los tokens con solo los permisos que el spec necesita, en una página local y nunca en el chat, los comprueba, planifica, muestra el costo y aplica solo con la aprobación del usuario (ver [docs/flujo-usuario.md](docs/flujo-usuario.md); los permisos de cada token, en [docs/tokens.md](docs/tokens.md)).
 
@@ -207,7 +230,7 @@ Qué está probado en nubes reales, y qué no todavía: [`docs/pruebas.md`](docs
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no permite importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **Google Cloud:** la imagen de Talos subida una vez al proyecto; vea [`docs/google-cloud.md`](docs/google-cloud.md).
 - **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o stardust las toma de Infisical, con los tokens, si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/tokens.md#credenciales-en-infisical).
-- **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
+- **DigitalOcean:** nada más que el token. DigitalOcean pide una llave SSH en las imágenes propias aunque Talos no usa SSH: sin `providers.digitalocean.sshKeys`, el clúster crea una propia que nadie usa y `destroy` la borra.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde la fábrica de imágenes de Talos.
 
 ## Dónde vive el estado

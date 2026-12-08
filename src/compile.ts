@@ -1,5 +1,7 @@
-import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
+import { ADDONS, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
+import { cacheImageName, MIRROR_VAR } from "./cache/spec.js";
+import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
 type Obj = Record<string, unknown>;
 
@@ -32,6 +34,17 @@ const lbIp: Record<Provider, (l: Lb) => string> = {
 };
 
 const ipOf = (n: Node) => nodeIp[n.provider](n);
+/** Only what comes through that load balancer, in a Vultr firewall rule; nothing for the other sources. */
+const vultrSource = (s: Source): Obj => {
+  if (s.kind !== "lb") return {};
+  const balancer = `vultr_load_balancer.${s.lb.key}.id`;
+  return {
+    source: `\${${balancer}}`,
+    // Vultr answers "loadbalancer" where its id was given, which would replace the rule on every plan.
+    // Another load balancer still replaces it.
+    lifecycle: { ignore_changes: ["source"], replace_triggered_by: [balancer] },
+  };
+};
 const isStatic = (s: Source) => s.kind === "cidr" || s.kind === "any";
 
 /**
@@ -51,6 +64,19 @@ const restartCapped = (spec: Spec): boolean => {
 };
 
 /** The kubelet settings every node shares. */
+/**
+ * containerd unpacks an image without flushing it to the disk, so a machine that loses power in the
+ * minutes after a pull keeps the image with files full of zeros: its containers then end with code 139
+ * or "exec format error", and Kubernetes never pulls it again. Seen on Vultr on 2026-12-07 (a halt, and
+ * the reboot of detaching the ISO): the disk controller stopped, and no disk attached or detached.
+ * With this, containerd flushes the file system when a pull ends, before saying the image is there.
+ */
+const CRI_SYNC = {
+  path: "/etc/cri/conf.d/20-customization.part",
+  op: "create",
+  content: "[plugins.'io.containerd.cri.v1.images']\n  image_pull_with_sync_fs = true\n",
+};
+
 function kubeletPatch(spec: Spec): Obj {
   // Lets metrics-server reach kubelets over verified TLS.
   const kubelet: Obj = { extraArgs: { "rotate-server-certificates": "true" } };
@@ -115,8 +141,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       .filter((r) => r.sources.length > 0);
 
   // ---- Talos image ---------------------------------------------------------
-  if (used.includes("vultr") || used.includes("digitalocean")) {
-    res("talos_image_factory_schematic", "this", { schematic: JSON.stringify({ customization: {} }) });
+  if (used.includes("vultr") || (used.includes("digitalocean") && !spec.cache)) {
+    res("talos_image_factory_schematic", "this", { schematic: SCHEMATIC });
   }
   const factoryUrls = (name: string, platform: string) =>
     dat("talos_image_factory_urls", name, {
@@ -192,7 +218,14 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
   if (used.includes("vultr")) {
     const mine = nodes.filter((n) => n.provider === "vultr");
     factoryUrls("vultr", "vultr");
-    res("vultr_iso_private", "talos", { url: "${data.talos_image_factory_urls.vultr.urls.iso}" });
+    // The factory answers the download with a redirect to a signed address that lasts an hour, and Vultr
+    // does not follow redirects: plan resolves it (talos-image.ts) and gives it here. The address changes
+    // on every plan, so it is ignored once the image exists; a new Talos version or schematic replaces it.
+    res("terraform_data", "talos_iso", { input: "${data.talos_image_factory_urls.vultr.urls.iso}" });
+    res("vultr_iso_private", "talos", {
+      url: `\${var.${VULTR_ISO_VAR} != "" ? var.${VULTR_ISO_VAR} : data.talos_image_factory_urls.vultr.urls.iso}`,
+      lifecycle: { ignore_changes: ["url"], replace_triggered_by: ["terraform_data.talos_iso"] },
+    });
     // An empty Vultr firewall group denies all inbound traffic, so nodes are closed until rules land.
     res("vultr_firewall_group", "cluster", { description: clusterTag });
     for (const r of rulesFor("vultr")) {
@@ -201,11 +234,14 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           s.kind === "any" ? ["0.0.0.0", 0]
           : s.kind === "cidr" ? [s.cidr.split("/")[0], Number(s.cidr.split("/")[1])]
           : s.kind === "node" ? [ipOf(s.node), 32]
-          : [lbIp.vultr(s.lb), 32];
+          // A Vultr load balancer does not reach the nodes from its public address: the rule names it as its
+          // source (seen on 2026-12-07: with the address, the balancer answered nothing).
+          : ["0.0.0.0", 0];
         const suffix = s.kind === "node" ? s.node.key : s.kind === "lb" ? s.lb.key : s.kind === "any" ? "any" : `cidr_${i}`;
         res("vultr_firewall_rule", `${r.id}_${suffix}`, {
           firewall_group_id: "${vultr_firewall_group.cluster.id}",
           protocol: r.proto, ip_type: "v4", subnet, subnet_size: size, port: String(r.port), notes: r.note,
+          ...vultrSource(s),
         });
       });
     }
@@ -218,6 +254,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         label: n.name,
         firewall_group_id: "${vultr_firewall_group.cluster.id}",
         tags: [clusterTag, n.role, n.group],
+        // apply detaches the ISO once Talos is installed (vultr-iso.ts): that is not a change to undo.
+        lifecycle: { ignore_changes: ["iso_id"] },
       });
     }
     for (const lb of lbs.filter((l) => l.provider === "vultr")) {
@@ -226,7 +264,11 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         label: lb.name,
         forwarding_rules: lb.ports.map((p) => ({ frontend_protocol: "tcp", frontend_port: p.listen, backend_protocol: "tcp", backend_port: p.target })),
         health_check: [{ protocol: "tcp", port: lb.ports[0]!.target }],
-        attached_instances: mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `\${vultr_instance.${n.key}.id}`),
+        // A TCP check has no path, and Vultr answers it empty where the provider expects "/": a change on every plan.
+        lifecycle: { ignore_changes: ["health_check[0].path"] },
+        // Vultr answers the attached servers sorted by id: in node order, every plan would show a change, and the
+        // address of the balancer, unknown during that change, would make every Talos configuration look changed too.
+        attached_instances: `\${sort([${mine.filter((x) => x.group === lb.group && !x.detached).map((n) => `vultr_instance.${n.key}.id`).join(", ")}])}`,
         // Nodes accept whatever comes through the load balancer, so who may use the API is decided here too.
         ...(lb.kind === "api"
           ? { firewall_rules: [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)].map((source) => ({ port: lb.ports[0]!.listen, ip_type: "v4", source })) }
@@ -252,14 +294,20 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       });
     const everywhere = ["0.0.0.0/0", "::/0"];
 
-    factoryUrls("digitalocean", "digital-ocean");
+    if (!spec.cache) factoryUrls("digitalocean", "digital-ocean");
     res("digitalocean_tag", "cluster", { name: clusterTag });
-    res("digitalocean_custom_image", "talos", {
-      name: `${spec.name}-talos-${talosVersion}`,
-      url: "${data.talos_image_factory_urls.digitalocean.urls.disk_image}",
-      regions: [...new Set(mine.map((n) => n.region))],
-      distribution: "Unknown OS",
-    });
+    // With a cache, the image it keeps in the account (cache/); without, one uploaded for this cluster.
+    if (spec.cache) {
+      dat("digitalocean_image", "talos", { name: cacheImageName(talosVersion), source: "user" });
+    } else {
+      res("digitalocean_custom_image", "talos", {
+        name: `${spec.name}-talos-${talosVersion}`,
+        url: "${data.talos_image_factory_urls.digitalocean.urls.disk_image}",
+        regions: [...new Set(mine.map((n) => n.region))],
+        distribution: "Unknown OS",
+      });
+    }
+    const talosImage = spec.cache ? "data.digitalocean_image.talos" : "digitalocean_custom_image.talos";
     res("digitalocean_firewall", "base", {
       name: `${spec.name}-base`,
       tags: ["${digitalocean_tag.cluster.id}"],
@@ -289,10 +337,17 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           }],
         },
       });
-    checkAttached("before", "base", ["digitalocean_custom_image.talos"]);
+    checkAttached("before", "base", [talosImage]);
     const droplets = mine.map((n) => `digitalocean_droplet.${n.key}`);
     checkAttached("base", "base", droplets);
     checkAttached("peers", "peers", droplets);
+    // DigitalOcean asks for an SSH key on a custom image, though Talos has no SSH. Without the user's, one of the
+    // cluster's own that nobody uses: the user uploads nothing (seen in the test with a new user, 2026-12-08).
+    const given = spec.providers.digitalocean?.sshKeys ?? [];
+    if (!given.length) {
+      res("tls_private_key", "do_ssh", { algorithm: "ED25519" });
+      res("digitalocean_ssh_key", "this", { name: `stardust-${spec.name}`, public_key: "${tls_private_key.do_ssh.public_key_openssh}" });
+    }
     for (const n of mine) {
       res("digitalocean_droplet", n.key, {
         name: n.name,
@@ -300,9 +355,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         // A resize changes CPU and RAM only; a grown disk cannot shrink, which would rule out resizing back down.
         resize_disk: false,
         region: n.region,
-        image: "${digitalocean_custom_image.talos.id}",
+        image: `\${${talosImage}.id}`,
         tags: ["${digitalocean_tag.cluster.id}"],
-        ssh_keys: spec.providers.digitalocean?.sshKeys ?? [],
+        ssh_keys: given.length ? given : ["${digitalocean_ssh_key.this.fingerprint}"],
         // The tag-based firewall must exist before the droplet boots.
         depends_on: ["data.digitalocean_firewall.before"],
       });
@@ -322,7 +377,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
 
   // ---- Google Cloud --------------------------------------------------------
   if (used.includes("gcp")) {
-    const zone = spec.providers.gcp?.zone ?? `${spec.region}-a`;
+    const zone = gcpZone(spec.region, spec.providers.gcp?.zone);
     // Google only imports images from its own storage, so the Talos image is uploaded once, out of band.
     const image = spec.providers.gcp?.image ?? `talos-${talosVersion.replace(/\./g, "-")}`;
     // Where Google's load balancers and their health checks connect from.
@@ -358,6 +413,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         allow_stopping_for_update: true,
         boot_disk: [{ initialize_params: [{ image, size: instanceFor("gcp", n.size).diskGb, type: "pd-balanced" }] }],
         network_interface: [{ network, access_config: [{ nat_ip: ipOf(n) }] }],
+        // The disk driver attaches the volumes; without this every apply detached them from under the databases
+        // (seen on 2026-12-08: a rollout that only opened a port left PostgreSQL with I/O errors).
+        lifecycle: { ignore_changes: ["attached_disk"] },
       });
     }
     for (const lb of lbs) {
@@ -374,6 +432,10 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         res("google_compute_health_check", key, { name, tcp_health_check: [{ port: p.target }] });
         res("google_compute_backend_service", key, {
           name, protocol: "TCP", port_name: `tcp${p.target}`, timeout_sec: 300,
+          // Google waits this long before a machine leaves the group, 300 s by default and once per port: past the
+          // 6 minutes OpenTofu waits, so rollout and the autoscaler failed to take a node out (seen on 2026-12-07).
+          // Stardust already drains the node and waits for the balancer before that.
+          connection_draining_timeout_sec: DETACH_SECONDS,
           health_checks: [`\${google_compute_health_check.${key}.id}`],
           backend: [{ group: `\${google_compute_instance_group.${lb.key}.self_link}` }],
         });
@@ -399,6 +461,7 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         network: { kubespan: { enabled: true, advertiseKubernetesNetworks: true } },
       } : {}),
       kubelet: kubeletPatch(spec),
+      files: [CRI_SYNC],
     },
     cluster: {
       discovery: { enabled: true },
@@ -407,7 +470,8 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       // kube-proxy in nftables mode serves node ports only on the primary address, the private one
       // where there is a private network. An inbound port must answer on the public one too; the
       // provider firewall still lets in only the ports and addresses the spec lists.
-      ...(spec.inbound?.length ? { proxy: { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } } } : {}),
+      // A cluster of a pair has it from the start: the port of its databases opens to the other later (pair.ts).
+      ...(spec.inbound?.length || spec.pair ? { proxy: { extraArgs: { "nodeport-addresses": "0.0.0.0/0" } } } : {}),
     },
   };
 
@@ -423,21 +487,29 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
       config_patches: [JSON.stringify(clusterPatch)],
     });
   }
+  // With a cache, one more patch when its registry gives one (cache/registry.ts): the mirrors the node pulls through.
+  const local: Record<string, string> = {};
+  const withMirrors = (patch: string): string[] | string => {
+    if (!spec.cache) return [patch];
+    const name = `patch_${Object.keys(local).length}`;
+    local[name] = patch;
+    return `\${concat([local.${name}], var.${MIRROR_VAR} != "" ? [var.${MIRROR_VAR}] : [])}`;
+  };
   for (const n of nodes) {
     res("talos_machine_configuration_apply", n.key, {
       client_configuration: clientConfig,
       machine_configuration_input: `\${data.talos_machine_configuration.${n.role}.machine_configuration}`,
       node: ipOf(n),
-      config_patches: [JSON.stringify({
+      config_patches: withMirrors(JSON.stringify({
         machine: {
-          install: { disk: CATALOG.providers[n.provider].installDisk },
+          install: { disk: CATALOG.providers[n.provider].installDisk, ...installerOf(n.provider) },
           // On a private network the public address is not on the machine, so Talos must be told it answers there.
           ...(mesh ? {} : { certSANs: [ipOf(n)] }),
           network: { hostname: n.name },
           // Lets the autoscaler match this Kubernetes node to its machine.
           kubelet: { extraArgs: { "provider-id": providerId(spec.name, n.name) } },
         },
-      })],
+      })),
     });
   }
   res("talos_machine_bootstrap", "this", {
@@ -468,10 +540,16 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     terraform: {
       ...(backend ? { backend } : {}),
       required_version: ">= 1.8.0",
-      required_providers: Object.assign({ talos: { source: "siderolabs/talos", version: "~> 0.12" } }, ...used.map((p) => versions[p])),
+      required_providers: Object.assign(
+        { talos: { source: "siderolabs/talos", version: "~> 0.12" } },
+        ...used.map((p) => versions[p]),
+        resource.tls_private_key ? { tls: { source: "hashicorp/tls", version: "~> 4.0" } } : {},
+      ),
     },
     // Credentials and project come from the environment; the location comes from the spec.
-    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: spec.providers.gcp?.zone ?? `${spec.region}-a` } } } : {}),
+    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: gcpZone(spec.region, spec.providers.gcp?.zone) } } } : {}),
+    // The mirrors of the cache's registry come from outside the spec: its address and password exist once it is created.
+    ...(spec.cache ? { variable: { [MIRROR_VAR]: { type: "string", default: "", sensitive: true } }, locals: local } : imageVariables(used)),
     ...(Object.keys(data).length ? { data } : {}),
     resource,
     output: {

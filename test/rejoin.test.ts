@@ -47,7 +47,7 @@ test("failover marks each database it promoted with the cluster it took over fro
 test("the old main cluster's databases go, disks included, when the new main one took over from it", async () => {
   const a = cluster({ tienda: {}, ventas: {} });
   const b = cluster({ tienda: { notes: takenFromA }, ventas: { notes: takenFromA } });
-  const lines = await replaceRetired("a", a.run, { name: "b", run: b.run }, [tienda, ventas], () => {});
+  const lines = await replaceRetired("a", a.run, { name: "b", run: b.run }, [tienda, ventas], () => {}, true);
   assert.equal(lines.length, 2);
   const changes = a.calls.filter((c) => /^(patch|delete)/.test(c));
   assert.deepEqual(changes, [
@@ -65,30 +65,39 @@ test("the old main cluster's databases go, disks included, when the new main one
 test("nothing is deleted without the mark, with a mark for another cluster, or when the copy already follows", async () => {
   const none = (a: ReturnType<typeof cluster>) => !a.calls.some((c) => /^(patch|delete)/.test(c));
   const unmarked = cluster({ tienda: {}, ventas: {} });
-  assert.deepEqual(await replaceRetired("a", unmarked.run, { name: "b", run: cluster({ tienda: {}, ventas: {} }).run }, [tienda, ventas], () => {}), []);
+  assert.deepEqual(await replaceRetired("a", unmarked.run, { name: "b", run: cluster({ tienda: {}, ventas: {} }).run }, [tienda, ventas], () => {}, true), []);
   assert.ok(none(unmarked));
 
   const other = cluster({ tienda: {} });
-  await replaceRetired("a", other.run, { name: "b", run: cluster({ tienda: { notes: { ...takenFromA, [TOOK_OVER]: "c" } } }).run }, [tienda], () => {});
+  await replaceRetired("a", other.run, { name: "b", run: cluster({ tienda: { notes: { ...takenFromA, [TOOK_OVER]: "c" } } }).run }, [tienda], () => {}, true);
   assert.ok(none(other));
 
   const following = cluster({ tienda: { replica: true }, ventas: { notes: { "stardust.dev/cloned": "true" } } });
   const marked = cluster({ tienda: { notes: takenFromA }, ventas: { notes: takenFromA } });
-  await replaceRetired("a", following.run, { name: "b", run: marked.run }, [tienda, ventas], () => {});
+  await replaceRetired("a", following.run, { name: "b", run: marked.run }, [tienda, ventas], () => {}, true);
   assert.ok(none(following));
 
   // A MySQL copy half made by an earlier apply is marked as one: that apply goes on with it.
   const halfway = cluster({ ventas: { notes: { "stardust.dev/replica-of": "b/ventas" } } });
-  await replaceRetired("a", halfway.run, { name: "b", run: marked.run }, [ventas], () => {});
+  await replaceRetired("a", halfway.run, { name: "b", run: marked.run }, [ventas], () => {}, true);
   assert.ok(none(halfway));
 
   const missing = cluster({});
-  assert.deepEqual(await replaceRetired("a", missing.run, { name: "b", run: marked.run }, [tienda, ventas], () => {}), []);
+  assert.deepEqual(await replaceRetired("a", missing.run, { name: "b", run: marked.run }, [tienda, ventas], () => {}, true), []);
 });
 
 test("a newer takeover here keeps this cluster's databases, whatever the other's old mark says", async () => {
   const a = cluster({ tienda: { notes: { [TOOK_OVER]: "b", [TOOK_OVER_AT]: "2026-12-07T10:00:00.000Z" } } });
   const b = cluster({ tienda: { notes: takenFromA } });
-  assert.deepEqual(await replaceRetired("a", a.run, { name: "b", run: b.run }, [tienda], () => {}), []);
+  assert.deepEqual(await replaceRetired("a", a.run, { name: "b", run: b.run }, [tienda], () => {}, true), []);
   assert.ok(!a.calls.some((c) => /^(patch|delete)/.test(c)));
+});
+
+test("a MySQL copy that a failover promoted here goes too, once the other cluster took over back", async () => {
+  // b was promoted on the 6th; a took over back on the 8th, so b's copy is from before that.
+  const promoted = { "stardust.dev/replica-of": "a/ventas", "stardust.dev/cloned": "true", "stardust.dev/promoted": "true", ...takenFromA };
+  const b = cluster({ ventas: { notes: promoted } });
+  const a = cluster({ ventas: { notes: { [TOOK_OVER]: "b", [TOOK_OVER_AT]: "2026-12-08T10:00:00.000Z" } } });
+  assert.equal((await replaceRetired("b", b.run, { name: "a", run: a.run }, [ventas], () => {}, true)).length, 1);
+  assert.ok(b.calls.includes("delete statefulset ventas -n databases --ignore-not-found --wait=true --timeout=10m"));
 });

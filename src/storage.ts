@@ -1,16 +1,20 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { guardManifests } from "./node-guard.js";
+import { diskOf } from "./disks.js";
+import { googleToken, parseServiceAccount } from "./google.js";
+import { guardManifests, type GuardProvider } from "./node-guard.js";
 import { expandNodes, SpecError, type Spec } from "./spec.js";
 
 /**
- * Volumes on DigitalOcean disks, through its CSI driver.
+ * Volumes on the disks of the provider, through its CSI driver: DigitalOcean, Vultr and Google Cloud.
  *
- * Adapted from the manifests of csi-digitalocean v4.22.0: images pinned by
- * digest, its own namespace, no snapshots, and without the container that
- * deletes a file from the node, which Talos does not have or allow to change.
+ * Adapted from the manifests of csi-digitalocean v4.22.0, vultr-csi v0.19.1 and gcp-compute-persistent-disk-csi-driver v1.29.1:
+ * images pinned by digest, its own namespace, no snapshots, and without the
+ * container that deletes a file from the node, which Talos does not have or
+ * allow to change.
  *
- * The disks are not in the OpenTofu state, so destroy looks them up by tag.
+ * The disks are not in the OpenTofu state, so destroy looks them up: by tag on
+ * DigitalOcean, by label on Google Cloud, by the name the driver gives them on Vultr, which has no tags.
  */
 
 type Obj = Record<string, unknown>;
@@ -32,14 +36,122 @@ export const STORAGE = {
 /** Not the tag of the machines: DigitalOcean can drop a tag that was just deleted and created again. */
 export const volumeTag = (cluster: string): string => `stardust-${cluster}-volumes`;
 
+/** How the disks of a cluster are named on Vultr, which is all that tells them from the rest of the account. */
+export const vultrVolumePrefix = (cluster: string): string => `stardust-${cluster}-pvc`;
+/** Sixteen characters of an id after the prefix, so 'shop' never matches the disks of 'shop-pvc'. */
+const vultrVolumeOf = (cluster: string, label: string): boolean =>
+  label.startsWith(`${vultrVolumePrefix(cluster)}-`) && /^[0-9a-f-]{16}$/.test(label.slice(vultrVolumePrefix(cluster).length + 1));
+
+/** What differs between the disk drivers of the providers. */
+interface Flavor {
+  /** In the names of its objects: csi-<id>-controller. */
+  id: string;
+  label: string;
+  driver: string;
+  plugin: string;
+  /** What a class asks the driver for, which on Vultr depends on the disks of the region. */
+  classParameters?: (region: string) => Record<string, string>;
+  provisionerArgs: (cluster: string) => string[];
+  /** The variable the token is given in, and the arguments of the plugin that uses it. */
+  tokenVar: string;
+  /** Where the token goes as a file instead, for drivers that read a key file (the variable then holds its path). */
+  tokenFile?: string;
+  /** More folders of the node that the node plugin needs, as name and path. */
+  nodeHostPaths?: [string, string][];
+  controllerArgs: (cluster: string) => string[];
+  nodeArgs: string[];
+  /** The plugin asks the metadata service of the provider where it runs, which only answers the machine. */
+  controllerOnHostNetwork: boolean;
+  /**
+   * The controller, the only part that calls the provider's API, runs on the control plane: a StatefulSet pod on a
+   * worker that goes down is not recreated, and with it no disk moves. On Vultr it also matters because a key only
+   * works from the addresses its user allows: those of the control plane do not change with the autoscaler.
+   */
+  controllerOnControlPlane: boolean;
+  /** The guard of powered off machines (node-guard.ts), where it knows how to ask about a machine. */
+  guard?: GuardProvider;
+}
+
+const DO_URL = "--url=https://api.digitalocean.com/";
+/** The label the Google Cloud driver puts on the disks of a cluster, which destroy finds them by. */
+const GCP_VOLUME_LABEL = "stardust-volumes";
+const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
+  digitalocean: {
+    id: "do", label: "DigitalOcean", driver: DRIVER, plugin: STORAGE.plugin,
+    provisionerArgs: () => [],
+    tokenVar: "DIGITALOCEAN_ACCESS_TOKEN",
+    controllerArgs: (cluster) => ["--token=$(DIGITALOCEAN_ACCESS_TOKEN)", DO_URL, "--default-volumes-page-size=200", `--do-tag=${volumeTag(cluster)}`],
+    nodeArgs: [DO_URL],
+    controllerOnHostNetwork: false,
+    // Like on Google Cloud: on a worker that goes down it is not recreated, and no disk moves until the guard acts.
+    controllerOnControlPlane: true,
+    guard: "digitalocean",
+  },
+  vultr: {
+    id: "vultr", label: "Vultr", driver: "block.csi.vultr.com",
+    plugin: "docker.io/vultr/vultr-csi:v0.19.1@sha256:e90b94f6eed60ec66cbe4530691c09ee896be7cf40511efa76cb2764ae85bab7",
+    classParameters: (region) => ({ storage_type: "block", disk_type: diskOf("vultr", region)?.type ?? "nvme" }),
+    // The driver names each disk as its volume, and Vultr has no tags: the name is how destroy finds them.
+    provisionerArgs: (cluster) => [`--volume-name-prefix=${vultrVolumePrefix(cluster)}`, "--volume-name-uuid-length=16"],
+    tokenVar: "VULTR_API_KEY",
+    controllerArgs: () => ["--token=$(VULTR_API_KEY)"],
+    nodeArgs: [],
+    controllerOnHostNetwork: true,
+    controllerOnControlPlane: true,
+    guard: "vultr",
+  },
+  gcp: {
+    id: "gcp", label: "Google Cloud", driver: "pd.csi.storage.gke.io",
+    plugin: "registry.k8s.io/cloud-provider-gcp/gcp-compute-persistent-disk-csi-driver:v1.29.1@sha256:d62e125a2a38603d2164d7c2c4680817ca3b90ff2726d1e3f6775ee01e6de394",
+    classParameters: () => ({ type: "pd-balanced" }),
+    provisionerArgs: () => [],
+    tokenVar: "GOOGLE_APPLICATION_CREDENTIALS",
+    tokenFile: "/etc/stardust-csi/key.json",
+    controllerArgs: (cluster) => ["--run-node-service=false", `--extra-labels=${GCP_VOLUME_LABEL}=${cluster}`],
+    nodeArgs: ["--run-controller-service=false"],
+    // Where the disks appear: udev names them by their Google name, which the plugin looks for.
+    nodeHostPaths: [["udev-socket", "/run/udev"], ["sys", "/sys"]],
+    // Both ask the metadata server of the machine for the project, the zone and the machine.
+    controllerOnHostNetwork: true,
+    // A StatefulSet pod on a worker that goes down is never recreated, and with it no disk moves: MySQL stayed
+    // down 30 minutes (seen on 2026-12-07). The control plane does not go away with the autoscaler or a crash.
+    controllerOnControlPlane: true,
+    guard: "gcp",
+  },
+};
+
+const CONTROL_PLANE = "node-role.kubernetes.io/control-plane";
+const onControlPlane = { nodeSelector: { [CONTROL_PLANE]: "" }, tolerations: [{ key: CONTROL_PLANE, operator: "Exists", effect: "NoSchedule" }] };
+
+/** The disk driver of the provider of a spec; refuses the providers that have none yet. */
+function storageFlavor(spec: Spec): Flavor {
+  const flavor = FLAVORS[spec.provider];
+  if (!flavor) throw new SpecError("Volumes are only available on DigitalOcean, Vultr and Google Cloud for now.");
+  return flavor;
+}
+
+/** The driver whose disks the cluster of a folder may have, when its provider has one. */
+const flavorOf = (provider: Spec["provider"] | undefined): Flavor | undefined => (provider ? FLAVORS[provider] : undefined);
+
+/** The credential that creates the machines, by driver: never the one given to the cluster. */
+const DEPLOY_TOKEN: Record<string, string> = { do: "DIGITALOCEAN_TOKEN", vultr: "VULTR_API_KEY", gcp: "GOOGLE_CREDENTIALS" };
+/** What the token of each driver is, in the words of its provider. */
+const TOKEN_KIND: Record<string, { what: string; limited: string }> = {
+  do: { what: "token", limited: "a token" },
+  vultr: { what: "API key", limited: "the key of a user" },
+  gcp: { what: "service account key (JSON)", limited: "the key of a service account" },
+};
+
 /** The token for the cluster: never the one that creates machines, which reaches much more. */
 export function storageToken(spec: Spec, env: Record<string, string | undefined> = process.env): string {
+  const flavor = storageFlavor(spec);
   const nodes = expandNodes(spec);
-  if (nodes.some((n) => n.provider !== "digitalocean")) throw new SpecError("Volumes are only available when every node is on DigitalOcean.");
   if (new Set(nodes.map((n) => n.region)).size > 1) throw new SpecError("Volumes need every node in the same region: a disk cannot move between regions.");
   const token = env[STORAGE.tokenEnv]?.trim();
-  if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a DigitalOcean token limited to volumes; see docs/volumenes.md.`);
-  if (token === env.DIGITALOCEAN_TOKEN?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the same as DIGITALOCEAN_TOKEN. It is kept in the cluster, so it must be a token limited to volumes.`);
+  const deploy = DEPLOY_TOKEN[flavor.id]!;
+  const kind = TOKEN_KIND[flavor.id]!;
+  if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a ${flavor.label} ${kind.what} limited to volumes; see docs/volumenes.md.`);
+  if (token === env[deploy]?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the same as ${deploy}. It is kept in the cluster, so it must be ${kind.limited} limited to volumes.`);
   return token;
 }
 
@@ -48,11 +160,12 @@ const labels = (app: string) => ({ app, "app.kubernetes.io/managed-by": "stardus
 const meta = (name: string) => ({ name, namespace, labels: labels(name) });
 const RBAC = "rbac.authorization.k8s.io";
 
-function storageClass(name: string, reclaimPolicy: string, isDefault: boolean): Obj {
+function storageClass(f: Flavor, region: string, name: string, reclaimPolicy: string, isDefault: boolean): Obj {
   return {
     apiVersion: "storage.k8s.io/v1", kind: "StorageClass",
-    metadata: { name, labels: labels("csi-do"), annotations: { "storageclass.kubernetes.io/is-default-class": String(isDefault) } },
-    provisioner: DRIVER, reclaimPolicy, allowVolumeExpansion: true, volumeBindingMode: "WaitForFirstConsumer",
+    metadata: { name, labels: labels(`csi-${f.id}`), annotations: { "storageclass.kubernetes.io/is-default-class": String(isDefault) } },
+    provisioner: f.driver, reclaimPolicy, allowVolumeExpansion: true, volumeBindingMode: "WaitForFirstConsumer",
+    ...(f.classParameters ? { parameters: f.classParameters(region) } : {}),
   };
 }
 
@@ -62,24 +175,26 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
   const csi = ["storage.k8s.io"];
   const socket = { volumeMounts: [{ name: "socket-dir", mountPath: "/csi" }] };
   const sidecar = (name: string, image: string, args: string[]): Obj => ({ name, image, args: ["--csi-address=/csi/csi.sock", "--v=2", ...args], ...socket });
-  const apiUrl = "--url=https://api.digitalocean.com/";
+  const f = storageFlavor(spec);
+  const csiName = (part: string) => `csi-${f.id}-${part}`;
+  const tokenSecret = csiName("token");
   const hostPath = (name: string, p: string, type: string) => ({ name, hostPath: { path: p, type } });
   const account = (name: string): Obj => ({ apiVersion: "v1", kind: "ServiceAccount", metadata: meta(name) });
   return [
     {
       apiVersion: "v1", kind: "Namespace",
       // The node plugin mounts disks on the node, so it is privileged.
-      metadata: { name: namespace, labels: { ...labels("csi-do"), "pod-security.kubernetes.io/enforce": "privileged" } },
+      metadata: { name: namespace, labels: { ...labels(`csi-${f.id}`), "pod-security.kubernetes.io/enforce": "privileged" } },
     },
-    { apiVersion: "storage.k8s.io/v1", kind: "CSIDriver", metadata: { name: DRIVER, labels: labels("csi-do") }, spec: { attachRequired: true, podInfoOnMount: true } },
+    { apiVersion: "storage.k8s.io/v1", kind: "CSIDriver", metadata: { name: f.driver, labels: labels(`csi-${f.id}`) }, spec: { attachRequired: true, podInfoOnMount: true } },
     // Deleting a claim keeps the disk, and its cost, unless the other class was asked for.
-    storageClass("stardust", "Retain", true),
-    storageClass("stardust-delete", "Delete", false),
-    { apiVersion: "v1", kind: "Secret", metadata: meta("csi-do-token"), type: "Opaque", stringData: { "access-token": token } },
-    account("csi-do-controller"),
-    account("csi-do-node"),
+    storageClass(f, spec.region, "stardust", "Retain", true),
+    storageClass(f, spec.region, "stardust-delete", "Delete", false),
+    { apiVersion: "v1", kind: "Secret", metadata: meta(tokenSecret), type: "Opaque", stringData: { "access-token": token } },
+    account(csiName("controller")),
+    account(csiName("node")),
     {
-      apiVersion: `${RBAC}/v1`, kind: "ClusterRole", metadata: { name: "stardust-csi-do-controller", labels: labels("csi-do-controller") },
+      apiVersion: `${RBAC}/v1`, kind: "ClusterRole", metadata: { name: `stardust-csi-${f.id}-controller`, labels: labels(csiName("controller")) },
       rules: [
         { apiGroups: core, resources: ["persistentvolumes"], verbs: [...read, "create", "delete", "update", "patch"] },
         { apiGroups: core, resources: ["persistentvolumeclaims"], verbs: [...read, "update"] },
@@ -92,41 +207,50 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
       ],
     },
     {
-      apiVersion: `${RBAC}/v1`, kind: "ClusterRoleBinding", metadata: { name: "stardust-csi-do-controller", labels: labels("csi-do-controller") },
-      roleRef: { apiGroup: RBAC, kind: "ClusterRole", name: "stardust-csi-do-controller" },
-      subjects: [{ kind: "ServiceAccount", name: "csi-do-controller", namespace }],
+      apiVersion: `${RBAC}/v1`, kind: "ClusterRoleBinding", metadata: { name: `stardust-csi-${f.id}-controller`, labels: labels(csiName("controller")) },
+      roleRef: { apiGroup: RBAC, kind: "ClusterRole", name: `stardust-csi-${f.id}-controller` },
+      subjects: [{ kind: "ServiceAccount", name: csiName("controller"), namespace }],
     },
     {
-      apiVersion: "apps/v1", kind: "StatefulSet", metadata: meta("csi-do-controller"),
+      apiVersion: "apps/v1", kind: "StatefulSet", metadata: meta(csiName("controller")),
       spec: {
-        serviceName: "csi-do", replicas: 1, selector: { matchLabels: { app: "csi-do-controller" } },
+        serviceName: `csi-${f.id}`, replicas: 1, selector: { matchLabels: { app: csiName("controller") } },
         template: {
-          metadata: { labels: labels("csi-do-controller") },
+          metadata: { labels: labels(csiName("controller")) },
           spec: {
-            priorityClassName: "system-cluster-critical", serviceAccountName: "csi-do-controller",
+            priorityClassName: "system-cluster-critical", serviceAccountName: csiName("controller"),
+            ...(f.controllerOnHostNetwork ? { hostNetwork: true, dnsPolicy: "ClusterFirstWithHostNet" } : {}),
+            ...(f.controllerOnControlPlane ? onControlPlane : {}),
             containers: [
-              sidecar("csi-provisioner", STORAGE.provisioner, ["--default-fstype=ext4"]),
+              sidecar("csi-provisioner", STORAGE.provisioner, ["--default-fstype=ext4", ...f.provisionerArgs(spec.name)]),
               sidecar("csi-attacher", STORAGE.attacher, ["--reconcile-sync=30m", "--timeout=2m"]),
               sidecar("csi-resizer", STORAGE.resizer, ["--timeout=30s", "--handle-volume-inuse-error=false"]),
               {
-                name: "csi-do-plugin", image: STORAGE.plugin,
-                args: ["--endpoint=unix:///csi/csi.sock", "--token=$(DIGITALOCEAN_ACCESS_TOKEN)", apiUrl, "--default-volumes-page-size=200", `--do-tag=${volumeTag(spec.name)}`],
-                env: [{ name: "DIGITALOCEAN_ACCESS_TOKEN", valueFrom: { secretKeyRef: { name: "csi-do-token", key: "access-token" } } }],
-                ...socket,
+                name: csiName("plugin"), image: f.plugin,
+                args: ["--endpoint=unix:///csi/csi.sock", ...f.controllerArgs(spec.name)],
+                ...(f.tokenFile
+                  ? {
+                    env: [{ name: f.tokenVar, value: f.tokenFile }],
+                    volumeMounts: [...socket.volumeMounts, { name: "token", mountPath: path.posix.dirname(f.tokenFile), readOnly: true }],
+                  }
+                  : { env: [{ name: f.tokenVar, valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } }], ...socket }),
               },
             ],
-            volumes: [{ name: "socket-dir", emptyDir: {} }],
+            volumes: [
+              { name: "socket-dir", emptyDir: {} },
+              ...(f.tokenFile ? [{ name: "token", secret: { secretName: tokenSecret, items: [{ key: "access-token", path: path.posix.basename(f.tokenFile) }] } }] : []),
+            ],
           },
         },
       },
     },
     {
-      apiVersion: "apps/v1", kind: "DaemonSet", metadata: meta("csi-do-node"),
+      apiVersion: "apps/v1", kind: "DaemonSet", metadata: meta(csiName("node")),
       spec: {
-        selector: { matchLabels: { app: "csi-do-node" } },
+        selector: { matchLabels: { app: csiName("node") } },
         template: {
           metadata: {
-            labels: labels("csi-do-node"),
+            labels: labels(csiName("node")),
             // Cluster Autoscaler evicts it along with the other pods of a node, and then nothing can unmount their disks.
             annotations: { "cluster-autoscaler.kubernetes.io/enable-ds-eviction": "false" },
           },
@@ -134,36 +258,38 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
             // Also while the node is being emptied or is marked for deletion.
             tolerations: [{ operator: "Exists" }],
             // Only the kubelet and the plugin talk here; nothing needs the Kubernetes API.
-            priorityClassName: "system-node-critical", serviceAccountName: "csi-do-node", automountServiceAccountToken: false, hostNetwork: true,
+            priorityClassName: "system-node-critical", serviceAccountName: csiName("node"), automountServiceAccountToken: false, hostNetwork: true,
             containers: [
               {
                 name: "csi-node-driver-registrar", image: STORAGE.registrar,
-                args: ["--v=2", "--csi-address=/csi/csi.sock", `--kubelet-registration-path=/var/lib/kubelet/plugins/${DRIVER}/csi.sock`],
+                args: ["--v=2", "--csi-address=/csi/csi.sock", `--kubelet-registration-path=/var/lib/kubelet/plugins/${f.driver}/csi.sock`],
                 volumeMounts: [{ name: "plugin-dir", mountPath: "/csi" }, { name: "registration-dir", mountPath: "/registration" }],
               },
               {
                 // Without a token: it only mounts.
-                name: "csi-do-plugin", image: STORAGE.plugin, args: ["--endpoint=unix:///csi/csi.sock", apiUrl],
+                name: csiName("plugin"), image: f.plugin, args: ["--endpoint=unix:///csi/csi.sock", ...f.nodeArgs],
                 securityContext: { privileged: true, allowPrivilegeEscalation: true, capabilities: { add: ["SYS_ADMIN"] } },
                 volumeMounts: [
                   { name: "plugin-dir", mountPath: "/csi" },
                   { name: "pods-mount-dir", mountPath: "/var/lib/kubelet", mountPropagation: "Bidirectional" },
                   { name: "device-dir", mountPath: "/dev" },
+                  ...(f.nodeHostPaths ?? []).map(([name, p]) => ({ name, mountPath: p })),
                 ],
               },
             ],
             volumes: [
               hostPath("registration-dir", "/var/lib/kubelet/plugins_registry/", "DirectoryOrCreate"),
-              hostPath("plugin-dir", `/var/lib/kubelet/plugins/${DRIVER}`, "DirectoryOrCreate"),
+              hostPath("plugin-dir", `/var/lib/kubelet/plugins/${f.driver}`, "DirectoryOrCreate"),
               hostPath("pods-mount-dir", "/var/lib/kubelet", "Directory"),
               hostPath("device-dir", "/dev", ""),
+              ...(f.nodeHostPaths ?? []).map(([name, p]) => hostPath(name, p, "Directory")),
             ],
           },
         },
       },
     },
     // Lets go of the disks of a machine that is powered off, instead of after 6 minutes.
-    ...guardManifests("csi-do-token"),
+    ...(f.guard ? guardManifests(tokenSecret, f.guard) : []),
   ];
 }
 
@@ -175,26 +301,58 @@ export function attachedTo(list: string, nodes: string[]): string[] {
 
 const markerFile = (dir: string) => path.join(dir, "storage.json");
 
-/** Written before installing, so that destroy looks for disks even when the cluster does not answer. */
-export async function markStorage(dir: string, cluster: string): Promise<void> {
-  await writeFile(markerFile(dir), JSON.stringify({ cluster }));
+type StorageProvider = Spec["provider"];
+interface Marker {
+  cluster: string;
+  /** Missing in the folders written before Vultr had volumes: DigitalOcean. */
+  provider?: StorageProvider;
 }
 
-async function markedCluster(dir: string): Promise<string | undefined> {
+/** Written before installing, so that destroy looks for disks even when the cluster does not answer. */
+export async function markStorage(dir: string, cluster: string, provider: StorageProvider = "digitalocean"): Promise<void> {
+  await writeFile(markerFile(dir), JSON.stringify({ cluster, provider }));
+}
+
+async function marker(dir: string): Promise<Marker | undefined> {
   const raw = await readFile(markerFile(dir), "utf8").catch(() => "");
-  return raw ? (JSON.parse(raw) as { cluster: string }).cluster : undefined;
+  // SAFETY: written by markStorage.
+  return raw ? (JSON.parse(raw) as Marker) : undefined;
+}
+
+const markedCluster = async (dir: string): Promise<string | undefined> => (await marker(dir))?.cluster;
+
+/** Where the disks of the cluster of a folder are: what was written when they were installed, else the provider of its spec. */
+export async function storageProvider(dir: string, spec?: Spec): Promise<StorageProvider> {
+  return (await marker(dir))?.provider ?? spec?.provider ?? "digitalocean";
 }
 
 /** Whether volumes were installed from this folder, by apply, platform or storage. */
 export const storageInstalled = async (dir: string): Promise<boolean> => (await markedCluster(dir)) !== undefined;
 
+/**
+ * What the user must still do for the disks to work, or "". On Vultr the driver calls the API from the
+ * nodes, and a key only works from the addresses its user allows: until they are there, claims stay
+ * Pending. Never fails: a cluster that does not answer gets the advice without the addresses.
+ */
+export async function storageAdvice(spec: Spec, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
+  // With the setup key, apply allows the nodes itself (vultr-setup.ts).
+  if (spec.provider !== "vultr" || env.STARDUST_VULTR_SETUP_KEY?.trim()) return "";
+  // The controller, the only part that calls Vultr, runs on the control plane (controllerOnControlPlane).
+  const out = await run(["get", "nodes", "-l", CONTROL_PLANE, "-o", "jsonpath={.items[*].status.addresses[?(@.type==\"InternalIP\")].address}", "--request-timeout=20s"]).catch(() => "");
+  const addresses = out.split(/\s+/).filter(Boolean).sort().map((a) => `${a}/32`);
+  const which = addresses.length ? addresses.join(", ") : "the address of every control plane node";
+  return `The disk controller calls Vultr from the control plane: in Access Control of the Vultr user of ${STORAGE.tokenEnv}, allow ${which}. Until then no disk is created (claims stay Pending). Nodes the autoscaler adds need nothing; a control plane node replaced does. If stardust made that user (vultr-setup), run vultr-setup instead: it allows them.`;
+}
+
 export async function installStorage(spec: Spec, dir: string, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
   const token = storageToken(spec, env);
-  await markStorage(dir, spec.name);
+  await markStorage(dir, spec.name, spec.provider);
   await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: storageManifests(spec, token) }));
-  await run(["rollout", "status", "statefulset/csi-do-controller", "-n", namespace, "--timeout=5m"]);
-  await run(["rollout", "status", "daemonset/csi-do-node", "-n", namespace, "--timeout=5m"]);
-  return "Volumes are ready. Claims use the class 'stardust', which keeps the disk when the claim is deleted; 'stardust-delete' deletes it.";
+  const { id } = storageFlavor(spec);
+  await run(["rollout", "status", `statefulset/csi-${id}-controller`, "-n", namespace, "--timeout=5m"]);
+  await run(["rollout", "status", `daemonset/csi-${id}-node`, "-n", namespace, "--timeout=5m"]);
+  const advice = await storageAdvice(spec, run, env);
+  return `Volumes are ready. Claims use the class 'stardust', which keeps the disk when the claim is deleted; 'stardust-delete' deletes it.${advice ? `\n${advice}` : ""}`;
 }
 
 export interface Volume {
@@ -211,8 +369,87 @@ export interface VolumeApi {
   forget?(): Promise<void>;
 }
 
-/** Volumes of the cluster, through the DigitalOcean API. */
-export function volumeApi(cluster: string, env: Record<string, string | undefined> = process.env, request: typeof fetch = fetch): VolumeApi {
+interface VultrBlock {
+  id: string;
+  label: string;
+  size_gb: number;
+}
+
+/** Volumes of the cluster on Vultr, told from the rest of the account by the name the driver gave them. */
+function vultrVolumeApi(cluster: string, env: Record<string, string | undefined>, request: typeof fetch): VolumeApi {
+  const key = env[STORAGE.tokenEnv]?.trim() || env.VULTR_API_KEY?.trim();
+  const call = async (method: string, rest: string) => {
+    if (!key) throw new Error(`${STORAGE.tokenEnv} is not set`);
+    const res = await request(`https://api.vultr.com/v2/blocks${rest}`, { method, headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok && !(method === "DELETE" && res.status === 404)) throw new Error(`Vultr answered HTTP ${res.status} about volumes`);
+    return res;
+  };
+  return {
+    async list() {
+      const found: VultrBlock[] = [];
+      for (let cursor = ""; ; ) {
+        // SAFETY: the shape of the list of blocks of the Vultr API v2; anything else is refused below.
+        const body = (await (await call("GET", `?per_page=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`)).json()) as { blocks?: VultrBlock[]; meta?: { links?: { next?: string } } };
+        if (!Array.isArray(body.blocks)) throw new Error("Vultr answered something unexpected about volumes");
+        found.push(...body.blocks);
+        cursor = body.meta?.links?.next ?? "";
+        if (!cursor) break;
+      }
+      return found.filter((b) => vultrVolumeOf(cluster, b.label)).map((b) => ({ id: b.id, name: b.label, size_gigabytes: b.size_gb }));
+    },
+    async remove(id) {
+      await call("DELETE", `/${id}`);
+    },
+  };
+}
+
+interface GoogleDisk {
+  name: string;
+  sizeGb: string;
+  zone: string;
+}
+
+/** Volumes of the cluster on Google Cloud, by the label its driver puts on them; the id is zone/name. */
+function googleVolumeApi(cluster: string, env: Record<string, string | undefined>, request: typeof fetch): VolumeApi {
+  const text = env[STORAGE.tokenEnv]?.trim() || env.GOOGLE_CREDENTIALS?.trim();
+  const call = async (method: string, rest: string) => {
+    const key = text ? parseServiceAccount(text) : `${STORAGE.tokenEnv} is not set`;
+    if (typeof key === "string") throw new Error(key);
+    const project = env.GOOGLE_PROJECT?.trim() || key.project_id;
+    if (!project) throw new Error("GOOGLE_PROJECT is not set");
+    const token = await googleToken(key, request);
+    const res = await request(`https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(project)}${rest}`, { method, headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok && !(method === "DELETE" && res.status === 404)) throw new Error(`Google answered HTTP ${res.status} about disks`);
+    return res;
+  };
+  return {
+    async list() {
+      const filter = encodeURIComponent(`labels.${GCP_VOLUME_LABEL}=${cluster}`);
+      const found: GoogleDisk[] = [];
+      for (let page = ""; ; ) {
+        // SAFETY: the shape of disks.aggregatedList of the Compute Engine API v1; anything else is refused below.
+        const body = (await (await call("GET", `/aggregated/disks?filter=${filter}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`)).json()) as { items?: Record<string, { disks?: GoogleDisk[] }>; nextPageToken?: string };
+        if (typeof body.items !== "object") throw new Error("Google answered something unexpected about disks");
+        for (const scope of Object.values(body.items)) found.push(...(scope.disks ?? []));
+        page = body.nextPageToken ?? "";
+        if (!page) break;
+      }
+      return found.map((d) => ({ id: `${d.zone.split("/").pop()}/${d.name}`, name: d.name, size_gigabytes: Number(d.sizeGb) }));
+    },
+    async remove(id) {
+      const [zone, name] = id.split("/");
+      await call("DELETE", `/zones/${zone}/disks/${name}`);
+    },
+  };
+}
+
+/** Volumes of the cluster, through the API of its provider. */
+export function volumeApi(cluster: string, env: Record<string, string | undefined> = process.env, request: typeof fetch = fetch, provider: StorageProvider = "digitalocean"): VolumeApi {
+  if (provider === "gcp") return googleVolumeApi(cluster, env, request);
+  return provider === "vultr" ? vultrVolumeApi(cluster, env, request) : digitalOceanVolumeApi(cluster, env, request);
+}
+
+function digitalOceanVolumeApi(cluster: string, env: Record<string, string | undefined>, request: typeof fetch): VolumeApi {
   const token = env[STORAGE.tokenEnv]?.trim() || env.DIGITALOCEAN_TOKEN?.trim();
   const call = async (method: string, rest: string) => {
     if (!token) throw new Error(`${STORAGE.tokenEnv} is not set`);
@@ -245,9 +482,9 @@ export function volumeApi(cluster: string, env: Record<string, string | undefine
 
 export type VolumeChoice = "keep" | "delete" | undefined;
 
-export const describeVolumes = (volumes: Volume[]): string => {
+export const describeVolumes = (volumes: Volume[], usdPerGib = STORAGE.usdPerGib): string => {
   const gib = volumes.reduce((sum, v) => sum + v.size_gigabytes, 0);
-  return [...volumes.map((v) => `- ${v.name} (${v.size_gigabytes} GiB)`), `Together they cost about ${(gib * STORAGE.usdPerGib).toFixed(2)} USD per month.`].join("\n");
+  return [...volumes.map((v) => `- ${v.name} (${v.size_gigabytes} GiB)`), `Together they cost about ${(gib * usdPerGib).toFixed(2)} USD per month.`].join("\n");
 };
 
 /**
@@ -260,17 +497,20 @@ export async function guardVolumes(
 ): Promise<() => Promise<string>> {
   const nothing = async () => "";
   const marked = await markedCluster(dir);
-  const cluster = marked ?? (spec && expandNodes(spec).some((n) => n.provider === "digitalocean") ? spec.name : undefined);
+  const provider = await storageProvider(dir, spec);
+  // A folder marked before Vultr had volumes is DigitalOcean's.
+  const flavor = flavorOf(provider) ?? FLAVORS.digitalocean!;
+  const cluster = marked ?? (spec && flavorOf(spec.provider) ? spec.name : undefined);
   if (!cluster) return nothing;
   if (!marked) {
     // Volumes may have been installed from another computer.
     // A raw request: "get csidriver" first asks the API what kinds it has, which
     // --request-timeout does not cover, and hangs when the cluster is gone.
-    const installed = await run(["get", "--raw", `/apis/storage.k8s.io/v1/csidrivers/${DRIVER}`, "--request-timeout=20s"])
+    const installed = await run(["get", "--raw", `/apis/storage.k8s.io/v1/csidrivers/${flavor.driver}`, "--request-timeout=20s"])
       .then((out) => out.trim() !== "", (err: Error) => (/NotFound|not found/i.test(err.message) ? false : undefined));
     if (installed === false) return nothing;
   }
-  const api = (opts.api ?? ((c) => volumeApi(c)))(cluster);
+  const api = (opts.api ?? ((c) => volumeApi(c, undefined, undefined, provider)))(cluster);
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let volumes: Volume[];
   try {
@@ -283,7 +523,7 @@ export async function guardVolumes(
     throw new SpecError(`Cluster '${cluster}' has ${volumes.length} disk(s):\n${describeVolumes(volumes)}\nNothing was destroyed. Add --keep-volumes to keep them, still charged, or --delete-volumes to delete them and their data.`);
   }
   // So that destroy can be repeated once the rest of the cluster is gone.
-  if (volumes.length && !marked) await markStorage(dir, cluster);
+  if (volumes.length && !marked) await markStorage(dir, cluster, provider);
   return async () => {
     // Again: an application may have asked for one meanwhile.
     const now = await api.list().catch((err: Error) => {

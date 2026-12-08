@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Kubectl } from "./ingress.js";
 import { checkDatabase, databaseManifests, hostOf, MYSQL, SOURCE_DIR, type Database } from "./mysql.js";
-import { notAllowed, type Peer } from "./postgres.js";
+import { requireOpen, type Peer } from "./postgres.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
@@ -166,17 +166,7 @@ export async function mysqlSyncReplica(spec: Spec, req: MysqlSyncRequest, run: K
   if (!(await installed(run))) throw new SpecError("MySQL is not set up in this cluster. Run mysql first.");
   if (!(await installed(peer.run))) throw new SpecError(`MySQL is not set up in cluster '${peer.spec.name}'.`);
   if (!(await peer.run(["get", "cronjob", `${req.from}-backup`, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError(`Cluster '${peer.spec.name}' has no MySQL database '${req.from}'.`);
-  const missing = notAllowed(peer.applied, MYSQL_SYNC.port, ownAddresses);
-  if (missing.length) {
-    throw new SpecError([
-      `The firewall of cluster '${peer.spec.name}' does not let ${missing.join(", ")} reach port ${MYSQL_SYNC.port}. In its spec, have:`,
-      "inbound:",
-      `  - port: ${MYSQL_SYNC.port}`,
-      `    note: MySQL replica of ${req.from} in ${spec.name}`,
-      `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
-      "Then change that cluster, which keeps running (rollout_plan and rollout_run, or rollout on the command line), and run this again. Nothing was changed.",
-    ].join("\n"));
-  }
+  requireOpen(peer, MYSQL_SYNC.port, `MySQL replica of ${req.from} in ${spec.name}`, ownAddresses);
   // How far an earlier run got: a database here marked as a replica of this one, and whether it was cloned.
   const origin = `${peer.spec.name}/${req.from}`;
   const marks = (await run(["get", "statefulset", req.name, ...inDb, "--ignore-not-found", "-o", "jsonpath={.metadata.annotations}"])).trim();

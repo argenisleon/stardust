@@ -1,3 +1,6 @@
+
+/** Where the credentials that pull private images from ghcr.io are read from. */
+export const REGISTRY_ENV = { userEnv: "STARDUST_REGISTRY_USER", tokenEnv: "STARDUST_REGISTRY_TOKEN" };
 /** Asks a container registry which image a tag points to, the way a `docker pull` would. */
 
 export interface ImageRef {

@@ -13,29 +13,50 @@ type Log = (message: string) => void;
 
 const kubectlIn = (dir: string): Kubectl => (args, stdin) => engine.kubectl(dir, args, stdin);
 
-export async function describeFailover(spec: Spec, baseDir: string): Promise<string[]> {
+/**
+ * The spec failover works on: as written when it has a standby section, and as
+ * its role says when it is of a pair (pair.ts). The main cluster of a pair is
+ * refused, unless a failover to it stopped after promoting: then it may finish.
+ */
+async function standingBy(spec: Spec, baseDir: string): Promise<{ spec: Spec; resumed: boolean }> {
+  if (!spec.pair) {
+    if (!spec.standby) throw new SpecError(`Cluster '${spec.name}' has no pair or standby section: it stands by for no other cluster.`);
+    return { spec, resumed: false };
+  }
+  const { asRole, resolvePair } = await import("./pair.js");
+  const { decision, peer } = await resolvePair(spec, baseDir);
+  if (decision!.role === "standby") return { spec: asRole(spec, "standby"), resumed: false };
+  if (!decision!.tookOver) throw new SpecError(`Cluster '${spec.name}' is already the main one of its pair with '${peer!.name}' (${decision!.why}): there is nothing to fail over. To move to '${peer!.name}', run failover with its spec.`);
+  return { spec: asRole(spec, "standby"), resumed: true };
+}
+
+export async function describeFailover(given: Spec, baseDir: string): Promise<string[]> {
   const { readMain } = await import("./standby.js");
-  if (!spec.standby) throw new SpecError(`Cluster '${spec.name}' has no standby section: it stands by for no other cluster.`);
+  const { spec, resumed } = await standingBy(given, baseDir);
   const main = await readMain(spec, baseDir);
   return [
+    ...(resumed ? [`A failover already promoted the databases of '${spec.name}', and '${main.name}' does not follow them yet. This would run it again, to finish what was left:`] : []),
     `Would make cluster '${spec.name}' the main one instead of '${main.name}':`,
     `  - if '${main.name}' still answers, stop its apps first, so that nothing writes in two places;`,
-    `  - promote ${spec.standby.databases.join(", ")}: they accept writes and stop following '${main.name}', which must not be used again;`,
-    `  - start the apps of '${spec.name}' that were stopped while it stood by${spec.standby.traffic ? `;\n  - send every visitor of its domains here, and none to '${main.name}' even if it comes back` : ""}.`,
+    `  - promote ${spec.standby!.databases.join(", ")}: they accept writes and stop following '${main.name}', which must not be used again;`,
+    `  - start the apps of '${spec.name}' that were stopped while it stood by${spec.standby!.traffic ? `;\n  - send every visitor of its domains here, and none to '${main.name}' even if it comes back` : ""}.`,
+    ...(spec.pair ? [`No spec changes. '${main.name}' becomes the standby when it is applied again: its databases from before are then deleted, disks included, and copied from '${spec.name}'.`] : []),
     "There is no undo.",
   ];
 }
 
-export async function runFailover(spec: Spec, baseDir: string, log: Log): Promise<string> {
+export async function runFailover(given: Spec, baseDir: string, log: Log): Promise<string> {
   const sb = await import("./standby.js");
-  const main = await sb.readMain(spec, baseDir);
-  const dir = engine.workdir(spec);
-  const applied = await engine.loadApplied(dir);
-  if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run this where its plan and apply were run.`);
+  const dir = engine.workdir(given);
+  const last = await engine.loadApplied(dir);
+  if (!last) throw new SpecError(`Cluster '${given.name}' is not deployed from here. Run this where its plan and apply were run.`);
+  // As last applied: what runs. Of a pair, read as the standby it is.
+  const { spec: applied } = await standingBy(last, baseDir);
+  const main = await sb.readMain(applied, baseDir);
   const mainDir = engine.workdir(main);
   const run = kubectlIn(dir);
   const { deployApps, registryAuthFor } = await import("./apps.js");
-  const promoted = { ...applied, standby: undefined };
+  const promoted = { ...last, standby: undefined };
   const domains = (applied.apps ?? []).flatMap((a) => (a.domain ? [a.domain] : []));
   const traffic = applied.standby?.traffic;
   return sb.failover(applied, run, { spec: main, run: kubectlIn(mainDir) }, {

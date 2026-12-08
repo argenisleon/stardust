@@ -84,3 +84,30 @@ test("credentials can be forgotten, and the listing tells saved from set and mis
   assert.match(out, /Missing: STARDUST_CSI_TOKEN\.$/);
   assert.deepEqual(await loadCredentials(spec, { STARDUST_HOME: tempDir("stardust-cred-") }), [], "no file: nothing to load and no password needed");
 });
+
+test("the token one cluster kept is never used on another that kept none", async () => {
+  const env = fresh();
+  const other = parseSpec(`
+name: shop-test
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 1 }]`);
+  await changeCredentials(spec, { set: { DIGITALOCEAN_TOKEN: "of-production" } }, env);
+  // One process, as the MCP server: first production, then test.
+  const session = { STARDUST_HOME: env.STARDUST_HOME, STARDUST_SECRETS_PASSWORD: PW } as Record<string, string | undefined>;
+  assert.deepEqual(await loadCredentials(spec, session), ["DIGITALOCEAN_TOKEN"]);
+  assert.deepEqual(await loadCredentials(other, session), []);
+  assert.equal(session.DIGITALOCEAN_TOKEN, undefined, "test kept no token: it has none, instead of production's");
+  await changeCredentials(other, { set: { DIGITALOCEAN_TOKEN: "of-test" } }, env);
+  await loadCredentials(other, session);
+  assert.equal(session.DIGITALOCEAN_TOKEN, "of-test");
+  await loadCredentials(spec, session);
+  assert.equal(session.DIGITALOCEAN_TOKEN, "of-production");
+
+  const typed = { ...session, DIGITALOCEAN_TOKEN: "typed" };
+  await loadCredentials(spec, typed);
+  await loadCredentials(other, typed);
+  assert.equal(typed.DIGITALOCEAN_TOKEN, "typed", "what the person set stays");
+});

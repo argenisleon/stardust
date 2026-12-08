@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { tempDir } from "./tmp.js";
 import path from "node:path";
 import { test } from "node:test";
 import { parseSpec } from "../src/spec.js";
-import { guardVolumes, installStorage, markStorage, STORAGE, storageManifests, storageToken, volumeApi, volumeTag, type Volume } from "../src/storage.js";
+import { guardVolumes, installStorage, markStorage, STORAGE, storageAdvice, storageManifests, storageProvider, storageToken, volumeApi, volumeTag, vultrVolumePrefix, type Volume } from "../src/storage.js";
 
 const example = (name: string) => parseSpec(readFileSync(new URL(`../examples/${name}.yaml`, import.meta.url), "utf8"));
 const spec = example("digitalocean-apps");
@@ -35,7 +36,7 @@ test("volumes need their own limited token and nodes that can share disks", () =
   assert.equal(storageToken(spec, env), "volumes-only");
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "main" }), /STARDUST_CSI_TOKEN is not set/);
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "x", STARDUST_CSI_TOKEN: "x" }), /same as/);
-  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean/);
+  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean, Vultr and Google Cloud/);
 });
 
 test("the token only reaches the controller, and disks are tagged and kept by default", () => {
@@ -158,4 +159,144 @@ test("the tag of the disks is deleted with the deploy token, and a failure does 
   assert.deepEqual(calls, [{ url: `https://api.digitalocean.com/v2/tags/${volumeTag(spec.name)}`, method: "DELETE", auth: "Bearer main" }]);
   const offline = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
   await volumeApi(spec.name, env, offline).forget?.();
+});
+
+// ---- Vultr ---------------------------------------------------------------------
+
+const vultr = (region = "ewr", platform = "{ storage: true }") => parseSpec(`
+name: shop
+provider: vultr
+region: ${region}
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+platform: ${platform}`);
+// SAFETY: the manifests are plain objects built in storage.ts; the tests read a few of their fields.
+const find = (items: unknown[], kind: string, name: string) => (items as any[]).find((o) => o.kind === kind && o.metadata.name === name);
+
+test("Vultr: its own driver, the key only in the controller, and disks named after the cluster", () => {
+  const items = storageManifests(vultr(), "volumes-only");
+  assert.ok(find(items, "CSIDriver", "block.csi.vultr.com"));
+  assert.deepEqual(find(items, "StorageClass", "stardust").parameters, { storage_type: "block", disk_type: "nvme" });
+  assert.equal(find(items, "StorageClass", "stardust").reclaimPolicy, "Retain");
+  const controller = find(items, "StatefulSet", "csi-vultr-controller").spec.template.spec;
+  assert.equal(controller.hostNetwork, true, "the plugin asks the metadata service where it runs");
+  const provisioner = controller.containers.find((c: any) => c.name === "csi-provisioner");
+  assert.ok(provisioner.args.includes("--volume-name-prefix=stardust-shop-pvc"));
+  const plugin = controller.containers.find((c: any) => c.name === "csi-vultr-plugin");
+  assert.match(plugin.image, /^docker\.io\/vultr\/vultr-csi:v[0-9.]+@sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(plugin.env, [{ name: "VULTR_API_KEY", valueFrom: { secretKeyRef: { name: "csi-vultr-token", key: "access-token" } } }]);
+  const node = find(items, "DaemonSet", "csi-vultr-node").spec.template.spec;
+  assert.equal(JSON.stringify(node).includes("VULTR_API_KEY"), false, "the nodes only mount");
+  const guard = find(items, "Deployment", "stardust-node-guard").spec.template.spec.containers[0];
+  assert.deepEqual(guard.env.slice(0, 2), [{ name: "STARDUST_GUARD_PROVIDER", value: "vultr" }, { name: "VULTR_API_KEY", valueFrom: { secretKeyRef: { name: "csi-vultr-token", key: "access-token" } } }], "the guard asks Vultr, with the key of the disks");
+  assert.equal(JSON.stringify(items).includes("digitalocean"), false);
+});
+
+test("Vultr: a region without NVMe disks gets HDD ones, of 40 GiB or more", () => {
+  assert.equal(find(storageManifests(vultr("mia"), "k"), "StorageClass", "stardust").parameters.disk_type, "hdd");
+  assert.throws(() => vultr("mia", "{ storage: true, redis: [{ name: cache }] }"), /smallest disk of vultr in mia is 40 GiB; give 'cache' size: 40 or more/);
+  assert.equal(vultr("mia", "{ storage: true, redis: [{ name: cache, size: 40 }] }").platform!.redis[0]!.size, 40);
+  assert.equal(vultr("ewr", "{ storage: true, redis: [{ name: cache }] }").platform!.redis[0]!.size, 1);
+  assert.throws(() => storageToken(vultr(), { VULTR_API_KEY: "k", STARDUST_CSI_TOKEN: "k" }), /same as VULTR_API_KEY/);
+});
+
+test("Vultr: only the disks the driver of this cluster named are listed, on every page, and deleted", async () => {
+  const asked: string[] = [];
+  const mine = `${vultrVolumePrefix("shop")}-0123456789abcdef`;
+  const pages: Record<string, unknown> = {
+    "": { blocks: [{ id: "a", label: mine, size_gb: 10 }, { id: "b", label: "stardust-shop-pvc-pvc-0123456789abcdef", size_gb: 5 }], meta: { links: { next: "cur2" } } },
+    cur2: { blocks: [{ id: "c", label: "something-else", size_gb: 40 }, { id: "d", label: "", size_gb: 1 }], meta: { links: { next: "" } } },
+  };
+  const request = (async (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method} ${url.replace("https://api.vultr.com/v2/blocks", "")}`);
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    return new Response(JSON.stringify(pages[new URL(url).searchParams.get("cursor") ?? ""]), { status: 200 });
+  }) as typeof fetch;
+  const api = volumeApi("shop", { STARDUST_CSI_TOKEN: "k" }, request, "vultr");
+  assert.deepEqual(await api.list(), [{ id: "a", name: mine, size_gigabytes: 10 }], "not the disks of cluster 'shop-pvc', nor anyone else's");
+  await api.remove("a");
+  assert.deepEqual(asked, ["GET ?per_page=500", "GET ?per_page=500&cursor=cur2", "DELETE /a"]);
+});
+
+test("Vultr: destroy asks the API of the provider the volumes were installed on", async () => {
+  const dir = temp();
+  await markStorage(dir, "shop", "vultr");
+  assert.equal(await storageProvider(dir), "vultr");
+  const old = temp();
+  await markStorage(old, "shop");
+  assert.equal(await storageProvider(old, vultr()), "digitalocean", "what was written wins over the spec");
+  assert.equal(await storageProvider(temp(), vultr()), "vultr");
+  const { api } = fakeApi([{ id: "1", name: "x", size_gigabytes: 10 }]);
+  await assert.rejects(guardVolumes(dir, vultr(), undefined, unreachable, { api, sleep: noSleep }), /has 1 disk/);
+});
+
+test("Vultr: installing says which addresses of the nodes the key of the driver must be allowed from", async () => {
+  const asked: string[][] = [];
+  const run = async (args: string[]) => {
+    asked.push(args);
+    return args[0] === "get" ? "45.77.150.254 68.232.175.37" : "";
+  };
+  const said = await installStorage(vultr(), temp(), run, { VULTR_API_KEY: "deploy", STARDUST_CSI_TOKEN: "volumes" });
+  assert.match(said, /^Volumes are ready\./);
+  assert.match(said, /Access Control of the Vultr user of STARDUST_CSI_TOKEN, allow 45\.77\.150\.254\/32, 68\.232\.175\.37\/32/);
+  assert.ok(asked.some((a) => a.includes("statefulset/csi-vultr-controller")));
+  assert.ok(asked.some((a) => a[0] === "get" && a.includes("node-role.kubernetes.io/control-plane")), "only the control plane, where the controller runs");
+  assert.match(await storageAdvice(vultr(), unreachable, {}), /allow the address of every control plane node/, "a cluster that does not answer still gets the advice");
+  assert.equal(await storageAdvice(spec, unreachable), "", "DigitalOcean tokens are not tied to addresses");
+});
+
+test("the Vultr disk controller runs on the control plane, whose addresses do not change with the autoscaler", () => {
+  const controller = (s: Parameters<typeof storageManifests>[0]) => (storageManifests(s, "t") as any[]).find((i) => i.kind === "StatefulSet").spec.template.spec;
+  const v = controller(vultr());
+  assert.deepEqual(v.nodeSelector, { "node-role.kubernetes.io/control-plane": "" });
+  assert.ok(v.tolerations.some((t: { key?: string }) => t.key === "node-role.kubernetes.io/control-plane"));
+  assert.deepEqual(controller(spec).nodeSelector, { "node-role.kubernetes.io/control-plane": "" }, "on DigitalOcean too: a worker that goes down would take it with it");
+});
+
+const gcp = (platform = "{ storage: true }") => parseSpec(`
+name: shop
+provider: gcp
+region: us-central1
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: { size: small, count: 1 }
+pools: [{ name: web, size: small, count: 2 }]
+platform: ${platform}
+`);
+
+test("on Google Cloud the key reaches the controller as a file, and disks are labelled with the cluster", () => {
+  const items = storageManifests(gcp(), "{\"type\":\"service_account\"}") as any[];
+  assert.ok(find(items, "CSIDriver", "pd.csi.storage.gke.io"));
+  assert.equal(find(items, "StorageClass", "stardust").parameters.type, "pd-balanced");
+  const controller = find(items, "StatefulSet", "csi-gcp-controller").spec.template.spec;
+  assert.equal(controller.hostNetwork, true, "it asks the metadata server for the project and zone");
+  assert.deepEqual(controller.nodeSelector, { "node-role.kubernetes.io/control-plane": "" }, "a worker that goes down would take it, and every disk move, with it");
+  const plugin = controller.containers.find((c: any) => c.name === "csi-gcp-plugin");
+  assert.match(plugin.image, /^registry\.k8s\.io\/cloud-provider-gcp\/gcp-compute-persistent-disk-csi-driver:v[0-9.]+@sha256:[0-9a-f]{64}$/);
+  assert.ok(plugin.args.includes("--extra-labels=stardust-volumes=shop"));
+  assert.deepEqual(plugin.env, [{ name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/etc/stardust-csi/key.json" }]);
+  assert.ok(plugin.volumeMounts.some((m: any) => m.mountPath === "/etc/stardust-csi" && m.readOnly));
+  assert.deepEqual(controller.volumes.find((v: any) => v.name === "token").secret, { secretName: "csi-gcp-token", items: [{ key: "access-token", path: "key.json" }] });
+  const node = find(items, "DaemonSet", "csi-gcp-node").spec.template.spec;
+  assert.doesNotMatch(JSON.stringify(node), /csi-gcp-token/, "the node plugin only mounts");
+  assert.ok(node.volumes.some((v: any) => v.hostPath?.path === "/run/udev"));
+  assert.throws(() => storageToken(gcp(), { GOOGLE_CREDENTIALS: "k", STARDUST_CSI_TOKEN: "k" }), /same as GOOGLE_CREDENTIALS/);
+  assert.throws(() => storageToken(gcp(), {}), /service account key/);
+  assert.throws(() => gcp("{ storage: true, redis: [{ name: cache }] }"), /10 GiB/);
+});
+
+test("on Google Cloud destroy finds the disks of the cluster by their label, in every zone", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+  const key = JSON.stringify({ type: "service_account", client_email: "csi@p.iam.gserviceaccount.com", private_key: privateKey, project_id: "p" });
+  const asked: string[] = [];
+  const request = (async (url: string, init?: RequestInit) => {
+    if (url.startsWith("https://oauth2")) return new Response(JSON.stringify({ access_token: "t" }));
+    asked.push(`${init?.method} ${url.replace("https://compute.googleapis.com/compute/v1/projects/p", "")}`);
+    if (init?.method === "DELETE") return new Response("{}");
+    return new Response(JSON.stringify({ items: { "zones/us-central1-a": { disks: [{ name: "pvc-1", sizeGb: "10", zone: "https://x/zones/us-central1-a" }] }, "zones/us-east1-b": {} } }));
+  }) as typeof fetch;
+  const api = volumeApi("shop", { STARDUST_CSI_TOKEN: key }, request, "gcp");
+  assert.deepEqual(await api.list(), [{ id: "us-central1-a/pvc-1", name: "pvc-1", size_gigabytes: 10 }]);
+  await api.remove("us-central1-a/pvc-1");
+  assert.deepEqual(asked, [`GET /aggregated/disks?filter=${encodeURIComponent("labels.stardust-volumes=shop")}`, "DELETE /zones/us-central1-a/disks/pvc-1"]);
 });

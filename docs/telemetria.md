@@ -1,6 +1,6 @@
 # Telemetría
 
-> **[Probado en DigitalOcean](#probado) el 7 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. Sin probar: varios clústeres en el mismo testigo.
+> **[Probado en DigitalOcean](#probado) el 7 y el 8 de diciembre de 2026**: testigo en San Francisco, clúster en Nueva York con MySQL, PostgreSQL y Redis. Llegaron las métricas de nodos, pods, volúmenes y las tres bases; el panel las mostró; reemplazar la máquina del testigo no perdió ninguna muestra. Probado también por el MCP, con un token limitado a la lista de `requirements`. El 8 de diciembre se [probó](#medición-automática) la medición automática: el campo `metrics` de las apps, los puertos llamados `metrics` y el vigilante que pone y quita los exporters. Ese mismo día, por el MCP, se probaron [dos clústeres en un testigo y el volumen lleno](#dos-clústeres-y-el-volumen-lleno): el testigo avisa, `telemetry_query` lo dice, y con más `disk` vuelve todo sin perder muestras.
 
 Las métricas de los clústeres (CPU, memoria, disco y red de cada nodo; CPU, memoria y reinicios de cada pod; uso de los volúmenes; PostgreSQL, MySQL y Redis) se guardan en el [testigo](witness.md), fuera de los clústeres, y se ven en Grafana. Un clúster caído no se lleva consigo las métricas que explican por qué cayó.
 
@@ -29,13 +29,38 @@ platform:
 
 y `platform_plan` / `platform_apply` (o `plan` y `apply`, que instalan la plataforma). La ruta va desde la carpeta del spec del clúster, como la de `monitor`.
 
+Con eso se mide solo todo lo que hay y lo que se agregue después: cada nodo (también los que crea el autoscaler), cada pod, PostgreSQL, cada MySQL y Redis, y cualquier contenedor con un puerto llamado `metrics`. Dos partes se pueden apagar:
+
+```yaml
+platform:
+  telemetry:
+    witness: vigia.yaml
+    metricsPorts: false   # no leer los puertos llamados metrics sin anotaciones (por omisión, true)
+    exporters: false      # sin exporters de MySQL y Redis ni su vigilante (por omisión, true)
+```
+
+**Las métricas propias de una app** (formato Prometheus) se piden en su entrada de `apps`:
+
+```yaml
+apps:
+  - { name: web, image: ghcr.io/acme/shop, port: 8080, metrics: {} }                    # en su puerto, en /metrics
+  - { name: worker, image: ghcr.io/acme/shop, command: [work], metrics: { port: 9100, path: /stats } }
+  - { name: ruidosa, image: ghcr.io/acme/otra, port: 8080, metrics: { enabled: false } } # que no se lea aunque tenga un puerto metrics
+```
+
+stardust pone en sus pods las anotaciones `prometheus.io/scrape`, `prometheus.io/port` y `prometheus.io/path`, y declara el puerto cuando no es el de la app. Una app sin `port` necesita `metrics.port`. Agregarlo o cambiarlo reemplaza las réplicas de la app una vez, como una imagen nueva (`apps_plan` / `apps_apply`).
+
+El skill de diseño pone la telemetría en todo clúster de producción y escribe el spec del testigo si no existe; quitar la línea `telemetry` la apaga.
+
 Para dejar de enviar métricas, se quita `telemetry` del spec del clúster y se aplica de nuevo: se borra lo que se instaló en el clúster y las métricas ya enviadas siguen en el testigo.
 
 ## Costo
 
 Con telemetría el testigo usa una máquina de 2 GB (`s-1vcpu-2gb`, 12 USD al mes en vez de 6) y un volumen propio (0,10 USD por GiB al mes: 2 USD con 20 GiB). El plan muestra el total.
 
-En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memoria, más 10 m y 32 MiB por cada nodo y por cada base MySQL o Redis.
+En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memoria, más 10 m y 32 MiB por cada nodo y por cada base MySQL o Redis, y 10 m y 64 MiB el vigilante de exporters.
+
+`estimate` (y el diseño) muestra una nota con el costo del testigo cuando el spec tiene `platform.telemetry`, porque no es parte del clúster: se paga una vez para todos los clústeres que le envían.
 
 ## Qué se instala
 
@@ -45,7 +70,7 @@ En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memo
 |---|---|
 | VictoriaMetrics 1.157 (un solo binario) | Guarda las métricas en el volumen. Escucha solo en la máquina (`127.0.0.1:8428`). |
 | Grafana 13.3 (paquete oficial) | Muestra el panel `stardust`. Escucha solo en la máquina (`127.0.0.1:3000`). |
-| Un volumen de DigitalOcean | Guarda los datos de los dos. Si la máquina se reemplaza, el volumen se conserva. Puede crecer pero no encogerse; el plan avisa si se va a borrar. |
+| Un volumen de DigitalOcean | Guarda los datos de los dos. Si la máquina se reemplaza, el volumen se conserva. Puede crecer pero no encogerse; el plan avisa si se va a borrar, y aplicarlo se niega salvo con `--delete-metrics` (`deleteMetrics` en `witness_apply`). |
 
 Los dos se descargan comprobando su suma publicada. El único puerto abierto sigue siendo el 443: el servidor del testigo deja pasar las métricas y las consultas según la llave.
 
@@ -59,7 +84,9 @@ Los dos se descargan comprobando su suma publicada. El único puerto abierto sig
 | Las métricas de los kubelets | CPU y memoria de cada contenedor, uso de cada volumen. |
 | PostgreSQL | Sus propias métricas (CloudNativePG las publica). |
 | Un exporter por base MySQL y por Redis | Conexiones, consultas, memoria, llaves. Leen la contraseña del secreto de su base. |
-| Las apps que lo pidan | Con las anotaciones `prometheus.io/scrape: "true"` y `prometheus.io/port` en sus pods; ese puerto tiene que estar entre los `ports` del contenedor. |
+| `stardust-exporters` (el vigilante) | Cada 30 s mira las bases MySQL y Redis del clúster: crea el exporter de una base nueva y borra el de una que ya no está, sin esperar a que se aplique la plataforma. Corre con la imagen del agente y solo puede listar los `statefulsets` y crear o borrar `deployments` del espacio de nombres `databases`; no lee sus secretos. Un exporter que ya existe no lo toca: lo actualiza `platform_apply`. |
+| Las apps que lo pidan | Con `metrics` en su entrada de `apps`, o con las anotaciones `prometheus.io/scrape: "true"` y `prometheus.io/port` en sus pods; ese puerto tiene que estar entre los `ports` del contenedor. |
+| Los puertos llamados `metrics` | Cualquier contenedor de cualquier espacio de nombres con un puerto llamado `metrics` se lee sin anotaciones (trabajo `metrics-ports`), en `/metrics`. Los pods con `prometheus.io/scrape: "false"` quedan fuera. |
 
 Cada métrica lleva la etiqueta `cluster` con el nombre del clúster, así que varios clústeres comparten el testigo y el panel deja elegir cuál ver.
 
@@ -95,6 +122,34 @@ Consultas útiles:
 | Volúmenes por encima del 80 % | `kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.8` |
 | ¿Responden las bases? | `pg_up`, `mysql_up`, `redis_up` |
 
+## Avisos
+
+El testigo revisa las métricas cada minuto y avisa por sus canales (ntfy o correo, los mismos del [monitor](witness.md)) cuando algo se mete en problemas, y otra vez con «(resuelto)» cuando lleva 2 minutos sin pasar. Un aviso agrupa por clúster y por regla, y llega solo después de que la regla se cumple varios minutos seguidos, para que un pico no despierte a nadie.
+
+| Regla | Avisa cuando | Espera |
+|---|---|---|
+| El clúster dejó de enviar métricas | Lleva más de 3 minutos sin enviar nada: sus nodos o vmagent cayeron. Ningún otro aviso puede llegar de ese clúster mientras tanto. | 1 min |
+| Disco de un nodo | Pasa del `diskPercent` (85 %). | 2 min |
+| Volumen | Un volumen de una app o una base pasa del `diskPercent`. Un volumen sin pod que lo monte no se mide. | 2 min |
+| Memoria de un nodo | Pasa del `memoryPercent` (90 %). | 2 min |
+| Nodo que no está listo | Kubernetes lo da por caído. | 2 min |
+| Base de datos que no responde | `mysql_up`, `redis_up` o `cnpg_collector_up` en 0, o su exporter no responde. | 2 min |
+| Contenedor que reinicia | `restarts` (3) reinicios o más en 15 minutos. Se resuelve cuando pasan 15 minutos sin reiniciar. | 2 min |
+| Réplicas que faltan | Un despliegue tiene menos réplicas disponibles que las que pide. | 10 min, más que un despliegue normal |
+
+Vienen activados con todo testigo que tenga `telemetry`. Se ajustan o se apagan en su spec, y se aplica el testigo:
+
+```yaml
+witness:
+  name: vigia
+  provider: digitalocean
+  region: sfo3
+  telemetry:
+    alerts: { diskPercent: 80, memoryPercent: 90, restarts: 5 }   # o { enabled: false }
+```
+
+vmagent y `kube-state-metrics` pueden correr en el nodo de control y dejan un nodo caído a los 30 s, así que un clúster cuyo único nodo de trabajo se cae sigue informando y el aviso dice qué nodo es.
+
 ## Si algo falla
 
 | Síntoma | Qué hacer |
@@ -102,7 +157,12 @@ Consultas útiles:
 | «keeps no telemetry» | El spec del testigo no tiene `telemetry`. Agregarlo y aplicar el testigo antes que el clúster. |
 | «has keys made from another STARDUST_BACKUP_PASSWORD» | La contraseña de esta computadora no es la del testigo. |
 | «No data» | El clúster aún no aplicó `platform.telemetry`, o `vmagent` no llega al testigo: `kubectl -n stardust-telemetry logs deploy/vmagent`. |
+| Una base nueva sin métricas | El vigilante tarda hasta 30 s más lo que tarda el exporter en arrancar. Si no llega: `kubectl -n stardust-telemetry logs deploy/stardust-exporters`. Con `ImagePullBackOff`, la imagen del agente de esta versión de stardust no está publicada; `platform_apply` igual crea los exporters de las bases que existen. |
+| El panel de una app vacío | La app no responde en ese puerto y esa ruta, o su contenedor no declara el puerto: `kubectl -n stardust-apps port-forward deploy/<app> 9100` y abrir `/metrics`. |
+| `platform_apply` dice «node-exporter does not run on every node yet» | Un nodo está caído o aún se está uniendo: no es un error, sus métricas llegan cuando vuelve. |
+| Llega «el clúster dejó de enviar métricas» | Sus nodos de trabajo cayeron o vmagent no llega al testigo: `kubectl get nodes` y `kubectl -n stardust-telemetry logs deploy/vmagent`. Un clúster con la telemetría de antes del 8 de diciembre de 2026 no mueve vmagent al nodo de control: aplicar su plataforma. |
 | Grafana responde 502 | Grafana no arrancó en el testigo (en la primera creación tarda unos minutos en instalarse). |
+| Aviso «el volumen de las métricas está al N %», o `telemetry_query` empieza con «Warning: the witness's volume of metrics is N% full» | Al llenarse, VictoriaMetrics deja de guardar (solo lectura) y el panel no muestra nada nuevo. Cada clúster guarda lo que no pudo enviar, hasta 520 MiB, y lo manda después. Subir `disk` en el spec del testigo (o bajar `retention`) y aplicarlo: el volumen crece en su lugar, la máquina se reemplaza (unos 3 minutos sin vigilar los clústeres) y su sistema de archivos crece al arrancar. No llega un aviso de vuelta: `telemetry_query` deja de advertir. Un testigo creado antes del 8 de diciembre de 2026 no avisa: aplicar su spec de nuevo. |
 
 ## Probado
 
@@ -126,6 +186,77 @@ Lo que encontró la prueba, ya corregido:
 - vmagent no acepta menos de unos 512 MiB de cola en disco y subía solo el valor por encima del límite del `emptyDir`: ahora son 520 MiB, con 640 Mi de límite.
 - Tras crear un testigo con telemetría, el siguiente paso que se mostraba solo hablaba del monitor: ahora dice también cómo enviarle las métricas.
 
+### Medición automática
+
+En DigitalOcean, el 8 de diciembre de 2026, con la CLI y el agente 0.1.15: testigo `vigia2` en sfo3 y clúster `tel-auto` en nyc3 (1 nodo de control y 1 nodo pequeños, con `storage` y `telemetry`). Dos apps con la imagen de Pushgateway, que publica métricas en el 9091: `gw` con `metrics: {}` y `quiet` con `metrics: { enabled: false }`.
+
+| Paso | Resultado |
+|---|---|
+| Crear el testigo y el clúster | Testigo en 3 min 15 s; clúster en 4 min 42 s, con la telemetría y el vigilante `stardust-exporters` en marcha. |
+| El campo `metrics` de las apps | `gw` se leyó en el trabajo `apps`; `quiet`, con el mismo puerto, no se leyó en ningún trabajo. |
+| Un pod con un puerto llamado `metrics` y sin anotaciones (`kubectl apply` en `default`) | Se leyó en el trabajo `metrics-ports`. También se leyeron solos CoreDNS y el aprobador de certificados del kubelet, que tienen un puerto `metrics`. |
+| Una Redis creada sin `platform_apply` (como la crea la plataforma, pero desde un script) | El vigilante creó su exporter 8 s después; `redis_up` llegó al testigo en 1. |
+| Borrar a mano el `statefulset` de esa Redis | El vigilante borró el exporter 1 s después. El disco de la Redis se quedó, como con toda base borrada: `destroy` lo listó y lo borró con `--delete-volumes`. |
+| Quitar `telemetry` del spec y `platform --yes` | Se borró el espacio de nombres, el vigilante, su `Role` en `databases` y los `ClusterRole`; no quedó nada de la telemetría. |
+| Borrar | Clúster (12 recursos y 1 disco) y testigo (7 recursos); nada quedó en la cuenta. |
+
+Lo que encontró la prueba, ya corregido: esta página decía `-n apps` para revisar una app; el espacio de nombres de las apps es `stardust-apps`.
+
+### Avisos y tres clústeres en un testigo
+
+En DigitalOcean, el 8 de diciembre de 2026, todo por el MCP: testigo `vigia` en sfo3 y tres clústeres en nyc3 de 1 nodo de control y 1 nodo, `tel-do` (con una Redis de 1 GiB), `mcpapps-do` y `mcpdb-do` (con un PostgreSQL). Los avisos llegaron por ntfy.
+
+| Paso | Resultado |
+|---|---|
+| Crear los tres clústeres a la vez | En 4 min 37 s, 7 min 23 s y 9 min 22 s. |
+| Un contenedor que termina al arrancar (`tel-do`) | «contenedor que reinició 3 veces o más» a los 3 min. «réplicas que faltan desde hace 10 minutos» llegó también a los 3 min: la consulta tomaba el mínimo de 10 minutos de historia, que un despliegue nuevo no tiene. Corregido: cada regla espera sus propios minutos. |
+| Llenar el volumen de la Redis al 98 % | «volumen por encima del 85 %» a los 4 min. Al apagar la Redis se resolvió solo, porque un volumen sin montar no se mide. |
+| Apagar la Redis | «base de datos que no responde: cola» a los 2 min; volvió al encenderla. |
+| Apagar el único nodo de trabajo de `mcpapps-do` | No llegó nada: vmagent y `kube-state-metrics` solo podían correr en ese nodo y el clúster dejó de enviar. Corregido: nueva regla «el clúster dejó de enviar métricas» (llegó al aplicar el testigo de nuevo) y vmagent y `kube-state-metrics` pasan al nodo de control; tras aplicar la plataforma, «(resuelto)» y «nodo que no está listo: mcpapps-do-web-1». Al encender el nodo, «(resuelto)». |
+| `platform_apply` con ese nodo apagado | Fallaba a los 5 min esperando a `node-exporter` en el nodo caído. Corregido: terminó en 2 min diciendo que falta en un nodo. |
+| Carga del testigo de 2 GB con tres clústeres | Unas 17 300 series (de 3 500 a 8 000 por clúster) y 580 muestras por segundo; memoria al 48 %, carga casi 0. Con dos clústeres estaba al 41 %. |
+| Borrar | Los tres clústeres (con sus discos) y el testigo, por el MCP. |
+
+No se provocaron el disco de un nodo ni la memoria de un nodo: son la misma consulta que el volumen, con otra métrica.
+
+**Un clúster en Google Cloud**, el mismo día y por el MCP: testigo en sfo3 y clúster `gnl` en us-central1 (1 nodo de control y 1 nodo), con una cuenta de servicio con solo los tres roles de `requirements`. El clúster se creó en 2 min 54 s y sus métricas llegaron al testigo de DigitalOcean por el 443: los cinco trabajos arriba y 4 100 series. Un contenedor que termina al arrancar dio «contenedor que reinició 3 veces o más» a los 3 min y «réplicas que faltan» a los 10 min, como debe; al borrarlo, «(resuelto)». `destroy` y `witness_remove` no dejaron máquinas, direcciones ni discos.
+
+### Cuántos clústeres caben en un testigo de 2 GB
+
+El 8 de diciembre de 2026, un testigo recién creado por el MCP (`s-1vcpu-2gb`) recibió las métricas de clústeres simulados: un script enviaba cada 30 s, con la llave de escribir y como vmagent (remote write con zstd), 6 000 series por clúster, el tamaño de un clúster pequeño real (los de las pruebas tenían de 3 500 a 8 000). Cinco minutos por etapa:
+
+| Clústeres | Series | Memoria del testigo | Carga | Contar todas las series | Una consulta de panel (1 h) | Envíos fallidos |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 40 % | 0,7 al arrancar | 0,1 s | 0,1 s | — |
+| 3 | 18 000 | 41-43 % | 0,1-0,3 | 0,2-0,3 s | 0,08 s | 0 de 30 |
+| 6 | 36 000 | 42-43 % | 0,0-0,2 | 0,4-0,6 s | 0,09 s | 0 de 60 |
+| 10 | 60 000 | 43-45 % | 0,0-0,1 | 0,4-0,8 s | 0,09 s | 0 de 100 |
+| 15 | 90 000 | 46-49 % | 0,0-0,1 | 0,8-1,4 s | 0,1 s | 0 de 150 |
+| 20 | 120 000 | 51-55 % | 0,0-0,2 | 0,8-1,7 s | 0,1 s | 0 de 200 |
+
+La memoria y la CPU no son el límite: con 20 clústeres quedó casi la mitad libre. El límite es el disco: en 25 minutos se escribieron 42 MiB para 3,2 millones de muestras, unos 13 bytes por muestra, porque los datos recién llegados aún no se compactan y los simulados se comprimen peor que los reales. VictoriaMetrics suele quedar en torno a 1 byte por muestra una vez compactado; un clúster de 6 000 series manda unos 520 millones de muestras en 30 días, así que se estima entre 0,5 y 1 GiB por clúster y mes: `disk: 20` con `retention: 30` daría para unos 15 a 20 clústeres pequeños. No se midió durante días; para eso está el aviso del volumen al 90 %.
+
+### Dos clústeres y el volumen lleno
+
+En DigitalOcean, el 8 de diciembre de 2026, **todo por el MCP** (un cliente que lanza `src/mcp.ts` y llama una herramienta por vez, con los tokens guardados cifrados): testigo `vigia` en sfo3 (`disk: 10`) y dos clústeres en nyc3 de 1 nodo de control y 1 nodo, `tel-do` con una Redis y `mcpapps-do` con una app de Pushgateway.
+
+| Paso | Resultado |
+|---|---|
+| `check`, `witness_plan` / `witness_apply`, `plan` / `apply` de los dos a la vez | Testigo en 2 min 47 s; clústeres en 6 min 10 s y 4 min 59 s. |
+| Dos clústeres en el mismo testigo | `telemetry_query` dio cada trabajo por separado con su etiqueta `cluster`; `redis_up` solo en `tel-do`. |
+| `metrics: {}` en la app y `apps_plan` / `apps_apply` | La réplica se reemplazó una vez y la app se leyó en el trabajo `apps` 75 s después. El plan no decía nada de las métricas: ahora dice «its metrics read at :9091/metrics». |
+| Llenar el volumen (con el testigo apagado, una máquina auxiliar lo montó y lo llenó dejando 4 MiB) | VictoriaMetrics arrancó en solo lectura («the storage is in read-only mode») y respondió 503 a los clústeres. Las consultas y Grafana siguieron funcionando con los datos viejos, pero el panel quedó vacío a los 5 minutos, sin decir por qué, y nadie avisó. vmagent guardó lo pendiente en su disco sin descartar nada. |
+| Vaciarlo de nuevo | En 2 minutos vmagent envió todo lo guardado: 30 muestras de 30 posibles en los últimos 15 minutos. |
+| Con el arreglo (testigo aplicado de nuevo) y el volumen lleno otra vez | Llegó por ntfy «[stardust] el volumen de las métricas está al 100 %», y `telemetry_query` empezó su respuesta con la advertencia. |
+| Subir `disk` a 15 y `witness_plan` / `witness_apply` | El plan agrandó el volumen y reemplazó la máquina, sin borrar nada; 3 min 39 s. VictoriaMetrics volvió a guardar y no faltó ninguna muestra: 60 de 60 en 30 minutos. |
+| `destroy_plan` / `destroy` y `witness_remove` | Se borró todo; nada quedó en la cuenta. |
+
+Lo que encontró la prueba, ya corregido:
+
+- Con el volumen lleno nadie avisaba. Ahora el testigo avisa por sus canales (ntfy o correo) al pasar del 90 %, y otra vez al bajar del 85 % en la misma máquina; `telemetry_query` lo dice al principio de su respuesta.
+- Subir `disk` agrandaba el volumen pero no su sistema de archivos, que se quedaba del tamaño de antes. Ahora un cambio de `disk` reemplaza la máquina y su arranque agranda el sistema de archivos (`resize2fs`).
+- `apps_plan` no decía que se leerían las métricas de la app.
+
 ### Por el MCP, con un token limitado
 
 El mismo día, como lo hace el agente: un cliente MCP lanzó el servidor (`bun src/mcp.ts`) y llamó a una herramienta por vez. Los tokens estaban guardados cifrados (`credentials-set`), no en el entorno. El del testigo tenía **solo** los permisos que pide `requirements`, `block_storage` incluido.
@@ -148,5 +279,6 @@ Lo que encontró, ya corregido:
 
 ## Sin probar todavía
 
-- Varios clústeres enviando al mismo testigo.
-- El volumen lleno: qué pasa cuando las métricas no caben en `disk`.
+- El disco del testigo durante semanas, con datos reales: cuánto ocupa de verdad cada clúster una vez compactado.
+- Los avisos por correo: solo se probó ntfy.
+- Las reglas de disco y memoria de un nodo con un nodo de verdad lleno.

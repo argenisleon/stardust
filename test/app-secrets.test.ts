@@ -20,6 +20,16 @@ apps:
   - { name: web, image: ghcr.io/acme/web, port: 80, secrets: secrets/web.env, env: { APP_ENV: production } }
   - { name: worker, image: ghcr.io/acme/worker }`);
 
+const YAML_OF = (name: string) => `
+name: ${name}
+provider: digitalocean
+region: nyc3
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2 }]
+apps:
+  - { name: web, image: ghcr.io/acme/web, port: 80, secrets: secrets/web.env, env: { APP_ENV: production } }`;
+
 function post(url: string, body: string): Promise<{ status: number; body: string }> {
   const u = new URL(url);
   return new Promise((resolve, reject) => {
@@ -79,4 +89,23 @@ test("the page refuses a wrong password, a missing file to import and an empty f
   assert.match(empty.body, /Nothing to save/);
   assert.deepEqual(await read(dir), { A: "1" });
   page.close();
+});
+
+test("like another environment: its variables are listed as missing here, each with its field on the page", async () => {
+  const test = tempDir("stardust-appsec-");
+  const prod = tempDir("stardust-appsec-");
+  await updateSecretsFile(path.join(test, "secrets/web.env"), PW, { set: { APP_KEY: "test-key", STRIPE_KEY: "test-stripe", APP_ENV: "x" } });
+  const like = { spec: parseSpec(YAML_OF("shop-test")), baseDir: test };
+  const production = parseSpec(YAML_OF("shop"));
+  const status = await appSecretsStatus(production, prod, undefined, like);
+  assert.deepEqual(status.apps[0]!.missing, ["APP_KEY", "STRIPE_KEY"], "APP_ENV is in the plain env of the app");
+  assert.match(formatAppSecrets(status), /does not exist yet\. Missing from 'shop-test': APP_KEY, STRIPE_KEY\./);
+
+  const page = await startAppSecretsPage(production, prod, { env: { STARDUST_SECRETS_PASSWORD: PW }, like });
+  const html = await (await fetch(page.url)).text();
+  assert.match(html, /name="set:web:STRIPE_KEY"/);
+  assert.doesNotMatch(html, /test-stripe/, "never a value of the other environment");
+  assert.equal((await post(page.url, "set%3Aweb%3AAPP_KEY=prod-key&set%3Aweb%3ASTRIPE_KEY=prod-stripe")).status, 200);
+  await page.done;
+  assert.deepEqual(await read(prod), { APP_KEY: "prod-key", STRIPE_KEY: "prod-stripe" });
 });

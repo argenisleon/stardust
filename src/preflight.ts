@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import { registryAuthFor } from "./apps.js";
 import { CATALOG } from "./catalog.js";
-import { checkCredentials, checkWitnessCredentials, googleToken, parseServiceAccount, type CheckResult, type Fetch } from "./check.js";
+import type { Cache } from "./cache/spec.js";
+import { checkHolder, type CheckResult, type Fetch } from "./check.js";
+import { googleToken, parseServiceAccount } from "./google.js";
 import { parseImage, resolveDigest } from "./registry.js";
 import type { Spec } from "./spec.js";
 import type { Witness } from "./witness/spec.js";
@@ -54,11 +56,6 @@ async function checkTool(tool: Tool, env: Env, probe: Probe): Promise<CheckResul
 
 const checkTools = (names: Array<keyof typeof TOOLS>, env: Env, probe: Probe) => Promise.all(names.map((n) => checkTool(TOOLS[n], env, probe)));
 
-/** The programs a deployment runs that are not installed, as a message for each. */
-export async function missingTools(env: Env = process.env, probe: Probe = runTool): Promise<string[]> {
-  return (await checkTools(["tofu", "kubectl"], env, probe)).filter((r) => r.status === "failed").map((r) => `${r.name}: ${r.detail}`);
-}
-
 /** Every image the apps name exists and can be pulled with the credentials the cluster will have. */
 async function checkImages(spec: Spec, env: Env, request: Fetch): Promise<CheckResult[]> {
   const images = [...new Set((spec.apps ?? []).map((a) => a.image))];
@@ -66,10 +63,17 @@ async function checkImages(spec: Spec, env: Env, request: Fetch): Promise<CheckR
   return Promise.all(images.map(async (image) => {
     const name = `image ${image}`;
     if (parseImage(image).digest) return result(name, "ok", "Pinned to a digest; not looked up.");
+    // A registry that does not answer says nothing of the image; one that answers "not there" does.
+    let reached = true;
+    const asking: Fetch = (url, init) => request(url, init).catch((err: unknown) => {
+      reached = false;
+      throw err;
+    });
     try {
-      await resolveDigest(image, auth, request);
+      await resolveDigest(image, auth, asking);
       return result(name, "ok", "It exists and can be pulled.");
     } catch (err) {
+      if (!reached) return result(name, "failed", `Could not check it: ${firstLine(err)}`);
       return result(name, "failed", `${firstLine(err)} The app cannot start without it; apply would fail after creating the machines.`);
     }
   }));
@@ -120,12 +124,12 @@ async function checkGoogleImage(spec: Spec, env: Env, request: Fetch): Promise<C
   return res.ok ? [result(name, "ok", `Project '${project}' has image '${image}'.`)] : [];
 }
 
-/** A check that cannot be made says so and lets the others run; it never passes for a problem found. */
+/** A check that cannot be made says so, as those of the credentials do (plan does not stop for it), and lets the others run. */
 async function attempt(name: string, run: () => Promise<CheckResult[]>): Promise<CheckResult[]> {
   try {
     return await run();
   } catch (err) {
-    return [result(name, "warning", `Could not check it: ${firstLine(err)}`)];
+    return [result(name, "failed", `Could not check it: ${firstLine(err)}`)];
   }
 }
 
@@ -140,8 +144,10 @@ export async function checkPrerequisites(spec: Spec, env: Env = process.env, req
   return groups.flat();
 }
 
-/** Everything `check` tries for a cluster or a witness: its credentials, then what else the deployment needs. */
-export async function checkEverything(holder: Spec | Witness, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool): Promise<CheckResult[]> {
-  if (!("pools" in holder)) return [...(await checkWitnessCredentials(holder, env, request)), ...(await checkTools(["tofu"], env, probe))];
-  return [...(await checkCredentials(holder, env, request)), ...(await checkPrerequisites(holder, env, request, probe))];
+/** Everything `check` tries for a cluster, a witness or a cache: its credentials, then what else the deployment needs. */
+export async function checkEverything(holder: Spec | Witness | Cache, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool): Promise<CheckResult[]> {
+  const credentials = await checkHolder(holder, env, request);
+  // A witness and a cache are only machines: OpenTofu creates them and nothing is installed with kubectl.
+  const rest = "pools" in holder ? await checkPrerequisites(holder, env, request, probe) : await checkTools(["tofu"], env, probe);
+  return [...credentials, ...rest];
 }

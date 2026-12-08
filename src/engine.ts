@@ -3,12 +3,16 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { reachApi, restoreBalancer, type Endpoint, type Outputs } from "./api-endpoint.js";
 import { AUTOSCALER, autoscalerCredentials, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
 import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
+import { mirrorEnv } from "./cache/spec.js";
+import { expiredRefusal, IMAGE_ADDRESS_MS, machinesChanged, offlineRefusal, type ApplyAllow } from "./apply-guards.js";
+import { imageArgs, imageWarnings } from "./talos-image.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
 
 const run = promisify(execFile);
@@ -53,24 +57,56 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
     } catch (err) {
       const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
       if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
-      throw new EngineError(`tofu ${args[0]} failed:\n${e.stderr || e.stdout || e.message}`);
+      const text = e.stderr || e.stdout || e.message;
+      throw new EngineError(`tofu ${args[0]} failed:\n${text}${tofuHint(text)}`);
     }
   };
   return REPEATABLE.has(args[0]!) ? retryUnreachable(once) : once();
 }
 
+/**
+ * What to do about a provider error that says too little by itself. A DigitalOcean token made before 2026-12-08
+ * cannot create the cluster's own SSH key, and DigitalOcean only answers 403 (seen in the new-user test).
+ */
+export function tofuHint(text: string): string {
+  if (/Error creating SSH Key[\s\S]*\b403\b/.test(text)) {
+    return "\n\nThe DigitalOcean token cannot create SSH keys. Add the scope ssh_key: create, read, delete to it (Custom Scopes; tokens made before 2026-12-08 lack it) and enter it again with credentials, or name an SSH key of the account in providers.digitalocean.sshKeys. Then plan and apply again: what was created stays and is reused.";
+  }
+  return "";
+}
+
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
 
-/** Runs kubectl against the cluster of a working directory, optionally feeding it a manifest. */
-export function kubectl(dir: string, args: string[], stdin?: string): Promise<string> {
-  return retryUnreachable(() => new Promise((resolve, reject) => {
+/**
+ * `kubectl apply` reads and then creates: two steps of apply that make the same object at once (the namespace of
+ * the databases, seen on 2026-12-08) leave one with AlreadyExists. Applying again is safe and finds it there.
+ */
+const RACED = /AlreadyExists/;
+
+export async function kubectl(dir: string, args: string[], stdin?: string): Promise<string> {
+  for (let i = 0; ; i++) {
+    try {
+      return await kubectlOnce(dir, args, stdin);
+    } catch (err) {
+      if (args[0] !== "apply" || i >= 2 || !(err instanceof EngineError) || !RACED.test(err.message)) throw err;
+    }
+  }
+}
+
+function kubectlOnce(dir: string, args: string[], stdin?: string): Promise<string> {
+  return retryUnreachable(() => kubectlExec(dir, args, stdin));
+}
+
+/** kubectl once, without trying again: for probes that have somewhere else to try. */
+function kubectlExec(dir: string, args: string[], stdin?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
     const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new EngineError(`kubectl not found ('${KUBECTL}'). Install it or set STARDUST_KUBECTL to its path.`));
       reject(new EngineError(`kubectl ${args[0]} failed: ${stderr || err.message}`));
     });
     child.stdin?.end(stdin ?? "");
-  }));
+  });
 }
 
 /** State and generated configuration live in one directory per cluster. */
@@ -138,6 +174,18 @@ export async function saveApplied(spec: Spec, dir: string): Promise<void> {
   await writeFile(path.join(dir, "applied.yaml"), stringifySpec(spec));
 }
 
+/**
+ * After apps or platform changed the cluster on their own: the applied spec gets that section of the
+ * spec, and only it. The machines are still the ones of the last apply. Without it, what compares with
+ * the applied spec (a standby cluster, the next plan) would see the apps or databases from before.
+ */
+export async function saveAppliedSection(spec: Spec, dir: string, section: "apps" | "platform"): Promise<void> {
+  const applied = await loadApplied(dir);
+  if (!applied) return;
+  const { [section]: _old, ...rest } = applied;
+  await saveApplied({ ...rest, ...(spec[section] === undefined ? {} : { [section]: spec[section] }) } as Spec, dir);
+}
+
 /** Checks the generated configuration against the provider schemas. Needs no credentials. */
 export async function validate(spec: Spec, dir: string): Promise<void> {
   await write(spec, dir);
@@ -153,33 +201,48 @@ export interface PlanSummary {
   replace: string[];
   delete: string[];
   warnings: string[];
+  /** When the plan creates Vultr's Talos image: the moment its address stops working, after which apply refuses the plan. */
+  expires?: string;
 }
 
 const planFile = (dir: string) => path.join(dir, "plan.bin");
 const hash = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex").slice(0, 16);
 
+/** What a saved plan of that folder creates, updates, replaces and deletes, by address. */
+export async function plannedChanges(dir: string, file: string): Promise<Pick<PlanSummary, "create" | "update" | "replace" | "delete">> {
+  // SAFETY: the JSON of `tofu show` has this shape; a missing list is read as no changes.
+  const shown = JSON.parse(await tofu(dir, ["show", "-json", file])) as { resource_changes?: { address: string; change: { actions: string[] } }[] };
+  const changes = { create: [] as string[], update: [] as string[], replace: [] as string[], delete: [] as string[] };
+  for (const rc of shown.resource_changes ?? []) {
+    const a = rc.change.actions;
+    if (a.includes("create") && a.includes("delete")) changes.replace.push(rc.address);
+    else if (a.includes("create")) changes.create.push(rc.address);
+    else if (a.includes("update")) changes.update.push(rc.address);
+    else if (a.includes("delete")) changes.delete.push(rc.address);
+  }
+  return changes;
+}
+
 export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
+  // The load balancer of the API back in the kubeconfig, if the last apply went around it and it answers now.
+  await restoreApiBalancer(dir, 0).catch(() => "");
   await write(spec, dir);
   await state.init(dir, tofu);
   // Autoscaled pools keep the nodes the autoscaler gave them, not the initial count.
   const members = await loadMembers(spec, dir);
   if (Object.keys(members).length) await write(spec, dir, expandNodes(spec, members));
-  await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin"]);
-  const shown = JSON.parse(await tofu(dir, ["show", "-json", "plan.bin"])) as {
-    resource_changes?: { address: string; change: { actions: string[] } }[];
-  };
+  // Vultr downloads the Talos image from an address resolved now (talos-image.ts).
+  const resolved = Date.now();
+  const image = await imageArgs(spec.provider, spec.talosVersion ?? CATALOG.talosVersion);
+  await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin", ...image]);
+  const changes = await plannedChanges(dir, "plan.bin");
   await writeFile(path.join(dir, "planned.yaml"), stringifySpec(spec));
-  const summary: PlanSummary = { planId: await hash(planFile(dir)), create: [], update: [], replace: [], delete: [], warnings: [] };
-  for (const rc of shown.resource_changes ?? []) {
-    const a = rc.change.actions;
-    if (a.includes("create") && a.includes("delete")) summary.replace.push(rc.address);
-    else if (a.includes("create")) summary.create.push(rc.address);
-    else if (a.includes("update")) summary.update.push(rc.address);
-    else if (a.includes("delete")) summary.delete.push(rc.address);
-  }
-  const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\./;
-  if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {
-    summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time.");
+  const summary: PlanSummary = { planId: await hash(planFile(dir)), ...changes, warnings: [] };
+  const expiring = imageWarnings(summary.create, image);
+  summary.warnings.push(...expiring);
+  if (expiring.length) summary.expires = new Date(resolved + IMAGE_ADDRESS_MS).toISOString();
+  if (machinesChanged(summary).length) {
+    summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time. apply refuses this plan unless it is given --allow-offline (allowOffline: true in the MCP tool).");
   }
   await writeFile(summaryFile(dir), JSON.stringify(summary));
   return summary;
@@ -275,7 +338,8 @@ export async function deployAutoscaler(spec: Spec, dir: string): Promise<string>
     await kubectl(dir, ["delete", "deployment", name, "-n", namespace, "--ignore-not-found"]);
     return "";
   }
-  const credentials = autoscalerCredentials(spec, CATALOG.providers[spec.provider].credentialEnv);
+  // With its token, the mirrors of the cache's registry: the agent plans the same configuration, and would take them off the nodes without.
+  const credentials = { ...autoscalerCredentials(spec, CATALOG.providers[spec.provider].credentialEnv), ...(await mirrorEnv(dir)) };
   await kubectl(dir, ["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: autoscalerManifests(spec, credentials) }));
   const pools = spec.pools.filter((p) => p.autoscale).map((p) => `${p.name} (${p.autoscale!.min}–${p.autoscale!.max})`).join(", ");
   return autoscalerStatus(pools, (args) => kubectl(dir, args));
@@ -346,8 +410,11 @@ export function kubeProxyPatch(command: string[]): object[] | undefined {
 }
 
 async function openNodePorts(dir: string): Promise<string> {
-  const command = JSON.parse((await kubectl(dir, ["get", "daemonset", "kube-proxy", "-n", "kube-system", "-o", "jsonpath={.spec.template.spec.containers[0].command}"])) || "[]") as string[];
-  const patch = kubeProxyPatch(command);
+  const found = await kubectl(dir, ["get", "daemonset", "kube-proxy", "-n", "kube-system", "--ignore-not-found", "-o", "jsonpath={.spec.template.spec.containers[0].command}"]);
+  // A cluster just created has no kube-proxy yet: it starts with the option, from the machine configuration.
+  // Seen on 2026-12-08 with the first apply of a pair, which warned for nothing.
+  if (!found.trim()) return "";
+  const patch = kubeProxyPatch(JSON.parse(found) as string[]);
   if (!patch) return "";
   await kubectl(dir, ["patch", "daemonset", "kube-proxy", "-n", "kube-system", "--type=json", "-p", JSON.stringify(patch)]);
   await kubectl(dir, ["rollout", "status", "daemonset/kube-proxy", "-n", "kube-system", "--timeout=5m"]);
@@ -356,7 +423,7 @@ async function openNodePorts(dir: string): Promise<string> {
 
 export async function settle(spec: Spec, dir: string, previous?: Spec): Promise<string> {
   const messages = [await settleState(spec, dir)];
-  if (spec.inbound?.length) {
+  if (spec.inbound?.length || spec.pair) {
     try {
       messages.push(await openNodePorts(dir));
     } catch (err) {
@@ -399,13 +466,15 @@ export async function waitForApi(
 export async function settleState(spec: Spec, dir: string): Promise<string> {
   if ((await state.backendOf(dir)) !== "local") {
     await state.backup(dir, tofu);
-    return "State saved in the cluster; copy on disk updated.";
+    const balancer = await restoreApiBalancer(dir, 0);
+    return ["State saved in the cluster; copy on disk updated.", ...(balancer ? [balancer] : [])].join("\n");
   }
   let reason = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       await writeKubeconfig(dir);
-      await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
+      // SAFETY: `tofu output -json` of the configuration stardust writes.
+      await reachApi(apiEndpoint(dir), JSON.parse(await tofu(dir, ["output", "-json"])) as Outputs);
       await state.moveToCluster(dir, tofu, () => write(spec, dir));
       return "State moved into the cluster (secret tfstate-default-" + spec.name + " in kube-system); a copy stays on disk.";
     } catch (err) {
@@ -427,6 +496,15 @@ export function errorReason(err: Error): string {
   return lines[0]?.endsWith(":") && detail ? `${lines[0]} ${detail}` : (lines[0] ?? err.message);
 }
 
+const apiEndpoint = (dir: string): Endpoint => ({
+  file: path.join(dir, "kubeconfig"),
+  // Once each: a balancer that does not answer yet must not cost the retries of kubectl (80 s, seen on 2026-12-08).
+  answers: () => kubectlExec(dir, ["get", "--raw=/readyz", "--request-timeout=5s"]).then(() => true, () => false),
+});
+
+/** After apply: the load balancer of the API back in the kubeconfig, if apply had to go around it (api-endpoint.ts). */
+export const restoreApiBalancer = (dir: string, timeoutMs?: number): Promise<string> => restoreBalancer(apiEndpoint(dir), timeoutMs);
+
 /** Recovers the state from the copy on disk when the cluster cannot be reached. */
 export async function restoreState(spec: Spec, dir: string): Promise<void> {
   await state.restoreFromBackup(dir, tofu, () => write(spec, dir));
@@ -434,8 +512,18 @@ export async function restoreState(spec: Spec, dir: string): Promise<void> {
 
 export { state };
 
-/** Applies a previously reviewed plan and nothing else. */
-export async function apply(dir: string, planId: string): Promise<string> {
+/**
+ * What the saved plan changes and when it expires: what plan wrote of it, or,
+ * when that is of another plan (or from before it was written), read again.
+ */
+async function savedSummary(dir: string, planId: string): Promise<Pick<PlanSummary, "update" | "replace" | "delete" | "expires">> {
+  // SAFETY: written by plan.
+  const saved = JSON.parse(await readFile(summaryFile(dir), "utf8").catch(() => "null")) as PlanSummary | null;
+  return saved?.planId === planId ? saved : plannedChanges(dir, "plan.bin");
+}
+
+/** Applies a previously reviewed plan and nothing else. Refuses what `allow` does not accept (apply-guards.ts). */
+export async function apply(dir: string, planId: string, allow: ApplyAllow = {}): Promise<string> {
   let actual: string;
   try {
     actual = await hash(planFile(dir));
@@ -445,13 +533,32 @@ export async function apply(dir: string, planId: string): Promise<string> {
   if (actual !== planId) {
     throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Run plan again and review it.`);
   }
+  const saved = await savedSummary(dir, planId);
+  const refusal = expiredRefusal(saved.expires, Date.now()) ?? offlineRefusal(saved, allow);
+  if (refusal) throw new EngineError(refusal);
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
   const out = await applySaved(spec, dir);
+  const iso = await detachVultrIsos(spec, dir);
   const previous = await loadApplied(dir);
   // Before anything else: without the firewall, the API may not answer. On failure the cluster still exists.
   await copyFile(path.join(dir, "planned.yaml"), path.join(dir, "applied.yaml"));
   const before = await checkFirewalls(spec);
   const settled = await settle(spec, dir, previous);
   const after = await checkFirewalls(spec);
-  return [out, before, settled, after === before ? "" : after].filter(Boolean).join("\n");
+  return [out, iso, before, settled, after === before ? "" : after].filter(Boolean).join("\n");
+}
+
+/** On Vultr, the Talos ISO off the servers that have it; they reboot, so it waits for the API again. */
+async function detachVultrIsos(spec: Spec, dir: string): Promise<string> {
+  if (spec.provider !== "vultr") return "";
+  const { detachIsosNote, nodeState } = await import("./vultr-iso.js");
+  // On a first apply the kubeconfig is not on the disk yet (settle writes it later): without it no node
+  // could be read, none counted as joined, and every ISO stayed after a 5 minute wait (seen 2026-12-08).
+  const there = await readFile(path.join(dir, "kubeconfig"), "utf8").then((t) => t.trim() !== "", () => false);
+  if (!there) await writeKubeconfig(dir).catch(() => undefined);
+  // Only nodes that joined: one still installing Talos would be left with an empty disk.
+  const nodes = async () => nodeState(await kubectl(dir, ["get", "nodes", "-o", "json", "--request-timeout=15s"]));
+  const note = await detachIsosNote(spec.name, process.env.VULTR_API_KEY, nodes);
+  if (note.startsWith("Vultr: detached")) await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
+  return note;
 }

@@ -1,11 +1,12 @@
-import { APPS } from "./apps.js";
 import { AUTOSCALER_TOKEN } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { CLOUDFLARE } from "./cloudflare.js";
 import { compile } from "./compile.js";
+import { REGISTRY_ENV } from "./registry.js";
 import { PASSWORD_ENV } from "./secrets.js";
 import type { Spec } from "./spec.js";
 import { STORAGE } from "./storage.js";
+import type { Cache } from "./cache/spec.js";
 import { WITNESS_ENV, type Witness } from "./witness/spec.js";
 
 /**
@@ -32,6 +33,24 @@ export interface Requirement {
 
 const CRUD = "create, read, update, delete";
 
+/** The key that lets stardust create the Vultr users of a cluster and their keys (vultr-setup.ts). */
+export const VULTR_SETUP = {
+  env: "STARDUST_VULTR_SETUP_KEY",
+  permissions: [
+    "account.user: Create, List, Read, Update, Delete",
+    "iam.policy: Create, List, Read, Update, Delete",
+  ],
+};
+
+/**
+ * The DigitalOcean token that lets stardust create the Spaces bucket of the backups and a key
+ * limited to it (spaces-setup.ts). "create credentials" returns the secret of a new key.
+ */
+export const SPACES_SETUP = {
+  env: "STARDUST_DO_SPACES_SETUP_TOKEN",
+  permissions: ["spaces: read, update", "spaces_key: create, read, update, delete, create credentials"],
+};
+
 /** DigitalOcean custom scopes each OpenTofu resource needs. */
 const DO_SCOPES: Record<string, string> = {
   digitalocean_droplet: `droplet: ${CRUD}`,
@@ -39,6 +58,7 @@ const DO_SCOPES: Record<string, string> = {
   digitalocean_firewall: `firewall: ${CRUD}`,
   digitalocean_tag: "tag: create, read, delete",
   digitalocean_custom_image: "image: create, read, delete",
+  digitalocean_ssh_key: "ssh_key: create, read, delete",
 };
 
 /** Google Cloud roles that cover each OpenTofu resource. */
@@ -46,7 +66,8 @@ const GCP_ROLES: Record<string, string> = {
   google_compute_instance: "roles/compute.instanceAdmin.v1",
   google_compute_instance_group: "roles/compute.instanceAdmin.v1",
   google_compute_firewall: "roles/compute.securityAdmin",
-  google_compute_address: "roles/compute.loadBalancerAdmin",
+  // The address each node keeps: publicIpAdmin is enough, and it is part of loadBalancerAdmin when the spec has one.
+  google_compute_address: "roles/compute.publicIpAdmin",
   google_compute_global_address: "roles/compute.loadBalancerAdmin",
   google_compute_global_forwarding_rule: "roles/compute.loadBalancerAdmin",
   google_compute_backend_service: "roles/compute.loadBalancerAdmin",
@@ -69,6 +90,7 @@ const DO_ITEMS: Record<string, string> = {
   digitalocean_loadbalancer: "load balancers",
   digitalocean_firewall: "firewalls",
   digitalocean_custom_image: "Talos image",
+  digitalocean_ssh_key: "an SSH key nobody uses (DigitalOcean asks for one)",
 };
 
 /** Hetzner resources, for the purpose: its tokens cannot be limited to them. */
@@ -92,6 +114,13 @@ const unique = (items: (string | undefined)[]) => [...new Set(items.filter((i): 
 /** What a table gives for the resources present, in the order of the table. */
 const used = (table: Record<string, string>, resources: string[]) => unique(Object.keys(table).filter((r) => resources.includes(r)).map((r) => table[r]));
 
+const LB_ADMIN = "roles/compute.loadBalancerAdmin";
+/** The roles of the deploy account; loadBalancerAdmin already holds what publicIpAdmin gives. */
+const gcpRoles = (resources: string[]) => {
+  const roles = used(GCP_ROLES, resources);
+  return roles.includes(LB_ADMIN) ? roles.filter((r) => r !== "roles/compute.publicIpAdmin") : roles;
+};
+
 /** What every provider's token shares: what the spec creates and whether the autoscaler keeps a copy. */
 interface Deploy {
   spec: Spec;
@@ -112,6 +141,9 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
     ...d.base,
     permissions: [
       ...used(DO_SCOPES, d.resources),
+      // The image the cache keeps in the account is only read (cache/).
+      ...(d.spec.cache ? ["image: read"] : []),
+      // The user's keys are only read; without them the cluster makes its own (digitalocean_ssh_key).
       ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
       // Without account: the token of the DigitalOcean tests deployed clusters without it.
       "actions: read", "regions: read", "sizes: read", "vpc: read",
@@ -138,9 +170,9 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
   gcp: (d) => [
     {
       name: "GOOGLE_CREDENTIALS",
-      purpose: `Key (JSON) of a service account that creates the machines, load balancer and firewalls of '${d.spec.name}' in ${d.label}.`,
+      purpose: `Key (JSON) of a service account that creates the machines, ${d.resources.includes("google_compute_backend_service") ? "load balancers, " : ""}addresses and firewalls of '${d.spec.name}' in ${d.label}.`,
       ...d.base,
-      permissions: used(GCP_ROLES, d.resources),
+      permissions: gcpRoles(d.resources),
       create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
       note: d.note("Create a service account only for stardust, grant it these roles on the project, and add a JSON key."),
     },
@@ -151,9 +183,10 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
 /** The token that creates the machines, limited to what this spec creates. */
 function deployCredentials(spec: Spec): Requirement[] {
   const resources = Object.keys(compile(spec).resource ?? {});
-  // Talos resources run on this machine and need no token. Anything else without a
-  // permission here would fail in the middle of an apply, so it fails here first.
-  const unknown = resources.filter((r) => !r.startsWith("talos_") && !(r in TABLES[spec.provider]));
+  // Talos and tls resources run on this machine and need no token, and terraform_data only lives in the
+  // state. Anything else without a permission here would fail in the middle of an apply, so it fails here first.
+  const local = (r: string) => r.startsWith("talos_") || r.startsWith("tls_") || r === "terraform_data";
+  const unknown = resources.filter((r) => !local(r) && !(r in TABLES[spec.provider]));
   if (unknown.length) throw new Error(`No permission is known for ${unknown.join(", ")}; add it to src/requirements.ts.`);
   const autoscaled = spec.pools.some((p) => p.autoscale);
   // The deploy token never leaves this machine: the autoscaler has a token of its own.
@@ -178,8 +211,9 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
       // address, so a new machine updates it; and a droplet with tags needs tag: create.
       ...(has(d, "digitalocean_firewall") ? ["firewall: read, update"] : []),
       "tag: create, read",
-      ...(has(d, "digitalocean_custom_image") ? ["image: read"] : []),
-      ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
+      ...(has(d, "digitalocean_custom_image") || d.spec.cache ? ["image: read"] : []),
+      // The agent's OpenTofu reads the key the droplets name: the user's, or the cluster's own.
+      "ssh_key: read",
       "actions: read", "regions: read", "sizes: read", "vpc: read",
     ],
     create: "https://cloud.digitalocean.com/account/api/tokens",
@@ -191,15 +225,31 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
     note: "A token apart from HCLOUD_TOKEN, in the same project. Hetzner cannot limit it further; being apart, it can be revoked without touching the deploy token.",
   }),
   vultr: (d) => ({
-    permissions: ["instances", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
+    // Measured on Vultr on 2026-12-07: the agent's OpenTofu reads the Talos ISO and the firewall group, and a
+    // node added or removed changes its rules, which Vultr counts as updating the group (no create or delete).
+    permissions: ["instances", "ISOs: list, read", "firewall groups: list, read, update", ...(has(d, "vultr_load_balancer") ? ["load balancers"] : [])],
     create: "https://my.vultr.com/settings/#settingsapi",
     note: "The key of another Vultr user with only these permissions; in Access Control allow only the addresses of the nodes.",
   }),
   gcp: () => ({
-    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.viewer"],
+    // Measured on Google Cloud on 2026-12-07: every node has a reserved address, which instanceAdmin cannot create,
+    // and the firewall rules list every node's address, so a node added or removed updates them. On 2026-12-08 a
+    // custom role replaced roles/compute.securityAdmin, which also creates and deletes firewalls.
+    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.publicIpAdmin", "roles/compute.viewer", GCP_FIREWALL_ROLE.name],
     create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
-    note: "The JSON key of another service account, with only these roles: it creates machines and reads the rest.",
+    note: `The JSON key of another service account, with only these roles: it creates machines and their addresses, updates the firewall rules to let them in, and reads the rest. ${GCP_FIREWALL_ROLE.name} is a custom role of the project with only ${GCP_FIREWALL_ROLE.permissions.join(" and ")}: it cannot create or delete firewalls.`,
   }),
+};
+
+/**
+ * The custom role that lets the autoscaler change the addresses in the firewall rules of the cluster and nothing
+ * else (measured on 2026-12-08: updating a rule also asks for updatePolicy on the network).
+ */
+export const GCP_FIREWALL_ROLE = {
+  id: "stardustFirewallRules",
+  name: "projects/GOOGLE_PROJECT/roles/stardustFirewallRules",
+  title: "stardust firewall rules",
+  permissions: ["compute.firewalls.update", "compute.networks.updatePolicy"],
 };
 
 function autoscalerCredential(d: Deploy): Requirement {
@@ -212,8 +262,35 @@ function autoscalerCredential(d: Deploy): Requirement {
   };
 }
 
-/** Volumes: a separate DigitalOcean token, kept in the cluster by the disk driver. */
-const storageCredential = (): Requirement => ({
+/** Volumes on Vultr: the key of another user, which the disk driver uses from the nodes. */
+const vultrStorageCredential = (): Requirement => ({
+  name: STORAGE.tokenEnv,
+  purpose: "Lets the cluster create, attach and delete its disks (volumes).",
+  kept: "cluster",
+  secret: true,
+  // Measured on 2026-12-07 (docs/vultr.md): the driver also lists the file systems (VFS) before it creates a disk.
+  permissions: ["block storage", "instances", "VFS: list, read"],
+  create: "https://my.vultr.com/settings/#settingsapi",
+  note: "The key of another Vultr user, apart from VULTR_API_KEY, with only these permissions. Without VFS list and read no disk is created, though the driver never makes a file system. The driver calls Vultr from the nodes: in Access Control allow their addresses, which change when nodes are replaced. It reaches every disk of the account.",
+});
+
+/** Volumes: a separate token, kept in the cluster by the disk driver. */
+const storageCredential = (provider: Spec["provider"]): Requirement =>
+  provider === "vultr" ? vultrStorageCredential() : provider === "gcp" ? googleStorageCredential() : digitalOceanStorageCredential();
+
+/** Volumes on Google Cloud: the key of another service account, which the disk driver uses from the cluster. */
+const googleStorageCredential = (): Requirement => ({
+  name: STORAGE.tokenEnv,
+  purpose: "Lets the cluster create, attach and delete its disks (volumes).",
+  kept: "cluster",
+  secret: true,
+  // storageAdmin creates, grows and deletes disks; attaching one to a machine is in instanceAdmin.v1.
+  permissions: ["roles/compute.storageAdmin", "roles/compute.instanceAdmin.v1"],
+  create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+  note: "The JSON key of another service account, apart from GOOGLE_CREDENTIALS, with only these roles on the project. It reaches every disk of the project; a project only for this cluster isolates it.",
+});
+
+const digitalOceanStorageCredential = (): Requirement => ({
   name: STORAGE.tokenEnv,
   purpose: "Lets the cluster create, attach and delete its disks (volumes).",
   kept: "cluster",
@@ -259,9 +336,9 @@ function appCredentials(spec: Spec): Requirement[] {
   const apps = spec.apps ?? [];
   if (!apps.length) return [];
   const out: Requirement[] = [
-    { name: APPS.userEnv, purpose: "GitHub user or organization that owns the images.", kept: "cluster", secret: false, optional: "when every image is public", permissions: [] },
+    { name: REGISTRY_ENV.userEnv, purpose: "GitHub user or organization that owns the images.", kept: "cluster", secret: false, optional: "when every image is public", permissions: [] },
     {
-      name: APPS.tokenEnv,
+      name: REGISTRY_ENV.tokenEnv,
       purpose: "Lets the cluster pull the private images of the apps from ghcr.io.",
       kept: "cluster",
       secret: true,
@@ -309,7 +386,7 @@ const CLOUDFLARE_USES = {
 
 function cloudflareCredentials(spec: Spec): Requirement[] {
   const uses = [
-    ...(spec.standby?.traffic === "cloudflare" ? [CLOUDFLARE_USES.traffic] : []),
+    ...((spec.standby ?? spec.pair)?.traffic === "cloudflare" ? [CLOUDFLARE_USES.traffic] : []),
     ...(spec.monitor === "cloudflare" ? [CLOUDFLARE_USES.monitor] : []),
   ];
   if (!uses.length) return [];
@@ -328,15 +405,82 @@ function cloudflareCredentials(spec: Spec): Requirement[] {
   ];
 }
 
+/**
+ * The token that lets stardust create the Cloudflare ones above, and the R2 bucket
+ * and key of the backups, instead of the person (cloudflare-setup.ts).
+ */
+const cloudflareSetupCredential = (): Requirement => ({
+  name: CLOUDFLARE.setupTokenEnv,
+  purpose: "Lets stardust create for you the Cloudflare tokens of this spec and, for the backups, an R2 bucket with a key limited to it (cloudflare_setup).",
+  kept: "local",
+  secret: true,
+  optional: "when you create the Cloudflare token and the backup key yourself",
+  permissions: CLOUDFLARE.setupPermissions,
+  create: "https://dash.cloudflare.com/?to=/:account/api-tokens",
+  note: "An account token (Manage Account > Account API Tokens > Create Token > Custom). Delete it when the cluster's credentials are created, or keep it to create them again.",
+});
+
+/** Optional: the key that creates the Vultr users of the cluster for the person. */
+const vultrSetupCredential = (): Requirement => ({
+  name: VULTR_SETUP.env,
+  purpose: "Lets stardust create for you the Vultr users above (for a witness, its one user), each with a policy of only its permissions, their keys, and their Access Control (vultr_setup).",
+  kept: "local",
+  secret: true,
+  optional: "when you create the Vultr users and keys yourself",
+  permissions: VULTR_SETUP.permissions,
+  create: "https://my.vultr.com/settings/#settingsapi",
+  note: "The key of a service user whose policy allows only these actions. Keep it on this computer: run vultr_setup again after apply to allow the addresses of the nodes.",
+});
+
+/** Optional: the DigitalOcean token that creates the Spaces bucket and key of the backups. */
+const spacesSetupCredential = (): Requirement => ({
+  name: SPACES_SETUP.env,
+  purpose: "Lets stardust create for you, for the backups, a Spaces bucket of DigitalOcean with a key limited to it (spaces_setup).",
+  kept: "local",
+  secret: true,
+  optional: "when the backups go to R2 (cloudflare_setup) or you create their key yourself",
+  permissions: SPACES_SETUP.permissions,
+  create: "https://cloud.digitalocean.com/account/api/tokens",
+  note: "Choose \"Custom Scopes\". Spaces costs 5 USD a month per account, with 250 GiB included. Delete the token when the key is created.",
+});
+
+/** A backup credential of a standby: the main cluster's value, not one of its own. */
+const sameAsMain = (r: Requirement): Requirement => ({ ...r, note: `The same as in the main cluster (standby.of): the copies are made from its backups.${r.note ? ` ${r.note}` : ""}` });
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
+  const backups = !!p && (p.mysql.length > 0 || p.postgres.length > 0);
+  // A standby makes its copies from the main cluster's backups, so it needs the same keys and password; its own
+  // bucket (cloudflare_setup, spaces_setup) would be the wrong one. Seen on 2026-12-08: apply of a standby stopped.
+  const copies = !backups && !!spec.standby?.databases.length;
+  const cloudflare = cloudflareCredentials(spec);
   return [
     ...deployCredentials(spec),
-    ...(p?.storage ? [storageCredential()] : []),
-    ...(p && (p.mysql.length || p.postgres.length) ? backupCredentials() : []),
+    ...(p?.storage ? [storageCredential(spec.provider)] : []),
+    ...(backups ? backupCredentials() : copies ? backupCredentials().map(sameAsMain) : []),
     ...appCredentials(spec),
-    ...cloudflareCredentials(spec),
+    ...cloudflare,
+    ...(backups || cloudflare.length ? [cloudflareSetupCredential()] : []),
+    ...(backups ? [spacesSetupCredential()] : []),
+    ...(spec.provider === "vultr" ? [vultrSetupCredential()] : []),
   ];
+}
+
+/**
+ * What a cache spec needs (cache/): a token that keeps images in the account.
+ * Measured on 2026-12-08 with a token of only these: it created the cache with its registry,
+ * grew its volume, added a region to its image and deleted it all.
+ */
+export function cacheRequirements(c: Cache): Requirement[] {
+  return [{
+    name: "DIGITALOCEAN_TOKEN", purpose: `Keeps the Talos images of cache '${c.name}' in the account${c.registry ? ", and creates the machine of its registry, with its address, firewall and volume" : ""}.`, kept: "local", secret: true,
+    permissions: [
+      "image: create, read, update, delete", "actions: read", "regions: read",
+      // The machine of the registry, its address, firewall and volume (cache/registry.ts): as the witness with telemetry.
+      ...(c.registry ? [`droplet: ${CRUD}`, `reserved_ip: ${CRUD}`, `firewall: ${CRUD}`, "block_storage: create, read, update, delete", "block_storage_action: create, read", "sizes: read", "vpc: read"] : []),
+    ],
+    create: "https://cloud.digitalocean.com/account/api/tokens", note: "Choose \"Custom Scopes\". A token apart from the clusters': theirs only reads the image.",
+  }];
 }
 
 /** What a witness spec needs (witness/): its provider's token, the clusters' key and the channels of the alerts. */
@@ -358,6 +502,7 @@ export function witnessRequirements(w: Witness): Requirement[] {
     vultr: {
       name: "VULTR_API_KEY", purpose: `Creates the witness '${w.name}': an instance, its reserved address and firewall group.`, kept: "local", secret: true,
       permissions: ["instances", "reserved IPs", "firewall groups"], create: "https://my.vultr.com/settings/#settingsapi",
+      note: "Or let vultr_setup make its user and key with STARDUST_VULTR_SETUP_KEY: set adminCidrs in the witness spec first, the addresses this computer calls Vultr from.",
     },
   };
   const smtpOnly = "unless the alerts go only by ntfy";
@@ -368,6 +513,7 @@ export function witnessRequirements(w: Witness): Requirement[] {
     { name: WITNESS_ENV.from, purpose: "Sender of the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },
     { name: WITNESS_ENV.to, purpose: "Who receives the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },
     { name: WITNESS_ENV.ntfy, purpose: "ntfy topic of the alerts, such as https://ntfy.sh/a-hard-to-guess-name.", kept: "local", secret: false, optional: "unless the alerts go only by email", permissions: [] },
+    ...(w.provider === "vultr" ? [vultrSetupCredential()] : []),
   ];
 }
 

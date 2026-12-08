@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import YAML from "yaml";
+import { AUTOSCALER } from "./autoscaler.js";
 import type { Kubectl } from "./ingress.js";
 import type { Endpoint } from "./monitor/check.js";
 import { hostOf as mysqlHost } from "./mysql.js";
@@ -14,9 +15,11 @@ import { telemetryKeys, type Witness } from "./witness/spec.js";
  * scrapes every 30 seconds node-exporter (CPU, memory, disk and network of
  * each node), the kubelets (CPU and memory of each container, use of each
  * volume), kube-state-metrics (restarts, pods that do not run), PostgreSQL's
- * own metrics, one exporter per MySQL and Redis, and the pods that ask for it
- * with the prometheus.io/scrape annotation; it sends them with the key that
- * only writes, and keeps them on its disk while the witness does not answer.
+ * own metrics, one exporter per MySQL and Redis, the pods that ask for it
+ * with the prometheus.io/scrape annotation and those with a container port
+ * named metrics; it sends them with the key that only writes, and keeps them
+ * on its disk while the witness does not answer. A watcher in the cluster
+ * adds and removes the exporters as the databases come and go.
  */
 
 type Obj = Record<string, unknown>;
@@ -31,7 +34,18 @@ export const TELEMETRY = {
   /** The namespace of the databases, where their exporters read their secrets. */
   databases: "databases",
   exporterLabel: "stardust.dev/exporter",
+  /** Runs from the agent image and keeps an exporter next to each MySQL and Redis. */
+  watcher: "stardust-exporters",
+  watchIntervalMs: 30_000,
 };
+
+/** What platform.telemetry turns on, besides what is always there. */
+export interface TelemetrySwitches {
+  metricsPorts: boolean;
+  exporters: boolean;
+}
+
+const ALL_ON: TelemetrySwitches = { metricsPorts: true, exporters: true };
 
 const { namespace } = TELEMETRY;
 const labels = { "app.kubernetes.io/managed-by": "stardust" };
@@ -50,8 +64,30 @@ const kubelet = (job: string, metricsPath: string, keep?: string): Obj => ({
   ...(keep ? { metric_relabel_configs: [{ source_labels: ["__name__"], regex: keep, action: "keep" }] } : {}),
 });
 
+const podLabels = [
+  { source_labels: ["__meta_kubernetes_namespace"], target_label: "namespace" },
+  { source_labels: ["__meta_kubernetes_pod_name"], target_label: "pod" },
+];
+
+/**
+ * Any pod with a container port named metrics, as the databases' are found,
+ * without annotations: the ones that have them are the apps job's, and
+ * prometheus.io/scrape: "false" keeps a pod out.
+ */
+const metricsPortsJob = (): Obj => ({
+  job_name: "metrics-ports",
+  kubernetes_sd_configs: [{ role: "pod" }],
+  relabel_configs: [
+    { source_labels: ["__meta_kubernetes_pod_container_port_name"], regex: "metrics", action: "keep" },
+    { source_labels: ["__meta_kubernetes_pod_annotation_prometheus_io_scrape"], regex: "true|false", action: "drop" },
+    // These namespaces have jobs of their own.
+    { source_labels: ["__meta_kubernetes_namespace"], regex: `${namespace}|${TELEMETRY.databases}`, action: "drop" },
+    ...podLabels,
+  ],
+});
+
 /** What vmagent scrapes. */
-export function scrapeConfig(): Obj {
+export function scrapeConfig(switches: TelemetrySwitches = ALL_ON): Obj {
   return {
     global: { scrape_interval: "30s", scrape_timeout: "10s" },
     scrape_configs: [
@@ -86,10 +122,10 @@ export function scrapeConfig(): Obj {
           { source_labels: ["__meta_kubernetes_pod_annotation_prometheus_io_port", "__meta_kubernetes_pod_container_port_number"], action: "keep_if_equal" },
           { source_labels: ["__meta_kubernetes_pod_annotation_prometheus_io_path"], regex: "(.+)", target_label: "__metrics_path__" },
           { source_labels: ["__address__", "__meta_kubernetes_pod_annotation_prometheus_io_port"], regex: "([^:]+)(?::\\d+)?;(\\d+)", replacement: "$1:$2", target_label: "__address__" },
-          { source_labels: ["__meta_kubernetes_namespace"], target_label: "namespace" },
-          { source_labels: ["__meta_kubernetes_pod_name"], target_label: "pod" },
+          ...podLabels,
         ],
       },
+      ...(switches.metricsPorts ? [metricsPortsJob()] : []),
     ],
   };
 }
@@ -106,14 +142,27 @@ const clusterRole = (name: string, rules: Obj[]): Obj[] => [
 
 const watch = ["get", "list", "watch"];
 
-function vmagent(cluster: string, witness: Endpoint): Obj[] {
+/**
+ * vmagent and kube-state-metrics may run on the control plane, and leave a
+ * node that stopped answering after 30 s instead of 5 minutes: with the only
+ * worker down they kept nothing running, the cluster sent nothing, and no
+ * alert could say why (seen on 2026-12-08).
+ */
+const keepReporting = {
+  tolerations: [
+    { key: "node-role.kubernetes.io/control-plane", operator: "Exists", effect: "NoSchedule" },
+    ...["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"].map((key) => ({ key, operator: "Exists", effect: "NoExecute", tolerationSeconds: 30 })),
+  ],
+};
+
+function vmagent(cluster: string, witness: Endpoint, switches: TelemetrySwitches): Obj[] {
   const selector = { "app.kubernetes.io/name": "vmagent" };
   return [
     ...clusterRole("vmagent", [
       { apiGroups: [""], resources: ["nodes", "nodes/metrics", "pods", "services", "endpoints"], verbs: watch },
       { nonResourceURLs: ["/metrics", "/metrics/cadvisor"], verbs: ["get"] },
     ]),
-    { apiVersion: "v1", kind: "ConfigMap", metadata: meta("vmagent"), data: { "scrape.yaml": YAML.stringify(scrapeConfig()), "ca.crt": witness.ca } },
+    { apiVersion: "v1", kind: "ConfigMap", metadata: meta("vmagent"), data: { "scrape.yaml": YAML.stringify(scrapeConfig(switches)), "ca.crt": witness.ca } },
     {
       apiVersion: "apps/v1", kind: "Deployment", metadata: meta("vmagent", namespace, selector),
       spec: {
@@ -122,6 +171,7 @@ function vmagent(cluster: string, witness: Endpoint): Obj[] {
           metadata: { labels: { ...labels, ...selector } },
           spec: {
             serviceAccountName: "vmagent",
+            ...keepReporting,
             securityContext: { fsGroup: 65534 },
             containers: [{
               name: "vmagent", image: TELEMETRY.vmagent,
@@ -200,6 +250,7 @@ function kubeStateMetrics(): Obj[] {
           metadata: { labels: { ...labels, ...selector } },
           spec: {
             serviceAccountName: "kube-state-metrics",
+            ...keepReporting,
             containers: [{
               name: "kube-state-metrics", image: TELEMETRY.kubeStateMetrics,
               args: [`--resources=${KSM_RESOURCES.join(",")}`, "--port=8080", "--telemetry-port=8081"],
@@ -256,13 +307,13 @@ export function exporter(db: Watched): Obj {
   };
 }
 
-/** Everything telemetry puts in the cluster, but the exporters. */
-export function telemetryManifests(cluster: string, witness: Endpoint, ingestKey: string): Obj[] {
+/** Everything telemetry puts in the cluster, but the exporters and their watcher. */
+export function telemetryManifests(cluster: string, witness: Endpoint, ingestKey: string, switches: TelemetrySwitches = ALL_ON): Obj[] {
   return [
     // node-exporter reads the node's root, which baseline does not allow.
     { apiVersion: "v1", kind: "Namespace", metadata: { name: namespace, labels: { ...labels, "pod-security.kubernetes.io/enforce": "privileged" } } },
     { apiVersion: "v1", kind: "Secret", metadata: meta("telemetry-key"), type: "Opaque", stringData: { ingest: ingestKey } },
-    ...vmagent(cluster, witness),
+    ...vmagent(cluster, witness, switches),
     nodeExporter(),
     ...kubeStateMetrics(),
   ];
@@ -280,17 +331,102 @@ export async function telemetryWitness(spec: Spec, baseDir: string): Promise<Wit
   return w;
 }
 
-const listOf = async (run: Kubectl, args: string[]): Promise<{ name: string; labels: Record<string, string> }[]> => {
-  const raw = await run(["get", ...args, "--ignore-not-found", "-o", "json"]);
+type Listed = { name: string; labels: Record<string, string> };
+
+/** The names and labels of a list, as kubectl and the Kubernetes API give it. */
+const itemsOf = (raw: string): Listed[] => {
   if (!raw.trim()) return [];
+  // SAFETY: the body of a list of the Kubernetes API.
   return ((JSON.parse(raw) as { items?: { metadata: { name: string; labels?: Record<string, string> } }[] }).items ?? []).map((i) => ({ name: i.metadata.name, labels: i.metadata.labels ?? {} }));
 };
 
-/** The MySQL and Redis of the cluster, as the platform made them: from the spec or not, copies of a standby too. */
-async function watched(run: Kubectl): Promise<Watched[]> {
-  const sets = await listOf(run, ["statefulsets", "-n", TELEMETRY.databases]);
-  return sets.flatMap((s): Watched[] => (s.labels["stardust.dev/mysql"] ? [{ engine: "mysql", name: s.name }] : s.labels["stardust.dev/redis"] ? [{ engine: "redis", name: s.name }] : []));
+const listOf = async (run: Kubectl, args: string[]): Promise<Listed[]> => itemsOf(await run(["get", ...args, "--ignore-not-found", "-o", "json"]));
+
+/** The MySQL and Redis among these statefulsets, as the platform made them: from the spec or not, copies of a standby too. */
+const watchedOf = (sets: Listed[]): Watched[] =>
+  sets.flatMap((s): Watched[] => (s.labels["stardust.dev/mysql"] ? [{ engine: "mysql", name: s.name }] : s.labels["stardust.dev/redis"] ? [{ engine: "redis", name: s.name }] : []));
+
+const watched = async (run: Kubectl): Promise<Watched[]> => watchedOf(await listOf(run, ["statefulsets", "-n", TELEMETRY.databases]));
+
+/**
+ * What the watcher changes, from the statefulsets and the exporters of the
+ * databases' namespace (JSON lists): the exporters to create, and the names of
+ * those whose database is gone. One that exists is left as it is: apply updates it.
+ */
+export function exporterChanges(statefulsets: string, exporters: string): { create: Obj[]; remove: string[] } {
+  const dbs = watchedOf(itemsOf(statefulsets));
+  const have = new Set(itemsOf(exporters).map((d) => d.name));
+  const want = new Set(dbs.map((d) => `${d.name}-exporter`));
+  return {
+    create: dbs.filter((d) => !have.has(`${d.name}-exporter`)).map(exporter),
+    remove: [...have].filter((name) => !want.has(name)),
+  };
 }
+
+/**
+ * The watcher of the exporters: it may only list the statefulsets of the
+ * databases' namespace and make or delete deployments there, never read its
+ * secrets. The namespace is the one the databases make, so it can be bound
+ * before there is any.
+ */
+export function watcherManifests(): Obj[] {
+  const name = TELEMETRY.watcher;
+  const selector = { "app.kubernetes.io/name": name };
+  const rbac = "rbac.authorization.k8s.io";
+  const inDatabases = { name, namespace: TELEMETRY.databases, labels };
+  return [
+    { apiVersion: "v1", kind: "Namespace", metadata: { name: TELEMETRY.databases, labels: { ...labels, "pod-security.kubernetes.io/enforce": "baseline" } } },
+    { apiVersion: "v1", kind: "ServiceAccount", metadata: meta(name) },
+    {
+      apiVersion: `${rbac}/v1`, kind: "Role", metadata: inDatabases,
+      rules: [
+        { apiGroups: ["apps"], resources: ["statefulsets"], verbs: ["list"] },
+        { apiGroups: ["apps"], resources: ["deployments"], verbs: ["list", "create", "delete"] },
+      ],
+    },
+    { apiVersion: `${rbac}/v1`, kind: "RoleBinding", metadata: inDatabases, roleRef: { apiGroup: rbac, kind: "Role", name }, subjects: [{ kind: "ServiceAccount", name, namespace }] },
+    {
+      apiVersion: "apps/v1", kind: "Deployment", metadata: meta(name, namespace, selector),
+      spec: {
+        replicas: 1, strategy: { type: "Recreate" }, selector: { matchLabels: selector },
+        template: {
+          metadata: { labels: { ...labels, ...selector } },
+          spec: {
+            serviceAccountName: name,
+            securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: "RuntimeDefault" } },
+            containers: [{
+              name: "watcher", image: AUTOSCALER.agentImage,
+              command: ["tini", "--", "bun", "src/exporters-main.ts"],
+              env: [{ name: "NODE_EXTRA_CA_CERTS", value: `${SA}/ca.crt` }],
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
+              resources: { requests: { cpu: "10m", memory: "64Mi" }, limits: { memory: "128Mi" } },
+            }],
+          },
+        },
+      },
+    },
+  ];
+}
+
+/** Takes the watcher out first, so it does not put back the exporters being deleted. */
+async function removeExporters(run: Kubectl): Promise<void> {
+  await run(["delete", "deployment", TELEMETRY.watcher, "-n", namespace, "--ignore-not-found"]);
+  await run(["delete", "rolebinding,role", TELEMETRY.watcher, "-n", TELEMETRY.databases, "--ignore-not-found"]);
+  await run(["delete", "deployment", "-n", TELEMETRY.databases, "-l", TELEMETRY.exporterLabel, "--ignore-not-found"]);
+}
+
+/** Applies the exporters of these databases and deletes the others, or all of them when they are off. */
+async function syncExporters(run: Kubectl, dbs: Watched[] | undefined): Promise<void> {
+  if (!dbs) return removeExporters(run);
+  const keep = new Set(dbs.map((d) => `${d.name}-exporter`));
+  const old = (await listOf(run, ["deployments", "-n", TELEMETRY.databases, "-l", TELEMETRY.exporterLabel])).filter((d) => !keep.has(d.name));
+  if (old.length) await run(["delete", "deployment", ...old.map((d) => d.name), "-n", TELEMETRY.databases, "--ignore-not-found"]);
+}
+
+const switchesOf = (spec: Spec): TelemetrySwitches => {
+  const t = spec.platform?.telemetry;
+  return { metricsPorts: t?.metricsPorts ?? true, exporters: t?.exporters ?? true };
+};
 
 export interface TelemetryOptions {
   /** The witness's address and certificate. */
@@ -300,24 +436,38 @@ export interface TelemetryOptions {
 }
 
 /** Installs or updates telemetry, and an exporter per MySQL and Redis; removes those of databases that are gone. */
+/**
+ * node-exporter on every node, or what is missing: a node that is down never
+ * runs it, and that must not fail the apply that may be needed to recover
+ * (it waited 5 minutes and failed with a worker powered off, 2026-12-08).
+ */
+async function nodeExporterMissing(run: Kubectl): Promise<string> {
+  try {
+    await run(["rollout", "status", "daemonset/node-exporter", "-n", namespace, "--timeout=2m"]);
+    return "";
+  } catch {
+    return " node-exporter does not run on every node yet (a node that is down or still joining); its metrics come when it does.";
+  }
+}
+
 export async function installTelemetry(spec: Spec, w: Witness, run: Kubectl, opts: TelemetryOptions): Promise<string[]> {
   const log = opts.log ?? (() => {});
   log(`Sending the metrics to witness '${w.name}'`);
-  const dbs = await watched(run);
-  const items = [...telemetryManifests(spec.name, opts.endpoint, telemetryKeys(opts.password).ingest), ...dbs.map(exporter)];
+  const switches = switchesOf(spec);
+  const dbs = switches.exporters ? await watched(run) : undefined;
+  const items = [...telemetryManifests(spec.name, opts.endpoint, telemetryKeys(opts.password).ingest, switches), ...(dbs ? [...watcherManifests(), ...dbs.map(exporter)] : [])];
   await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
-  const keep = new Set(dbs.map((d) => `${d.name}-exporter`));
-  const old = (await listOf(run, ["deployments", "-n", TELEMETRY.databases, "-l", TELEMETRY.exporterLabel])).filter((d) => !keep.has(d.name));
-  if (old.length) await run(["delete", "deployment", ...old.map((d) => d.name), "-n", TELEMETRY.databases, "--ignore-not-found"]);
+  await syncExporters(run, dbs);
   for (const d of ["vmagent", "kube-state-metrics"]) await run(["rollout", "status", `deployment/${d}`, "-n", namespace, "--timeout=5m"]);
-  await run(["rollout", "status", "daemonset/node-exporter", "-n", namespace, "--timeout=5m"]);
-  return [`Telemetry: sent to witness '${w.name}' (${opts.endpoint.url})${dbs.length ? `, with exporters for ${dbs.map((d) => d.name).join(", ")}` : ""}.`];
+  const missing = await nodeExporterMissing(run);
+  const exporters = !dbs ? ", without exporters for the databases" : dbs.length ? `, with exporters for ${dbs.map((d) => d.name).join(", ")}` : "";
+  return [`Telemetry: sent to witness '${w.name}' (${opts.endpoint.url})${exporters}.${missing}`];
 }
 
 /** Takes telemetry out of the cluster: the metrics already sent stay on the witness. */
 export async function removeTelemetry(run: Kubectl): Promise<string[]> {
   if (!(await run(["get", "namespace", namespace, "--ignore-not-found", "-o", "name"])).trim()) return [];
-  await run(["delete", "deployment", "-n", TELEMETRY.databases, "-l", TELEMETRY.exporterLabel, "--ignore-not-found"]);
+  await removeExporters(run);
   await run(["delete", "clusterrolebinding,clusterrole", "stardust-vmagent", "stardust-kube-state-metrics", "--ignore-not-found"]);
   await run(["delete", "namespace", namespace, "--ignore-not-found", "--wait=false"]);
   return ["Telemetry: removed from the cluster, as the spec no longer has it. The metrics it sent stay on the witness."];

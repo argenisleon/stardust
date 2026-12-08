@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Endpoint } from "../monitor/check.js";
 import { SpecError } from "../spec.js";
 import { witnessDir, witnessEndpoint } from "./index.js";
+import { DISK_ALERT } from "./server.js";
 import { telemetryKeys, type Witness } from "./spec.js";
 
 /**
@@ -39,6 +40,7 @@ export async function queryTelemetry(w: Witness, password: string, query: string
   needsTelemetry(w);
   const { find = () => witnessEndpoint(w, witnessDir(w)), request = fetch } = opts;
   const endpoint = await find();
+  const disk = telemetryDisk(endpoint, telemetryKeys(password).view, request);
   let res: Response;
   try {
     res = await request(`${endpoint.url}/api/v1/query?query=${encodeURIComponent(query)}`, {
@@ -50,7 +52,26 @@ export async function queryTelemetry(w: Witness, password: string, query: string
   if (res.status === 403) throw new SpecError(`Witness '${w.name}' has keys made from another STARDUST_BACKUP_PASSWORD.`);
   const body = (await res.json().catch(() => ({}))) as { status?: string; error?: string; data?: { result?: Sample[] } };
   if (!res.ok || body.status !== "success") throw new SpecError(`The query failed (HTTP ${res.status}): ${body.error ?? "no reason given"}.`);
-  return formatSamples(body.data?.result ?? []);
+  const warning = diskWarning(await disk);
+  return `${warning}${formatSamples(body.data?.result ?? [])}`;
+}
+
+/** What the witness says of the volume of the metrics; nothing when it does not say (one from before 2026-12-08). */
+async function telemetryDisk(endpoint: Endpoint, view: string, request: typeof fetch): Promise<{ usedPercent: number; freeBytes: number } | undefined> {
+  try {
+    const res = await request(`${endpoint.url}/telemetry/disk`, { headers: { authorization: `Bearer ${view}` }, tls: { ca: endpoint.ca }, signal: AbortSignal.timeout(10_000) });
+    // SAFETY: the witness's /telemetry/disk answers this object (server.ts).
+    return res.ok ? ((await res.json()) as { usedPercent: number; freeBytes: number }) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A line before the answer when the volume is nearly full: the metrics since then may be missing. */
+export function diskWarning(d: { usedPercent: number; freeBytes: number } | undefined): string {
+  if (typeof d?.usedPercent !== "number" || d.usedPercent < DISK_ALERT) return "";
+  return `Warning: the witness's volume of metrics is ${d.usedPercent}% full (${Math.round(d.freeBytes / 1048576)} MiB free). When it fills, VictoriaMetrics stores nothing new and recent data is missing; the clusters keep up to 520 MiB each and send it once there is room. Give the witness a bigger disk (or less retention) and apply it.
+`;
 }
 
 /** Passes a request of the browser on to the witness's Grafana, with the key that reads instead of its cookies. */

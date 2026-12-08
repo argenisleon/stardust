@@ -1,4 +1,5 @@
 import type { Witness } from "./spec.js";
+import { alertRules } from "./alerts.js";
 
 /**
  * Telemetry on the witness (docs/telemetria.md): VictoriaMetrics keeps the
@@ -21,6 +22,9 @@ export const TELEMETRY_RELEASES = {
     sha256: "ab62d8122404cc7510778d4f1c8cd7e8414b95f781a7a3d13f89f07ebb9382a6",
   },
 };
+
+/** The rules of the alerts on the witness, read by its server. */
+const ALERTS_FILE = "/etc/stardust-witness/alerts.json";
 
 /** Where the volume is mounted, and the folders in it. */
 const TELEMETRY_DATA = "/var/lib/stardust-telemetry";
@@ -179,7 +183,7 @@ export function dashboard(): Record<string, unknown> {
 
 /**
  * The script that sets telemetry up on the first boot, after Bun: mounts the
- * volume (formatted by DigitalOcean), installs VictoriaMetrics and Grafana
+ * volume (formatted by DigitalOcean) and grows its filesystem to the volume, installs VictoriaMetrics and Grafana
  * checked against their digests, and starts them. It can run again.
  */
 function telemetrySetup(w: Witness): string {
@@ -191,6 +195,8 @@ for i in $(seq 1 60); do [ -e ${device} ] && break; sleep 5; done
 mkdir -p ${TELEMETRY_DATA}
 grep -q ' ${TELEMETRY_DATA} ' /etc/fstab || echo '${device} ${TELEMETRY_DATA} ext4 defaults,nofail,discard,noatime 0 2' >> /etc/fstab
 mountpoint -q ${TELEMETRY_DATA} || mount ${TELEMETRY_DATA}
+# The volume grows in place when disk changes (${w.telemetry!.disk} GiB), which also replaces this machine: its filesystem grows here, mounted.
+resize2fs ${device}
 id victoriametrics >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin victoriametrics
 curl -fsSL --retry 5 -o /tmp/vm.tar.gz ${vm.url}
 echo '${vm.sha256}  /tmp/vm.tar.gz' | sha256sum -c -
@@ -218,5 +224,7 @@ export function telemetryFiles(w: Witness): [path: string, content: string, mode
     ["/etc/stardust-witness/grafana/dashboards/stardust.yaml", GRAFANA_DASHBOARDS, "0644"],
     ["/etc/stardust-witness/grafana/dashboards/stardust.json", JSON.stringify(dashboard()), "0644"],
     ["/opt/stardust-witness/telemetry-setup.sh", telemetrySetup(w), "0700"],
+    // The server reads its rules from here; without the file it alerts on none.
+    ...(w.telemetry!.alerts.enabled ? [[ALERTS_FILE, JSON.stringify(alertRules(w.telemetry!.alerts)), "0644"] as [string, string, string]] : []),
   ];
 }

@@ -1,22 +1,45 @@
 #!/usr/bin/env bun
-import { kubernetesApi } from "./in-cluster.js";
-import { decide, dropletMachine, GUARD, guardPatch, parseNodes, suspects, type GuardAction, type Machine, type NodeView } from "./node-guard.js";
+import { googleToken, parseServiceAccount, type ServiceAccount } from "./google.js";
+import { kubernetesApi, runRounds } from "./in-cluster.js";
+import { decide, GUARD, GUARD_PROVIDERS, guardPatch, parseNodes, suspects, type GuardAction, type GuardProvider, type Machine, type NodeView } from "./node-guard.js";
 
 /** Entry point of the node guard, which runs from the agent image next to the disk driver. */
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
-/** Whether the droplet of a node is on, off or gone. Any doubt is "unknown", which never marks. */
+// A guard installed before it knew other providers has no variable: it was DigitalOcean's.
+const named = process.env.STARDUST_GUARD_PROVIDER ?? "digitalocean";
+if (!(named in GUARD_PROVIDERS)) {
+  log(`the guard does not know the provider '${named}'`);
+  process.exit(1);
+}
+// SAFETY: checked just above to be one of the keys.
+const provider = GUARD_PROVIDERS[named as GuardProvider];
+
+const secret = process.env[provider.tokenVar] ?? "";
+// Google: the variable holds the key of a service account, traded for an access token that lasts 10 minutes.
+const key: ServiceAccount | string | undefined = provider.serviceAccount ? parseServiceAccount(secret) : undefined;
+let google: { token: string; until: number } | undefined;
+
+async function bearer(): Promise<string> {
+  if (key === undefined) return secret;
+  if (typeof key === "string") throw new Error(key);
+  if (!google || Date.now() > google.until) google = { token: await googleToken(key, fetch), until: Date.now() + 8 * 60_000 };
+  return google.token;
+}
+
+/** Whether the machine of a node is on, off or gone. Any doubt is "unknown", which never marks. */
 async function machine(name: string): Promise<Machine> {
   try {
-    const res = await fetch(`https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(name)}`, {
-      headers: { authorization: `Bearer ${process.env.DIGITALOCEAN_ACCESS_TOKEN ?? ""}` },
+    const project = typeof key === "object" ? (process.env.GOOGLE_PROJECT || key.project_id) : undefined;
+    const res = await fetch(provider.url(name, project), {
+      headers: { authorization: `Bearer ${await bearer()}` },
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return dropletMachine(await res.text());
+    return provider.read(await res.text());
   } catch (err) {
-    log(`could not ask DigitalOcean about ${name}: ${(err as Error).message}`);
+    log(`could not ask ${provider.label} about ${name}: ${(err as Error).message}`);
     return "unknown";
   }
 }
@@ -58,26 +81,5 @@ async function round(): Promise<void> {
   for (const action of decide(nodes, machines, now)) await act(action, machines);
 }
 
-const state = { stopping: false, wake: undefined as (() => void) | undefined, last: undefined as string | undefined };
-process.on("SIGTERM", () => {
-  state.stopping = true;
-  state.wake?.();
-});
-
 log("stardust node guard watching for nodes whose machine is powered off");
-while (!state.stopping) {
-  try {
-    await round();
-    state.last = undefined;
-  } catch (err) {
-    const message = (err as Error).message.split("\n")[0];
-    if (message !== state.last) log(`could not check the nodes: ${message}`);
-    state.last = message;
-  }
-  await new Promise<void>((resolve) => {
-    state.wake = resolve;
-    setTimeout(resolve, GUARD.intervalMs);
-  });
-}
-log("stopped");
-process.exit(0);
+await runRounds(round, GUARD.intervalMs, log, "check the nodes");

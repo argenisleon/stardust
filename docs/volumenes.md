@@ -13,7 +13,7 @@ Que una app o una base de datos guarde datos que sobrevivan a un reinicio, a un 
 
 ## Propuesta
 
-Usar los **discos del proveedor** con su controlador oficial (CSI), empezando por DigitalOcean.
+Usar los **discos del proveedor** con su controlador oficial (CSI): DigitalOcean y, desde el 7 de diciembre de 2026, Vultr.
 
 | Opción | Si se pierde el nodo | Por qué sí o por qué no |
 |---|---|---|
@@ -24,6 +24,31 @@ Usar los **discos del proveedor** con su controlador oficial (CSI), empezando po
 Límites de los discos: cada uno se usa **desde un solo nodo a la vez** y en una sola región. Una app con disco no puede tener 2 réplicas sobre él, así que se corta mientras cambia de nodo. Las bases de datos que no admitan cortes necesitan réplicas propias (CloudNativePG).
 
 Los clústeres con nodos en varios proveedores quedan fuera: un disco de DigitalOcean no se conecta a un nodo de Hetzner.
+
+## Vultr
+
+[`vultr-csi`](https://github.com/vultr/vultr-csi) v0.19.1, con la imagen fijada por digest y los mismos contenedores auxiliares que en DigitalOcean. Lo que cambia:
+
+- **Tipo de disco según la región** (medido contra la API el 7 de diciembre de 2026). NVMe solo existe en algunas regiones (`ewr` y `ams` de las del catálogo): desde 1 GB, a 0,10 USD por GB al mes. En las demás (`mia`, `mex`, `sao`, `scl`, `fra`) solo hay HDD, **de 40 GB como mínimo**; `validate` rechaza una base o un Redis más pequeño ahí. El precio del HDD (0,025 USD por GB) es de lista, no medido.
+- **Vultr no tiene etiquetas en los discos.** El controlador nombra cada disco como su volumen, así que stardust le hace usar el prefijo `stardust-<clúster>-pvc`, y `destroy` encuentra los discos del clúster por ese nombre.
+- **La llave** (`STARDUST_CSI_TOKEN`) es la de otro usuario de Vultr, con `block storage`, `instances` y `VFS: list, read` (el controlador lista los sistemas de archivos antes de crear un disco). El controlador llama a Vultr desde los nodos, así que *Access Control* debe permitir sus direcciones. Al instalar los discos, `apply` las lista; hay que añadirlas a mano, y otra vez cuando se añadan o reemplacen nodos. Hasta entonces las reclamaciones quedan en `Pending`.
+- **El controlador pregunta al servicio de metadatos** de Vultr en qué región corre, así que usa la red del nodo.
+- **El [vigía de nodos apagados](#vigía-de-nodos-apagados)** pregunta a Vultr desde el agente 0.1.12, con la llave de los discos (que ya puede leer las instancias), y corre solo en el plano de control, que es desde donde Vultr acepta esa llave.
+
+**Probado el 7 de diciembre de 2026** en `ewr` ([vultr.md](vultr.md#probado)): un disco se creó, se conectó y se escribió en 15 s; pasó a otro nodo con sus datos; se amplió en caliente de 1 a 2 GiB en 68 s; un Redis de la plataforma cambió de nodo con su disco en 19 s; y `destroy` encontró los 3 discos por su nombre y los borró. Falta lo de las fases 2 y 4 (`rollout`, un nodo apagado, bases de datos con copias) y las regiones con HDD.
+
+## Google Cloud
+
+[`gcp-compute-persistent-disk-csi-driver`](https://github.com/kubernetes-sigs/gcp-compute-persistent-disk-csi-driver) v1.29.1 (la última que publica imagen en `registry.k8s.io`), fijada por digest y con los mismos contenedores auxiliares. Lo que cambia:
+
+- **Discos *pd-balanced*, de 10 GiB como mínimo**, a 0,10 USD por GiB al mes en us-central1; `validate` rechaza una base o un Redis más pequeño.
+- **La llave** (`STARDUST_CSI_TOKEN`) es la clave JSON de otra cuenta de servicio, con `roles/compute.storageAdmin` y `roles/compute.instanceAdmin.v1` (sin el segundo no puede conectar un disco a una máquina). El controlador la lee como archivo, no como variable. Llega a todos los discos del proyecto: un proyecto por clúster lo aísla.
+- **Etiqueta en cada disco:** el controlador pone `stardust-volumes=<clúster>` en los discos que crea, y `destroy` los busca por ella en todas las zonas.
+- **El controlador y el plugin de cada nodo preguntan al servidor de metadatos** el proyecto, la zona y la máquina, así que usan la red del nodo.
+- **El controlador corre en el plano de control.** En un nodo de trabajo que se cae, Kubernetes no lo recrea, y sin él ningún disco se mueve: MySQL estuvo 30 minutos detenido en una prueba hasta que el vigía marcó el nodo. Desde el 8 de diciembre de 2026 también en DigitalOcean ([sexta prueba](#sexta-prueba-el-controlador-de-discos-en-el-plano-de-control-2026-12-08)).
+- **El [vigía de nodos apagados](#vigía-de-nodos-apagados)** pregunta a Google desde el agente 0.1.17, con la clave de los discos (por eso también necesita `compute.instances.list`, que está en `instanceAdmin.v1`). Probado: marcó un nodo apagado a los 49 s y le quitó la marca al encenderlo.
+
+**Probado el 7 de diciembre de 2026** en us-central1 ([google-cloud.md](google-cloud.md#apps-cambio-de-tamaño-volúmenes-y-postgresql)): un disco se creó y se conectó en 17 s; pasó a otro nodo con sus datos en 55 s; se amplió montado de 10 a 12 GiB en 66 s; un PostgreSQL de 2 instancias corrió sobre ellos y sobrevivió a perder su principal; `destroy` encontró los 3 discos por su etiqueta y los borró.
 
 ## DigitalOcean
 
@@ -101,7 +126,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso la primera versión sería 
 | 2 | `rollout` y agente esperan a los discos; imagen nueva | Vaciar y borrar un nodo con un disco |
 | 3 | Canine (retirado) | Un *add-on* de PostgreSQL y un servicio con volumen |
 | 4 | [CloudNativePG y copias](postgresql.md) | Perder el clúster y recuperar |
-| 5 | Hetzner, Vultr y Google Cloud | Lo mismo en cada uno |
+| 5 | Hetzner, Vultr y Google Cloud (hechos Vultr y Google Cloud) | Lo mismo en cada uno |
 
 ## Decisiones tomadas
 
@@ -183,6 +208,21 @@ Clúster `lq2-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agent
 
 De los 80 s, 42 son la espera del vigía (40 s sin respuesta antes de preguntar); el resto, conectar el disco, bajar la imagen de MySQL en el otro nodo (16 s) y arrancar. El vigía arrancó primero en un nodo de trabajo y no en el de control: la preferencia es una puntuación, no una regla. Al borrar su pod volvió al de control.
 
+### Sexta prueba: el controlador de discos en el plano de control (2026-12-08)
+
+En Google Cloud, sin el vigía, MySQL estuvo 30 minutos detenido porque el controlador de discos estaba en el nodo caído: Kubernetes no recrea un pod de un StatefulSet cuyo nodo no responde, y sin controlador ningún disco cambia de máquina. Desde el 8 de diciembre de 2026 el controlador corre en el plano de control también en DigitalOcean.
+
+Clúster `mcpdb-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`), con MySQL `tienda` y 200 filas. Se apagó de golpe por la API el nodo de MySQL (`web-2`).
+
+| Qué | Resultado |
+|---|---|
+| Despliegue con volúmenes y MySQL | 5 min 37 s; el controlador quedó en `mcpdb-do-cp-1` |
+| El controlador tras el apagado | Siguió en el plano de control |
+| El vigía marca el nodo | 48 s después del apagado |
+| MySQL de vuelta en el otro nodo | 83 s, con sus 200 filas |
+
+Como en la quinta prueba, el disco se conectó en cuanto el vigía marcó el nodo. Lo que cambia es que ya no hace falta que el nodo caído no sea el del controlador.
+
 ## Vigía de nodos apagados
 
 Desde el agente 0.1.8, con `platform.storage`, corre `stardust-node-guard` en el espacio `stardust-storage`, con el token de los discos (que ya podía leer droplets). Cada 15 s mira los nodos de trabajo que llevan 40 s sin responder y pregunta a DigitalOcean por su máquina:
@@ -192,6 +232,16 @@ Desde el agente 0.1.8, con `platform.storage`, corre `stardust-node-guard` en el
 - Cuando el nodo vuelve a responder, quita la marca (solo la suya).
 
 Solo puede leer y cambiar las marcas de los nodos. Un clúster creado antes lo recibe con `platform --yes` (o `platform_plan` y `platform_apply`).
+
+En **Vultr** hace lo mismo desde el agente 0.1.12, preguntando por la instancia con la etiqueta del nodo: solo `stopped` cuenta como apagada. Probado el 7 de diciembre de 2026 en `ewr`, con MySQL en un nodo de trabajo:
+
+| Paso | Resultado |
+|---|---|
+| Apagar el servidor del nodo de MySQL (`halt`) | Nodo marcado a los 94 s; MySQL listo en el otro nodo a los 123 s, con sus 6 filas |
+| Encender el servidor | No volvió: seguía con la ISO de Talos conectada y arrancó el instalador ([vultr.md](vultr.md#cómo-arranca-un-nodo)) |
+| Desconectar la ISO a mano | Nodo en `Ready` y sin la marca a los 23 s |
+
+En Vultr tarda más en marcar que en DigitalOcean (94 s frente a 42 s): la instancia tarda en figurar como `stopped` después del `halt`.
 
 ## Problemas encontrados
 

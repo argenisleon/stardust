@@ -1,4 +1,6 @@
+import { replaceRefusal } from "./apply-guards.js";
 import type { Kubectl } from "./ingress.js";
+import { SpecError } from "./spec.js";
 
 /**
  * Coming back after a failover: the old main cluster stands by for the one
@@ -58,7 +60,8 @@ export function supersedes(theirs: Mark | undefined, mine: Mark | undefined, clu
 /** Whether this database here accepts writes: an old main one, or one promoted here. */
 async function writable(run: Kubectl, db: Db, notes: Record<string, string>): Promise<boolean> {
   if (db.engine === "postgres") return (await run(["get", ...objectOf(db), ...inDb, "-o", "jsonpath={.spec.replica.enabled}"])).trim() !== "true";
-  // A copy being made, not yet following, is marked as one: the copy goes on with it.
+  // A copy a failover promoted accepts writes; one being made, not yet following, is still a copy: the copy goes on with it.
+  if (notes["stardust.dev/promoted"] === "true") return true;
   return notes["stardust.dev/cloned"] !== "true" && !notes["stardust.dev/replica-of"];
 }
 
@@ -82,16 +85,32 @@ async function remove(run: Kubectl, db: Db): Promise<void> {
 }
 
 /**
- * Before a standby's copies are made: deletes the databases here that the main
- * cluster took over from this one in a failover. Those that accept writes
- * without that mark are left, and the copy refuses them.
+ * The databases here that the main cluster took over from this one in a
+ * failover: the ones a standby deletes before copying them again. Reads only.
+ * Those that accept writes without that mark are not among them, and the copy
+ * refuses them.
  */
-export async function replaceRetired(cluster: string, run: Kubectl, main: { name: string; run: Kubectl }, dbs: Db[], log: (message: string) => void): Promise<string[]> {
-  const lines: string[] = [];
+export async function retired(cluster: string, run: Kubectl, main: { name: string; run: Kubectl }, dbs: Db[]): Promise<Db[]> {
+  const out: Db[] = [];
   for (const db of dbs) {
     const notes = await notesOf(run, db);
     if (!notes || !(await writable(run, db, notes))) continue;
-    if (!supersedes(markIn(await notesOf(main.run, db)), markIn(notes), cluster)) continue;
+    if (supersedes(markIn(await notesOf(main.run, db)), markIn(notes), cluster)) out.push(db);
+  }
+  return out;
+}
+
+/**
+ * Before a standby's copies are made: deletes those databases, disks included.
+ * Only when `allowed` (apply's --replace-databases): what this cluster wrote
+ * after the failover goes with them, so without it nothing is deleted and it
+ * says what would be.
+ */
+export async function replaceRetired(cluster: string, run: Kubectl, main: { name: string; run: Kubectl }, dbs: Db[], log: (message: string) => void, allowed: boolean): Promise<string[]> {
+  const old = await retired(cluster, run, main, dbs);
+  if (old.length && !allowed) throw new SpecError(replaceRefusal(cluster, main.name, old.map((d) => `'${d.name}'`), true));
+  const lines: string[] = [];
+  for (const db of old) {
     log(`Deleting '${db.name}', which '${main.name}' took over from this cluster, to copy it again from there`);
     await remove(run, db);
     lines.push(`'${db.name}': the copy from before the failover was deleted, disks included.`);

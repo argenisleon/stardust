@@ -20,7 +20,10 @@ async function connect(capabilities: Record<string, unknown>) {
 
 const firstText = (result: any): string => result.content[0].text;
 
-test("a client that opens links gets the page through elicitation, and is told when it is done", async () => {
+// Each test starts the MCP server as a process, twice in the second: more than the 5 s default when the suite runs in parallel.
+const SERVER_TESTS = 30_000;
+
+test("a client that opens links gets the page through elicitation, and is told when it is done", { timeout: SERVER_TESTS }, async () => {
   const client = await connect({ elicitation: { url: {} } });
   let completed = "";
   client.setNotificationHandler(ElicitationCompleteNotificationSchema, (n) => void (completed = n.params.elicitationId));
@@ -47,11 +50,13 @@ test("a client that opens links gets the page through elicitation, and is told w
   }
 });
 
-test("a client that declines opens nothing, and one without elicitation gets the link to show", async () => {
+test("a client that declines opens nothing until the link is asked for, and one without elicitation gets the link to show", { timeout: SERVER_TESTS }, async () => {
   const declining = await connect({ elicitation: { url: {} } });
   declining.setRequestHandler(ElicitRequestSchema, async () => ({ action: "decline" }));
   try {
-    assert.match(firstText(await declining.callTool({ name: "credentials", arguments: { spec: SPEC } })), /did not open the page; nothing was saved/);
+    assert.match(firstText(await declining.callTool({ name: "credentials", arguments: { spec: SPEC } })), /not opened; nothing was saved\. .*showLink: true/);
+    // A client that refuses on its own, with nobody to ask (claude -p): the agent asks for the link to show.
+    assert.match(firstText(await declining.callTool({ name: "credentials", arguments: { spec: SPEC, showLink: true } })), /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{48}/);
   } finally {
     await declining.close();
   }

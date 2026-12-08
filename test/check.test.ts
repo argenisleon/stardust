@@ -31,7 +31,7 @@ const digitalocean = (readable: string[], valid = true) => provider((url) => {
   return { status: readable.includes(path) ? 200 : 403 };
 });
 
-const DEPLOY = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "load_balancers"];
+const DEPLOY = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "load_balancers", "account/keys"];
 
 test("a DigitalOcean token is checked only by reading, and says what it lacks or has too much of", async () => {
   const ok = digitalocean(DEPLOY);
@@ -75,7 +75,34 @@ test("Hetzner and Vultr: valid or not, and the Vultr permissions no cluster need
   const risky = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 200, body: { account: { acls: ["subscriptions", "billing", "manage_users"] } } })).fetchFn);
   assert.equal(risky[0]!.status, "warning");
   assert.match(risky[0]!.detail, /billing, manage_users/);
-  assert.match((await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 403 })).fetchFn))[0]!.detail, /Access Control/);
+  assert.match((await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 401 })).fetchFn))[0]!.detail, /Access Control/);
+});
+
+test("Vultr: a key limited to what the cluster needs is valid, and a refused address is named", async () => {
+  // Seen on 2026-12-07: a user with only the permissions of requirements cannot read the account.
+  const limited = provider((url) => (url.endsWith("/account") ? { status: 403, body: { error: "Permission denied. You do not have the required IAM permissions for this action." } } : { status: 200, body: { instances: [] } }));
+  const ok = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, limited.fetchFn);
+  assert.equal(ok[0]!.status, "ok");
+  assert.match(ok[0]!.detail, /can read instances/);
+  assert.deepEqual(limited.asked, ["GET https://api.vultr.com/v2/account", "GET https://api.vultr.com/v2/instances?per_page=1"]);
+
+  const without = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 403 })).fetchFn);
+  assert.equal(without[0]!.status, "failed");
+  assert.match(without[0]!.detail, /cannot read instances/);
+
+  const elsewhere = await checkCredentials(spec("vultr"), { VULTR_API_KEY: "k" }, provider(() => ({ status: 401, body: { error: "Unauthorized IP address: 203.0.113.9", status: 401 } })).fetchFn);
+  assert.match(elsewhere[0]!.detail, /refuses requests from 203\.0\.113\.9: add it to Access Control/);
+});
+
+test("Vultr: the key of the volumes is checked against the disks, and must not be the deploy key", async () => {
+  const withStorage = spec("vultr", "platform: { storage: true }");
+  const disks = provider((url) => (url.endsWith("/account") ? { status: 403 } : { status: 200, body: { blocks: [] } }));
+  const results = await checkCredentials(withStorage, { VULTR_API_KEY: "deploy", STARDUST_CSI_TOKEN: "volumes" }, disks.fetchFn);
+  const csi = results.find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(csi.status, "ok");
+  assert.ok(disks.asked.includes("GET https://api.vultr.com/v2/blocks?per_page=1"));
+  const same = await checkCredentials(withStorage, { VULTR_API_KEY: "k", STARDUST_CSI_TOKEN: "k" }, disks.fetchFn);
+  assert.match(same.find((r) => r.name === "STARDUST_CSI_TOKEN")!.detail, /same as VULTR_API_KEY/);
 });
 
 test("Google Cloud asks Google which of the permissions the spec uses the key has", async () => {
@@ -134,7 +161,7 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]`);
   const same = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "t", STARDUST_AUTOSCALER_TOKEN: "t" }, digitalocean(DEPLOY).fetchFn);
   assert.match(own(same).detail, /same as DIGITALOCEAN_TOKEN/);
   // No load balancer in this spec: reading them is already more than it needs.
-  const reads = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions"];
+  const reads = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "account/keys"];
   const exact = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean(reads).fetchFn);
   assert.equal(own(exact).status, "ok");
   const more = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean([...reads, "volumes", "load_balancers"]).fetchFn);
@@ -155,6 +182,13 @@ test("a Cloudflare token is checked active and in its account, only by reading",
   assert.ok(good.asked.every((a) => a.startsWith("GET ")));
   assert.match((await find(cf(false, true))).detail, /does not accept this token/);
   assert.match((await find(cf(true, false))).detail, /does not reach account/);
+  // An account token, as cloudflare_setup creates: /user does not know it, its account does.
+  const accountToken = provider((url) => {
+    if (url.endsWith("/user/tokens/verify")) return { status: 401, body: { success: false } };
+    if (url.endsWith("/tokens/verify")) return { status: 200, body: { result: { status: "active" } } };
+    return { status: 200 };
+  });
+  assert.equal((await find(accountToken)).status, "ok");
 });
 
 test("a witness's DigitalOcean token must read reserved addresses", async () => {
@@ -167,4 +201,55 @@ test("a witness's DigitalOcean token must read reserved addresses", async () => 
   assert.equal(good!.status, "ok");
   const missing = await checkWitnessCredentials(w, {}, digitalocean(reads).fetchFn);
   assert.deepEqual(missing.map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
+});
+
+test("Vultr: a key of the volumes that cannot list the file systems fails, since no disk would be created", async () => {
+  const withStorage = spec("vultr", "platform: { storage: true }");
+  const noVfs = provider((url) => (url.includes("/account") || url.includes("/vfs") ? { status: 403 } : { status: 200, body: { blocks: [] } }));
+  const results = await checkCredentials(withStorage, { VULTR_API_KEY: "deploy", STARDUST_CSI_TOKEN: "volumes" }, noVfs.fetchFn);
+  const csi = results.find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(csi.status, "failed");
+  assert.match(csi.detail, /cannot list the file systems \(VFS\).*add VFS list and read/);
+});
+
+test("Vultr: a key of the volumes allowed only from the nodes is not a failure seen from this computer", async () => {
+  const withStorage = spec("vultr", "platform: { storage: true }");
+  const fromNodesOnly = provider(() => ({ status: 401, body: { error: "Unauthorized IP address: 203.0.113.9", status: 401 } }));
+  const results = await checkCredentials(withStorage, { STARDUST_CSI_TOKEN: "volumes" }, fromNodesOnly.fetchFn);
+  const csi = results.find((r) => r.name === "STARDUST_CSI_TOKEN")!;
+  assert.equal(csi.status, "ok");
+  assert.match(csi.detail, /only from the addresses in its Access Control.*cannot be tried from here/);
+});
+
+test("Vultr: the autoscaler's key, allowed only from the control plane, is not a failure seen from this computer", async () => {
+  const auto = parseSpec(`
+name: shop
+provider: vultr
+region: ewr
+adminCidrs: ["203.0.113.7/32"]
+controlPlane: {}
+pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
+  const fromNodesOnly = provider(() => ({ status: 401, body: { error: "Unauthorized IP address: 203.0.113.9", status: 401 } }));
+  const own = (await checkCredentials(auto, { VULTR_API_KEY: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, fromNodesOnly.fetchFn)).find((r) => r.name === "STARDUST_AUTOSCALER_TOKEN")!;
+  assert.equal(own.status, "ok");
+  assert.match(own.detail, /its control plane uses/);
+});
+
+test("Google Cloud: the autoscaler updates the firewall rules, but is not asked to create or delete them", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = (who: string) => JSON.stringify({ type: "service_account", client_email: `${who}@p.iam.gserviceaccount.com`, private_key: privateKey.export({ type: "pkcs8", format: "pem" }), project_id: "p" });
+  const lists: string[][] = [];
+  const google = provider((url, init) => {
+    if (url.includes("oauth2")) return { status: 200, body: { access_token: "at" } };
+    const permissions = JSON.parse(String(init!.body)).permissions as string[];
+    lists.push(permissions);
+    return { status: 200, body: { permissions } };
+  });
+  const s = spec("gcp");
+  s.pools[0]!.autoscale = { min: 2, max: 3 };
+  const results = await checkCredentials(s, { GOOGLE_CREDENTIALS: key("deploy"), STARDUST_AUTOSCALER_TOKEN: key("auto"), GOOGLE_PROJECT: "p" }, google.fetchFn);
+  assert.equal(results.find((r) => r.name === "STARDUST_AUTOSCALER_TOKEN")!.status, "ok");
+  const autoscaler = lists.find((l) => !l.includes("compute.firewalls.create"))!;
+  for (const p of ["compute.firewalls.update", "compute.networks.updatePolicy", "compute.addresses.create", "compute.instances.create"]) assert.ok(autoscaler.includes(p), p);
+  assert.ok(!autoscaler.includes("compute.firewalls.delete"));
 });

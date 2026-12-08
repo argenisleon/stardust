@@ -20,9 +20,7 @@ export function lint(spec: Spec): Finding[] {
       findings.push({ level: "error", message: `Load balancer '${lb.name}': ${info.label} offers no load balancers in region '${lb.region}'.` });
     }
   }
-  if (spec.provider === "digitalocean" && !(spec.providers.digitalocean?.sshKeys.length)) {
-    findings.push({ level: "error", message: "DigitalOcean nodes need providers.digitalocean.sshKeys (key IDs or fingerprints); DigitalOcean requires one for custom images even though Talos has no SSH." });
-  }
+  // Without sshKeys the cluster gets an SSH key of its own (compile.ts): DigitalOcean asks for one on custom images.
   if (spec.controlPlane.count === 1) {
     findings.push({ level: "warning", message: "Single control plane node: the cluster stops being manageable if that machine fails. Use 3 for production." });
   }

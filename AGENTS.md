@@ -36,4 +36,10 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `monitor`, `witness` and `failover` are covered by `monitor_plan`/`monitor_apply`, the `witness_*` tools and `failover_plan`/`failover`; `requirements`, `credentials` and `check` take a witness spec too.
 
+`env-new` and `env-diff` are covered by `environment_new` and `environment_diff`. The `like` of `app_secrets` and `app_secrets_edit` (the variables another environment has) is only in the MCP: from the CLI, `env-diff` says which are missing and `secrets-set` adds them.
+
+`cache` (a cache spec: the Talos image kept in the account and, with `registry`, the container images) is covered by `cache_plan`/`cache_apply`, `cache_remove_plan`/`cache_remove` and, for `--fill`, `cache_fill`; `requirements`, `credentials` and `check` take a cache spec too.
+
+`access` (list, grant, revoke, second-person) is covered by `access_list`, `access_grant`, `access_revoke` and `access_second_person`; `gateway` is the MCP server itself over HTTP, so it has no tool. A new tool must get its role in `TOOL_ACCESS` (`src/access.ts`), or `local` if the gateway must never offer it.
+
 `restore-state` is covered by `restore_state_plan`/`restore_state`. Every command a user needs has an MCP tool; keep it so.

@@ -51,6 +51,9 @@ function cluster(state: { pg?: "replica" | "promoted"; expires?: number; mysql?:
     const line = args.join(" ");
     calls.push(line);
     if (line.startsWith("get deployment barman-cloud")) return "deployment.apps/barman-cloud\n";
+    // PostgreSQL is installed: without its secret, ensurePostgres installs it again, downloading the
+    // operator from the internet, and the test took 5 s or more now and then.
+    if (line.startsWith("get secret stardust-backups") && line.includes("-o name")) return "secret/stardust-backups\n";
     if (line.startsWith("get storageclass stardust")) return "storageclass.storage.k8s.io/stardust\n";
     if (line.startsWith("get clusters.postgresql.cnpg.io tienda")) {
       if (!state.pg) return "";
@@ -214,3 +217,17 @@ test("trafficFor: the Cloudflare balancer, with its account from the environment
 
 // Keeps the type import used when the file is checked alone.
 export type { Spec };
+
+// --- A pair (pair.ts): the same steps, and no spec to change afterwards
+
+test("failover of a pair: says no spec changes, and how the other cluster becomes the standby", async () => {
+  const { asRole } = await import("../src/pair.js");
+  const paired = asRole(parseSpec(base("b", "tor1", `platform: { storage: true, mysql: [{ name: ventas, size: 3 }] }\npair: { with: a.yaml, databases: [ventas] }\n${apps}`)), "standby");
+  const b = cluster({ mysql: { "stardust.dev/cloned": "true" } });
+  const said = await failover(paired, b.run, mainSide().main, { reachable: async () => false, startApps: async () => "Running: web, cola" });
+  assert.match(said, /is the main one of the pair\. No spec needs a change\.[\s\S]*run plan and apply of 'a' once it answers: it becomes the standby/);
+  assert.doesNotMatch(said, /take out the standby section/);
+  // Stopped half way: the answer is to run failover again, not to edit the spec.
+  const half = cluster({ mysql: { "stardust.dev/cloned": "true", "stardust.dev/promoted": "true" } });
+  await assert.rejects(applyStandby(paired, config, half.run, mainSide().main, [], { now: () => now }), /a failover stopped half way[\s\S]*Run failover again/);
+});

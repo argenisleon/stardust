@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { z } from "zod";
+import { diskOf } from "./disks.js";
 
 export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp"] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -11,7 +12,7 @@ export const Name = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "lowercase letters, digits and hyphens; must start with a letter");
 
-const Ipv4Cidr = z
+export const Ipv4Cidr = z
   .string()
   .regex(/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/, "must be an IPv4 CIDR such as 203.0.113.7/32");
 
@@ -97,6 +98,17 @@ const App = z.object({
   database: Name.optional(),
   /** A Redis of the platform: the app gets how to reach it as REDIS_URL and REDIS_HOST, REDIS_PORT, REDIS_PASSWORD. */
   redis: Name.optional(),
+  /**
+   * Its own Prometheus metrics, kept with the cluster's when platform.telemetry
+   * is on (telemetry.ts): `port` (the app's when not given) and `path`. Pods
+   * with a container port named metrics are scraped even without this;
+   * `enabled: false` stops it.
+   */
+  metrics: z.object({
+    enabled: z.boolean().default(true),
+    port: Port.optional(),
+    path: z.string().regex(/^\/\S*$/, "must be a path such as /metrics").default("/metrics"),
+  }).strict().optional(),
   /** Not for passwords: these are stored in the spec. */
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
 }).strict();
@@ -111,8 +123,15 @@ const DbSize = z.number().int().min(1).max(16384).default(10);
 /** Another spec, from the folder of this one: both are deployed from the same place. */
 const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), "must be a path from the folder of this spec, such as a.yaml");
 
+/**
+ * Sends the visitors of the domains of the apps to the cluster that works
+ * (traffic/): `cloudflare` is Cloudflare Load Balancing; `{ witness: [specs] }`
+ * is DNS answered by those witnesses, each in a provider of its own.
+ */
+const Traffic = z.union([z.literal("cloudflare"), z.object({ witness: z.array(SpecPath).min(1) }).strict()]);
+
 const Platform = z.object({
-  /** Volumes on DigitalOcean disks; databases need them. */
+  /** Volumes on the disks of the provider (DigitalOcean, Vultr); databases need them. */
   storage: z.boolean().default(false),
   /** One instance each, with a daily encrypted dump (mysql.ts). GiB of disk. */
   mysql: z.array(z.object({ name: DbName, size: DbSize }).strict()).default([]),
@@ -124,7 +143,16 @@ const Platform = z.object({
    * Sends the metrics of the nodes, pods and databases to a witness that keeps
    * them (telemetry.ts), by the path to its spec, from the folder of this one.
    */
-  telemetry: z.object({ witness: SpecPath }).strict().optional(),
+  telemetry: z.object({
+    witness: SpecPath,
+    /** Scrapes, without annotations, every container port named metrics in any namespace. */
+    metricsPorts: z.boolean().default(true),
+    /**
+     * An exporter for each MySQL and Redis; a watcher in the cluster adds and
+     * removes them as the databases come and go, between applies too.
+     */
+    exporters: z.boolean().default(true),
+  }).strict().optional(),
 }).strict();
 
 const SpecObject = z
@@ -153,11 +181,19 @@ const SpecObject = z
       .object({
         hetzner: z.object({ imageSelector: z.string().default("os=talos") }).strict().optional(),
         digitalocean: z.object({ sshKeys: z.array(z.string()).default([]) }).strict().optional(),
-        /** `zone` defaults to `<region>-a`; `image` is the name of the Talos image uploaded to the project. */
+        /** `zone` defaults to the first zone of the region (`<region>-a`, or `-b` in us-east1 and europe-west1); `image` is the name of the Talos image uploaded to the project. */
         gcp: z.object({ zone: z.string().optional(), image: z.string().optional() }).strict().optional(),
       })
       .strict()
       .default({}),
+    /**
+     * Where the tokens of this cluster are kept when its folder is linked to Infisical: the environment
+     * of that project, such as staging. Each environment of an app (test, production) names its own, so
+     * the tokens of one are never used on another. Without it, STARDUST_INFISICAL_ENV, or prod.
+     */
+    credentials: z.object({
+      infisical: z.string().regex(/^[a-z0-9-]{1,64}$/, "the slug of an environment of the Infisical project, such as staging or prod"),
+    }).strict().optional(),
     /** Installed by `apply` after the machines; see Platform. */
     platform: Platform.optional(),
     /** Deployed by `apply` after the platform, and by the `apps` command alone. */
@@ -173,11 +209,23 @@ const SpecObject = z
       /** Databases of the `platform` of the main cluster, PostgreSQL or MySQL. */
       databases: z.array(DbName).min(1),
       /**
-       * Sends the visitors of the domains of the apps to the cluster that works
-       * (traffic/): `cloudflare` is Cloudflare Load Balancing; `{ witness: [specs] }`
-       * is DNS answered by those witnesses, each in a provider of its own.
+       * Who sends the visitors of the domains of the apps to the cluster that works.
        */
-      traffic: z.union([z.literal("cloudflare"), z.object({ witness: z.array(SpecPath).min(1) }).strict()]).optional(),
+      traffic: Traffic.optional(),
+    }).strict().optional(),
+    /**
+     * This cluster and another, in another cloud, hold the same databases: one
+     * is the main cluster and the other stands by for it (pair.ts). Both specs
+     * carry the section, each naming the other, and neither says which is the
+     * main one: that is read from the clusters, so a failover changes no file.
+     */
+    pair: z.object({
+      /** The spec of the other cluster, from the folder of this one. Deployed from the same place. */
+      with: SpecPath,
+      /** Databases of the `platform` of both clusters, PostgreSQL or MySQL. */
+      databases: z.array(DbName).min(1),
+      /** As standby.traffic. */
+      traffic: Traffic.optional(),
     }).strict().optional(),
     /**
      * Where the `monitor` command makes this cluster report the state of its
@@ -185,8 +233,18 @@ const SpecObject = z
      * machine on a third provider, by the path to its spec (witness/).
      */
     monitor: z.union([z.literal("cloudflare"), z.object({ witness: SpecPath }).strict()]).optional(),
+    /**
+     * The cache this cluster takes its Talos image from, by the path to its
+     * spec (cache/): the machines boot from the image the cache keeps in the
+     * account, instead of uploading one for this cluster.
+     */
+    cache: SpecPath.optional(),
   })
   .strict();
+
+function checkCache(spec: Raw, ctx: Ctx): void {
+  if (spec.cache && spec.provider !== "digitalocean") issue(ctx, ["cache"], "a cache is only available on DigitalOcean for now");
+}
 
 type Raw = z.infer<typeof SpecObject>;
 type Ctx = z.RefinementCtx;
@@ -201,6 +259,10 @@ function checkInbound(spec: Raw, ctx: Ctx): void {
   });
 }
 
+function checkAppMetrics(app: NonNullable<Raw["apps"]>[number], i: number, ctx: Ctx): void {
+  if (app.metrics?.enabled && app.port === undefined && app.metrics.port === undefined) issue(ctx, ["apps", i, "metrics", "port"], "an app without port needs metrics.port: where its metrics are served");
+}
+
 function checkApps(spec: Raw, ctx: Ctx): void {
   const apps = new Set<string>();
   const domains = new Set<string>();
@@ -212,8 +274,19 @@ function checkApps(spec: Raw, ctx: Ctx): void {
     if (app.replicas !== undefined && app.autoscale) issue(ctx, ["apps", i, "replicas"], "give replicas or autoscale, not both");
     if (app.port === undefined && app.domain) issue(ctx, ["apps", i, "domain"], "an app without port cannot have a domain");
     if (app.port === undefined && app.healthcheck) issue(ctx, ["apps", i, "healthcheck"], "an app without port cannot have a healthcheck");
+    checkAppMetrics(app, i, ctx);
     if (app.autoscale && app.autoscale.min > app.autoscale.max) issue(ctx, ["apps", i, "autoscale"], "min must not be greater than max");
   });
+}
+
+/** The disks of a region may have a smallest size: 40 GiB for the HDD ones of Vultr. */
+function checkDiskSizes(spec: Raw, platform: NonNullable<Raw["platform"]>, ctx: Ctx): void {
+  const min = diskOf(spec.provider, spec.region)?.minGib ?? 1;
+  for (const kind of ["mysql", "postgres", "redis"] as const) {
+    platform[kind].forEach((d, i) => {
+      if (d.size < min) issue(ctx, ["platform", kind, i, "size"], `the smallest disk of ${spec.provider} in ${spec.region} is ${min} GiB; give '${d.name}' size: ${min} or more`);
+    });
+  }
 }
 
 function checkPlatform(spec: Raw, ctx: Ctx): void {
@@ -228,7 +301,8 @@ function checkPlatform(spec: Raw, ctx: Ctx): void {
     names.add(db.name);
   }
   if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases and Redis need storage: true for their disks");
-  if (platform.storage && spec.provider !== "digitalocean") issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean for now");
+  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean, Vultr and Google Cloud for now");
+  checkDiskSizes(spec, platform, ctx);
   const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
   platform.postgres.forEach((db, i) => {
     if (db.instances > nodes) issue(ctx, ["platform", "postgres", i, "instances"], `${db.instances} instances need as many nodes outside the control plane, and the pools have ${nodes}`);
@@ -258,6 +332,23 @@ function checkStandby(spec: Raw, ctx: Ctx): void {
   if (standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
 }
 
+/** The PostgreSQL and MySQL databases of the platform: the ones a pair can share. */
+const copiable = (platform: Raw["platform"]): Set<string> => new Set(platform ? [...platform.mysql, ...platform.postgres].map((d) => d.name) : []);
+
+const hasDomain = (spec: Raw): boolean => (spec.apps ?? []).some((a) => a.domain);
+
+function checkPair(spec: Raw, ctx: Ctx): void {
+  const pair = spec.pair;
+  if (!pair) return;
+  if (spec.standby) issue(ctx, ["pair"], "give pair or standby, not both: with pair, which cluster stands by is read from the clusters");
+  const own = copiable(spec.platform);
+  pair.databases.forEach((name, i) => {
+    if (!own.has(name)) issue(ctx, ["pair", "databases", i], `'${name}' is not a PostgreSQL or MySQL database of platform: both clusters of a pair list it there`);
+    if (pair.databases.indexOf(name) !== i) issue(ctx, ["pair", "databases", i], `'${name}' is listed twice`);
+  });
+  if (pair.traffic && !hasDomain(spec)) issue(ctx, ["pair", "traffic"], "no app has a domain to send visitors to");
+}
+
 function checkPools(spec: Raw, ctx: Ctx): void {
   const seen = new Set<string>();
   spec.pools.forEach((pool, i) => {
@@ -272,7 +363,7 @@ function checkPools(spec: Raw, ctx: Ctx): void {
 }
 
 export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
-  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPools]) check(spec, ctx);
+  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPair, checkPools, checkCache]) check(spec, ctx);
 });
 
 export type Spec = z.infer<typeof SpecSchema>;
@@ -343,12 +434,22 @@ export type Members = Record<string, number[]>;
  * has whatever nodes the autoscaler left it with, given by `members`; without
  * that (before the first deployment) it starts with 1..count.
  */
+/**
+ * An autoscaled pool never below its minimum: an apply cut short (seen on Vultr, a size out of stock
+ * for a moment) leaves fewer machines than the pool may have, and the next plan must create the rest.
+ */
+function atLeast(indices: number[], min: number): number[] {
+  const out = [...indices];
+  for (let i = 1; out.length < min; i++) if (!out.includes(i)) out.push(i);
+  return out.sort((a, b) => a - b);
+}
+
 export function expandNodes(spec: Spec, members: Members = {}): Node[] {
   const nodes: Node[] = [];
   for (let i = 1; i <= spec.controlPlane.count; i++) nodes.push(makeNode(spec.name, "cp", spec, i, spec.controlPlane.size));
   for (const pool of spec.pools) {
     const known = pool.autoscale ? members[pool.name] : undefined;
-    const indices = known ? [...known].sort((a, b) => a - b) : Array.from({ length: pool.count }, (_, k) => k + 1);
+    const indices = known ? atLeast([...known].sort((a, b) => a - b), pool.autoscale!.min) : Array.from({ length: pool.count }, (_, k) => k + 1);
     for (const i of indices) nodes.push(makeNode(spec.name, pool.name, spec, i, pool.size));
   }
   return nodes;

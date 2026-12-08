@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, dropletMachine, GUARD, guardManifests, guardPatch, parseNodes, suspects } from "../src/node-guard.js";
+import { decide, dropletMachine, googleMachine, GUARD, GUARD_PROVIDERS, guardManifests, instanceMachine, guardPatch, parseNodes, suspects } from "../src/node-guard.js";
 
 const now = Date.parse("2026-12-07T05:00:00Z");
 const ago = (s: number) => new Date(now - s * 1000).toISOString();
@@ -71,5 +71,37 @@ test("the guard can only read and taint nodes, and leaves a dead node in seconds
   const pod = items.find((i) => i.kind === "Deployment").spec.template.spec;
   const leave = pod.tolerations.filter((t: any) => t.effect === "NoExecute");
   assert.deepEqual(leave.map((t: any) => t.tolerationSeconds), [10, 10]);
-  assert.equal(pod.containers[0].env[0].valueFrom.secretKeyRef.name, "csi-do-token");
+  assert.equal(pod.containers[0].env[1].valueFrom.secretKeyRef.name, "csi-do-token");
+});
+
+test("a Vultr instance is off only when Vultr says stopped", () => {
+  const of = (power_status?: string) => instanceMachine(JSON.stringify({ instances: [{ power_status }] }));
+  assert.equal(of("stopped"), "off");
+  assert.equal(of("running"), "on");
+  assert.equal(of(undefined), "unknown", "a state it does not know never marks a node");
+  assert.equal(instanceMachine(JSON.stringify({ instances: [] })), "gone");
+  assert.equal(instanceMachine(JSON.stringify({ instances: [{ power_status: "stopped" }, { power_status: "running" }] })), "unknown", "two machines with that label");
+  assert.equal(instanceMachine(JSON.stringify({ error: "Unauthorized IP address" })), "unknown");
+  assert.equal(GUARD_PROVIDERS.vultr.url("shop-web-1"), "https://api.vultr.com/v2/instances?label=shop-web-1");
+  const env = (guardManifests("csi-vultr-token", "vultr") as any[]).find((o) => o.kind === "Deployment").spec.template.spec.containers[0].env;
+  assert.deepEqual(env.map((e: { name: string }) => e.name).slice(0, 2), ["STARDUST_GUARD_PROVIDER", "VULTR_API_KEY"]);
+});
+
+test("on Vultr the guard runs only on the control plane, whose addresses its key is allowed from", () => {
+  const affinity = (provider: "digitalocean" | "vultr") => (guardManifests("t", provider) as any[]).find((o) => o.kind === "Deployment").spec.template.spec.affinity.nodeAffinity;
+  assert.ok(affinity("vultr").requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key.endsWith("control-plane"));
+  assert.ok(affinity("digitalocean").preferredDuringSchedulingIgnoredDuringExecution, "elsewhere a worker will do when the control plane has no room");
+});
+
+test("on Google Cloud only a stopped or suspended machine is off, and the guard asks with the key of the disks", () => {
+  const of = (status?: string) => googleMachine(JSON.stringify({ items: { "zones/us-central1-a": { instances: [{ status }] }, "zones/us-east1-b": {} } }));
+  assert.equal(of("TERMINATED"), "off");
+  assert.equal(of("SUSPENDED"), "off");
+  assert.equal(of("RUNNING"), "on");
+  assert.equal(of("STOPPING"), "unknown", "it may still be writing");
+  assert.equal(googleMachine(JSON.stringify({ items: { "zones/us-central1-a": {} } })), "gone");
+  assert.equal(googleMachine("{}"), "unknown");
+  assert.equal(GUARD_PROVIDERS.gcp.url("shop-web-1", "p"), "https://compute.googleapis.com/compute/v1/projects/p/aggregated/instances?filter=name%3Dshop-web-1");
+  const guard = (guardManifests("csi-gcp-token", "gcp") as any[]).find((o) => o.kind === "Deployment").spec.template.spec.containers[0];
+  assert.deepEqual(guard.env[1], { name: "GOOGLE_CREDENTIALS_JSON", valueFrom: { secretKeyRef: { name: "csi-gcp-token", key: "access-token" } } });
 });

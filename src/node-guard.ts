@@ -103,10 +103,59 @@ export function guardPatch(node: K8sNode, action: GuardAction["action"]): unknow
     : { metadata: { annotations: { [GUARD.annotation]: null } }, spec: { taints: others } };
 }
 
+/** The state of a Vultr instance, from GET /v2/instances?label=<node>. */
+export function instanceMachine(json: string): Machine {
+  // SAFETY: the body of the instances list of Vultr's API.
+  const { instances } = JSON.parse(json) as { instances?: { power_status?: string }[] };
+  if (!instances) return "unknown";
+  if (instances.length === 0) return "gone";
+  if (instances.length > 1) return "unknown";
+  // "stopped" is the only state Vultr gives a halted machine; anything else may still write to its disks.
+  return instances[0]!.power_status === "stopped" ? "off" : instances[0]!.power_status === "running" ? "on" : "unknown";
+}
+
+/** The state of a Google Cloud instance, from instances.aggregatedList filtered by its name. */
+export function googleMachine(json: string): Machine {
+  // SAFETY: the body of instances.aggregatedList of the Compute Engine API v1.
+  const { items } = JSON.parse(json) as { items?: Record<string, { instances?: { status?: string }[] }> };
+  if (!items) return "unknown";
+  const found = Object.values(items).flatMap((scope) => scope.instances ?? []);
+  if (found.length === 0) return "gone";
+  if (found.length > 1) return "unknown";
+  // A stopped or suspended machine cannot write; STOPPING or SUSPENDING still might.
+  const status = found[0]!.status;
+  return status === "TERMINATED" || status === "STOPPED" || status === "SUSPENDED" ? "off" : status === "RUNNING" ? "on" : "unknown";
+}
+
+/**
+ * Where the guard asks about a machine, by provider: the address for a node, how to read the answer, and the
+ * variable of its token. `serviceAccount`: the variable holds the JSON key of a Google service account, whose
+ * project goes in the address, and the guard trades it for an access token.
+ */
+export const GUARD_PROVIDERS = {
+  digitalocean: { label: "DigitalOcean", tokenVar: "DIGITALOCEAN_ACCESS_TOKEN", url: (node: string) => `https://api.digitalocean.com/v2/droplets?name=${encodeURIComponent(node)}`, read: dropletMachine, onlyControlPlane: false, serviceAccount: false },
+  // Vultr takes the key only from the addresses its user allows, and those are the control plane's (vultr-setup.ts).
+  vultr: { label: "Vultr", tokenVar: "VULTR_API_KEY", url: (node: string) => `https://api.vultr.com/v2/instances?label=${encodeURIComponent(node)}`, read: instanceMachine, onlyControlPlane: true, serviceAccount: false },
+  gcp: {
+    label: "Google Cloud", tokenVar: "GOOGLE_CREDENTIALS_JSON",
+    url: (node: string, project = "") => `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(project)}/aggregated/instances?filter=${encodeURIComponent(`name=${node}`)}`,
+    read: googleMachine, onlyControlPlane: false, serviceAccount: true,
+  },
+} as const;
+export type GuardProvider = keyof typeof GUARD_PROVIDERS;
+
 type Obj = Record<string, unknown>;
 
-/** Runs from the agent image next to the disk driver, with its token, which can read droplets. */
-export function guardManifests(tokenSecret: string): Obj[] {
+/** On the control plane when it can, or only there where the provider would refuse its key from another node. */
+function onControlPlane(only: boolean): Obj {
+  const match = { matchExpressions: [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists" }] };
+  return only
+    ? { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: [match] } }
+    : { preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, preference: match }] };
+}
+
+/** Runs from the agent image next to the disk driver, with its token, which can read the machines. */
+export function guardManifests(tokenSecret: string, provider: GuardProvider = "digitalocean"): Obj[] {
   const { name, namespace } = GUARD;
   const labels = { app: name, "app.kubernetes.io/managed-by": "stardust" };
   const metadata = { name, namespace, labels };
@@ -134,13 +183,14 @@ export function guardManifests(tokenSecret: string): Obj[] {
             serviceAccountName: name,
             // On the control plane when it can: a worker that goes down does not take the guard with it.
             tolerations: [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists", effect: "NoSchedule" }, ...leaveSoon],
-            affinity: { nodeAffinity: { preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, preference: { matchExpressions: [{ key: "node-role.kubernetes.io/control-plane", operator: "Exists" }] } }] } },
+            affinity: { nodeAffinity: onControlPlane(GUARD_PROVIDERS[provider].onlyControlPlane) },
             securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: "RuntimeDefault" } },
             containers: [{
               name: "guard", image: AUTOSCALER.agentImage,
               command: ["tini", "--", "bun", "src/node-guard-main.ts"],
               env: [
-                { name: "DIGITALOCEAN_ACCESS_TOKEN", valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } },
+                { name: "STARDUST_GUARD_PROVIDER", value: provider },
+                { name: GUARD_PROVIDERS[provider].tokenVar, valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } },
                 { name: "NODE_EXTRA_CA_CERTS", value: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" },
               ],
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },

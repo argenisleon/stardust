@@ -80,15 +80,20 @@ const pdns = Bun.serve({
 });
 /** VictoriaMetrics and Grafana of the machine: they answer with what reached them. */
 const upstream: { path: string; auth: string | null; user: string | null }[] = [];
+/** What the alert rule of this test finds, changed by the test. */
+const testRule = { name: "volume", title: "volumen por encima del 85 %", labels: ["persistentvolumeclaim"], unit: " %", query: "stardust_test_rule" };
+let ruleSeries: { metric: Record<string, string>; value: [number, string] }[] = [];
 const local = Bun.serve({
   port: 0,
   fetch: (req) => {
     const url = new URL(req.url);
+    if (url.searchParams.get("query") === testRule.query) return Response.json({ status: "success", data: { result: ruleSeries } });
     upstream.push({ path: url.pathname + url.search, auth: req.headers.get("authorization"), user: req.headers.get("x-stardust-user") });
     return new Response("ok", { headers: { "set-cookie": "grafana_session=x" } });
   },
 });
 const dir = tempDir("witness-server-");
+writeFileSync(path.join(dir, "alerts.json"), JSON.stringify([testRule]));
 writeFileSync(path.join(dir, "server.js"), serverSource());
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
@@ -103,6 +108,7 @@ const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
     PDNS_URL: `http://127.0.0.1:${pdns.port}`, PDNS_API_KEY: "pdns-key", ADMIN_KEY: adminKey("pw"),
     INGEST_KEY: telemetryKeys("pw").ingest, VIEW_KEY: telemetryKeys("pw").view,
     VM_URL: `http://127.0.0.1:${local.port}`, GRAFANA_URL: `http://127.0.0.1:${local.port}`,
+    TELEMETRY_DATA: dir, ALERTS_FILE: path.join(dir, "alerts.json"),
   },
   stdout: "pipe", stderr: "pipe",
 });
@@ -230,4 +236,23 @@ test("witness server: the clusters only write metrics, and only the key that rea
     ["/api/v1/query?query=up", null, null],
     ["/grafana/d/stardust", null, "admin"],
   ]);
+});
+
+test("witness server: an alert of the metrics after two minutes, and another when it is over", async () => {
+  const before = notes.length;
+  ruleSeries = [{ metric: { cluster: "shop", persistentvolumeclaim: "data-cola-0" }, value: [1, "93.4"] }];
+  await until(() => notes.slice(before).some((n) => n.title === "[stardust] shop: volumen por encima del 85 %"));
+  assert.match(notes.find((n) => n.title === "[stardust] shop: volumen por encima del 85 %")!.message, /data-cola-0: 93 %/);
+  ruleSeries = [];
+  await until(() => notes.some((n) => n.title === "[stardust] shop: volumen por encima del 85 % (resuelto)"));
+  assert.equal(notes.filter((n) => n.title === "[stardust] shop: volumen por encima del 85 %").length, 1, "told once");
+});
+
+test("witness server: the key that reads also sees how full the volume of the metrics is", async () => {
+  const { ingest, view } = telemetryKeys("pw");
+  assert.equal((await call("GET", "/telemetry/disk", undefined, ingest)).status, 403);
+  const res = await call("GET", "/telemetry/disk", undefined, view);
+  assert.equal(res.status, 200);
+  const d = (await res.json()) as { usedPercent: number; freeBytes: number; sizeBytes: number };
+  assert.ok(d.usedPercent >= 0 && d.usedPercent <= 100 && d.freeBytes > 0 && d.sizeBytes >= d.freeBytes, JSON.stringify(d));
 });

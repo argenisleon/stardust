@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
-import { DETACH_SECONDS } from "./rollout.js";
+import { DETACH_SECONDS } from "./catalog.js";
 import { expandLbs, expandNodes, makeNode, providerId, type Members, type Node, type Spec } from "./spec.js";
 
 /**
@@ -105,10 +105,16 @@ export class Autoscaler {
     return this.pools().map((p) => ({ id: p.name, minSize: p.autoscale!.min, maxSize: p.autoscale!.max, debug: `stardust pool ${p.name} (${p.size})` }));
   }
 
-  /** The autoscaled pool a Kubernetes node belongs to, if any. */
+  /**
+   * The autoscaled pool a Kubernetes node belongs to, if any. A node still being created has no Node object:
+   * Cluster Autoscaler names it by its provider id, and without this match it logged "Nodegroup is nil" (seen on 2026-12-07).
+   */
   groupForNode(name: string): string | undefined {
     for (const pool of this.pools()) {
-      for (const index of this.all(pool.name)) if (this.nodeName(pool.name, index) === name) return pool.name;
+      for (const index of this.all(pool.name)) {
+        const node = this.nodeName(pool.name, index);
+        if (node === name || providerId(this.spec.name, node) === name) return pool.name;
+      }
     }
     return undefined;
   }
@@ -140,7 +146,9 @@ export class Autoscaler {
     this.pool(id);
     const desired = this.desired.get(id)!;
     const indices = names.map((name) => {
-      const index = this.all(id).find((i) => this.nodeName(id, i) === name);
+      // A node that never registered has no Node object: Cluster Autoscaler names it by its provider id,
+      // and without this match the machine stayed forever (seen on Vultr on 2026-12-07).
+      const index = this.all(id).find((i) => this.nodeName(id, i) === name || providerId(this.spec.name, this.nodeName(id, i)) === name);
       if (index === undefined) throw new AgentError("NOT_FOUND", `Node '${name}' does not belong to pool '${id}'.`);
       return index;
     });
@@ -289,7 +297,7 @@ export function createServer(agent: Autoscaler): grpc.Server {
     NodeGroupForNode: handle((r) => ({ nodeGroup: group(agent.groupForNode(r.node?.name ?? "")) ?? { id: "" } })),
     NodeGroupTargetSize: handle((r) => ({ targetSize: agent.targetSize(r.id) })),
     NodeGroupIncreaseSize: handle((r) => agent.increase(r.id, r.delta)),
-    NodeGroupDeleteNodes: handle((r) => agent.deleteNodes(r.id, (r.nodes ?? []).map((n: { name: string }) => n.name))),
+    NodeGroupDeleteNodes: handle((r) => agent.deleteNodes(r.id, (r.nodes ?? []).map((n: { name?: string; providerID?: string }) => n.name || n.providerID || ""))),
     NodeGroupDecreaseTargetSize: handle((r) => agent.decreaseTarget(r.id, r.delta)),
     NodeGroupNodes: handle((r) => ({
       instances: agent.instances(r.id).map((i) => ({ id: i.id, status: { instanceState: i.state } })),

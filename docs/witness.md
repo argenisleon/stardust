@@ -1,6 +1,6 @@
 # Testigo
 
-> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr, el correo por SMTP (probado solo con pruebas automáticas) y los avisos de réplica sin sincronía con el testigo.
+> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr y el correo por SMTP (probado solo con pruebas automáticas). Los avisos de réplica sin sincronía se probaron el 7 de diciembre con MySQL entre DigitalOcean y Vultr ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
 
 El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máquina pequeña en un proveedor distinto al de los clústeres, que también es software abierto de punta a punta. Los clústeres le informan cada minuto y él envía los avisos. Las reglas son las mismas que en Cloudflare (un aviso por incidente, otro cuando termina, «no responde» a los 3 minutos sin señal).
 
@@ -52,6 +52,8 @@ stardust witness testigo.yaml                      # plan: qué crea y cuánto c
 stardust witness testigo.yaml --plan-id <id>       # lo crea y espera a que responda (unos 3-5 minutos)
 stardust witness testigo.yaml --test               # envía un aviso de prueba por cada canal
 ```
+
+En Vultr, `stardust vultr-setup testigo.yaml` crea el usuario y la llave del testigo, con solo sus permisos, en vez de hacerlo a mano en el panel. Para eso el spec lleva `adminCidrs: ["<su dirección>/32"]`: un usuario nuevo de Vultr no permite ninguna dirección ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)).
 
 Y en el spec de cada clúster:
 

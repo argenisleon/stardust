@@ -75,6 +75,12 @@ test("the cost counts the disks of the databases", () => {
   assert.deepEqual(lines.filter((l) => l.item.startsWith("disk")).map((l) => [l.quantity, l.monthly]), [[20, 2], [10, 1], [3, 0.3]]);
 });
 
+test("the cost says the bucket of the backups is apart, with the price of Spaces and of R2", () => {
+  const notes = estimate(spec("{ storage: true, mysql: [{ name: tienda, size: 20 }], postgres: [{ name: blog, size: 5 }] }")).notes ?? [];
+  assert.ok(notes.some((n) => /bucket of the backups of tienda, blog.*Spaces: 5 USD.*R2: free up to 10 GB/.test(n)), notes.join("\n"));
+  assert.equal(estimate(spec("{ storage: true, redis: [{ name: cola }] }")).notes, undefined, "Redis has no backups in a bucket");
+});
+
 test("the cost of a standby says the disks of its copies are not counted", async () => {
   const { formatEstimate } = await import("../src/cost.js");
   const b = parseSpec(`
@@ -104,9 +110,9 @@ test("apply installs in order what is missing, and keeps the databases the spec 
     "Redis 'cache': already there.",
     "Kept, though the spec does not list them: MySQL 'olvidada', PostgreSQL 'antigua', Redis 'suelta'. Delete them by hand if they are no longer needed.",
   ]);
-  // Volumes first, then MySQL, then PostgreSQL; nothing deleted.
+  // The volumes before every database, which may be made at once; nothing deleted.
   const at = (text: string) => c.created.findIndex((k) => k.includes(text));
-  assert.ok(at("csi-do-controller") < at("StatefulSet/tienda") && at("StatefulSet/tienda") < at("Cluster/blog") && at("Cluster/blog") < at("StatefulSet/cola"));
+  for (const db of ["StatefulSet/tienda", "Cluster/blog", "StatefulSet/cola"]) assert.ok(at("csi-do-controller") < at(db), `${db} before the volumes`);
   assert.ok(!c.created.includes("StatefulSet/cache"), "an existing Redis is left alone");
   assert.ok(!c.created.includes("StatefulSet/vieja"), "an existing database is left alone");
   assert.ok(!c.calls.some((l) => l.startsWith("delete")));
@@ -135,4 +141,70 @@ test("a name taken by the other engine stops before creating anything", async ()
   const r = cluster({ mysql: ["cola"] });
   await assert.rejects(applyPlatform(spec("{ storage: true, redis: [{ name: cola }] }"), r.run, { dir, env }), /'cola' is a MySQL database in this cluster; give the Redis one another name/);
   assert.ok(!r.created.includes("StatefulSet/cola"));
+});
+
+test("the instances of a PostgreSQL database that exists follow the spec", async () => {
+  const { scaleDatabase } = await import("../src/postgres.js");
+  const s = spec("{ storage: true, postgres: [{ name: blog, instances: 2 }] }");
+  const fake = (instances: string, follower = "") => {
+    const calls: string[] = [];
+    const run = async (args: string[]) => {
+      calls.push(args.join(" "));
+      if (args[0] !== "get") return "";
+      return args.at(-1)!.includes("standbyNamesPre") ? follower : instances;
+    };
+    return { run, calls };
+  };
+  const up = fake("1");
+  assert.match(await scaleDatabase(s, { name: "blog", size: 10, instances: 2 }, up.run), /now 2 instance\(s\); it had 1/);
+  const patch = up.calls.find((c) => c.startsWith("patch"))!;
+  assert.ok(patch.includes('"instances":2') && patch.includes('"enablePDB":true'), patch);
+  assert.ok(up.calls.some((c) => c.startsWith("wait") && c.includes("condition=Ready")));
+  const same = fake("2");
+  assert.match(await scaleDatabase(s, { name: "blog", size: 10, instances: 2 }, same.run), /already there/);
+  assert.ok(same.calls.every((c) => c.startsWith("get")), "nothing changes when it has them");
+  // A standby cluster waits for each write: with one instance, losing it would stop the main.
+  await assert.rejects(scaleDatabase(s, { name: "blog", size: 10, instances: 1 }, fake("2", "shop-b-blog").run), /followed by a standby cluster \(shop-b-blog\)/);
+  await assert.rejects(scaleDatabase(s, { name: "blog", size: 10, instances: 4 }, fake("2").run), /needs as many nodes/);
+});
+
+test("apps and platform on their own leave their section, and only it, in the applied spec", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const nodePath = await import("node:path");
+  const { loadApplied, saveApplied, saveAppliedSection } = await import("../src/engine.js");
+  const dir = await mkdtemp(nodePath.join(os.tmpdir(), "stardust-applied-"));
+  const before = spec("{ storage: true, postgres: [{ name: blog, instances: 1 }] }");
+  await saveApplied(before, dir);
+  const after = spec("{ storage: true, postgres: [{ name: blog, instances: 2 }] }");
+  await saveAppliedSection({ ...after, region: "sfo3" }, dir, "platform");
+  const applied = (await loadApplied(dir))!;
+  assert.equal(applied.platform!.postgres[0]!.instances, 2);
+  assert.equal(applied.region, before.region, "the machines are still those of the last apply");
+  await saveAppliedSection({ ...after, platform: undefined }, dir, "platform");
+  assert.equal((await loadApplied(dir))!.platform, undefined, "a section taken out of the spec leaves the applied one too");
+  await saveAppliedSection(after, await mkdtemp(nodePath.join(os.tmpdir(), "stardust-applied-")), "apps");
+});
+
+test("a database that exists without a full copy gets one; one that has it is left alone", async () => {
+  const { ensureBackedUp } = await import("../src/postgres.js");
+  const fake = (backups: { cluster: string; phase: string }[]) => {
+    const calls: string[] = [];
+    const run = async (args: string[], stdin?: string) => {
+      calls.push(stdin ? `apply ${JSON.parse(stdin).items[0].kind}` : args.join(" "));
+      if (args.join(" ") === "get backups.postgresql.cnpg.io -n databases -o json") return JSON.stringify({ items: backups.map((b) => ({ spec: { cluster: { name: b.cluster } }, status: { phase: b.phase } })) });
+      if (args[0] === "get" && args[1] === "backups.postgresql.cnpg.io") return JSON.stringify({ status: { phase: "completed" } });
+      if (args[0] === "get" && args[1] === "deployment") return "deployment.apps/barman-cloud";
+      if (args[0] === "get") return "cluster/blog";
+      return "";
+    };
+    return { run, calls };
+  };
+  // A copy of another database, and one of its own that failed, do not count.
+  const none = fake([{ cluster: "otra", phase: "completed" }, { cluster: "blog", phase: "failed" }]);
+  assert.deepEqual(await ensureBackedUp("blog", none.run, { sleep: async () => {} }), ["PostgreSQL 'blog': it had no full copy to recover from; saved one now."]);
+  assert.ok(none.calls.includes("apply Backup"));
+  const has = fake([{ cluster: "blog", phase: "completed" }]);
+  assert.deepEqual(await ensureBackedUp("blog", has.run), []);
+  assert.ok(!has.calls.includes("apply Backup"));
 });

@@ -181,6 +181,26 @@ export function checkDatabase(spec: Spec, db: Database): void {
   if (db.instances > nodes) throw new SpecError(`--instances ${db.instances} needs as many nodes outside the control plane, and there are ${nodes}: each instance runs on its own.`);
 }
 
+/**
+ * The instances of a database that exists follow the spec, so a database made with one can get the
+ * second a standby cluster asks for. Its disk does not follow it: a disk only grows, and by hand.
+ */
+export async function scaleDatabase(spec: Spec, db: Database, run: Kubectl, opts: { log?: (message: string) => void } = {}): Promise<string> {
+  const read = async (field: string) => (await run(["get", CLUSTERS, db.name, ...inDb, "--ignore-not-found", "-o", `jsonpath={${field}}`])).trim();
+  const now = Number(await read(".spec.instances"));
+  if (!now || now === db.instances) return `PostgreSQL '${db.name}': already there.`;
+  checkDatabase(spec, db);
+  const follower = await read(".spec.postgresql.synchronous.standbyNamesPre[0]");
+  if (db.instances < 2 && follower) throw new SpecError(`PostgreSQL '${db.name}' is followed by a standby cluster (${follower}), which needs it with 2 instances. It stays at ${now}; give it 2 or more in the spec.`);
+  opts.log?.(`Giving PostgreSQL '${db.name}' ${db.instances} instance(s), from ${now}`);
+  // As databaseManifests: a budget and the autoscaler's leave only when another instance can take over.
+  const many = db.instances > 1;
+  const patch = { spec: { instances: db.instances, enablePDB: many, inheritedMetadata: many ? { annotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" } } : null } };
+  await run(["patch", CLUSTERS, db.name, ...inDb, "--type=merge", "-p", JSON.stringify(patch)]);
+  await run(["wait", `${CLUSTERS}/${db.name}`, ...inDb, "--for=condition=Ready", "--timeout=30m"]);
+  return `PostgreSQL '${db.name}': now ${db.instances} instance(s); it had ${now}.`;
+}
+
 const STAMP = /-\d{8}t\d{6}z$/;
 const stamp = (at: Date): string => at.toISOString().slice(0, 19).replace(/[-:]/g, "").toLowerCase();
 
@@ -258,18 +278,41 @@ export interface Options {
 
 const apply = (run: Kubectl, items: Obj[]) => run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
 
-/** Installs PostgreSQL unless its backup plugin already runs: for the platform and for a standby. */
-export async function ensurePostgres(spec: Spec, config: BackupConfig, run: Kubectl, log: (message: string) => void): Promise<void> {
+/** Whether PostgreSQL is installed whole: its backup plugin runs and its secret is there. */
+export async function postgresInstalled(run: Kubectl): Promise<boolean> {
   // Its secret is applied last: an install cut short after the plugin has no namespace for the databases yet.
   const plugin = (await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim();
-  if (plugin && (await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) return;
+  return !!plugin && !!(await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "name"])).trim();
+}
+
+/** Installs PostgreSQL unless its backup plugin already runs: for a standby. */
+export async function ensurePostgres(spec: Spec, config: BackupConfig, run: Kubectl, log: (message: string) => void): Promise<void> {
+  if (await postgresInstalled(run)) return;
   log("Installing PostgreSQL");
   await installPostgres(spec, config, run, { log });
 }
 
+/** Installing PostgreSQL, in the three parts apply runs as steps. Each waits until what it installs is ready. */
+export interface PostgresParts {
+  certManager: () => Promise<void>;
+  operator: () => Promise<void>;
+  /** The backups plugin, then what the databases share. */
+  plugin: () => Promise<void>;
+}
+
 export async function installPostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options = {}): Promise<string> {
+  const parts = await preparePostgres(spec, config, run, opts);
+  await parts.certManager();
+  await parts.operator();
+  await parts.plugin();
+  return "PostgreSQL is ready. Create a database with postgres-create --name <name>.";
+}
+
+/** Checks what would stop the install and downloads its manifests, before anything changes. */
+export async function preparePostgres(spec: Spec, config: BackupConfig, run: Kubectl, opts: Options & { disksComing?: boolean } = {}): Promise<PostgresParts> {
   const { log = () => {}, sleep = realSleep, request = fetch } = opts;
-  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
+  // In apply the disks are a step of their own, which the databases wait for; cert-manager and the operator need none.
+  if (!opts.disksComing && !(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
   // With another password, the databases that exist could not read their own backups.
   const old = (await run(["get", "secret", SECRET, ...inDb, "--ignore-not-found", "-o", "jsonpath={.data.sse-key}"])).trim();
   if (old && Buffer.from(old, "base64").toString() !== encryptionKey(config.password)) throw new SpecError("STARDUST_BACKUP_PASSWORD is not the one the databases of this cluster are backed up with. Nothing was changed.");
@@ -282,35 +325,63 @@ export async function installPostgres(spec: Spec, config: BackupConfig, run: Kub
   const ready = (ns: string, name: string) => run(["rollout", "status", `deployment/${name}`, "-n", ns, "--timeout=5m"]);
   // Its definitions are too large for a normal apply.
   const applyText = (text: string) => run(["apply", "--server-side", "--force-conflicts", "-f", "-"], text);
-  if (!(await run(["get", "deployment", "cert-manager-webhook", "-n", "cert-manager", "--ignore-not-found", "-o", "name"])).trim()) {
-    log("Installing cert-manager");
-    await run(["apply", "-f", INGRESS.certManager]);
-  }
-  await ready("cert-manager", "cert-manager-webhook");
-  log("Installing CloudNativePG");
-  await applyText(manifests[0]!);
-  await ready(POSTGRES.operatorNamespace, "cnpg-controller-manager");
-  log("Installing the backups plugin");
-  // cert-manager takes a moment to trust its own certificate.
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await applyText(manifests[1]!);
-      break;
-    } catch (err) {
-      if (attempt === 12) throw err;
-      await sleep(5_000);
-    }
-  }
-  await ready(POSTGRES.operatorNamespace, "barman-cloud");
-  await apply(run, baseManifests(config, spec.name));
-  return "PostgreSQL is ready. Create a database with postgres-create --name <name>.";
+  return {
+    certManager: async () => {
+      if (!(await run(["get", "deployment", "cert-manager-webhook", "-n", "cert-manager", "--ignore-not-found", "-o", "name"])).trim()) {
+        log("Installing cert-manager");
+        await run(["apply", "-f", INGRESS.certManager]);
+      }
+      await ready("cert-manager", "cert-manager-webhook");
+    },
+    operator: async () => {
+      log("Installing CloudNativePG");
+      await applyText(manifests[0]!);
+      await ready(POSTGRES.operatorNamespace, "cnpg-controller-manager");
+    },
+    plugin: async () => {
+      log("Installing the backups plugin");
+      // cert-manager takes a moment to trust its own certificate.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await applyText(manifests[1]!);
+          break;
+        } catch (err) {
+          if (attempt === 12) throw err;
+          await sleep(5_000);
+        }
+      }
+      await ready(POSTGRES.operatorNamespace, "barman-cloud");
+      await apply(run, baseManifests(config, spec.name));
+    },
+  };
 }
 
-async function requireInstalled(run: Kubectl): Promise<void> {
-  if (!(await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("PostgreSQL is not installed in this cluster. Run postgres first.");
+/** `other` names the cluster when it is not the one of the command: the main cluster a copy follows. */
+async function requireInstalled(run: Kubectl, other?: string): Promise<void> {
+  if ((await run(["get", "deployment", "barman-cloud", "-n", POSTGRES.operatorNamespace, "--ignore-not-found", "-o", "name"])).trim()) return;
+  // Seen on 2026-12-07: a standby applied while its main cluster was still being created was told "this cluster".
+  throw new SpecError(other
+    ? `PostgreSQL is not installed in cluster '${other}', the one to follow. Wait until its apply has ended, or apply it, and try again.`
+    : "PostgreSQL is not installed in this cluster. Run postgres first.");
 }
 
 const exists = async (run: Kubectl, name: string) => (await run(["get", CLUSTERS, name, ...inDb, "--ignore-not-found", "-o", "name"])).trim() !== "";
+
+/**
+ * Saves the first full copy of a database that has none, and says so. Seen on
+ * 2026-12-08: an apply cut off after the database was created and before its
+ * copy left it running with nothing to recover from, and the next run only said
+ * it was already there.
+ */
+export async function ensureBackedUp(name: string, run: Kubectl, opts: Options = {}): Promise<string[]> {
+  const raw = await run(["get", BACKUPS, ...inDb, "-o", "json"]);
+  // SAFETY: the JSON of `kubectl get` of a list; anything else counts as no copies.
+  const items = (raw.trim() ? (JSON.parse(raw) as { items?: { spec?: { cluster?: { name?: string } }; status?: { phase?: string } }[] }).items : undefined) ?? [];
+  if (items.some((b) => b.spec?.cluster?.name === name && b.status?.phase === "completed")) return [];
+  opts.log?.(`Saving the first full copy of '${name}', which had none`);
+  await backupDatabase(name, run, opts);
+  return [`PostgreSQL '${name}': it had no full copy to recover from; saved one now.`];
+}
 
 /** A full copy now. The changes after it are saved continuously. */
 export async function backupDatabase(name: string, run: Kubectl, opts: Options = {}): Promise<string> {
@@ -524,6 +595,32 @@ export function notAllowed(applied: Spec, port: number, addresses: string[]): st
 }
 
 /**
+ * Refuses, before anything changes, when the firewall of the cluster that has
+ * the database does not let this cluster's nodes reach its port, and says how
+ * to open it: a cluster of a pair does it by itself on its next plan (pair.ts),
+ * any other needs the lines in its spec.
+ */
+export function requireOpen(peer: Pick<Peer, "spec" | "applied">, port: number, note: string, ownAddresses: string[]): void {
+  const missing = notAllowed(peer.applied, port, ownAddresses);
+  if (!missing.length) return;
+  const said = `The firewall of cluster '${peer.spec.name}' does not let ${missing.join(", ")} reach port ${port}.`;
+  if (peer.spec.pair) {
+    throw new SpecError([
+      `${said} As one of a pair, '${peer.spec.name}' opens it to this cluster's nodes by itself:`,
+      `run plan and apply of '${peer.spec.name}' again (they change only its firewall, and it keeps running), then plan and apply of this cluster. Nothing was changed.`,
+    ].join("\n"));
+  }
+  throw new SpecError([
+    `${said} In its spec, have:`,
+    "inbound:",
+    `  - port: ${port}`,
+    `    note: ${note}`,
+    `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
+    "Then change that cluster, which keeps running (rollout_plan and rollout_run, or rollout on the command line), and run this again. Nothing was changed.",
+  ].join("\n"));
+}
+
+/**
  * The app user's secret of the other database, for this one: the same user and
  * password, and the addresses of this database. The apps here use it as they
  * are, before and after a promotion.
@@ -558,23 +655,13 @@ export async function syncReplica(spec: Spec, config: BackupConfig, req: SyncReq
   if (peer.spec.name === spec.name) throw new SpecError("--from-spec is the spec of another cluster, the one that has the database.");
   checkDatabase(spec, req);
   await requireInstalled(run);
-  await requireInstalled(peer.run);
+  await requireInstalled(peer.run, peer.spec.name);
   const there = async (path: string) => (await peer.run(["get", CLUSTERS, req.from, ...inDb, "--ignore-not-found", "-o", `jsonpath={${path}}`])).trim();
   if (!(await there(".metadata.name"))) throw new SpecError(`Cluster '${peer.spec.name}' has no database '${req.from}'.`);
   if ((await there(".spec.replica.enabled")) === "true") throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' is itself a replica; follow the main one.`);
   // With one instance a commit would wait for this replica alone, and stop whenever this cluster is cut off.
   if (Number(await there(".spec.instances")) < 2) throw new SpecError(`Database '${req.from}' of cluster '${peer.spec.name}' has one instance. It needs 2, so that its writes go on when this cluster is cut off.`);
-  const missing = notAllowed(peer.applied, SYNC.port, ownAddresses);
-  if (missing.length) {
-    throw new SpecError([
-      `The firewall of cluster '${peer.spec.name}' does not let ${missing.join(", ")} reach port ${SYNC.port}. In its spec, have:`,
-      "inbound:",
-      `  - port: ${SYNC.port}`,
-      `    note: Replica of ${req.from} in ${spec.name}`,
-      `    from: [${ownAddresses.map((ip) => `"${ip}/32"`).join(", ")}]`,
-      "Then change that cluster, which keeps running (rollout_plan and rollout_run, or rollout on the command line), and run this again. Nothing was changed.",
-    ].join("\n"));
-  }
+  requireOpen(peer, SYNC.port, `Replica of ${req.from} in ${spec.name}`, ownAddresses);
 
   const renewing = await exists(run, req.name);
   if (renewing) {

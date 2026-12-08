@@ -14,12 +14,16 @@ import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from
 
 /** Commands that only read the spec or local files: they never need the credentials. */
 const CREDENTIALS = new Set(["check", "credentials", "credentials-set", "credentials-unset"]);
-const READ_ONLY = new Set(["validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
+const READ_ONLY = new Set(["status", "deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
 Commands that only read the spec:
   validate   Check the spec and report risks
+  env-new    Write the spec of another environment (test, production) from this one, in a folder of its own:
+             --name <new cluster> --folder <its folder> [--infisical-env <environment of its tokens>]
+             [--domain <app>=<domain> ...]. Creates nothing in any provider (docs/ambientes.md)
+  env-diff   Say how two environments differ: stardust env-diff <spec.yaml> <other spec.yaml>
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost
   requirements  List the tokens and keys the spec needs, what each must be allowed to do, and which are set
@@ -29,19 +33,43 @@ Credentials kept encrypted on this machine, outside the repository (~/.stardust/
 password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over them:
   credentials        Open a page on this computer to paste them, then wait until they are saved
   check              Try each one against its provider, only reading: valid, missing or extra permissions.
-                     Also that the images of the apps exist, the SSH key or Talos image the provider
-                     needs is there, and OpenTofu and kubectl are installed
+                     Also that the images of the apps exist, the Talos image the provider needs is
+                     there, and OpenTofu and kubectl are installed
   credentials-set    Keep tokens: --env-file <plain .env> and/or NAME=value ... (NAME=value stays in the
                      shell history: prefer --env-file, then delete that file)
   credentials-unset  Forget them: NAME ...
+  cloudflare-setup   Create the Cloudflare token and the R2 bucket and key of the backups that are not set, with
+                     STARDUST_CLOUDFLARE_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
+  spaces-setup       Create the Spaces bucket of the backups and a key limited to it, with
+                     STARDUST_DO_SPACES_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
+  gcp-setup          Prepare the Google Cloud project with your gcloud session: create it if missing
+                     (--project <id>), link billing (--billing-account <id> if you have several), enable the
+                     APIs, upload the Talos image, and create the service accounts with their roles and keys,
+                     which are kept: --yes (without it, says what it would do)
+  vultr-setup        Create the Vultr users and keys that are not set, with STARDUST_VULTR_SETUP_KEY, and allow
+                     the addresses of the nodes in their Access Control (again after apply): --yes.
+                     With a witness spec, its one user and key, allowing its adminCidrs
   compile    Print the OpenTofu configuration (JSON)
   scale      Print the spec after scaling: --pool <name|controlPlane> [--count N] [--size small|medium|large] [--write]
 
 Commands that run OpenTofu (provider tokens in the environment or kept with credentials-set):
-  plan       Save a plan and print its id and changes (first deployment)
+  plan       Save a plan and print its id, changes and monthly cost; --save-review <file> also writes what a
+             workflow reviews. First tries what check tries and stops if something would make
+             apply fail (--skip-check plans anyway)
   apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
-             --plan-id <id>, optionally --email <address>
+             --plan-id <id>, optionally --email <address>; or --reviewed <file of plan --save-review>
+             to apply the saved plan only if it is the one reviewed. It refuses, unless told to:
+             a plan that resizes, replaces or deletes running machines all at once (--allow-offline;
+             rollout does it one node at a time), and deleting the databases of a cluster that lost
+             a failover to copy them again from the one that took over (--replace-databases)
+  deploy-workflow  Print the GitHub Actions workflow that plans each change of the spec in its pull request
+                 and applies the reviewed plans, and save the access to the cluster in Infisical for it:
+                 [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
+  ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
+  status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
+  power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
+  backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
   platform   Only the platform section: volumes and databases that are missing: --yes
   storage    Install volumes on DigitalOcean disks: --yes
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
@@ -76,22 +104,39 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  happens and that the other waits for on each commit (docs/mysql.md):
                  --name <new> --from <name> --from-spec <file> [--size <GiB>] --yes
   mysql-promote  Make a MySQL replica the main database: --name <name> --yes (there is no undo)
-  failover   Make a cluster with a standby section the main one, when the main cluster is lost or
-             on purpose: promotes its databases, starts its apps and sends the visitors to it
-             (docs/standby.md). --yes; there is no undo
+  failover   Make the cluster that stands by (a pair or standby section) the main one, when the main
+             cluster is lost or on purpose: promotes its databases, starts its apps and sends the
+             visitors to it (docs/standby.md). With pair, no spec changes. --yes; there is no undo
   monitor    Watch from outside that the database replicas of this cluster stay in sync, and
              alert when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
              From Cloudflare, or from a witness with monitor: { witness: <file> } in the spec.
              With --remove --yes, stop watching it
   witness    For a witness spec (docs/witness.md): a small machine on a third provider that the
              clusters report to. Without options, save a plan and print its cost; --plan-id <id>
-             creates or changes it; --test sends a test alert; --remove --yes deletes it.
+             creates or changes it (a plan that deletes the volume of the metrics, only with
+             --delete-metrics); --test sends a test alert; --remove --yes deletes it.
              With telemetry (docs/telemetria.md): --query <PromQL> reads the metrics; --open
              serves its Grafana on this computer
+  cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
+             the clusters that name it (cache: <file>) do not upload one each. Without options,
+             save a plan and print its cost; --plan-id <id> creates or changes it; --remove says
+             what deleting it means, and --remove --yes deletes it. With registry in its spec,
+             --fill <cluster spec> makes the registry fetch and keep every image the nodes of that
+             running cluster hold, so a redeploy finds them there
   restore-state  Recover the state from the copy on disk when the cluster is unreachable
   rollout    Change a running cluster while keeping it online. Prints the steps;
              add --run --rollout-id <id> to execute them (also needs kubectl).
              Options: --no-surge, --allow-control-plane-outage, --allow-disruption
+
+Team access through the gateway (docs/acceso-remoto.md); <file> is stardust-access.yaml at the root of the
+repository of the specs, committed like them:
+  access     list (default) | grant --name <who> --role <cluster>=<viewer|deployer|operator> ... [--days N]
+             (* for every cluster; the token is printed once, only in a terminal) | revoke --name <who>
+             | second-person --cluster <name or *> [--off]: there, who applies a plan through the
+             gateway must be someone else than who made it
+  gateway    stardust gateway <checkout of the repository>: serve the MCP tools over HTTP to people with a
+             token, only the ones their role allows. [--branch <branch to follow>] [--port 8787]
+             [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
 `;
 
 function check(spec: Spec): void {
@@ -101,7 +146,7 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean };
+type WitnessValues = { "plan-id"?: string; "delete-metrics"?: boolean; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean; fill?: string };
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
@@ -139,7 +184,7 @@ Open it in the browser; it stays open for 2 hours, or until Ctrl+C.`);
 };
 
 const applyWitness: WitnessAction = async (w, file, values, witness) => {
-  console.log(await witness.applyWitness(w, values["plan-id"] ?? ""));
+  console.log(await witness.applyWitness(w, values["plan-id"] ?? "", { deleteMetrics: values["delete-metrics"] }));
   console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
   if (w.telemetry) console.log(`For its metrics: platform: { telemetry: { witness: ${path.basename(file)} } }, and stardust platform <cluster spec>.`);
 };
@@ -160,6 +205,49 @@ function witnessAction(values: WitnessValues): WitnessAction {
   return picks.find(([given]) => given)?.[1] ?? planWitness;
 }
 
+/** The cache has a spec of its own too (cache/): a plan, its apply by id, and its removal. */
+async function cacheCommand(file: string, values: WitnessValues): Promise<void> {
+  const { parseCache } = await import("./cache/spec.js");
+  const cache = await import("./cache/index.js");
+  const c = parseCache(await readFile(file, "utf8"));
+  // Its token may be kept with credentials-set, like a cluster's.
+  await (await import("./credentials.js")).loadCredentials(c);
+  const action = values.remove ? removeCache : values.fill ? fillFromCluster : values["plan-id"] ? applyCache : planCache;
+  await action(c, file, values, cache);
+}
+
+type CacheAction = (c: import("./cache/spec.js").Cache, file: string, values: WitnessValues, cache: typeof import("./cache/index.js")) => Promise<void>;
+
+const removeCache: CacheAction = async (c, _file, values, cache) => {
+  if (values.yes) return console.log(await cache.destroyCache(c));
+  console.log(`This deletes cache '${c.name}': the Talos images it keeps in ${c.provider}.`);
+  for (const line of await cache.removalWarnings(c)) console.log(line);
+  console.log("Run it again with --yes to confirm.");
+};
+
+/** `--fill <cluster spec>`: the registry fetches and keeps every image the nodes of that cluster hold. */
+const fillFromCluster: CacheAction = async (c, _file, values, cache) => {
+  const spec = parseSpec(await readFile(values.fill!, "utf8"));
+  await (await import("./credentials.js")).loadCredentials(spec);
+  const dir = engine.workdir(spec);
+  if (!(await engine.loadApplied(dir))) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
+  const { fillCache } = await import("./cache/fill.js");
+  const lines = await fillCache(await cache.mirrorOf(c), (args, stdin) => engine.kubectl(dir, args, stdin), (m) => console.error(m));
+  console.log(lines.join("\n"));
+};
+
+const applyCache: CacheAction = async (c, file, values, cache) => {
+  console.log(await cache.applyCache(c, values["plan-id"] ?? ""));
+  console.log(`Next, in the spec of each cluster: cache: ${path.basename(file)}. It is used by the machines created from then on.`);
+};
+
+const planCache: CacheAction = async (c, file, _values, cache) => {
+  const plan = await cache.planCache(c);
+  console.log(JSON.stringify({ planId: plan.planId, create: plan.create, update: plan.update, replace: plan.replace, delete: plan.delete }, null, 2));
+  for (const note of plan.notes) console.error(note);
+  console.error(`Review it, then: stardust cache ${file} --plan-id ${plan.planId}`);
+};
+
 async function witnessCommand(file: string, values: WitnessValues): Promise<void> {
   const { parseWitness } = await import("./witness/spec.js");
   const w = parseWitness(await readFile(file, "utf8"));
@@ -169,7 +257,6 @@ async function witnessCommand(file: string, values: WitnessValues): Promise<void
 }
 
 async function main(): Promise<void> {
-  await takeInfisicalCredentials();
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
@@ -178,6 +265,8 @@ async function main(): Promise<void> {
       size: { type: "string" },
       write: { type: "boolean", default: false },
       "plan-id": { type: "string" },
+      project: { type: "string" },
+      "billing-account": { type: "string" },
       run: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
 
@@ -199,13 +288,35 @@ async function main(): Promise<void> {
       test: { type: "boolean", default: false },
       query: { type: "string" },
       open: { type: "boolean", default: false },
+      fill: { type: "string" },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
+      "skip-check": { type: "boolean", default: false },
+      "allow-offline": { type: "boolean", default: false },
+      "replace-databases": { type: "boolean", default: false },
+      "delete-metrics": { type: "boolean", default: false },
       "rollout-id": { type: "string" },
       "no-surge": { type: "boolean", default: false },
       "allow-control-plane-outage": { type: "boolean", default: false },
       "allow-disruption": { type: "boolean", default: false },
+      "save-review": { type: "string" },
+      reviewed: { type: "string" },
+      ip: { type: "string" },
+      close: { type: "boolean", default: false },
+      "spec-path": { type: "string" },
+      "stardust-ref": { type: "string" },
+      environment: { type: "string" },
+      folder: { type: "string" },
+      "infisical-env": { type: "string" },
+      domain: { type: "string", multiple: true },
+      role: { type: "string", multiple: true },
+      days: { type: "string" },
+      host: { type: "string" },
+      port: { type: "string" },
+      access: { type: "string" },
+      cluster: { type: "string" },
+      off: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -219,21 +330,40 @@ async function main(): Promise<void> {
     await witnessCommand(file, values);
     return;
   }
+  if (command === "cache") {
+    await cacheCommand(file, values);
+    return;
+  }
+  const access = await import("./access-commands.js");
+  if (access.ACCESS_COMMANDS.has(command)) return access.runAccessCommand(command, file, positionals.slice(2), values);
+  const environments = await import("./environments.js");
+  if (environments.ENVIRONMENT_COMMANDS.has(command)) return environments.runEnvironmentCommand(command, file, positionals.slice(2), values);
   const text = await readFile(file, "utf8");
-  if (/^witness:/m.test(text) && (command === "requirements" || CREDENTIALS.has(command))) {
-    const { parseWitness } = await import("./witness/spec.js");
-    const w = parseWitness(text);
+  const { isCacheText } = await import("./cache/spec.js");
+  if ((/^witness:/m.test(text) || isCacheText(text)) && (command === "requirements" || command === "vultr-setup" || CREDENTIALS.has(command))) {
+    const { parseHolder, requirementsOf } = await import("./credentials.js");
+    const w = parseHolder(text);
+    await takeInfisicalCredentials();
+    if (command === "vultr-setup") {
+      await (await import("./credentials.js")).loadCredentials(w);
+      return vultrSetupCommand(w, file, Boolean(values.yes));
+    }
     if (command === "requirements") {
-      const { formatRequirements, witnessRequirements } = await import("./requirements.js");
+      const { formatRequirements } = await import("./requirements.js");
       const { savedNames } = await import("./credentials.js");
-      console.log(formatRequirements(witnessRequirements(w), process.env, await savedNames(w)));
+      console.log(formatRequirements(requirementsOf(w), process.env, await savedNames(w)));
       return;
     }
     return credentialsCommand(command, w, positionals.slice(2), values["env-file"]);
   }
   const spec = parseSpec(text);
+  // What is kept in Infisical for this cluster, in the environment its spec names: tokens, and the password of the secrets.
+  await takeInfisicalCredentials(spec.credentials?.infisical);
   // Every command that reaches a provider or the cluster may need them.
   if (!READ_ONLY.has(command)) await (await import("./credentials.js")).loadCredentials(spec);
+  const ci = await import("./ci-commands.js");
+  if (ci.CI_COMMANDS.has(command)) return ci.runCiCommand(command, file, spec, values);
+  const reviewedPlanId = await ci.beforeDeploy(command, spec, values);
 
   switch (command) {
     case "validate":
@@ -280,52 +410,73 @@ async function main(): Promise<void> {
     }
     case "plan": {
       check(spec);
-      // apply runs kubectl only after the machines exist: without it, stop before creating any.
-      const missing = await (await import("./preflight.js")).missingTools();
-      if (missing.length) throw new SpecError(missing.join("\n"));
-      const summary = await engine.plan(spec, engine.workdir(spec));
+      const planChecks = await import("./plan-checks.js");
+      // Before anything is planned: a token that would fail half way through apply stops here.
+      const tried = await planChecks.checkBeforePlan(spec, values["skip-check"]);
+      // Before anything is planned: the cache it names must keep its image where its machines are.
+      const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), engine.workdir(spec));
+      const pair = await import("./pair.js");
+      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+      const summary = await engine.plan(await pair.openToPeer(spec, path.dirname(path.resolve(file))), engine.workdir(spec));
+      if (cache) console.error(cache);
       console.log(JSON.stringify(summary, null, 2));
-      const { describePlatform, platformNeeds } = await import("./platform.js");
-      const pieces = describePlatform(spec);
-      if (pieces.length) {
-        console.error(`apply then installs: ${pieces.join(", ")}.`);
-        // Before the machines are created, not after.
-        platformNeeds(spec);
-      }
-      if (spec.standby) {
-        console.error(`apply then follows, in sync, ${spec.standby.databases.join(", ")} of the cluster of ${spec.standby.of}${spec.standby.traffic ? `, and puts ${spec.standby.traffic === "cloudflare" ? "Cloudflare" : "the DNS of the witnesses"} in front of both clusters` : ""}.`);
-        console.error(`If that cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost.`);
-      }
-      if (spec.apps?.length) console.error(`apply then deploys the apps: ${spec.apps.map((a) => a.name).join(", ")}. Run apps without --yes to see the changes in them.`);
+      await ci.afterPlan(spec, values);
+      // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
+      const role = await pair.planRole(spec, path.dirname(path.resolve(file)));
+      for (const line of role.lines) console.error(line);
+      const { describeClusterSteps } = await import("./cluster-steps.js");
+      for (const line of describeClusterSteps(role.spec, await engine.loadApplied(engine.workdir(spec)))) console.error(line);
+      // Before the machines are created, not after.
+      (await import("./platform.js")).platformNeeds(role.spec);
+      for (const line of [...tried, ...planChecks.costLines(spec)]) console.error(line);
+      if (spec.apps?.length) console.error("Run apps without --yes to see the changes in the apps.");
       break;
     }
     case "apply": {
-      if (!values["plan-id"]) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
-      const { applyWithApps, registryAuthFor } = await import("./apps.js");
-      const result = await applyWithApps(engine.workdir(spec), values["plan-id"], { email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      const planId = values["plan-id"] ?? reviewedPlanId;
+      if (!planId) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
+      const { registryAuthFor } = await import("./apps.js");
+      const { applyWithApps } = await import("./cluster-steps.js");
+      const result = await applyWithApps(engine.workdir(spec), planId, {
+        email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)),
+        allowOffline: values["allow-offline"], replaceDatabases: values["replace-databases"],
+      });
       console.log(result.text);
+      await ci.afterApply(spec);
       if (result.appsFailed) process.exitCode = 1;
       break;
     }
+    case "power-on":
+    case "backups-remove":
+      await (await import("./two-step-commands.js")).twoStepCommand(command, spec, Boolean(values.yes));
+      break;
+    case "status":
+      console.log(await (await import("./status.js")).clusterStatus(spec));
+      break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
       if (values["keep-volumes"] && values["delete-volumes"]) throw new SpecError("Choose --keep-volumes or --delete-volumes, not both.");
       console.log(await engine.destroy(engine.workdir(spec), values["keep-volumes"] ? "keep" : values["delete-volumes"] ? "delete" : undefined));
       break;
     case "platform": {
-      const { applyPlatform, describePlatform, platformNeeds } = await import("./platform.js");
-      const pieces = describePlatform(spec);
-      if (!pieces.length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
-      platformNeeds(spec);
+      const { applyPlatform, describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
+      // Of a pair that stands by: its databases of the pair are copies, which apply makes, not the platform.
+      const pair = await import("./pair.js");
+      const resolved = await pair.resolvePair(spec, path.dirname(path.resolve(file)));
+      if (!describePlatform(resolved.spec).length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
+      platformNeeds(resolved.spec);
+      for (const line of pair.describeRole(resolved)) console.error(line);
       if (!values.yes) {
-        console.log(`Would install in cluster '${spec.name}' what is missing of: ${pieces.join(", ")}.`);
-        console.log("Databases that already exist are left as they are; none is ever deleted. Run it again with --yes to do it.");
+        console.log(`Would install in cluster '${spec.name}' what is missing, in these steps, several at once when they do not need each other:`);
+        for (const line of platformPlan(resolved.spec)) console.log(line);
+        console.log("Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed. Run it again with --yes to do it.");
         break;
       }
       const dir = engine.workdir(spec);
       const applied = await engine.loadApplied(dir);
       if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      const lines = await applyPlatform(spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      const lines = await applyPlatform(resolved.spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      await engine.saveAppliedSection(spec, dir, "platform");
       console.log(lines.join("\n"));
       break;
     }
@@ -340,6 +491,18 @@ async function main(): Promise<void> {
       console.log(await ops.runFailover(spec, baseDir, (m) => console.error(m)));
       break;
     }
+    case "cloudflare-setup":
+      await cloudflareSetupCommand(spec, file, Boolean(values.yes));
+      break;
+    case "spaces-setup":
+      await spacesSetupCommand(spec, file, Boolean(values.yes));
+      break;
+    case "vultr-setup":
+      await vultrSetupCommand(spec, file, Boolean(values.yes));
+      break;
+    case "gcp-setup":
+      await gcpSetupCommand(spec, file, Boolean(values.yes), { project: values.project, billingAccount: values["billing-account"] });
+      break;
     case "monitor": {
       const ops = await import("./operations.js");
       const baseDir = path.dirname(path.resolve(file));
@@ -356,7 +519,7 @@ async function main(): Promise<void> {
       const { installStorage, STORAGE, storageToken } = await import("./storage.js");
       storageToken(spec);
       if (!values.yes) {
-        console.log(`Would install the DigitalOcean volume driver in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
+        console.log(`Would install the volume driver of ${spec.provider} in cluster '${spec.name}', namespace ${STORAGE.namespace}.`);
         console.log(`${STORAGE.tokenEnv} would be kept in the cluster. It reaches every volume of the account.`);
         console.log("Run it again with --yes to install it.");
         break;
@@ -379,13 +542,17 @@ async function main(): Promise<void> {
         if (auth) console.log("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
         break;
       }
-      console.log(await deployApps(spec, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
+      // Of a pair that stands by, its apps without a port stay stopped (pair.ts).
+      const { spec: asItIs } = await (await import("./pair.js")).resolvePair(spec, path.dirname(path.resolve(file)));
+      console.log(await deployApps(asItIs, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
+      await engine.saveAppliedSection(spec, dir, "apps");
       break;
     }
     case "apps-workflow": {
-      const { workflowFor } = await import("./apps.js");
+      const { workflowFile, workflowFor } = await import("./apps.js");
       const app = (spec.apps ?? []).find((a) => a.name === values.name);
       if (!app) throw new SpecError(`apps-workflow needs --name with one of the apps of the spec: ${(spec.apps ?? []).map((a) => a.name).join(", ") || "it has none"}.`);
+      console.error(`Save it as ${workflowFile(app.name, values.branch)} in the repository of the app, in the branch it builds.`);
       process.stdout.write(workflowFor(app, values.branch, values.context, values.dockerfile));
       break;
     }
@@ -606,14 +773,19 @@ async function main(): Promise<void> {
       check(spec);
       const dir = engine.workdir(spec);
       const options = { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] };
-      const { plan: rollout } = await previewRollout(spec, dir, options);
+      // New machines boot from the image of the cache it names: it must keep it where they are.
+      const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), dir);
+      if (cache) console.error(cache);
+      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+      const target = await (await import("./pair.js")).openToPeer(spec, path.dirname(path.resolve(file)));
+      const { plan: rollout } = await previewRollout(target, dir, options);
       if (!values.run) {
         console.log(formatRollout(rollout));
         if (rollout.blockers.length) process.exitCode = 1;
         break;
       }
       if (rollout.id !== values["rollout-id"]) throw new SpecError(`--rollout-id does not match the current rollout (${rollout.id || "blocked"}). Review it again without --run.`);
-      await executeRollout(spec, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
+      await executeRollout(target, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
       console.log("Rollout complete.");
       break;
     }
@@ -629,6 +801,48 @@ main().catch((err: Error) => {
 });
 
 /** check, credentials, credentials-set and credentials-unset: the tokens of the cluster. */
+/** What a setup command needs: what it would do, and doing it. */
+interface Setup {
+  describe: () => Promise<string[]>;
+  run: () => Promise<{ values: Record<string, string>; lines: string[] }>;
+}
+
+/** Cloudflare, Spaces and Vultr setup: without --yes says what it would do; with it, does it and keeps the new credentials. */
+async function setupCommand(spec: Holder, file: string, yes: boolean, setup: Setup): Promise<void> {
+  const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
+  if (!yes) {
+    for (const line of await setup.describe()) console.log(line);
+    console.log(`New credentials would be kept in ${keep.where}. Run it again with --yes to do it.`);
+    return;
+  }
+  const { values, lines } = await setup.run();
+  for (const line of lines) console.log(line);
+  if (Object.keys(values).length) console.log(await keep.save(values));
+}
+
+async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+  const cf = await import("./cloudflare-setup.js");
+  await setupCommand(spec, file, yes, { describe: async () => cf.describeSetup(spec, await cf.planSetup(spec)), run: () => cf.runSetup(spec) });
+}
+
+async function spacesSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+  const sp = await import("./spaces-setup.js");
+  const dir = engine.workdir(spec);
+  await setupCommand(spec, file, yes, { describe: async () => sp.describeSpacesSetup(spec, await sp.planSpacesSetup(spec, dir)), run: () => sp.runSpacesSetup(spec, dir) });
+}
+
+async function gcpSetupCommand(spec: Spec, file: string, yes: boolean, given: { project?: string; billingAccount?: string }): Promise<void> {
+  const g = await import("./gcp-setup.js");
+  const dir = engine.workdir(spec);
+  await setupCommand(spec, file, yes, { describe: async () => g.describeGcpSetup(spec, await g.planGcpSetup(spec, dir, given)), run: () => g.runGcpSetup(spec, dir, given) });
+}
+
+async function vultrSetupCommand(spec: Holder, file: string, yes: boolean): Promise<void> {
+  const v = await import("./vultr-setup.js");
+  const nodes = v.holderNodes(spec);
+  await setupCommand(spec, file, yes, { describe: async () => v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes)), run: () => v.runVultrSetup(spec, process.env, fetch, nodes) });
+}
+
 async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined): Promise<void> {
   const creds = await import("./credentials.js");
   if (command === "credentials") return openCredentialsPage(spec);

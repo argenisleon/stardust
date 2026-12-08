@@ -36,10 +36,11 @@ apps:
 | `stopSeconds` | Segundos para terminar su trabajo después de recibir la orden de apagarse (SIGTERM) | 30 |
 | `domain` | Publica la app en `https://<domain>` con certificado de Let's Encrypt | Solo se alcanza desde dentro del clúster |
 | `healthcheck` | Ruta que responde 200 cuando la réplica puede atender | Cuenta como lista en cuanto abre el puerto |
+| `metrics` | Sus métricas propias, en formato Prometheus, para la [telemetría](telemetria.md): `{}` las lee en su `port` y `/metrics`; `{ port, path }` en otro puerto o ruta (una app sin `port` lo necesita); `{ enabled: false }` no las lee aunque tenga un puerto llamado `metrics` | Solo se leen si algún puerto del contenedor se llama `metrics` |
 | `cpu`, `memory` | Lo que pide cada réplica. La memoria es también su límite | `100m` y `256Mi` |
 | `replicas` | Número fijo de réplicas | 2 |
 | `autoscale` | Entre `min` y `max` réplicas, para mantener el uso de CPU cerca de `cpuPercent` (70) | Réplicas fijas |
-| `env` | Variables de entorno. **No ponga contraseñas**: quedan en el archivo | Ninguna |
+| `env` | Variables de entorno. **No ponga contraseñas**: quedan en el archivo. Puede usar las de la base con `$(NOMBRE)`, por ejemplo `WORDPRESS_DB_PASSWORD: "$(DB_PASSWORD)"`: Kubernetes pone el valor, que no queda en el archivo | Ninguna |
 
 Use `replicas` o `autoscale`, no los dos. Se admiten imágenes de `ghcr.io` (públicas o privadas, con el token de [requirements](tokens.md)) e imágenes **públicas** de Docker Hub, escritas completas: `docker.io/library/nginx:1.29`, `docker.io/valkey/valkey:9.2`. El token de ghcr.io nunca se envía a Docker Hub. Los nodos descargan de Docker Hub sin cuenta, con su límite de descargas por dirección; para la imagen propia de una app, mejor ghcr.io.
 

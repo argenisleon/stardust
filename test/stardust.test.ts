@@ -55,7 +55,7 @@ test("expands nodes and load balancers", () => {
 test("lint reports deploy blockers and risks", () => {
   const messages = (yaml: string) => lint(parseSpec(yaml)).map((f) => `${f.level}: ${f.message}`).join("\n");
   const base = (provider: string, region: string, cp = 1) => `name: a\nprovider: ${provider}\nregion: ${region}\nadminCidrs: ['0.0.0.0/0']\ncontrolPlane: { count: ${cp} }`;
-  assert.match(messages(base("digitalocean", "nyc3")), /error: DigitalOcean nodes need/);
+  assert.doesNotMatch(messages(base("digitalocean", "nyc3")), /error/, "without sshKeys the cluster makes its own key");
   assert.match(messages(base("vultr", "sao", 3)), /error: .*no load balancers in region 'sao'/);
   assert.match(messages(base("hetzner", "mars")), /warning: Region 'mars'/);
   assert.match(messages(base("hetzner", "nbg1")), /0\.0\.0\.0\/0/);
@@ -223,7 +223,9 @@ test("the API load balancer on Vultr only lets administrators and nodes in", () 
 test("Google Cloud uses the private network, reserved addresses and a load balancer on 443", () => {
   const tf = compile(example("gcp-ha")) as any;
   assert.deepEqual(tf.provider.google, { region: "us-central1", zone: "us-central1-a" });
+  assert.equal((compile({ ...example("gcp-ha"), region: "us-east1" }) as any).provider.google.zone, "us-east1-b", "us-east1 has no zone a");
   assert.equal(tf.resource.google_compute_instance.cp_1.machine_type, "e2-custom-2-4096");
+  assert.deepEqual(tf.resource.google_compute_instance.web_1.lifecycle, { ignore_changes: ["attached_disk"] }, "an apply must not detach the volumes the disk driver attached");
   assert.equal(tf.resource.google_compute_instance.cp_1.boot_disk[0].initialize_params[0].image, "talos-v1-14-7");
   assert.equal(tf.resource.google_compute_instance.cp_1.network_interface[0].access_config[0].nat_ip, "${google_compute_address.cp_1.address}");
   assert.equal(tf.resource.google_compute_instance.cp_1.allow_stopping_for_update, true, "a resize must not replace the machine");
@@ -301,4 +303,25 @@ test("kube-proxy of a cluster that exists gets the node port addresses once, and
   assert.deepEqual(engine.kubeProxyPatch(base), [{ op: "add", path: "/spec/template/spec/containers/0/command/-", value: engine.NODEPORT_ADDRESSES }]);
   assert.equal(engine.kubeProxyPatch([...base, engine.NODEPORT_ADDRESSES]), undefined);
   assert.deepEqual(engine.kubeProxyPatch([...base, "--nodeport-addresses=primary"]), [{ op: "replace", path: "/spec/template/spec/containers/0/command/3", value: engine.NODEPORT_ADDRESSES }]);
+});
+
+test("every node flushes an image to the disk when its pull ends", () => {
+  const tf = compile(example("digitalocean-small")) as any;
+  for (const cfg of Object.values<any>(tf.data.talos_machine_configuration)) {
+    const files = JSON.parse(cfg.config_patches[0]).machine.files;
+    assert.deepEqual(files.map((f: { path: string; op: string }) => [f.path, f.op]), [["/etc/cri/conf.d/20-customization.part", "create"]]);
+    assert.match(files[0].content, /^\[plugins\.'io\.containerd\.cri\.v1\.images'\]\n  image_pull_with_sync_fs = true\n$/);
+  }
+});
+
+test("on DigitalOcean without sshKeys the cluster makes an SSH key of its own, which its droplets name", () => {
+  const own = compile(example("digitalocean-ha")) as any;
+  assert.equal(own.resource.tls_private_key.do_ssh.algorithm, "ED25519");
+  assert.equal(own.resource.digitalocean_ssh_key.this.name, "stardust-orbit-us");
+  assert.deepEqual(own.resource.digitalocean_droplet.cp_1.ssh_keys, ["${digitalocean_ssh_key.this.fingerprint}"]);
+  assert.ok(own.terraform.required_providers.tls, "the tls provider makes the key");
+  const given = compile(example("digitalocean-small")) as any;
+  assert.deepEqual(given.resource.digitalocean_droplet.cp_1.ssh_keys, ["12345678"], "the user's key, when given");
+  assert.equal(given.resource.digitalocean_ssh_key, undefined);
+  assert.equal(given.terraform.required_providers.tls, undefined);
 });

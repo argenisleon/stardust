@@ -73,6 +73,7 @@ test("reports only autoscaled pools, with their bounds and nodes", async () => {
     assert.equal((await call("NodeGroupForNode", { node: { name: "demo-web-2" } })).nodeGroup.id, "web");
     assert.equal((await call("NodeGroupForNode", { node: { name: "demo-fixed-1" } })).nodeGroup.id, "", "fixed pools are left alone");
     assert.equal((await call("NodeGroupForNode", { node: { name: "demo-cp-1" } })).nodeGroup.id, "");
+    assert.equal((await call("NodeGroupForNode", { node: { name: "stardust://demo/demo-web-2" } })).nodeGroup.id, "web", "a node not registered yet goes by its provider id");
     assert.equal((await call("NodeGroupTargetSize", { id: "web" })).targetSize, 2);
     assert.deepEqual((await call("NodeGroupNodes", { id: "web" })).instances, [
       { id: "stardust://demo/demo-web-1", status: { instanceState: "instanceRunning", errorInfo: null } },
@@ -278,4 +279,14 @@ test("a failed apply is logged by the line that says why, not by its empty first
   const tofu = "tofu apply failed:\n\nError: Error creating droplet: POST https://api.digitalocean.com/v2/droplets: 403 You are missing the required permission tag:create.\n\n  with digitalocean_droplet.web_2,";
   assert.match(failureLine(tofu), /^Error: Error creating droplet: .*tag:create/);
   assert.equal(failureLine("connection refused"), "connection refused");
+});
+
+test("a node that never registered is deleted by its provider id, the only name Cluster Autoscaler has for it", async () => {
+  const f = fake({ web: [1, 2, 3] });
+  const agent = new Autoscaler(f.deps);
+  await agent.start();
+  agent.deleteNodes("web", ["stardust://demo/demo-web-3"]);
+  await agent.idle();
+  assert.deepEqual(f.applies.at(-1)!.nodes, ["demo-web-1", "demo-web-2"]);
+  assert.throws(() => agent.deleteNodes("web", ["stardust://other/demo-web-1"]), /does not belong/);
 });

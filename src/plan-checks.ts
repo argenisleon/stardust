@@ -1,0 +1,49 @@
+import type { CheckResult, Fetch } from "./check.js";
+import { estimate, formatEstimate } from "./cost.js";
+import { checkEverything, type Probe } from "./preflight.js";
+import { SpecError, type Spec } from "./spec.js";
+
+/**
+ * What `plan` does on its own before planning, so it does not depend on
+ * whoever calls it remembering to: it tries what check tries (the credentials,
+ * the images of the apps, what the provider wants prepared, the programs),
+ * because a token without a permission or an image that is not there otherwise
+ * fails half way through apply, with machines already created; and it says what the cluster costs, so the cost is in what
+ * is approved.
+ */
+
+/** A check that could not be made (the provider did not answer) says nothing about what it looked for. */
+const unknown = (r: CheckResult) => r.status === "failed" && r.detail.startsWith("Could not check it");
+
+/** What would make apply fail: a credential not set, refused or without a permission, an image or a program that is not there. */
+export const blocking = (results: CheckResult[]): CheckResult[] => results.filter((r) => r.status === "missing" || (r.status === "failed" && !unknown(r)));
+
+const line = (r: CheckResult) => `${r.name}: ${r.status}. ${r.detail}`;
+
+/** Why plan stops, or what it says of the credentials when it goes on. */
+export function credentialsVerdict(results: CheckResult[]): { refusal?: string; lines: string[] } {
+  const bad = blocking(results);
+  if (bad.length) {
+    return {
+      lines: [],
+      refusal: [
+        `Not planned: ${bad.length} of what check tries would make apply fail, some after it created machines:`,
+        ...bad.map(line),
+        "Fix them (credentials for a token; then check) and plan again. To plan anyway, --skip-check (skipCheck: true in the MCP tool).",
+      ].join("\n"),
+    };
+  }
+  const notes = results.filter((r) => r.status !== "ok");
+  return { lines: [`Checked: ${results.length} tried, none would make apply fail.`, ...notes.map((r) => (unknown(r) ? `${r.name}: not tried. ${r.detail}` : line(r)))] };
+}
+
+/** Tries everything check tries for the spec, and throws when something would make apply fail. */
+export async function checkBeforePlan(spec: Spec, skip: boolean | undefined, env: Record<string, string | undefined> = process.env, request: Fetch = fetch, probe?: Probe): Promise<string[]> {
+  if (skip) return ["Checked: nothing tried (skip-check). A token without a permission, or an image that is not there, fails during apply."];
+  const verdict = credentialsVerdict(await checkEverything(spec, env, request, probe));
+  if (verdict.refusal) throw new SpecError(verdict.refusal);
+  return verdict.lines;
+}
+
+/** What the cluster of the spec costs each month, for the plan. */
+export const costLines = (spec: Spec): string[] => ["Monthly cost of this cluster once applied:", formatEstimate(estimate(spec))];
