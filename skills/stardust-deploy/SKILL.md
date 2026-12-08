@@ -81,7 +81,7 @@ Ask the user to approve that plan and that cost. Only after a clear yes, call `a
 | A plan that resizes, replaces or deletes running machines all at once | `allowOffline: true` on `apply` | Offer `rollout_plan` first: it makes the same change online. Pass it only for a cluster nobody uses yet, or to finish a first apply that was cut off |
 | A cluster that lost a failover would delete its databases, disks included, to copy them again | `replaceDatabases: true` on `apply` | Say which databases, and that what that cluster wrote after the failover is lost. If the refusal came after the machines changed (a step failed with it), plan again first |
 | A witness plan that deletes the volume of the metrics | `deleteMetrics: true` on `witness_apply` | Say every metric is lost; giving `telemetry.disk` back its size keeps them |
-| A Vultr plan that creates the Talos image, more than an hour old | none | Plan again and show the new plan |
+| A plan that expired: a day after it was made, or an hour when it creates the Talos image in Vultr (the plan's `expires` says when) | none | Plan again, show the new plan and ask again |
 
 After `apply`, report what it says, including every warning (for example, autoscaling not set up because `STARDUST_AUTOSCALER_TOKEN` is missing: run `requirements` and `credentials` for it, then roll out). Its answer ends with `Time of each step:` and the total inside the cluster. Steps that do not need each other run at once (`plan` lists after which steps each runs), so the total is less than their sum; when the user asks why an apply took long, or how long the next will take, answer from those lines (PostgreSQL, its operators and the database with its first full copy, is usually the longest path: about 3.5 minutes).
 

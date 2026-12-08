@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { expiredRefusal, losesMetrics, machinesChanged, metricsRefusal, offlineRefusal, replaceRefusal } from "../src/apply-guards.js";
+import { expiredRefusal, planExpiry, losesMetrics, machinesChanged, metricsRefusal, offlineRefusal, replaceRefusal } from "../src/apply-guards.js";
 import { apply, EngineError } from "../src/engine.js";
 import { replaceRetired, TOOK_OVER, TOOK_OVER_AT, type Db } from "../src/rejoin.js";
 import { tempDir } from "./tmp.js";
@@ -28,11 +28,13 @@ test("apply refuses a plan that changes running machines, names them and rollout
   assert.equal(offlineRefusal(changes({ update: ["digitalocean_firewall.base"] }), {}), undefined);
 });
 
-test("a plan whose image address expired is refused, and nothing allows it", () => {
+test("every plan expires: after a day, or an hour when it creates Vultr's image; nothing allows an expired one", () => {
+  const planned = Date.parse("2026-12-08T10:00:00Z");
+  assert.equal(planExpiry(planned, false), "2026-12-09T10:00:00.000Z");
+  assert.equal(planExpiry(planned, true), "2026-12-08T11:00:00.000Z");
   const expires = "2026-12-08T11:00:00.000Z";
   assert.equal(expiredRefusal(expires, Date.parse("2026-12-08T10:59:59Z")), undefined);
-  assert.match(expiredRefusal(expires, Date.parse(expires))!, /expired at 2026-12-08T11:00:00\.000Z.*Run plan again/);
-  assert.equal(expiredRefusal(undefined, Date.now()), undefined);
+  assert.match(expiredRefusal(expires, Date.parse(expires))!, /expired at 2026-12-08T11:00:00\.000Z.*valid for a day.*an hour when it creates the Talos image in Vultr.*Run plan again/);
 });
 
 test("the witness refuses a plan that deletes or replaces the volume of the metrics, unless told to", () => {
@@ -56,7 +58,7 @@ function planned(summary: object): { dir: string; planId: string } {
   const dir = tempDir("guards-");
   writeFileSync(path.join(dir, "plan.bin"), "a saved plan");
   const planId = createHash("sha256").update("a saved plan").digest("hex").slice(0, 16);
-  writeFileSync(path.join(dir, "plan-summary.json"), JSON.stringify({ planId, create: [], update: [], replace: [], delete: [], warnings: [], ...summary }));
+  writeFileSync(path.join(dir, "plan-summary.json"), JSON.stringify({ planId, create: [], update: [], replace: [], delete: [], warnings: [], expires: new Date(Date.now() + 60_000).toISOString(), ...summary }));
   return { dir, planId };
 }
 
@@ -69,6 +71,12 @@ test("engine.apply refuses before OpenTofu runs: machines changed, or an expired
   await assert.rejects(apply(old.dir, old.planId, { offline: true }), /expired at 2026-12-08T00:00:00\.000Z/);
   const fresh = planned({ create: ["vultr_iso_private.talos"], expires: new Date(Date.now() + 60_000).toISOString() });
   await assert.rejects(apply(fresh.dir, fresh.planId), /planned\.yaml/);
+  // A summary from before plans expired: the age of the plan file counts, a day.
+  const undated = planned({ expires: undefined });
+  await assert.rejects(apply(undated.dir, undated.planId), /planned\.yaml/);
+  const longAgo = new Date(Date.now() - 25 * 60 * 60_000);
+  utimesSync(path.join(undated.dir, "plan.bin"), longAgo, longAgo);
+  await assert.rejects(apply(undated.dir, undated.planId), /this plan expired at .*valid for a day/);
 });
 
 test("a standby does not delete its databases from before a failover unless told to", async () => {

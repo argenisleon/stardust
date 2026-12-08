@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { reachApi, restoreBalancer, type Endpoint, type Outputs } from "./api-endpoint.js";
@@ -11,7 +11,7 @@ import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
 import { mirrorEnv } from "./cache/spec.js";
-import { expiredRefusal, IMAGE_ADDRESS_MS, machinesChanged, offlineRefusal, type ApplyAllow } from "./apply-guards.js";
+import { expiredRefusal, machinesChanged, offlineRefusal, planExpiry, type ApplyAllow } from "./apply-guards.js";
 import { hintFor } from "./hints.js";
 import { imageArgs, imageWarnings } from "./talos-image.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
@@ -192,8 +192,8 @@ export interface PlanSummary {
   replace: string[];
   delete: string[];
   warnings: string[];
-  /** When the plan creates Vultr's Talos image: the moment its address stops working, after which apply refuses the plan. */
-  expires?: string;
+  /** After this moment apply refuses the plan: a day after it was made, or an hour when it creates Vultr's Talos image. */
+  expires: string;
 }
 
 const planFile = (dir: string) => path.join(dir, "plan.bin");
@@ -228,10 +228,8 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin", ...image]);
   const changes = await plannedChanges(dir, "plan.bin");
   await writeFile(path.join(dir, "planned.yaml"), stringifySpec(spec));
-  const summary: PlanSummary = { planId: await hash(planFile(dir)), ...changes, warnings: [] };
-  const expiring = imageWarnings(summary.create, image);
-  summary.warnings.push(...expiring);
-  if (expiring.length) summary.expires = new Date(resolved + IMAGE_ADDRESS_MS).toISOString();
+  const expiring = imageWarnings(changes.create, image);
+  const summary: PlanSummary = { planId: await hash(planFile(dir)), ...changes, warnings: [...expiring], expires: planExpiry(resolved, expiring.length > 0) };
   if (machinesChanged(summary).length) {
     summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time. apply refuses this plan unless it is given --allow-offline (allowOffline: true in the MCP tool).");
   }
@@ -508,9 +506,12 @@ export { state };
  * when that is of another plan (or from before it was written), read again.
  */
 async function savedSummary(dir: string, planId: string): Promise<Pick<PlanSummary, "update" | "replace" | "delete" | "expires">> {
-  // SAFETY: written by plan.
-  const saved = JSON.parse(await readFile(summaryFile(dir), "utf8").catch(() => "null")) as PlanSummary | null;
-  return saved?.planId === planId ? saved : plannedChanges(dir, "plan.bin");
+  // SAFETY: written by plan; one written before plans expired has no `expires`.
+  const saved = JSON.parse(await readFile(summaryFile(dir), "utf8").catch(() => "null")) as (Omit<PlanSummary, "expires"> & { expires?: string }) | null;
+  const changes = saved?.planId === planId ? saved : await plannedChanges(dir, "plan.bin");
+  // Without the moment plan wrote: the one the plan file was saved at.
+  const expires = (saved?.planId === planId && saved.expires) || planExpiry((await stat(planFile(dir))).mtimeMs, false);
+  return { update: changes.update, replace: changes.replace, delete: changes.delete, expires };
 }
 
 /** Applies a previously reviewed plan and nothing else. Refuses what `allow` does not accept (apply-guards.ts). */
