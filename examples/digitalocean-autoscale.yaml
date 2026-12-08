@@ -16,6 +16,3 @@ pools:
     loadBalancer:
       ports:
         - { listen: 443, target: 30443 }
-providers:
-  digitalocean:
-    sshKeys: ["12345678"]   # any SSH key ID in your account; DigitalOcean requires one

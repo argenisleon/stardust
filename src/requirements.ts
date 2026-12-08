@@ -58,6 +58,7 @@ const DO_SCOPES: Record<string, string> = {
   digitalocean_firewall: `firewall: ${CRUD}`,
   digitalocean_tag: "tag: create, read, delete",
   digitalocean_custom_image: "image: create, read, delete",
+  digitalocean_ssh_key: "ssh_key: create, read, delete",
 };
 
 /** Google Cloud roles that cover each OpenTofu resource. */
@@ -89,6 +90,7 @@ const DO_ITEMS: Record<string, string> = {
   digitalocean_loadbalancer: "load balancers",
   digitalocean_firewall: "firewalls",
   digitalocean_custom_image: "Talos image",
+  digitalocean_ssh_key: "an SSH key nobody uses (DigitalOcean asks for one)",
 };
 
 /** Hetzner resources, for the purpose: its tokens cannot be limited to them. */
@@ -141,6 +143,7 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
       ...used(DO_SCOPES, d.resources),
       // The image the cache keeps in the account is only read (cache/).
       ...(d.spec.cache ? ["image: read"] : []),
+      // The user's keys are only read; without them the cluster makes its own (digitalocean_ssh_key).
       ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
       // Without account: the token of the DigitalOcean tests deployed clusters without it.
       "actions: read", "regions: read", "sizes: read", "vpc: read",
@@ -180,9 +183,9 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
 /** The token that creates the machines, limited to what this spec creates. */
 function deployCredentials(spec: Spec): Requirement[] {
   const resources = Object.keys(compile(spec).resource ?? {});
-  // Talos resources run on this machine and need no token, and terraform_data only lives in the
+  // Talos and tls resources run on this machine and need no token, and terraform_data only lives in the
   // state. Anything else without a permission here would fail in the middle of an apply, so it fails here first.
-  const local = (r: string) => r.startsWith("talos_") || r === "terraform_data";
+  const local = (r: string) => r.startsWith("talos_") || r.startsWith("tls_") || r === "terraform_data";
   const unknown = resources.filter((r) => !local(r) && !(r in TABLES[spec.provider]));
   if (unknown.length) throw new Error(`No permission is known for ${unknown.join(", ")}; add it to src/requirements.ts.`);
   const autoscaled = spec.pools.some((p) => p.autoscale);
@@ -209,7 +212,8 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
       ...(has(d, "digitalocean_firewall") ? ["firewall: read, update"] : []),
       "tag: create, read",
       ...(has(d, "digitalocean_custom_image") || d.spec.cache ? ["image: read"] : []),
-      ...(d.spec.providers.digitalocean?.sshKeys.length ? ["ssh_key: read"] : []),
+      // The agent's OpenTofu reads the key the droplets name: the user's, or the cluster's own.
+      "ssh_key: read",
       "actions: read", "regions: read", "sizes: read", "vpc: read",
     ],
     create: "https://cloud.digitalocean.com/account/api/tokens",

@@ -31,7 +31,7 @@ const digitalocean = (readable: string[], valid = true) => provider((url) => {
   return { status: readable.includes(path) ? 200 : 403 };
 });
 
-const DEPLOY = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "load_balancers"];
+const DEPLOY = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "load_balancers", "account/keys"];
 
 test("a DigitalOcean token is checked only by reading, and says what it lacks or has too much of", async () => {
   const ok = digitalocean(DEPLOY);
@@ -161,7 +161,7 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 4 } }]`);
   const same = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "t", STARDUST_AUTOSCALER_TOKEN: "t" }, digitalocean(DEPLOY).fetchFn);
   assert.match(own(same).detail, /same as DIGITALOCEAN_TOKEN/);
   // No load balancer in this spec: reading them is already more than it needs.
-  const reads = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions"];
+  const reads = ["droplets", "firewalls", "tags", "images", "regions", "sizes", "vpcs", "actions", "account/keys"];
   const exact = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean(reads).fetchFn);
   assert.equal(own(exact).status, "ok");
   const more = await checkCredentials(auto, { DIGITALOCEAN_TOKEN: "d", STARDUST_AUTOSCALER_TOKEN: "a" }, digitalocean([...reads, "volumes", "load_balancers"]).fetchFn);

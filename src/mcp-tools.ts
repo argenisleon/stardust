@@ -202,41 +202,53 @@ server.registerTool(
   },
 );
 
+// A client run without a person (claude -p, for one) refuses to open a page on its own, with nothing shown.
+/** How long a client may take to answer the request to open a page; a person reading it needs a while. */
+const ELICIT_WAIT_MS = 3 * 60_000;
+
+const NOT_OPENED = "The page was not opened; nothing was saved. If the user says they saw no request to open it (a client without a person in front, such as claude -p, refuses on its own), call this tool again with showLink: true and show them the link.";
+
+/** For the tools that open a page: the link to show instead, when the client did not open it. */
+const showLinkArg = z.boolean().optional().describe("Return the link for the user to open instead of asking the client to open it. Only after the page was not opened and the user saw no request to open it.");
+
 const AFTER_PAGE = "It works only on this computer, once, for 10 minutes. Never ask for the tokens in the chat. When the user says they saved, call requirements to confirm.";
 
 /**
  * Asks the client to open a local page: the link goes to the user, not to the
  * model. Without that ability, the link is returned for the agent to show.
  */
-async function offerPage(page: CredentialsPage, what: string, after: string, o: { why?: string; declined?: () => Promise<string> } = {}): Promise<string> {
-  if (!live?.server.getClientCapabilities()?.elicitation?.url) return `Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
+async function offerPage(page: CredentialsPage, what: string, after: string, o: { why?: string; declined?: () => Promise<string>; showLink?: boolean } = {}): Promise<string> {
+  if (o.showLink || !live?.server.getClientCapabilities()?.elicitation?.url) return `Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
   const elicitationId = randomUUID();
   const notify = live.server.createElicitationCompletionNotifier(elicitationId);
   void page.done.then((names) => (names.length ? notify() : undefined)).catch(() => undefined);
+  // A client that never answers (seen with claude -p fed a stream, 2026-12-08) must not leave the agent without
+  // the page: past the wait, the link is given to show, and the page stays open for it.
   const answer = await live.server.elicitInput({
     mode: "url",
     message: `Open a page on this computer to ${what}. ${o.why ?? "They are saved encrypted and never pass through the chat."}`,
     url: page.url,
     elicitationId,
-  });
+  }, { timeout: ELICIT_WAIT_MS }).catch((err: Error) => (/timed out/i.test(err.message) ? undefined : Promise.reject(err)));
+  if (!answer) return `The client did not answer the request to open the page. Show the user this link to ${what} in their browser: ${page.url}\n${after}`;
   if (answer.action === "accept") return `The page is open in the user's browser. ${after}`;
   page.close();
-  return o.declined ? o.declined() : "The user did not open the page; nothing was saved.";
+  return o.declined ? o.declined() : NOT_OPENED;
 }
 
-const offerCredentialsPage = async (spec: Holder) => offerPage(await startCredentialsPage(spec), `enter the credentials of '${spec.name}'`, AFTER_PAGE);
+const offerCredentialsPage = async (spec: Holder, showLink?: boolean) => offerPage(await startCredentialsPage(spec), `enter the credentials of '${spec.name}'`, AFTER_PAGE, { showLink });
 
 server.registerTool(
   "credentials",
   {
     title: "Enter credentials",
     description: "Opens a page on the user's computer where they paste the tokens and keys the spec needs (the ones requirements lists); they are saved encrypted on that computer and never pass through the chat. Use it instead of ever asking for a token in the conversation. Returns before the user finishes: when they say they saved, call requirements to confirm.",
-    inputSchema: { spec: holderArg },
+    inputSchema: { spec: holderArg, showLink: showLinkArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
-  async ({ spec }) => {
+  async ({ spec, showLink }) => {
     try {
-      return text(await offerCredentialsPage(await holderOf(spec)));
+      return text(await offerCredentialsPage(await holderOf(spec), showLink));
     } catch (err) {
       return fail(err);
     }
@@ -444,16 +456,16 @@ server.registerTool(
   {
     title: "Edit the secret variables of the apps",
     description: "Opens a page on the user's computer where they add, change or delete the secret variables of each app, or import a .env file of their computer by its path. They are saved encrypted in the app's secrets file in the repository and never pass through the chat. Use it instead of ever asking for a value in the conversation. Returns before the user finishes: when they say they saved, call app_secrets to confirm. On a running cluster, the apps get the new values with apps_plan and apps_apply.",
-    inputSchema: { specFile: specFileArg, like: likeArg },
+    inputSchema: { specFile: specFileArg, like: likeArg, showLink: showLinkArg },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
-  async ({ specFile, like }) => {
+  async ({ specFile, like, showLink }) => {
     try {
       const { startAppSecretsPage } = await import("./app-secrets.js");
       const reference = like === undefined ? undefined : await likeAt(like);
       const { spec, baseDir } = await specAt(specFile);
       const after = "It works only on this computer, once, for 10 minutes. Never ask for the values in the chat. When the user says they saved, call app_secrets to confirm, and remind them to commit the secrets files.";
-      return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after));
+      return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after, { showLink }));
     } catch (err) {
       return fail(err);
     }
@@ -1104,7 +1116,7 @@ server.registerTool(
   "witness_plan",
   {
     title: "Witness plan",
-    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. Show the plan to the user before witness_apply.",
+    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. With telemetry it also alerts on the metrics (a cluster that stops sending, disks, memory, nodes, databases, restarts, missing replicas), with the thresholds of telemetry.alerts; changing disk or alerts replaces its machine (about 3 minutes without watching the clusters). Show the plan to the user before witness_apply.",
     inputSchema: { specFile: witnessFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -1290,6 +1302,101 @@ server.registerTool(
       const { takeReview } = await import("./reviewed.js");
       await takeReview(engine.workdir(t.spec), "restore_state", planId, t.spec.name);
       return text(await runStateRestore(t.spec));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "status",
+  {
+    title: "Cluster status",
+    description: "Says how a running cluster is right now, only reading: each node (Ready or not, and whether the node guard marked its machine as off), the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why (Pending and its reason, CrashLoopBackOff with the exit code, an image that does not pull). Call it first when the user says something stopped working (a page that does not load, an app that errors), before reading anything else, and after a fix to confirm everything is back. If the Kubernetes API does not answer, it says so: then the control plane machines may be off. Changes nothing.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { spec } = await specAt(specFile);
+      const { clusterStatus } = await import("./status.js");
+      return text(await clusterStatus(spec));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "power_on_plan",
+  {
+    title: "Power-on plan",
+    description: "Says which machines of a running cluster are off in its provider (powered off in the panel, or stopped by the provider) and returns a power-on id. Changes nothing. Call it when status shows a node NOT READY marked by the node guard as off, instead of sending the user to the provider's panel; show what it says and ask before power_on.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { previewPowerOn } = await import("./power-on.js");
+      return text(await previewPowerOn(spec, engine.workdir(spec)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "power_on",
+  {
+    title: "Power on",
+    description: "Turns on the machines power_on_plan found off, with its id, after the user said yes. Each boots from its disk as it was and its node rejoins in a minute or two; nothing is created or deleted. Then call status to confirm.",
+    inputSchema: { specFile: specFileArg, powerOnId: z.string().describe("The id returned by power_on_plan") },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, powerOnId }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { powerOn } = await import("./power-on.js");
+      return text(await powerOn(spec, engine.workdir(spec), powerOnId));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "backups_remove_plan",
+  {
+    title: "Backups removal plan",
+    description: "After a cluster was destroyed: says what removing the DigitalOcean Spaces bucket of its backups would delete (the bucket, how many backups are in it, its key and the saved backup credentials) and returns an id. Deletes nothing; refuses while the cluster is still deployed from this folder. Offer it after destroy when spaces_setup made the bucket and the user wants to stop paying for it; show the whole text and ask before backups_remove.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { previewBackupsRemove } = await import("./spaces-remove.js");
+      return text(await previewBackupsRemove(spec, engine.workdir(spec)));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "backups_remove",
+  {
+    title: "Remove backups",
+    description: "Deletes the Spaces bucket of a destroyed cluster's backups, every backup in it and its key, as backups_remove_plan said. Cannot be undone. Only with the id of a backups_remove_plan the user has seen, after they said to delete the backups.",
+    inputSchema: { specFile: specFileArg, removalId: z.string().describe("The id returned by backups_remove_plan") },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ specFile, removalId }) => {
+    try {
+      const { spec } = await targetAt(specFile);
+      const { removeBackups } = await import("./spaces-remove.js");
+      return text(await removeBackups(spec, engine.workdir(spec), removalId));
     } catch (err) {
       return fail(err);
     }

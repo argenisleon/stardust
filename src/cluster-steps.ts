@@ -205,7 +205,9 @@ export async function applyWithApps(dir: string, planId: string, opts: ApplyOpti
   const began = performance.now();
   // A step that fails stops what needs it; the others go on, so a second apply has less to do.
   const results = await runPlan(planSteps(clusterSteps(role.spec, previous, { dir, run, opts })), { concurrency: AT_ONCE });
-  return { text: [machines, ...role.lines, ...report(results, performance.now() - began)].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
+  // Once: a cluster with nothing inside to do would otherwise wait here for what it saved.
+  const balancer = await engine.restoreApiBalancer(dir, 0);
+  return { text: [machines, ...role.lines, ...report(results, performance.now() - began), ...(balancer ? [balancer] : [])].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
 }
 
 /**

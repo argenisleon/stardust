@@ -1,5 +1,6 @@
 import { MONITOR } from "../monitor/check.js";
 import { decide } from "../monitor/decide.js";
+import { alertRound } from "./alerts.js";
 import { zoneChanges } from "./dns.js";
 
 /**
@@ -41,13 +42,15 @@ export function diskAlert(full: boolean, usedPercent: number, alertAt: number, c
 
 export function serverSource(): string {
   return `import { Database } from "bun:sqlite";
-import { readFileSync, statfsSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync } from "node:fs";
+import os from "node:os";
 import net from "node:net";
 import tls from "node:tls";
 const STALE_MS = ${MONITOR.staleMs};
 ${decide.toString()}
 ${zoneChanges.toString()}
 ${diskAlert.toString()}
+${alertRound.toString()}
 const env = process.env;
 const creds = env.CREDENTIALS_DIRECTORY;
 const cert = readFileSync(env.TLS_CERT ?? creds + "/tls.crt", "utf8");
@@ -224,6 +227,47 @@ async function checkDisk() {
 }
 setInterval(checkDisk, Number(env.TICK_MS ?? 60000));
 
+// The alerts of the metrics (alerts.ts): their rules come in a file, and their state stays across restarts.
+const ALERTS = env.ALERTS_FILE ?? "/etc/stardust-witness/alerts.json";
+const rules = env.INGEST_KEY && existsSync(ALERTS) ? JSON.parse(readFileSync(ALERTS, "utf8")) : [];
+db.run("CREATE TABLE IF NOT EXISTS metric_alerts (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL)");
+let alertRows = JSON.parse(db.query("SELECT body FROM metric_alerts WHERE id = 1").get()?.body ?? "[]");
+const saveAlerts = () => db.query("INSERT INTO metric_alerts (id, body) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET body = ?1").run(JSON.stringify(alertRows));
+async function firingOf(rule) {
+  const res = await fetch(VM_URL + "/api/v1/query?query=" + encodeURIComponent(rule.query), { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error("VictoriaMetrics answered " + res.status + " to " + rule.name);
+  const body = await res.json();
+  return (body.data?.result ?? []).map((s) => {
+    const { __name__, ...labels } = s.metric;
+    return { rule: rule.name, labels, value: Number(s.value?.[1]) };
+  });
+}
+let evaluating = false;
+async function evaluate() {
+  if (evaluating || !rules.length) return;
+  evaluating = true;
+  try {
+    const firing = [];
+    // A rule that cannot be asked keeps its rows as they are: no alert starts or ends on a failed query.
+    const failed = new Set();
+    for (const rule of rules) {
+      try { firing.push(...(await firingOf(rule))); } catch (err) { failed.add(rule.name); console.error("could not evaluate " + rule.name + ": " + err.message); }
+    }
+    const kept = alertRows.filter((r) => failed.has(r.rule));
+    const round = alertRound(alertRows.filter((r) => !failed.has(r.rule)), firing, rules);
+    for (const m of round.messages) {
+      if (!(await alert(m.subject, m.text))) continue;
+      for (const r of round.rows) if (m.keys.includes(r.key)) r.told = m.kind === "start";
+      if (m.kind === "over") round.rows = round.rows.filter((r) => !m.keys.includes(r.key));
+    }
+    alertRows = [...kept, ...round.rows.filter((r) => r.told || r.gone === 0)];
+    saveAlerts();
+  } finally {
+    evaluating = false;
+  }
+}
+setInterval(evaluate, Number(env.TICK_MS ?? 60000));
+
 const authorized = (req) => req.headers.get("authorization") === "Bearer " + env.PING_KEY;
 const VM_URL = env.VM_URL ?? "http://127.0.0.1:8428";
 const GRAFANA_URL = env.GRAFANA_URL ?? "http://127.0.0.1:3000";
@@ -254,7 +298,9 @@ function telemetry(req, url) {
   }
   if (url.pathname === "/telemetry/disk") {
     if (!keyed(req, env.VIEW_KEY)) return new Response("forbidden", { status: 403 });
-    try { return Response.json(telemetryDisk()); } catch (err) { return new Response(err.message, { status: 500 }); }
+    // The witness's own memory too: it keeps every cluster's metrics.
+    const memoryUsedPercent = Math.round(100 * (1 - os.freemem() / os.totalmem()));
+    try { return Response.json({ ...telemetryDisk(), memoryUsedPercent, load: os.loadavg()[0] }); } catch (err) { return new Response(err.message, { status: 500 }); }
   }
   const read = /^\\/api\\/v1\\/(query|query_range|series|labels|label\\/[^/]+\\/values|status\\/tsdb)$/.test(url.pathname);
   const grafana = url.pathname === "/grafana" || url.pathname.startsWith("/grafana/");

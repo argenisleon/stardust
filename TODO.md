@@ -32,11 +32,19 @@ La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens c
 - **`rollout` por el gateway**, leyendo el spec de la rama en vez del texto que manda el agente.
 - **Probar con un clúster real** lo hecho después de la fase 1 (solo tiene tests): ids de plan tras un reinicio, límite de intentos detrás de Caddy, dos personas en `shop-prod` y `env changes` en `apps_plan`. Cabe en la próxima prueba del gateway.
 
+## Lo que encontró la prueba con un usuario nuevo (2026-12-08)
+
+Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026).
+
+- **Quitar el bucket de R2 de los backups y su token** (`cloudflare_setup` los crea): `backups_remove` hoy solo borra el de Spaces.
+- **Disco para las apps** (WordPress, cualquier app que guarde archivos): hoy no tienen, y lo que escriben se pierde al reiniciar. Decidir entre un disco por app (una sola réplica, o un disco compartido que DigitalOcean y Vultr no dan), o documentar el bucket de objetos como la forma de stardust.
+- **La telemetría por defecto** necesita una cuenta de DigitalOcean aunque el clúster esté en otra nube: el skill la pone sin preguntar. Decidir si en ese caso se pregunta primero, o si el testigo puede ir en la nube del clúster.
+- **Repetir la prueba en Vultr** cuando la cuenta vuelva a dejar crear usuarios, hasta el despliegue.
+
 ## Decisiones abiertas
 
 Hoy funcionan con un valor por defecto; cambiar si hace falta.
 
-- **Una contraseña o dos.** La misma `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y las variables de las apps en el repositorio. Separarlas antes de que otra persona despliegue Goliiive: compartiría la de las apps sin la de los tokens. Con Infisical, cada una sería un secreto con su propio acceso.
 
 Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y stardust los toma al arrancar (`docs/tokens.md`, "Credenciales en Infisical"), en vez del llavero del sistema. Goliiive: organización `goliiive`; sus variables de Laravel ya estaban en el proyecto `goliiive-laravel`, y `goliiive-infra` (vacío) es para los tokens de stardust.
 
@@ -57,7 +65,7 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
 - **El balanceador:** medido el 2026-12-08, OpenTofu lo espera 1 min 40 s, y los nodos quedan arrancados (`bootstrap`) unos 35 s después de crearse. No esperarlo ahorraría como mucho 1 minuto, y solo con balanceador, a cambio de partir el `apply` de OpenTofu en dos (`-exclude`) con el estado a medio mover al clúster. Por ahora no compensa; el camino más largo es PostgreSQL (3 min 32 s).
 - **PostgreSQL más corto:** casi todo es crear la base con sus 2 instancias. No esperar su primera copia completa se probó el 2026-12-08 y se descartó: la copia de una base nueva tardó 11 s (el `apply` bajó solo 16 s), no compensa dejarla sin copia restaurable.
 - **Sin decidir:** crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
-- **Vultr y Google Cloud:** las máquinas tardan más del doble que en DigitalOcean (4 min 41 s y 5 min 32 s contra 1 min 50 s). En Vultr, una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar.
+- **Vultr:** las máquinas tardan 4 min 41 s contra 1 min 50 s en DigitalOcean; una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar. En Google Cloud, con 3 nodos de control, `apply` ya no espera al balanceador de la API (de 5 min 49 s a 3 min 22 s); queda la creación del servicio *backend* del balanceador (1 min 24 s a 1 min 54 s), que solo empieza tras las máquinas.
 
 ## Menos pasos en los paneles
 

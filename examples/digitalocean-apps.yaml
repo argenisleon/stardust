@@ -18,9 +18,6 @@ pools:
       ports:
         - { listen: 80, target: 30080 }
         - { listen: 443, target: 30443 }
-providers:
-  digitalocean:
-    sshKeys: ["12345678"]   # any SSH key ID in your account; DigitalOcean requires one
 apps:
   - name: shop
     image: ghcr.io/your-user/shop    # in lowercase; follows the tag "latest"

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { reachApi, restoreBalancer, type Endpoint, type Outputs } from "./api-endpoint.js";
 import { AUTOSCALER, autoscalerCredentials, autoscalerManifests, hasAutoscaling } from "./autoscaler.js";
 import { CATALOG } from "./catalog.js";
 import { compile } from "./compile.js";
@@ -56,15 +57,26 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
     } catch (err) {
       const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
       if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
-      throw new EngineError(`tofu ${args[0]} failed:\n${e.stderr || e.stdout || e.message}`);
+      const text = e.stderr || e.stdout || e.message;
+      throw new EngineError(`tofu ${args[0]} failed:\n${text}${tofuHint(text)}`);
     }
   };
   return REPEATABLE.has(args[0]!) ? retryUnreachable(once) : once();
 }
 
+/**
+ * What to do about a provider error that says too little by itself. A DigitalOcean token made before 2026-12-08
+ * cannot create the cluster's own SSH key, and DigitalOcean only answers 403 (seen in the new-user test).
+ */
+export function tofuHint(text: string): string {
+  if (/Error creating SSH Key[\s\S]*\b403\b/.test(text)) {
+    return "\n\nThe DigitalOcean token cannot create SSH keys. Add the scope ssh_key: create, read, delete to it (Custom Scopes; tokens made before 2026-12-08 lack it) and enter it again with credentials, or name an SSH key of the account in providers.digitalocean.sshKeys. Then plan and apply again: what was created stays and is reused.";
+  }
+  return "";
+}
+
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
 
-/** Runs kubectl against the cluster of a working directory, optionally feeding it a manifest. */
 /**
  * `kubectl apply` reads and then creates: two steps of apply that make the same object at once (the namespace of
  * the databases, seen on 2026-12-08) leave one with AlreadyExists. Applying again is safe and finds it there.
@@ -82,14 +94,19 @@ export async function kubectl(dir: string, args: string[], stdin?: string): Prom
 }
 
 function kubectlOnce(dir: string, args: string[], stdin?: string): Promise<string> {
-  return retryUnreachable(() => new Promise((resolve, reject) => {
+  return retryUnreachable(() => kubectlExec(dir, args, stdin));
+}
+
+/** kubectl once, without trying again: for probes that have somewhere else to try. */
+function kubectlExec(dir: string, args: string[], stdin?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
     const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new EngineError(`kubectl not found ('${KUBECTL}'). Install it or set STARDUST_KUBECTL to its path.`));
       reject(new EngineError(`kubectl ${args[0]} failed: ${stderr || err.message}`));
     });
     child.stdin?.end(stdin ?? "");
-  }));
+  });
 }
 
 /** State and generated configuration live in one directory per cluster. */
@@ -207,6 +224,8 @@ export async function plannedChanges(dir: string, file: string): Promise<Pick<Pl
 }
 
 export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
+  // The load balancer of the API back in the kubeconfig, if the last apply went around it and it answers now.
+  await restoreApiBalancer(dir, 0).catch(() => "");
   await write(spec, dir);
   await state.init(dir, tofu);
   // Autoscaled pools keep the nodes the autoscaler gave them, not the initial count.
@@ -447,13 +466,15 @@ export async function waitForApi(
 export async function settleState(spec: Spec, dir: string): Promise<string> {
   if ((await state.backendOf(dir)) !== "local") {
     await state.backup(dir, tofu);
-    return "State saved in the cluster; copy on disk updated.";
+    const balancer = await restoreApiBalancer(dir, 0);
+    return ["State saved in the cluster; copy on disk updated.", ...(balancer ? [balancer] : [])].join("\n");
   }
   let reason = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       await writeKubeconfig(dir);
-      await waitForApi(() => kubectl(dir, ["get", "--raw=/readyz", "--request-timeout=10s"]));
+      // SAFETY: `tofu output -json` of the configuration stardust writes.
+      await reachApi(apiEndpoint(dir), JSON.parse(await tofu(dir, ["output", "-json"])) as Outputs);
       await state.moveToCluster(dir, tofu, () => write(spec, dir));
       return "State moved into the cluster (secret tfstate-default-" + spec.name + " in kube-system); a copy stays on disk.";
     } catch (err) {
@@ -474,6 +495,15 @@ export function errorReason(err: Error): string {
   const detail = lines.find((l) => l.startsWith("Error:")) ?? lines[1];
   return lines[0]?.endsWith(":") && detail ? `${lines[0]} ${detail}` : (lines[0] ?? err.message);
 }
+
+const apiEndpoint = (dir: string): Endpoint => ({
+  file: path.join(dir, "kubeconfig"),
+  // Once each: a balancer that does not answer yet must not cost the retries of kubectl (80 s, seen on 2026-12-08).
+  answers: () => kubectlExec(dir, ["get", "--raw=/readyz", "--request-timeout=5s"]).then(() => true, () => false),
+});
+
+/** After apply: the load balancer of the API back in the kubeconfig, if apply had to go around it (api-endpoint.ts). */
+export const restoreApiBalancer = (dir: string, timeoutMs?: number): Promise<string> => restoreBalancer(apiEndpoint(dir), timeoutMs);
 
 /** Recovers the state from the copy on disk when the cluster cannot be reached. */
 export async function restoreState(spec: Spec, dir: string): Promise<void> {

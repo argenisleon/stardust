@@ -160,6 +160,52 @@ Solo tienen pruebas automáticas (`test/apply-guards.test.ts`); con un clúster 
 - `plan` antes de `apply`, con el costo, y `apply` solo con el id aprobado.
 - Las variables de entorno siguen funcionando, con prioridad sobre lo guardado.
 
+## Prueba con un usuario nuevo (8 de diciembre de 2026)
+
+Un Claude Code nuevo, sin nada de esta conversación ni de la configuración de la persona, solo con el plugin de stardust (los dos skills y el servidor MCP), en una carpeta vacía y con un `STARDUST_HOME` vacío. Un único proceso `claude -p` con la entrada en streaming, para que el servidor MCP y su página local vivan entre mensajes como en un Claude Code abierto. La persona (simulada) escribió en español, sin saber de Kubernetes: "una app web con PostgreSQL en DigitalOcean, lo más barato posible, la imagen pública `traefik/whoami`, no tengo dominio".
+
+| Paso | Lo que hizo el agente | Resultado |
+|---|---|---|
+| Diseño | Skill `stardust-design`; `catalog`, `validate`, `estimate`, `diagram`; detectó la IP de la persona | Spec válido, diagrama, 60,10 USD al mes y una alternativa sin balanceador de 48,10 USD |
+| Llave SSH | La persona no sabía qué era: el agente creó una y explicó dónde subirla; al final se usó una que ya había en la cuenta | Bien, pero es un paso en el panel que stardust podría ahorrar |
+| Tokens | `requirements` con los permisos de cada token y dónde crearlo; `credentials`; `check` | La página no se abrió (ver abajo); con el arreglo, el enlace; los tokens pasaron `check` |
+| Backups | Ofreció `spaces_setup` con el costo (5 USD al mes) y pidió aprobación | Bucket y llave creados |
+| Despliegue | `plan`, explicó qué se crea y el costo total, pidió aprobación, `apply` | Clúster, PostgreSQL y la app; lo de dentro en 4 min 19 s |
+| Sin dominio | Propuso `whoami.<ip>.sslip.io` con `apps_plan`/`apps_apply`; el correo de Let's Encrypt no era obligatorio | HTTPS válido a los 15 s |
+| Nodo de trabajo apagado de golpe | "La página dejó de abrir": con `kubectl` vio el nodo apagado y la marca del vigía, explicó por qué la app no tenía dónde ir y cómo encenderlo | Al encenderlo, todo volvió solo en unos 3 minutos; el agente lo comprobó |
+| Borrado | `destroy_plan` con el disco explícito, confirmación, `destroy` | 13 recursos y el disco; dijo qué quedaba en el panel |
+
+Lo que encontró, de más a menos grave:
+
+- **`credentials` sin salida.** Un cliente sin persona delante (`claude -p`) rechaza solo abrir la página, sin mostrar nada; stardust respondía "no se abrió" y el agente no tenía cómo dar el enlace. Arreglado: el mensaje dice que pida el enlace con `showLink: true`, y el skill lo explica (también para `app_secrets_edit`).
+- **No había herramienta de estado.** Para diagnosticar, el agente usó `kubectl` con el kubeconfig del disco; por el gateway del equipo no podría. Hecho: `status` (MCP, CLI y gateway con el rol `viewer`), y el skill de despliegue la llama primero cuando algo deja de funcionar. Probado el mismo día en DigitalOcean (`st-test`, 1 nodo de control y 1 de trabajo, una app de 2 réplicas y un Redis): sano, dijo que todo estaba bien; con el nodo de trabajo apagado, a los 2 min 30 s, lo marcó `NOT READY` y fuera de servicio por el vigía, la app 0 de 2 y el Redis 0 de 1, y por qué esperaba cada pod; encendido, todo de vuelta a los 2 min 30 s. `destroy` borró los 12 recursos y el disco.
+- **Encender una máquina** se lo pidió a la persona en el panel, aunque stardust tiene el token que puede hacerlo. Hecho: `power_on_plan`/`power_on` (CLI `power-on`), en DigitalOcean, Vultr, Hetzner y Google Cloud. Probado en DigitalOcean el mismo día, con el token de despliegue limitado: con todo encendido dijo que no había nada apagado; con el nodo de trabajo apagado encontró solo ese, lo encendió, y `status` dijo que todo estaba bien 1 min 34 s después. Vultr, Hetzner y Google Cloud, solo con tests.
+- **El bucket de los backups y su llave** los crea `spaces_setup`, pero nada los borra: la persona tiene que ir al panel. Hecho para Spaces: `backups_remove_plan`/`backups_remove` (CLI `backups-remove`), que no lo hace mientras el clúster siga desplegado. Probado contra Spaces el mismo día: un bucket de `spaces_setup` con dos archivos; borró los dos, el bucket (responde 404) y su llave, y olvidó las credenciales. R2, pendiente.
+- **`estimate` no incluía el bucket de los backups** (5 USD al mes en Spaces); el agente lo añadió por su cuenta. Hecho: una nota con el precio de Spaces y de R2 cuando hay bases.
+- **La llave SSH de DigitalOcean** la tenía que subir la persona. Hecho el 8 de diciembre: sin `sshKeys`, el clúster crea una propia que nadie usa (Talos no usa SSH) y `destroy` la borra; el token pide `ssh_key: create, read, delete`. Probado en real (ver [tokens.md](tokens.md#digitalocean_token-despliegue)).
+- **Sin dominio** y el correo de Let's Encrypt: el agente lo resolvió leyendo el código; ahora está en el skill de diseño. Lo mismo el nombre completo de la imagen (`docker.io/...`).
+
+Costo de la prueba: unos 0,15 USD de DigitalOcean y unos 4 USD del agente. No se probó: otro proveedor, una app propia que use la base, ni una persona que se equivoque con los permisos de un token.
+
+### Segunda prueba: WordPress en Vultr (8 de diciembre de 2026)
+
+La misma preparación, con el plugin de la rama principal de ese momento. La persona pidió "un WordPress en Vultr con MySQL, barato pero que no se caiga si una máquina falla, sin dominio todavía".
+
+| Paso | Lo que hizo el agente | Resultado |
+|---|---|---|
+| Diseño | Dos opciones con costo (1 o 3 nodos de control, 71 y 121 USD al mes) y recomendó la barata explicando qué pasa si falla cada máquina; descubrió por `validate` que MySQL no tiene réplicas y que las apps no tienen disco | Bien; la telemetría por defecto añadía una máquina en DigitalOcean a un blog en Vultr, y la persona no tenía cuenta allí |
+| Imágenes de WordPress | Propuso guardarlas en R2 con un plugin, dentro de una imagen propia | Bien, pero WordPress sin disco es un límite de stardust |
+| Credenciales | Pidió solo las dos de instalación (`STARDUST_VULTR_SETUP_KEY` y `STARDUST_CLOUDFLARE_SETUP_TOKEN`); vio que el bucket de R2 ya existía y preguntó antes de usarlo | La petición de abrir la página quedó sin respuesta (`Request timed out`); con `showLink` funcionó |
+| `vultr_setup` | Vultr respondió `Rate limit hit` al crear los usuarios (la cuenta había creado muchos ese día); el agente no insistió, dijo qué quedó hecho y dio dos caminos | No se desplegó |
+
+Encontró, además:
+
+- **Las variables de la base con otro nombre.** WordPress pide `WORDPRESS_DB_*` y `database:` da `DB_*`; `env` solo tenía valores fijos, así que la contraseña no podía llegar. Se resuelve con `$(DB_PASSWORD)` en `env`, que Kubernetes llena: probado el mismo día en DigitalOcean con `wordpress:6.8-apache` y una MySQL; las cuatro variables llegaron con su valor y la página de instalación respondió 200 (conectó con la base). Ahora está en el skill de diseño y en [apps.md](apps.md).
+- **Un cliente que no contesta la petición de abrir la página** dejaba al agente esperando hasta el error. Ahora, a los 3 minutos sin respuesta, `credentials` y `app_secrets_edit` dan el enlace.
+- **Una cuenta de token sin `ssh_key: create`** (los creados antes de la llave SSH propia del clúster) hace fallar el `apply` con el 403 de DigitalOcean, sin decir qué permiso falta. Avisado a la sesión que hizo ese cambio.
+
+No se probó: el despliegue en Vultr (por el límite de usuarios), ni WordPress con sus imágenes en R2.
+
 ## Pasos para implementarlo
 
 1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.

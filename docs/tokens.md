@@ -37,6 +37,8 @@ Antes de usar un spec, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o 
 
 Las variables de las apps también pueden venir de Infisical: vea `infisical` en [apps.md](apps.md#variables-en-infisical).
 
+**Una contraseña para todo, solo sin Infisical.** `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y también los archivos de variables de las apps (`secrets:`) en el repositorio: quien la tenga para cambiar una variable de la app puede leer los tokens si le llega una copia de `~/.stardust`. Con un equipo, las variables de las apps van en su proyecto de Infisical (`infisical:` en la app) y los tokens en otro, solo de stardust: cada persona recibe acceso al que necesita y no se comparte ninguna contraseña. Decidido el 8 de diciembre de 2026, en vez de separar la contraseña en dos; Goliiive ya funciona así.
+
 ## DigitalOcean
 
 Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Custom Scopes**, nunca *Full Access*.
@@ -51,10 +53,13 @@ Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Cust
 | `image: create, read, delete` | Sin `cache` en el spec (sube la imagen de Talos del clúster) |
 | `image: read` | Con `cache` en el spec: la imagen la guarda la cache y el clúster solo la lee |
 | `load_balancer: create, read, update, delete` | Si el spec tiene balanceador (3 nodos de control, o un grupo detrás de uno) |
-| `ssh_key: read` | Si el spec tiene `providers.digitalocean.sshKeys` |
+| `ssh_key: create, read, delete` | Sin `providers.digitalocean.sshKeys`: el clúster crea una llave SSH propia, que nadie usa (DigitalOcean pide una en las imágenes propias, aunque Talos no tenga SSH), y `destroy` la borra |
+| `ssh_key: read` | Si el spec tiene `providers.digitalocean.sshKeys` (llaves de la cuenta) |
 | `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
 
 No necesita `account: read`.
+
+**La llave SSH propia, probada el 8 de diciembre de 2026** con un token limitado a los scopes de arriba (sin `sshKeys` en el spec, con autoscaler): `apply` creó la llave `stardust-sshown` y los 14 recursos en 4 min 38 s, sin ningún 403; con carga, el autoscaler (agente 0.1.23, con `ssh_key: read`) creó un tercer nodo en `Ready` a los 84 s; `destroy` borró los 16 recursos y la llave. Con eso basta `ssh_key: create, read, delete`: no hace falta `update`.
 
 ### `STARDUST_AUTOSCALER_TOKEN` (en el clúster)
 
@@ -67,7 +72,7 @@ El OpenTofu del agente lee todos los recursos del clúster, crea y borra máquin
 | `firewall: read, update` | Siempre |
 | `image: read` | Siempre |
 | `load_balancer: read, update` | Si el grupo está detrás de un balanceador |
-| `ssh_key: read` | Si el spec tiene `sshKeys` |
+| `ssh_key: read` | Siempre: lee la llave que nombran los droplets, la de la cuenta o la propia del clúster |
 | `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
 
 No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.

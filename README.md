@@ -167,7 +167,7 @@ bun run mcp
 | `estimate` | Costo mensual estimado | No |
 | `scale` | Especificación nueva, costo antes y después, diagrama con los nodos afectados | No |
 | `requirements` | Tokens que necesita la especificación, con solo sus permisos y dónde crearlos | No |
-| `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora | No |
+| `credentials` | Página local donde se pegan los tokens; se guardan cifrados en su computadora. Con `showLink`, devuelve el enlace para mostrarlo en vez de pedir al cliente que abra la página (para un cliente que la rechaza solo, como `claude -p`) | No |
 | `check` | Prueba cada token contra su proveedor, solo leyendo | No |
 | `cloudflare_setup_plan` / `cloudflare_setup_apply` | Con un token de Cloudflare que crea tokens, crea el de Cloudflare y el bucket de R2 con su llave para las copias, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-de-cloudflare)) | **Sí** |
 | `spaces_setup_plan` / `spaces_setup_apply` | Con un token de DigitalOcean de Spaces, crea el bucket de las copias en Spaces y una llave limitada a él, en dos pasos ([docs/tokens.md](docs/tokens.md#que-stardust-cree-la-llave-de-spaces)) | **Sí** |
@@ -178,7 +178,7 @@ bun run mcp
 | `environment_diff` | En qué difieren dos ambientes: el spec, los nombres de sus variables secretas y lo que comparten por error | No |
 | `apps_workflow` | El flujo de GitHub Actions que construye la imagen de una app y la sube a ghcr.io, y dónde guardarlo | No |
 | `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
-| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio | No |
+| `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio. Acepta `showLink` como `credentials` | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps, un suplente o una pareja, el archivo. Con `pair`, dice si el clúster quedaría de principal o de suplente. Antes prueba las credenciales, como `check`, y no planifica si alguna haría fallar `apply` (`skipCheck` lo salta); termina con el costo mensual | No |
 | `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron. Se niega, sin cambiar nada, a un plan que cambia de golpe máquinas que ya corren (salvo con `allowOffline`), a borrar las bases de un clúster que perdió una conmutación (salvo con `replaceDatabases`) y a un plan de Vultr con la imagen de Talos de hace más de una hora | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables de `env` con su valor antes y después, nombres de las secretas, apps nuevas o borradas), con un identificador | No |
@@ -199,10 +199,13 @@ bun run mcp
 | `cache_remove_plan` / `cache_remove` | Borrar la cache, en dos pasos; dice qué clústeres desplegados desde ahí la usan | **Sí** |
 | `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo. `witness_apply` se niega a un plan que borra el volumen de las métricas, salvo con `deleteMetrics` | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
-| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
+| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` (el testigo además avisa si un nodo, volumen, base o pod tiene problemas) ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
 | `telemetry_open` | Sirve el Grafana del testigo en esta computadora y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borrar el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperar el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
+| `status` | Cómo está el clúster ahora: nodos (y si el vigía marcó una máquina apagada), apps y bases con sus réplicas listas, y los pods que no están bien, con el motivo | No |
+| `power_on_plan` / `power_on` | Qué máquinas del clúster están apagadas en el proveedor, y encenderlas con ese identificador | **Sí** (`power_on`) |
+| `backups_remove_plan` / `backups_remove` | Tras `destroy`: qué hay en el bucket de Spaces de los backups, y borrarlo con su llave, en dos pasos | **Sí** (`backups_remove`) |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, con un identificador válido 15 minutos | No |
 | `destroy` | Borra el clúster con ese identificador; con discos, hay que decir si se quedan o se borran | **Sí** |
 | `access_list` | Quién tiene un token del gateway, con su rol en cada clúster y hasta cuándo ([docs/acceso-remoto.md](docs/acceso-remoto.md)) | No |
@@ -227,7 +230,7 @@ Qué está probado en nubes reales, y qué no todavía: [`docs/pruebas.md`](docs
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no permite importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **Google Cloud:** la imagen de Talos subida una vez al proyecto; vea [`docs/google-cloud.md`](docs/google-cloud.md).
 - **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o stardust las toma de Infisical, con los tokens, si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/tokens.md#credenciales-en-infisical).
-- **DigitalOcean:** una llave SSH en la cuenta, indicada en `providers.digitalocean.sshKeys`. DigitalOcean la exige aunque Talos no usa SSH.
+- **DigitalOcean:** nada más que el token. DigitalOcean pide una llave SSH en las imágenes propias aunque Talos no usa SSH: sin `providers.digitalocean.sshKeys`, el clúster crea una propia que nadie usa y `destroy` la borra.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde la fábrica de imágenes de Talos.
 
 ## Dónde vive el estado

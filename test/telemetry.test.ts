@@ -10,6 +10,7 @@ import { parseSpec } from "../src/spec.js";
 import { exporter, exporterChanges, installTelemetry, removeTelemetry, scrapeConfig, TELEMETRY, telemetryManifests, telemetryWitness, watcherManifests } from "../src/telemetry.js";
 import { cloudInit, compileWitness, witnessCost } from "../src/witness/compile.js";
 import { parseWitness, telemetryKeys, witnessSettings } from "../src/witness/spec.js";
+import { alertRound, alertRules, type AlertRow } from "../src/witness/alerts.js";
 import { diskAlert, DISK_ALERT } from "../src/witness/server.js";
 import { diskWarning, formatSamples, openTelemetry, queryTelemetry } from "../src/witness/telemetry-client.js";
 import { dashboard, telemetryFiles, TELEMETRY_RELEASES } from "../src/witness/telemetry.js";
@@ -29,8 +30,10 @@ platform: ${platform}`);
 const endpoint = { url: "https://203.0.113.9", ca: "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n" };
 
 test("witness spec: telemetry has a disk and a retention, and only on DigitalOcean", () => {
-  assert.deepEqual(witness().telemetry, { disk: 20, retention: 30 });
-  assert.deepEqual(witness("telemetry: { disk: 50, retention: 90 }").telemetry, { disk: 50, retention: 90 });
+  const alerts = { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 };
+  assert.deepEqual(witness().telemetry, { disk: 20, retention: 30, alerts });
+  assert.deepEqual(witness("telemetry: { disk: 50, retention: 90, alerts: { diskPercent: 70 } }").telemetry, { disk: 50, retention: 90, alerts: { ...alerts, diskPercent: 70 } });
+  assert.throws(() => witness("telemetry: { alerts: { diskPercent: 20 } }"));
   assert.throws(() => witness("telemetry: { disk: 5 }"));
   assert.throws(() => witness("telemetry: { retention: 1 }"));
   assert.throws(() => witness("telemetry: {}", "hetzner"), /only available on DigitalOcean/);
@@ -149,6 +152,12 @@ test("telemetryManifests: vmagent writes with the key that only writes, trusting
   assert.ok(!JSON.stringify(vmagent).includes("ingest-key"));
   // Every image is pinned by digest.
   for (const image of JSON.stringify(items).match(/"image":"[^"]+"/g)!) assert.match(image, /@sha256:[0-9a-f]{64}"$/);
+  // With the only worker down they move to the control plane and keep reporting.
+  for (const name of ["vmagent", "kube-state-metrics"]) {
+    const tolerations = items.find((i) => i.kind === "Deployment" && i.metadata.name === name)!.spec.template.spec.tolerations;
+    assert.ok(tolerations.some((t: Obj) => t.key === "node-role.kubernetes.io/control-plane"), name);
+    assert.ok(tolerations.some((t: Obj) => t.key === "node.kubernetes.io/unreachable" && t.tolerationSeconds === 30), name);
+  }
   // kube-state-metrics never lists secrets.
   const ksm = items.find((i) => i.kind === "ClusterRole" && i.metadata.name === "stardust-kube-state-metrics")!;
   assert.ok(!JSON.stringify(ksm.rules).includes("secrets"));
@@ -211,6 +220,16 @@ test("installTelemetry: an exporter per MySQL and Redis, and the ones of databas
   assert.equal(k.applied.find((i) => i.kind === "Secret")!.stringData.ingest, telemetryKeys("pw").ingest);
   assert.deepEqual(k.calls.find((c) => c[0] === "delete"), ["delete", "deployment", "old-exporter", "-n", TELEMETRY.databases, "--ignore-not-found"]);
   assert.match(lines[0]!, /with exporters for shop, queue/);
+});
+
+test("installTelemetry: a node that is down does not fail it, and it says node-exporter is missing there", async () => {
+  const k = kube([]);
+  const run = async (args: string[], stdin?: string) => {
+    if (args.join(" ").startsWith("rollout status daemonset/node-exporter")) throw new Error("timed out waiting for the condition");
+    return k.run(args, stdin);
+  };
+  const lines = await installTelemetry(cluster(), witness(), run, { endpoint, password: "pw" });
+  assert.match(lines[0]!, /node-exporter does not run on every node yet/);
 });
 
 test("installTelemetry: the watcher comes with the exporters, and without them neither is left", async () => {
@@ -300,6 +319,62 @@ test("a nearly full volume of metrics: the witness warns once and says when it i
     ? Response.json({ usedPercent: 100, freeBytes: 0 })
     : Response.json({ status: "success", data: { result: [] } }))) as unknown as typeof fetch;
   assert.match(await queryTelemetry(witness(), "pw", "up", { find: async () => endpoint, request }), /^Warning: the witness's volume of metrics is 100% full[^]*No data/);
+});
+
+test("alertRules: the thresholds of the spec, and a rule for each piece", () => {
+  const rules = alertRules({ diskPercent: 70, memoryPercent: 80, restarts: 5 });
+  assert.deepEqual(rules.map((r) => r.name), ["cluster-silent", "node-disk", "volume", "node-memory", "node-not-ready", "database-down", "restarts", "replicas"]);
+  const by = (name: string) => rules.find((r) => r.name === name)!;
+  assert.match(by("node-disk").query, /> 70$/);
+  assert.match(by("node-memory").query, /> 80$/);
+  assert.match(by("restarts").query, />= 5$/);
+  // A new deployment has no ten minutes of history: the rule itself waits them (it fired at 3 minutes).
+  assert.equal(by("replicas").minutes, 10);
+  assert.doesNotMatch(by("replicas").query, /over_time/);
+  // The witness gets them as a file, and none when they are off.
+  const file = (extra: string) => telemetryFiles(witness(extra)).find(([p]) => p.endsWith("alerts.json"));
+  assert.deepEqual(JSON.parse(file("telemetry: {}")![1]).length, 8);
+  assert.equal(file("telemetry: { alerts: { enabled: false } }"), undefined);
+});
+
+test("alertRound: told after two minutes, once, grouped by cluster, and again when it has been over two minutes", () => {
+  const rules = alertRules({ diskPercent: 85, memoryPercent: 90, restarts: 3 });
+  const vol = (cluster: string, pvc: string, value: number) => ({ rule: "volume", labels: { cluster, namespace: "databases", persistentvolumeclaim: pvc }, value });
+  const mark = (rows: AlertRow[], keys: string[], told: boolean) => rows.map((r) => (keys.includes(r.key) ? { ...r, told } : r));
+  let r = alertRound([], [vol("shop", "data-cola-0", 91)], rules);
+  assert.deepEqual(r.messages, [], "a spike says nothing");
+  r = alertRound(r.rows, [vol("shop", "data-cola-0", 92), vol("shop", "data-tienda-0", 88)], rules);
+  assert.equal(r.messages.length, 1);
+  assert.equal(r.messages[0]!.subject, "[stardust] shop: volumen por encima del 85 %");
+  assert.match(r.messages[0]!.text, /databases data-cola-0: 92 %/);
+  assert.doesNotMatch(r.messages[0]!.text, /tienda/, "the other held one minute only");
+  let rows = mark(r.rows, r.messages[0]!.keys, true);
+  r = alertRound(rows, [vol("shop", "data-cola-0", 93), vol("shop", "data-tienda-0", 88), vol("other", "x", 99)], rules);
+  assert.deepEqual(r.messages.map((m) => m.subject), ["[stardust] shop: volumen por encima del 85 %"]);
+  assert.doesNotMatch(r.messages[0]!.text, /cola/, "told once");
+  rows = mark(r.rows, r.messages[0]!.keys, true);
+  // Over: a minute without it is not enough, two are.
+  r = alertRound(rows, [vol("other", "x", 99)], rules);
+  assert.ok(!r.messages.some((m) => m.kind === "over"));
+  r = alertRound(r.rows, [vol("other", "x", 99)], rules);
+  const over = r.messages.find((m) => m.kind === "over")!;
+  assert.equal(over.subject, "[stardust] shop: volumen por encima del 85 % (resuelto)");
+  assert.equal(over.keys.length, 2);
+  // Not sent: the rows stay as they were, to try again next minute.
+  const again = alertRound(r.rows, [vol("other", "x", 99)], rules);
+  assert.ok(again.messages.some((m) => m.kind === "over"));
+
+  // Each rule waits its own minutes: ten for missing replicas, one for a silent cluster.
+  const rep = { rule: "replicas", labels: { cluster: "shop", namespace: "default", deployment: "crash" }, value: 1 };
+  let waiting: AlertRow[] = [];
+  for (let minute = 1; minute <= 10; minute++) {
+    const round = alertRound(waiting, [rep], rules);
+    assert.equal(round.messages.length, minute === 10 ? 1 : 0, `minute ${minute}`);
+    waiting = round.rows;
+  }
+  const silent = alertRound([], [{ rule: "cluster-silent", labels: { cluster: "shop" }, value: 240 }], rules);
+  assert.equal(silent.messages[0]!.subject, "[stardust] shop: el clúster dejó de enviar métricas");
+  assert.equal(silent.messages[0]!.text, "Desde hace 1 minuto:\n- 240 s sin métricas");
 });
 
 test("openTelemetry: only the address it gives opens Grafana, which gets the key; the browser never sees it", async () => {

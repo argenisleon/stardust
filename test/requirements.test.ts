@@ -58,7 +58,7 @@ test("only what the spec creates is asked for", () => {
   const single = byName(spec("", "digitalocean", "[]"), "DIGITALOCEAN_TOKEN").permissions.join(" ");
   const hasLb = Object.keys(compile(spec("", "digitalocean", "[]")).resource).includes("digitalocean_loadbalancer");
   assert.equal(single.includes("load_balancer"), hasLb, "load balancer permissions only with a load balancer");
-  assert.ok(!single.includes("ssh_key"), "no SSH keys in the spec");
+  assert.ok(single.includes("ssh_key: create, read, delete"), "no SSH keys in the spec: the cluster makes its own");
   assert.ok(byName(spec("providers: { digitalocean: { sshKeys: ['123'] } }"), "DIGITALOCEAN_TOKEN").permissions.includes("ssh_key: read"));
   assert.deepEqual(names(spec()), ["DIGITALOCEAN_TOKEN"], "no platform and no apps: one token");
 });
@@ -110,7 +110,7 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   const { witnessRequirements } = await import("../src/requirements.js");
   const witness = [
     ...(["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!),
-    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30 } })[0]!,
+    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30, alerts: { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 } } })[0]!,
   ];
   const vultrDisks = requirements(spec("platform: { storage: true }", "vultr"));
   assert.equal(vultrDisks.find((r) => r.name === "STARDUST_CSI_TOKEN")!.create, "https://my.vultr.com/settings/#settingsapi");
