@@ -54,7 +54,10 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   plan       Save a plan and print its id and changes; --save-review <file> also writes what a workflow reviews
   apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
              --plan-id <id>, optionally --email <address>; or --reviewed <file of plan --save-review>
-             to apply the saved plan only if it is the one reviewed
+             to apply the saved plan only if it is the one reviewed. It refuses, unless told to:
+             a plan that resizes, replaces or deletes running machines all at once (--allow-offline;
+             rollout does it one node at a time), and deleting the databases of a cluster that lost
+             a failover to copy them again from the one that took over (--replace-databases)
   deploy-workflow  Print the GitHub Actions workflow that plans each change of the spec in its pull request
                  and applies the reviewed plans, and save the access to the cluster in Infisical for it:
                  [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
@@ -103,7 +106,8 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              With --remove --yes, stop watching it
   witness    For a witness spec (docs/witness.md): a small machine on a third provider that the
              clusters report to. Without options, save a plan and print its cost; --plan-id <id>
-             creates or changes it; --test sends a test alert; --remove --yes deletes it.
+             creates or changes it (a plan that deletes the volume of the metrics, only with
+             --delete-metrics); --test sends a test alert; --remove --yes deletes it.
              With telemetry (docs/telemetria.md): --query <PromQL> reads the metrics; --open
              serves its Grafana on this computer
   cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
@@ -135,7 +139,7 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-type WitnessValues = { "plan-id"?: string; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean; fill?: string };
+type WitnessValues = { "plan-id"?: string; "delete-metrics"?: boolean; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean; fill?: string };
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
@@ -173,7 +177,7 @@ Open it in the browser; it stays open for 2 hours, or until Ctrl+C.`);
 };
 
 const applyWitness: WitnessAction = async (w, file, values, witness) => {
-  console.log(await witness.applyWitness(w, values["plan-id"] ?? ""));
+  console.log(await witness.applyWitness(w, values["plan-id"] ?? "", { deleteMetrics: values["delete-metrics"] }));
   console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
   if (w.telemetry) console.log(`For its metrics: platform: { telemetry: { witness: ${path.basename(file)} } }, and stardust platform <cluster spec>.`);
 };
@@ -281,6 +285,9 @@ async function main(): Promise<void> {
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
+      "allow-offline": { type: "boolean", default: false },
+      "replace-databases": { type: "boolean", default: false },
+      "delete-metrics": { type: "boolean", default: false },
       "rollout-id": { type: "string" },
       "no-surge": { type: "boolean", default: false },
       "allow-control-plane-outage": { type: "boolean", default: false },
@@ -418,7 +425,10 @@ async function main(): Promise<void> {
       if (!planId) throw new SpecError("apply needs --plan-id <id> from a previous plan.");
       const { registryAuthFor } = await import("./apps.js");
       const { applyWithApps } = await import("./cluster-steps.js");
-      const result = await applyWithApps(engine.workdir(spec), planId, { email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
+      const result = await applyWithApps(engine.workdir(spec), planId, {
+        email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)),
+        allowOffline: values["allow-offline"], replaceDatabases: values["replace-databases"],
+      });
       console.log(result.text);
       await ci.afterApply(spec);
       if (result.appsFailed) process.exitCode = 1;

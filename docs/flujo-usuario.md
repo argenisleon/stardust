@@ -126,6 +126,23 @@ Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambie
 5. Llama a `environment_diff` y muestra en qué difieren antes del primer `plan`.
 6. Sigue con el despliegue de siempre: `requirements`, `credentials`, `check`, `plan`, `apply`.
 
+## Lo que `apply` se niega a hacer
+
+Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.
+
+| Caso | Qué hace `apply` | Para seguir |
+|---|---|---|
+| El plan cambia de tamaño, reemplaza o borra máquinas que ya corren, todas a la vez | Se niega y nombra las máquinas | `rollout` hace el mismo cambio un nodo a la vez. Para aplicarlo tal cual (un clúster que nadie usa aún, o un primer `apply` que se cortó): `--allow-offline` (`allowOffline` en el MCP) |
+| Un clúster que perdió un failover vuelve como suplente y borraría sus bases de antes, con sus discos | Se niega antes de tocar las máquinas y nombra las bases | `--replace-databases` (`replaceDatabases`). Lo que ese clúster escribió después del failover se pierde ([standby.md](standby.md#volver-a-estar-protegido-a-como-suplente-de-b)) |
+| El plan del testigo borra el volumen de las métricas | `witness --plan-id` se niega | Devolver `telemetry.disk` a su tamaño las conserva. Para borrarlas: `--delete-metrics` (`deleteMetrics`) |
+| Un plan de Vultr que crea la imagen de Talos, de hace más de una hora | Se niega: Vultr ya no podría bajar la imagen | Ninguna opción: planificar de nuevo ([vultr.md](vultr.md#cómo-arranca-un-nodo)) |
+
+Desde Claude Code, el skill indica al agente que no pase ninguna de esas opciones en la primera llamada ni por su cuenta: solo después de decir qué se pierde y de que la persona lo acepte. Lo que sigue dependiendo del agente es ese sí: el motor garantiza que la opción llegó, no quién la decidió.
+
+Si el suplente no puede leer el otro clúster antes de las máquinas (no responde), la misma negativa llega en el paso del suplente, con las máquinas ya cambiadas; entonces hay que planificar de nuevo antes de repetir con la opción.
+
+Solo tienen pruebas automáticas (`test/apply-guards.test.ts`); con un clúster real está [sin probar](pruebas.md#sin-probar-todavía).
+
 ## Lo que no cambia
 
 - Diseñar sigue sin pedir credenciales.

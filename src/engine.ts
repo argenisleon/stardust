@@ -10,6 +10,7 @@ import { checkFirewalls } from "./firewalls.js";
 import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, type Node, type Spec } from "./spec.js";
 import * as state from "./state.js";
 import { mirrorEnv } from "./cache/spec.js";
+import { expiredRefusal, IMAGE_ADDRESS_MS, machinesChanged, offlineRefusal, type ApplyAllow } from "./apply-guards.js";
 import { imageArgs, imageWarnings } from "./talos-image.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
 
@@ -183,6 +184,8 @@ export interface PlanSummary {
   replace: string[];
   delete: string[];
   warnings: string[];
+  /** When the plan creates Vultr's Talos image: the moment its address stops working, after which apply refuses the plan. */
+  expires?: string;
 }
 
 const planFile = (dir: string) => path.join(dir, "plan.bin");
@@ -210,15 +213,17 @@ export async function plan(spec: Spec, dir: string): Promise<PlanSummary> {
   const members = await loadMembers(spec, dir);
   if (Object.keys(members).length) await write(spec, dir, expandNodes(spec, members));
   // Vultr downloads the Talos image from an address resolved now (talos-image.ts).
+  const resolved = Date.now();
   const image = await imageArgs(spec.provider, spec.talosVersion ?? CATALOG.talosVersion);
   await tofu(dir, ["plan", "-input=false", "-no-color", "-lock-timeout=10m", "-out=plan.bin", ...image]);
   const changes = await plannedChanges(dir, "plan.bin");
   await writeFile(path.join(dir, "planned.yaml"), stringifySpec(spec));
   const summary: PlanSummary = { planId: await hash(planFile(dir)), ...changes, warnings: [] };
-  summary.warnings.push(...imageWarnings(summary.create, image));
-  const machine = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\./;
-  if ([...summary.update, ...summary.replace, ...summary.delete].some((a) => machine.test(a))) {
-    summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time.");
+  const expiring = imageWarnings(summary.create, image);
+  summary.warnings.push(...expiring);
+  if (expiring.length) summary.expires = new Date(resolved + IMAGE_ADDRESS_MS).toISOString();
+  if (machinesChanged(summary).length) {
+    summary.warnings.push("This plan resizes, replaces or deletes running machines all at once, which takes workloads offline. Use rollout to make the same change one node at a time. apply refuses this plan unless it is given --allow-offline (allowOffline: true in the MCP tool).");
   }
   await writeFile(summaryFile(dir), JSON.stringify(summary));
   return summary;
@@ -477,8 +482,18 @@ export async function restoreState(spec: Spec, dir: string): Promise<void> {
 
 export { state };
 
-/** Applies a previously reviewed plan and nothing else. */
-export async function apply(dir: string, planId: string): Promise<string> {
+/**
+ * What the saved plan changes and when it expires: what plan wrote of it, or,
+ * when that is of another plan (or from before it was written), read again.
+ */
+async function savedSummary(dir: string, planId: string): Promise<Pick<PlanSummary, "update" | "replace" | "delete" | "expires">> {
+  // SAFETY: written by plan.
+  const saved = JSON.parse(await readFile(summaryFile(dir), "utf8").catch(() => "null")) as PlanSummary | null;
+  return saved?.planId === planId ? saved : plannedChanges(dir, "plan.bin");
+}
+
+/** Applies a previously reviewed plan and nothing else. Refuses what `allow` does not accept (apply-guards.ts). */
+export async function apply(dir: string, planId: string, allow: ApplyAllow = {}): Promise<string> {
   let actual: string;
   try {
     actual = await hash(planFile(dir));
@@ -488,6 +503,9 @@ export async function apply(dir: string, planId: string): Promise<string> {
   if (actual !== planId) {
     throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Run plan again and review it.`);
   }
+  const saved = await savedSummary(dir, planId);
+  const refusal = expiredRefusal(saved.expires, Date.now()) ?? offlineRefusal(saved, allow);
+  if (refusal) throw new EngineError(refusal);
   const spec = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
   const out = await applySaved(spec, dir);
   const iso = await detachVultrIsos(spec, dir);

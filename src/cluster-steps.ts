@@ -1,8 +1,11 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { replaceRefusal } from "./apply-guards.js";
 import { appSteps, appsToApply, type DeployOptions } from "./apps.js";
 import * as engine from "./engine.js";
 import { checkEmail, type Kubectl } from "./ingress.js";
 import { platformSteps } from "./platform.js";
-import type { Spec } from "./spec.js";
+import { parseSpec, SpecError, type Spec } from "./spec.js";
 import { AT_ONCE, formatDuration, numbered, planSteps, runPlan, stepTimes, type Step, type StepResult } from "./steps.js";
 
 /**
@@ -124,7 +127,7 @@ export function describeClusterSteps(spec: Spec, previous: Spec | undefined): st
     "After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:",
     ...numbered(steps).map((line, i) => line + after(steps[i]!)),
     // Of a pair, the line of its role says so only when it applies (pair.ts).
-    ...(spec.standby && !spec.pair ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost."] : []),
+    ...(spec.standby && !spec.pair ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost. apply refuses to, unless it is given --replace-databases (replaceDatabases: true in the MCP tool)."] : []),
   ];
 }
 
@@ -160,15 +163,40 @@ export function report(results: StepResult<ClusterStep>[], totalMs?: number): st
   return [...said(results), ...failure(results), "Time of each step:", ...stepTimes(results), ...total];
 }
 
+/** What apply takes beyond the plan id: what deploying needs, and what it refuses unless told (apply-guards.ts). */
+type ApplyOptions = DeployOptions & { allowOffline?: boolean };
+
+/**
+ * Before any machine changes: a cluster that would stand by for the one that
+ * took over from it, and so delete its own databases from before the failover,
+ * is refused. What cannot be read now (a cluster that does not answer) is read
+ * again by the step that deletes, which refuses the same.
+ */
+async function refuseReplacing(dir: string, baseDir: string | undefined): Promise<void> {
+  if (!baseDir) return;
+  let found: { cluster: string; main: string; names: string[] };
+  try {
+    const planned = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
+    const role = (await inRole(planned, baseDir)).spec;
+    if (!role?.standby) return;
+    const { retiredDatabases } = await import("./standby.js");
+    found = { cluster: planned.name, ...(await retiredDatabases(role, (args, stdin) => engine.kubectl(dir, args, stdin), baseDir)) };
+  } catch {
+    return;
+  }
+  if (found.names.length) throw new SpecError(replaceRefusal(found.cluster, found.main, found.names, false));
+}
+
 /**
  * `apply`: the machines of a reviewed plan, then the steps of the spec in that
  * plan. When a step fails, the machines stay changed and it says so; nothing
  * after it starts.
  */
-export async function applyWithApps(dir: string, planId: string, opts: DeployOptions = {}): Promise<{ text: string; appsFailed: boolean }> {
+export async function applyWithApps(dir: string, planId: string, opts: ApplyOptions = {}): Promise<{ text: string; appsFailed: boolean }> {
   checkEmail(opts.email);
   const previous = await engine.loadApplied(dir);
-  const machines = await engine.apply(dir, planId);
+  if (previous && !opts.replaceDatabases) await refuseReplacing(dir, opts.baseDir);
+  const machines = await engine.apply(dir, planId, { offline: opts.allowOffline });
   const last = await engine.loadApplied(dir);
   if (!last) return { text: machines, appsFailed: false };
   const role = await inRole(last, opts.baseDir);

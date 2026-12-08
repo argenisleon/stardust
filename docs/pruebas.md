@@ -110,6 +110,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
+| Las negativas de `apply` y `witness_apply` con un clúster real: máquinas que ya corren sin `--allow-offline`, la vuelta de un suplente sin y con `--replace-databases`, el volumen de las métricas sin `--delete-metrics` y un plan de Vultr de más de una hora | [flujo-usuario.md](flujo-usuario.md#lo-que-apply-se-niega-a-hacer) |
 | Los pasos de `apply` en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
 | El gateway con una identidad de máquina de Infisical en su servidor; `database_restore` y `monitor_apply` por el gateway; con un clúster real, los ids de plan tras reiniciar, el límite de intentos detrás de Caddy, la opción de dos personas y `env changes` en `apps_plan` (solo tests) | [acceso-remoto.md](acceso-remoto.md#en-otra-máquina-detrás-de-caddy-y-con-el-acceso-de-infisical) |

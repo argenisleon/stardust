@@ -255,6 +255,6 @@ export function describeRole(r: Resolved): string[] {
   }
   return [
     `Pair with '${peer.name}': '${r.spec.name}' stands by (${decision.why}). apply follows, in sync, ${dbs} of '${peer.name}'${pair.traffic ? `, and puts ${pair.traffic === "cloudflare" ? "Cloudflare" : "the DNS of the witnesses"} in front of both clusters` : ""}; its apps without a port stay stopped until a failover.`,
-    ...(decision.replaces ? [`apply first deletes ${dbs} of '${r.spec.name}' from before the failover, disks included, and copies them again from '${peer.name}': anything '${r.spec.name}' wrote after the failover is lost.`] : []),
+    ...(decision.replaces ? [`apply first deletes ${dbs} of '${r.spec.name}' from before the failover, disks included, and copies them again from '${peer.name}': anything '${r.spec.name}' wrote after the failover is lost. apply refuses to, unless it is given --replace-databases (replaceDatabases: true in the MCP tool).`] : []),
   ];
 }

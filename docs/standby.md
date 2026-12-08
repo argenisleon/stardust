@@ -53,7 +53,7 @@ Las bases de `pair.databases` van en `platform` en los dos specs, con el mismo m
 | Las de este aceptan escrituras y el otro no tomó el control | Principal |
 | Las dos aceptan escrituras y el otro tomó el control después (`failover`) | Suplente: borra las suyas, con sus discos, y las copia de nuevo |
 
-`plan` dice el papel antes de aplicar, por ejemplo `Pair with 'a': 'b' stands by ('a' holds the databases)`, y avisa cuando `apply` borraría bases.
+`plan` dice el papel antes de aplicar, por ejemplo `Pair with 'a': 'b' stands by ('a' holds the databases)`, y avisa cuando `apply` borraría bases. En ese caso `apply` se niega, sin cambiar nada, salvo con `--replace-databases` (`replaceDatabases` en el MCP).
 
 **El ciclo completo, sin tocar archivos:**
 
@@ -62,7 +62,7 @@ Las bases de `pair.databases` van en `platform` en los dos specs, con el mismo m
 3. `plan` y `apply` de A otra vez: solo cambia su firewall. A sigue en marcha.
 4. `plan` y `apply` de B otra vez: copia las bases y queda de suplente.
 5. `failover b.yaml`: B pasa a principal. No se edita ningún spec.
-6. Cuando A responde, `plan` y `apply` de A, tal como está: queda de suplente. `plan` avisa que borra sus bases de antes del failover.
+6. Cuando A responde, `plan` y `apply --replace-databases` de A, tal como está: queda de suplente. `plan` avisa que borra sus bases de antes del failover, y sin esa opción `apply` se niega.
 
 **El puerto de las bases se abre solo.** Con `standby` hay que escribir en el spec del principal las líneas de `inbound` con las direcciones de los nodos del suplente. Con `pair`, cada `plan` y cada `rollout` lee las direcciones de los nodos del otro clúster y abre a ellas el puerto de las bases de la pareja (30432 para PostgreSQL, 30306 para MySQL), en los dos sentidos. Por eso los pasos 2 a 4: las direcciones de B no existen hasta que B se crea. Si el otro clúster cambia de nodos, el siguiente `plan` de este actualiza las direcciones. Las reglas de `inbound` que el spec ya tenga se conservan.
 
@@ -172,6 +172,8 @@ Cuando A vuelve a responder, puede quedar como suplente de B en lugar de destrui
 2. En `a.yaml`: quitar esas bases de `platform` y agregar `standby: { of: b.yaml, databases: [...], traffic: ... }`. `plan` y `apply` de A.
 
 El `apply` de A encuentra sus bases de antes del failover, que aceptan escrituras y no pueden seguir a B. Si la base de B tiene la marca de que tomó el control de A, **las borra junto con sus discos** y las copia otra vez desde B. Lo que A haya escrito después del failover se pierde. Solo pasa si A no respondía durante el failover y sus apps volvieron a escribir; el `plan` de A lo avisa antes.
+
+Como eso no se puede deshacer, `apply` solo borra con `--replace-databases` (`replaceDatabases: true` en el MCP). Sin la opción se niega antes de tocar las máquinas, nombra las bases y no cambia nada; con el mismo id de plan y la opción, sigue. Las pruebas de abajo son anteriores a esta opción (2026-12-08): hoy esos `apply` de A la necesitan.
 
 Sin esa marca no borra nada y se detiene. También se detiene si la toma de control de A es más reciente que la de B: así una marca vieja, de un failover anterior en el otro sentido, no puede borrar la base que hoy es la principal.
 

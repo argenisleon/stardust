@@ -34,6 +34,8 @@ export interface Main {
 export interface StandbyOptions {
   log?: (message: string) => void;
   now?: () => Date;
+  /** Delete the databases this cluster had before a failover it lost, to copy them again. Without it, apply refuses. */
+  replaceDatabases?: boolean;
 }
 
 export type Engine = "postgres" | "mysql";
@@ -76,14 +78,26 @@ async function loadMain(spec: Spec, baseDir: string): Promise<Main & { dir: stri
 }
 
 /** `apply` of a standby cluster: its copies of the main cluster's databases. */
-export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: { baseDir?: string; log?: (m: string) => void }): Promise<string[]> {
+export async function standbyStep(spec: Spec, dir: string, run: Kubectl, opts: { baseDir?: string; log?: (m: string) => void; replaceDatabases?: boolean }): Promise<string[]> {
   const engine = await import("./engine.js");
   const { backupConfig } = await import("./backup.js");
   if (!opts.baseDir) throw new SpecError("A standby cluster needs the folder of its spec, to read the main one's: give plan the spec file (specFile), not its text.");
   const config = backupConfig();
   if (!config) throw new SpecError("The copies of the databases need the STARDUST_BACKUP_ variables; see docs/postgresql.md.");
   const main = await loadMain(spec, opts.baseDir);
-  return applyStandby(spec, config, run, main, await engine.nodeAddresses(dir), { log: opts.log });
+  return applyStandby(spec, config, run, main, await engine.nodeAddresses(dir), { log: opts.log, replaceDatabases: opts.replaceDatabases });
+}
+
+/**
+ * For apply, before it changes any machine: the databases of this standby that
+ * its step would delete, because the main cluster took over from this one in a
+ * failover. Reads only; empty when there are none.
+ */
+export async function retiredDatabases(spec: Spec, run: Kubectl, baseDir: string): Promise<{ main: string; names: string[] }> {
+  const rejoin = await import("./rejoin.js");
+  const main = await loadMain(spec, baseDir);
+  const old = await rejoin.retired(spec.name, run, { name: main.spec.name, run: main.run }, databasesOf(spec, main.spec));
+  return { main: main.spec.name, names: old.map((d) => `'${d.name}'`) };
 }
 
 /**
@@ -133,6 +147,7 @@ export async function applyStandby(spec: Spec, config: BackupConfig, run: Kubect
     spec, config, run, main, ownAddresses,
     log: opts.log ?? (() => {}),
     now: (opts.now ?? (() => new Date()))(),
+    replace: !!opts.replaceDatabases,
     peer: { spec: main.spec, applied: main.applied, run: main.run, addresses: main.addresses },
   };
   const pg = dbs.filter((d) => d.engine === "postgres");
@@ -149,6 +164,8 @@ interface Copy {
   ownAddresses: string[];
   log: (message: string) => void;
   now: Date;
+  /** Whether the databases from before a failover may be deleted (apply's --replace-databases). */
+  replace: boolean;
   peer: { spec: Spec; applied: Main["applied"]; run: Kubectl; addresses: Main["addresses"] };
 }
 
@@ -160,7 +177,7 @@ type Database = ReturnType<typeof databasesOf>[number];
  */
 async function replaceRetired(c: Copy, dbs: Database[]): Promise<string[]> {
   const rejoin = await import("./rejoin.js");
-  return rejoin.replaceRetired(c.spec.name, c.run, { name: c.main.spec.name, run: c.main.run }, dbs, c.log);
+  return rejoin.replaceRetired(c.spec.name, c.run, { name: c.main.spec.name, run: c.main.run }, dbs, c.log, c.replace);
 }
 
 async function postgresCopies(c: Copy, dbs: Database[]): Promise<string[]> {

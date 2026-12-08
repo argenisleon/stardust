@@ -403,6 +403,8 @@ export interface DeployOptions {
   baseDir?: string;
   /** Opens the files of `secrets`; STARDUST_SECRETS_PASSWORD by default. */
   secretsPassword?: string;
+  /** For apply of a standby: delete its databases from before a failover it lost, to copy them again (apply-guards.ts). */
+  replaceDatabases?: boolean;
 }
 
 /** What is checked and read before touching anything. */

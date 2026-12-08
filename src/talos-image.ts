@@ -59,7 +59,7 @@ export const imageArgs = async (provider: string, talosVersion: string): Promise
 /** What to tell who reads a plan that creates the image from an address that expires. */
 export const imageWarnings = (creates: string[], args: string[]): string[] =>
   creates.includes("vultr_iso_private.talos") && args.length
-    ? ["Apply this plan within an hour: Vultr downloads the Talos image from an address that expires then. After that, plan again."]
+    ? ["Apply this plan within an hour: Vultr downloads the Talos image from an address that expires then. After that, apply refuses it: plan again."]
     : [];
 
 /** The OpenTofu variable of the image, for the configurations that have a Vultr node. */

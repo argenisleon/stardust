@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { losesMetrics, metricsRefusal } from "../apply-guards.js";
 import { EngineError, plannedChanges, tofu } from "../engine.js";
 import { pingKey, type Endpoint } from "../monitor/check.js";
 import { SpecError } from "../spec.js";
@@ -58,8 +59,8 @@ export const removalNote = (w: Witness): string =>
 /** What the plan does to telemetry: above all, whether the metrics are lost. */
 function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
   const notes: string[] = [];
-  if ([...plan.replace, ...plan.delete].includes("digitalocean_volume.telemetry")) {
-    notes.push("WARNING: the volume of the metrics is deleted, and every metric kept on it is lost. A volume can grow but not shrink: give telemetry.disk back its size to keep it.");
+  if (losesMetrics(plan)) {
+    notes.push("WARNING: the volume of the metrics is deleted, and every metric kept on it is lost. A volume can grow but not shrink: give telemetry.disk back its size to keep it. Applying this plan is refused unless it is given --delete-metrics (deleteMetrics: true in the MCP tool).");
   }
   if (w.telemetry) notes.push(`Telemetry: VictoriaMetrics keeps the metrics ${w.telemetry.retention} days on a volume of ${w.telemetry.disk} GiB; Grafana shows them. Then each cluster gets platform: { telemetry: { witness: <this file> } }.`);
   return notes;
@@ -67,8 +68,8 @@ function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Applies the saved plan, then waits for the server to answer. */
-export async function applyWitness(w: Witness, planId: string, dir = witnessDir(w), wait = { tries: 60, ms: 10_000 }): Promise<string> {
+/** Applies the saved plan, then waits for the server to answer. One that deletes the metrics, only when told to. */
+export async function applyWitness(w: Witness, planId: string, allow: { deleteMetrics?: boolean } = {}, dir = witnessDir(w), wait = { tries: 60, ms: 10_000 }): Promise<string> {
   let actual: string;
   try {
     actual = await hash(path.join(dir, PLAN));
@@ -76,6 +77,8 @@ export async function applyWitness(w: Witness, planId: string, dir = witnessDir(
     throw new EngineError("No saved plan of the witness. Run stardust witness <file> first.");
   }
   if (actual !== planId) throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Plan again and review it.`);
+  const refusal = metricsRefusal(await plannedChanges(dir, PLAN), !!allow.deleteMetrics);
+  if (refusal) throw new EngineError(refusal);
   await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", PLAN]);
   const endpoint = await witnessEndpoint(w, dir);
   for (let i = 0; ; i++) {

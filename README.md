@@ -19,7 +19,7 @@ stardust.yaml ──▶ validar ──▶ diagrama + costo ──▶ plan ──
 2. Stardust lo traduce a los tipos de máquina de cada proveedor y genera la configuración de OpenTofu.
 3. Escalar es cambiar el YAML: `count` para escalado horizontal, `size` para vertical.
 4. Nada cambia en la nube hasta `apply` o `rollout --run`, que solo aceptan un plan ya revisado.
-5. Un clúster en marcha se cambia con `rollout`, que lo mantiene en línea.
+5. Un clúster en marcha se cambia con `rollout`, que lo mantiene en línea. `apply` se niega a un plan que cambia de golpe máquinas que ya corren, salvo con `--allow-offline` ([qué más se niega a hacer](docs/flujo-usuario.md#lo-que-apply-se-niega-a-hacer)).
 
 **Un clúster por proveedor.** Cada clúster vive en un solo proveedor y región. Para estar en varios proveedores se crea un clúster en cada uno (un archivo de especificación por clúster) y el tráfico se reparte entre ellos con DNS o un balanceador delante. Así cada clúster es más simple, no hay latencia entre nubes dentro de un clúster y el diseño es compatible con Cluster API si stardust lo adopta más adelante.
 
@@ -180,7 +180,7 @@ bun run mcp
 | `deploy_workflow` | El flujo de GitHub Actions que planifica cada PR del spec (plan y costo en un comentario) y aplica el plan revisado; guarda el acceso al clúster en Infisical ([docs/ci.md](docs/ci.md)) | Sí: escribe en Infisical |
 | `app_secrets_edit` | Página local para agregar, cambiar o borrar esas variables, o importar un `.env`; con `like`, un campo por cada variable que tiene otro ambiente; se guardan cifradas en el repositorio | No |
 | `plan` | Plan real de OpenTofu para el primer despliegue, con un identificador, y la lista numerada de los pasos que `apply` hace dentro del clúster después de las máquinas. Recibe el spec como texto o su archivo (`specFile`); con secretos de apps, un suplente o una pareja, el archivo. Con `pair`, dice si el clúster quedaría de principal o de suplente | No |
-| `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron | **Sí** |
+| `apply` | Aplica el plan con ese identificador y luego hace, uno tras otro, los pasos de dentro del clúster (plataforma, suplente, apps, tráfico). Dice cuánto tardó cada paso y, si uno falla, cuál fue y cuáles no se hicieron. Se niega, sin cambiar nada, a un plan que cambia de golpe máquinas que ya corren (salvo con `allowOffline`), a borrar las bases de un clúster que perdió una conmutación (salvo con `replaceDatabases`) y a un plan de Vultr con la imagen de Talos de hace más de una hora | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables de `env` con su valor antes y después, nombres de las secretas, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
 | `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis, telemetría) falta instalar o cambió, como la lista numerada de pasos que `platform_apply` ejecuta en orden, y las instancias de un PostgreSQL que cambiaron en el spec, con un identificador | No |
@@ -197,7 +197,7 @@ bun run mcp
 | `cache_plan` / `cache_apply` | Crear o cambiar la cache: la imagen de Talos guardada en la cuenta del proveedor, de la que arrancan los clústeres que la nombran (`cache: <archivo>`) sin subir una cada uno y, con `registry`, una máquina que guarda copia de las imágenes de contenedores que bajan los nodos. Con plan y costo; solo DigitalOcean por ahora | **Sí** |
 | `cache_fill` | Con una cache con registro y un clúster en marcha: hace que el registro baje y guarde todas las imágenes que tienen los nodos de ese clúster, para que redesplegarlo no dependa de los registros de origen | No |
 | `cache_remove_plan` / `cache_remove` | Borrar la cache, en dos pasos; dice qué clústeres desplegados desde ahí la usan | **Sí** |
-| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo | **Sí** |
+| `witness_plan` / `witness_apply` | Crear o cambiar el testigo en un tercer proveedor, con plan y costo. `witness_apply` se niega a un plan que borra el volumen de las métricas, salvo con `deleteMetrics` | **Sí** |
 | `witness_test` | El testigo manda una alerta de prueba | No |
 | `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetria.md](docs/telemetria.md)); avisa si el volumen del testigo está casi lleno | No |
 | `telemetry_open` | Sirve el Grafana del testigo en esta computadora y da la dirección para abrirlo, sin contraseña | No |

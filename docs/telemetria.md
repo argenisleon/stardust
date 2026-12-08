@@ -70,7 +70,7 @@ En cada clúster, los agentes piden en total unos 100 m de CPU y 300 MiB de memo
 |---|---|
 | VictoriaMetrics 1.157 (un solo binario) | Guarda las métricas en el volumen. Escucha solo en la máquina (`127.0.0.1:8428`). |
 | Grafana 13.3 (paquete oficial) | Muestra el panel `stardust`. Escucha solo en la máquina (`127.0.0.1:3000`). |
-| Un volumen de DigitalOcean | Guarda los datos de los dos. Si la máquina se reemplaza, el volumen se conserva. Puede crecer pero no encogerse; el plan avisa si se va a borrar. |
+| Un volumen de DigitalOcean | Guarda los datos de los dos. Si la máquina se reemplaza, el volumen se conserva. Puede crecer pero no encogerse; el plan avisa si se va a borrar, y aplicarlo se niega salvo con `--delete-metrics` (`deleteMetrics` en `witness_apply`). |
 
 Los dos se descargan comprobando su suma publicada. El único puerto abierto sigue siendo el 443: el servidor del testigo deja pasar las métricas y las consultas según la llave.
 

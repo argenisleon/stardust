@@ -325,14 +325,16 @@ server.registerTool(
   "apply",
   {
     title: "Apply",
-    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then does the steps plan listed inside the cluster (platform, standby, apps, traffic), several at once when they do not need each other. Its answer ends with the time each step took and the total; when a step fails it names it and the steps not done because of it (the others still run), and the machines stay changed. Only call this after the user has seen the plan and explicitly approved that plan id.",
+    description: "Applies a saved plan: creates, resizes or deletes real machines and costs money, then does the steps plan listed inside the cluster (platform, standby, apps, traffic), several at once when they do not need each other. Its answer ends with the time each step took and the total; when a step fails it names it and the steps not done because of it (the others still run), and the machines stay changed. Only call this after the user has seen the plan and explicitly approved that plan id. It refuses, changing nothing, a plan made more than an hour ago that creates the Talos image in Vultr (plan again), and two things unless their argument is given: a plan that resizes, replaces or deletes running machines all at once (allowOffline; rollout_plan makes the same change online), and deleting the databases of a cluster that lost a failover to copy them again (replaceDatabases). Never pass either on a first call or on your own: only after apply refused, you told the user what is lost, and the user said yes to exactly that.",
     inputSchema: {
       cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
       planId: z.string().describe("The id returned by plan"),
+      allowOffline: z.boolean().optional().describe("Accept that the plan resizes, replaces or deletes running machines all at once, taking their workloads offline. Only when the user chose that over rollout_plan, for a cluster nobody uses yet or one whose first apply was cut off"),
+      replaceDatabases: z.boolean().optional().describe("Accept that this cluster, which lost a failover, deletes its databases from before it, disks included, and copies them again from the cluster that took over: what it wrote after the failover is lost. Only when the user said yes to that loss"),
     },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
-  async ({ cluster, planId }) => {
+  async ({ cluster, planId, allowOffline, replaceDatabases }) => {
     try {
       const { registryAuthFor } = await import("./apps.js");
       const { applyWithApps } = await import("./cluster-steps.js");
@@ -340,7 +342,7 @@ server.registerTool(
       const planned = await plannedSpec(dir);
       if (planned) await loadCredentials(planned);
       const baseDir = await planFolder(dir);
-      const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}) });
+      const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), allowOffline, replaceDatabases });
       if (planned) await (await import("./ci-commands.js")).afterApply(planned);
       return text(result.text);
     } catch (err) {
@@ -1115,14 +1117,18 @@ server.registerTool(
   "witness_apply",
   {
     title: "Witness apply",
-    description: "Creates or changes the witness as witness_plan described; it costs money while it runs. Only call it with the plan id of a witness_plan the user approved. Afterwards, each cluster it watches gets monitor: { witness: <this file> } in its spec and monitor_plan / monitor_apply.",
-    inputSchema: { specFile: witnessFileArg, planId: z.string().describe("The plan id returned by witness_plan") },
+    description: "Creates or changes the witness as witness_plan described; it costs money while it runs. Only call it with the plan id of a witness_plan the user approved. It refuses a plan that deletes the volume of the metrics unless deleteMetrics is given: never pass it on your own, only after the user was told every metric is lost and said yes to that. Afterwards, each cluster it watches gets monitor: { witness: <this file> } in its spec and monitor_plan / monitor_apply.",
+    inputSchema: {
+      specFile: witnessFileArg,
+      planId: z.string().describe("The plan id returned by witness_plan"),
+      deleteMetrics: z.boolean().optional().describe("Accept that the plan deletes the volume of the metrics, with every metric kept on it. Only when the user said yes to that loss"),
+    },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
-  async ({ specFile, planId }) => {
+  async ({ specFile, planId, deleteMetrics }) => {
     try {
       const { w, witness } = await witnessAt(specFile);
-      return text(`${await witness.applyWitness(w, planId)}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
+      return text(`${await witness.applyWitness(w, planId, { deleteMetrics })}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
     } catch (err) {
       return fail(err);
     }
