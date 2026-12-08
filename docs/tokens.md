@@ -59,6 +59,8 @@ Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Cust
 
 No necesita `account: read`.
 
+**La llave SSH propia, probada el 8 de diciembre de 2026** con un token limitado a los scopes de arriba (sin `sshKeys` en el spec, con autoscaler): `apply` creó la llave `stardust-sshown` y los 14 recursos en 4 min 38 s, sin ningún 403; con carga, el autoscaler (agente 0.1.23, con `ssh_key: read`) creó un tercer nodo en `Ready` a los 84 s; `destroy` borró los 16 recursos y la llave. Con eso basta `ssh_key: create, read, delete`: no hace falta `update`.
+
 ### `STARDUST_AUTOSCALER_TOKEN` (en el clúster)
 
 El OpenTofu del agente lee todos los recursos del clúster, crea y borra máquinas, y actualiza el balanceador del grupo y el firewall entre los nodos. Este último lista los nodos por dirección, así que cada máquina nueva lo cambia.

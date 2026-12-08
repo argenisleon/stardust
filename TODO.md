@@ -38,7 +38,6 @@ La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens c
 Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026).
 
 - **Quitar el bucket de R2 de los backups y su token** (`cloudflare_setup` los crea): `backups_remove` hoy solo borra el de Spaces.
-- **Llave SSH propia en DigitalOcean:** que el `apply` cree una que nadie usa, para que la persona no tenga que subir ninguna (mide `ssh_key: create, delete` en `requirements`).
 
 ## Decisiones abiertas
 
