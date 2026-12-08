@@ -272,7 +272,7 @@ function checkPlatform(spec: Raw, ctx: Ctx): void {
     names.add(db.name);
   }
   if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases and Redis need storage: true for their disks");
-  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean and Vultr for now");
+  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean, Vultr and Google Cloud for now");
   checkDiskSizes(spec, platform, ctx);
   const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
   platform.postgres.forEach((db, i) => {

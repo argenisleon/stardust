@@ -248,7 +248,20 @@ const vultrStorageCredential = (): Requirement => ({
 });
 
 /** Volumes: a separate token, kept in the cluster by the disk driver. */
-const storageCredential = (provider: Spec["provider"]): Requirement => (provider === "vultr" ? vultrStorageCredential() : digitalOceanStorageCredential());
+const storageCredential = (provider: Spec["provider"]): Requirement =>
+  provider === "vultr" ? vultrStorageCredential() : provider === "gcp" ? googleStorageCredential() : digitalOceanStorageCredential();
+
+/** Volumes on Google Cloud: the key of another service account, which the disk driver uses from the cluster. */
+const googleStorageCredential = (): Requirement => ({
+  name: STORAGE.tokenEnv,
+  purpose: "Lets the cluster create, attach and delete its disks (volumes).",
+  kept: "cluster",
+  secret: true,
+  // storageAdmin creates, grows and deletes disks; attaching one to a machine is in instanceAdmin.v1.
+  permissions: ["roles/compute.storageAdmin", "roles/compute.instanceAdmin.v1"],
+  create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+  note: "The JSON key of another service account, apart from GOOGLE_CREDENTIALS, with only these roles on the project. It reaches every disk of the project; a project only for this cluster isolates it.",
+});
 
 const digitalOceanStorageCredential = (): Requirement => ({
   name: STORAGE.tokenEnv,

@@ -19,6 +19,8 @@ const VULTR_NVME_REGIONS = ["ewr", "ams"];
 /** The disks of a provider in a region, or undefined where stardust installs no volumes yet. */
 export function diskOf(provider: string, region: string): Disk | undefined {
   if (provider === "digitalocean") return { minGib: 1, monthlyPerGib: 0.1 };
+  // Balanced persistent disks, which every machine type of the catalog takes; list price in us-central1.
+  if (provider === "gcp") return { minGib: 10, monthlyPerGib: 0.1 };
   if (provider !== "vultr") return undefined;
   return VULTR_NVME_REGIONS.includes(region) ? { type: "nvme", minGib: 1, monthlyPerGib: 0.1 } : { type: "hdd", minGib: 40, monthlyPerGib: 0.025 };
 }

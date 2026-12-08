@@ -1,19 +1,20 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { diskOf } from "./disks.js";
+import { googleToken, parseServiceAccount } from "./google.js";
 import { guardManifests, type GuardProvider } from "./node-guard.js";
 import { expandNodes, SpecError, type Spec } from "./spec.js";
 
 /**
- * Volumes on the disks of the provider, through its CSI driver: DigitalOcean and Vultr.
+ * Volumes on the disks of the provider, through its CSI driver: DigitalOcean, Vultr and Google Cloud.
  *
- * Adapted from the manifests of csi-digitalocean v4.22.0 and vultr-csi v0.19.1:
+ * Adapted from the manifests of csi-digitalocean v4.22.0, vultr-csi v0.19.1 and gcp-compute-persistent-disk-csi-driver v1.29.1:
  * images pinned by digest, its own namespace, no snapshots, and without the
  * container that deletes a file from the node, which Talos does not have or
  * allow to change.
  *
  * The disks are not in the OpenTofu state, so destroy looks them up: by tag on
- * DigitalOcean, by the name the driver gives them on Vultr, which has no tags.
+ * DigitalOcean, by label on Google Cloud, by the name the driver gives them on Vultr, which has no tags.
  */
 
 type Obj = Record<string, unknown>;
@@ -53,6 +54,10 @@ interface Flavor {
   provisionerArgs: (cluster: string) => string[];
   /** The variable the token is given in, and the arguments of the plugin that uses it. */
   tokenVar: string;
+  /** Where the token goes as a file instead, for drivers that read a key file (the variable then holds its path). */
+  tokenFile?: string;
+  /** More folders of the node that the node plugin needs, as name and path. */
+  nodeHostPaths?: [string, string][];
   controllerArgs: (cluster: string) => string[];
   nodeArgs: string[];
   /** The plugin asks the metadata service of the provider where it runs, which only answers the machine. */
@@ -67,6 +72,8 @@ interface Flavor {
 }
 
 const DO_URL = "--url=https://api.digitalocean.com/";
+/** The label the Google Cloud driver puts on the disks of a cluster, which destroy finds them by. */
+const GCP_VOLUME_LABEL = "stardust-volumes";
 const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
   digitalocean: {
     id: "do", label: "DigitalOcean", driver: DRIVER, plugin: STORAGE.plugin,
@@ -91,6 +98,21 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     controllerOnControlPlane: true,
     guard: "vultr",
   },
+  gcp: {
+    id: "gcp", label: "Google Cloud", driver: "pd.csi.storage.gke.io",
+    plugin: "registry.k8s.io/cloud-provider-gcp/gcp-compute-persistent-disk-csi-driver:v1.29.1@sha256:d62e125a2a38603d2164d7c2c4680817ca3b90ff2726d1e3f6775ee01e6de394",
+    classParameters: () => ({ type: "pd-balanced" }),
+    provisionerArgs: () => [],
+    tokenVar: "GOOGLE_APPLICATION_CREDENTIALS",
+    tokenFile: "/etc/stardust-csi/key.json",
+    controllerArgs: (cluster) => ["--run-node-service=false", `--extra-labels=${GCP_VOLUME_LABEL}=${cluster}`],
+    nodeArgs: ["--run-controller-service=false"],
+    // Where the disks appear: udev names them by their Google name, which the plugin looks for.
+    nodeHostPaths: [["udev-socket", "/run/udev"], ["sys", "/sys"]],
+    // Both ask the metadata server of the machine for the project, the zone and the machine.
+    controllerOnHostNetwork: true,
+    controllerOnControlPlane: false,
+  },
 };
 
 const CONTROL_PLANE = "node-role.kubernetes.io/control-plane";
@@ -99,7 +121,7 @@ const onControlPlane = { nodeSelector: { [CONTROL_PLANE]: "" }, tolerations: [{ 
 /** The disk driver of the provider of a spec; refuses the providers that have none yet. */
 function storageFlavor(spec: Spec): Flavor {
   const flavor = FLAVORS[spec.provider];
-  if (!flavor) throw new SpecError("Volumes are only available on DigitalOcean and Vultr for now.");
+  if (!flavor) throw new SpecError("Volumes are only available on DigitalOcean, Vultr and Google Cloud for now.");
   return flavor;
 }
 
@@ -107,7 +129,13 @@ function storageFlavor(spec: Spec): Flavor {
 const flavorOf = (provider: Spec["provider"] | undefined): Flavor | undefined => (provider ? FLAVORS[provider] : undefined);
 
 /** The credential that creates the machines, by driver: never the one given to the cluster. */
-const DEPLOY_TOKEN: Record<string, string> = { do: "DIGITALOCEAN_TOKEN", vultr: "VULTR_API_KEY" };
+const DEPLOY_TOKEN: Record<string, string> = { do: "DIGITALOCEAN_TOKEN", vultr: "VULTR_API_KEY", gcp: "GOOGLE_CREDENTIALS" };
+/** What the token of each driver is, in the words of its provider. */
+const TOKEN_KIND: Record<string, { what: string; limited: string }> = {
+  do: { what: "token", limited: "a token" },
+  vultr: { what: "API key", limited: "the key of a user" },
+  gcp: { what: "service account key (JSON)", limited: "the key of a service account" },
+};
 
 /** The token for the cluster: never the one that creates machines, which reaches much more. */
 export function storageToken(spec: Spec, env: Record<string, string | undefined> = process.env): string {
@@ -116,8 +144,9 @@ export function storageToken(spec: Spec, env: Record<string, string | undefined>
   if (new Set(nodes.map((n) => n.region)).size > 1) throw new SpecError("Volumes need every node in the same region: a disk cannot move between regions.");
   const token = env[STORAGE.tokenEnv]?.trim();
   const deploy = DEPLOY_TOKEN[flavor.id]!;
-  if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a ${flavor.label} ${flavor.id === "do" ? "token" : "API key"} limited to volumes; see docs/volumenes.md.`);
-  if (token === env[deploy]?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the same as ${deploy}. It is kept in the cluster, so it must be ${flavor.id === "do" ? "a token" : "the key of a user"} limited to volumes.`);
+  const kind = TOKEN_KIND[flavor.id]!;
+  if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a ${flavor.label} ${kind.what} limited to volumes; see docs/volumenes.md.`);
+  if (token === env[deploy]?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the same as ${deploy}. It is kept in the cluster, so it must be ${kind.limited} limited to volumes.`);
   return token;
 }
 
@@ -194,11 +223,18 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
               {
                 name: csiName("plugin"), image: f.plugin,
                 args: ["--endpoint=unix:///csi/csi.sock", ...f.controllerArgs(spec.name)],
-                env: [{ name: f.tokenVar, valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } }],
-                ...socket,
+                ...(f.tokenFile
+                  ? {
+                    env: [{ name: f.tokenVar, value: f.tokenFile }],
+                    volumeMounts: [...socket.volumeMounts, { name: "token", mountPath: path.posix.dirname(f.tokenFile), readOnly: true }],
+                  }
+                  : { env: [{ name: f.tokenVar, valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } }], ...socket }),
               },
             ],
-            volumes: [{ name: "socket-dir", emptyDir: {} }],
+            volumes: [
+              { name: "socket-dir", emptyDir: {} },
+              ...(f.tokenFile ? [{ name: "token", secret: { secretName: tokenSecret, items: [{ key: "access-token", path: path.posix.basename(f.tokenFile) }] } }] : []),
+            ],
           },
         },
       },
@@ -232,6 +268,7 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
                   { name: "plugin-dir", mountPath: "/csi" },
                   { name: "pods-mount-dir", mountPath: "/var/lib/kubelet", mountPropagation: "Bidirectional" },
                   { name: "device-dir", mountPath: "/dev" },
+                  ...(f.nodeHostPaths ?? []).map(([name, p]) => ({ name, mountPath: p })),
                 ],
               },
             ],
@@ -240,6 +277,7 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
               hostPath("plugin-dir", `/var/lib/kubelet/plugins/${f.driver}`, "DirectoryOrCreate"),
               hostPath("pods-mount-dir", "/var/lib/kubelet", "Directory"),
               hostPath("device-dir", "/dev", ""),
+              ...(f.nodeHostPaths ?? []).map(([name, p]) => hostPath(name, p, "Directory")),
             ],
           },
         },
@@ -360,8 +398,49 @@ function vultrVolumeApi(cluster: string, env: Record<string, string | undefined>
   };
 }
 
+interface GoogleDisk {
+  name: string;
+  sizeGb: string;
+  zone: string;
+}
+
+/** Volumes of the cluster on Google Cloud, by the label its driver puts on them; the id is zone/name. */
+function googleVolumeApi(cluster: string, env: Record<string, string | undefined>, request: typeof fetch): VolumeApi {
+  const text = env[STORAGE.tokenEnv]?.trim() || env.GOOGLE_CREDENTIALS?.trim();
+  const call = async (method: string, rest: string) => {
+    const key = text ? parseServiceAccount(text) : `${STORAGE.tokenEnv} is not set`;
+    if (typeof key === "string") throw new Error(key);
+    const project = env.GOOGLE_PROJECT?.trim() || key.project_id;
+    if (!project) throw new Error("GOOGLE_PROJECT is not set");
+    const token = await googleToken(key, request);
+    const res = await request(`https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(project)}${rest}`, { method, headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok && !(method === "DELETE" && res.status === 404)) throw new Error(`Google answered HTTP ${res.status} about disks`);
+    return res;
+  };
+  return {
+    async list() {
+      const filter = encodeURIComponent(`labels.${GCP_VOLUME_LABEL}=${cluster}`);
+      const found: GoogleDisk[] = [];
+      for (let page = ""; ; ) {
+        // SAFETY: the shape of disks.aggregatedList of the Compute Engine API v1; anything else is refused below.
+        const body = (await (await call("GET", `/aggregated/disks?filter=${filter}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`)).json()) as { items?: Record<string, { disks?: GoogleDisk[] }>; nextPageToken?: string };
+        if (typeof body.items !== "object") throw new Error("Google answered something unexpected about disks");
+        for (const scope of Object.values(body.items)) found.push(...(scope.disks ?? []));
+        page = body.nextPageToken ?? "";
+        if (!page) break;
+      }
+      return found.map((d) => ({ id: `${d.zone.split("/").pop()}/${d.name}`, name: d.name, size_gigabytes: Number(d.sizeGb) }));
+    },
+    async remove(id) {
+      const [zone, name] = id.split("/");
+      await call("DELETE", `/zones/${zone}/disks/${name}`);
+    },
+  };
+}
+
 /** Volumes of the cluster, through the API of its provider. */
 export function volumeApi(cluster: string, env: Record<string, string | undefined> = process.env, request: typeof fetch = fetch, provider: StorageProvider = "digitalocean"): VolumeApi {
+  if (provider === "gcp") return googleVolumeApi(cluster, env, request);
   return provider === "vultr" ? vultrVolumeApi(cluster, env, request) : digitalOceanVolumeApi(cluster, env, request);
 }
 

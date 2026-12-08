@@ -1,6 +1,6 @@
-import { createSign } from "node:crypto";
 import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
 import { compile } from "./compile.js";
+import { googleToken, parseServiceAccount } from "./google.js";
 import { resolveDigest } from "./registry.js";
 import { requirements, witnessRequirements } from "./requirements.js";
 import { listFolders } from "./s3.js";
@@ -101,9 +101,10 @@ async function checkDigitalOcean(name: string, token: string, permissions: strin
 
 async function checkVolumesToken(c: Ctx): Promise<CheckResult> {
   const token = c.env.STARDUST_CSI_TOKEN!.trim();
-  const deploy = c.spec.provider === "vultr" ? "VULTR_API_KEY" : "DIGITALOCEAN_TOKEN";
+  const deploy = DEPLOY_CREDENTIAL[c.spec.provider];
   if (token === c.env[deploy]?.trim()) return result("STARDUST_CSI_TOKEN", "failed", `It is the same as ${deploy}. It is kept in the cluster, so it must be limited to volumes.`);
   if (c.spec.provider === "vultr") return checkVultrVolumes(token, c.request);
+  if (c.spec.provider === "gcp") return checkGooglePermissions("STARDUST_CSI_TOKEN", token, GCP_DISK_PERMISSIONS, c.env, c.request);
   return checkDigitalOcean("STARDUST_CSI_TOKEN", token, c.perms("STARDUST_CSI_TOKEN"), c.request, true);
 }
 
@@ -205,50 +206,25 @@ const GCP_PERMISSIONS: Record<string, string[]> = {
   google_compute_target_tcp_proxy: ["compute.targetTcpProxies.create", "compute.targetTcpProxies.get", "compute.targetTcpProxies.delete", "compute.targetTcpProxies.use"],
 };
 
-interface ServiceAccount {
-  client_email: string;
-  private_key: string;
-  project_id?: string;
-  token_uri?: string;
-}
-
-const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
-
-/** An access token for the service account (OAuth 2.0 JWT bearer grant). */
-async function googleToken(key: ServiceAccount, request: Fetch): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  const tokenUri = key.token_uri ?? "https://oauth2.googleapis.com/token";
-  const claims = { iss: key.client_email, scope: "https://www.googleapis.com/auth/cloud-platform", aud: tokenUri, iat: now, exp: now + 600 };
-  const unsigned = `${b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64url(JSON.stringify(claims))}`;
-  const signature = createSign("RSA-SHA256").update(unsigned).sign(key.private_key);
-  const res = await request(tokenUri, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${b64url(signature)}` }).toString(),
-    signal: timeout(),
-  });
-  if (!res.ok) throw new Error(`Google does not accept this key (HTTP ${res.status}); it may have been deleted.`);
-  return ((await res.json()) as { access_token: string }).access_token;
-}
-
-function parseServiceAccount(text: string): ServiceAccount | string {
-  try {
-    const key = JSON.parse(text) as ServiceAccount & { type?: string };
-    if (key.type !== "service_account" || !key.client_email || !key.private_key) return "It is not the JSON key of a service account.";
-    return key;
-  } catch {
-    return "It is not JSON: paste the whole content of the key file.";
-  }
-}
-
 /** `onlyRead`: resources whose permissions are only read (the autoscaler reads them, never changes them). */
-async function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, request: Fetch, onlyRead: (resource: string) => boolean = () => false): Promise<CheckResult> {
+function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, request: Fetch, onlyRead: (resource: string) => boolean = () => false): Promise<CheckResult> {
+  const resources = Object.keys(compile(spec).resource ?? {});
+  const wanted = [...new Set(resources.flatMap((r) => (GCP_PERMISSIONS[r] ?? []).filter((p) => !onlyRead(r) || p.endsWith(".get"))))];
+  return checkGooglePermissions(name, keyText, wanted, env, request);
+}
+
+/** What the disk driver of Google Cloud calls: create, attach, grow and delete disks, and wait for each change. */
+const GCP_DISK_PERMISSIONS = [
+  "compute.disks.create", "compute.disks.get", "compute.disks.list", "compute.disks.delete", "compute.disks.resize", "compute.disks.use",
+  "compute.instances.get", "compute.instances.attachDisk", "compute.instances.detachDisk",
+  "compute.zoneOperations.get",
+];
+
+async function checkGooglePermissions(name: string, keyText: string, wanted: string[], env: Env, request: Fetch): Promise<CheckResult> {
   const key = parseServiceAccount(keyText);
   if (typeof key === "string") return result(name, "failed", key);
   const project = env.GOOGLE_PROJECT?.trim() || key.project_id;
   if (!project) return result(name, "failed", "GOOGLE_PROJECT is not set.");
-  const resources = Object.keys(compile(spec).resource ?? {});
-  const wanted = [...new Set(resources.flatMap((r) => (GCP_PERMISSIONS[r] ?? []).filter((p) => !onlyRead(r) || p.endsWith(".get"))))];
   const token = await googleToken(key, request);
   const res = await request(`https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(project)}:testIamPermissions`, {
     method: "POST",

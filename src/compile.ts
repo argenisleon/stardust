@@ -1,4 +1,4 @@
-import { ADDONS, CATALOG, instanceFor } from "./catalog.js";
+import { ADDONS, CATALOG, DETACH_SECONDS, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 import { imageVariables, installerOf, SCHEMATIC, VULTR_ISO_VAR } from "./talos-image.js";
 
@@ -400,6 +400,10 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
         res("google_compute_health_check", key, { name, tcp_health_check: [{ port: p.target }] });
         res("google_compute_backend_service", key, {
           name, protocol: "TCP", port_name: `tcp${p.target}`, timeout_sec: 300,
+          // Google waits this long before a machine leaves the group, 300 s by default and once per port: past the
+          // 6 minutes OpenTofu waits, so rollout and the autoscaler failed to take a node out (seen on 2026-12-07).
+          // Stardust already drains the node and waits for the balancer before that.
+          connection_draining_timeout_sec: DETACH_SECONDS,
           health_checks: [`\${google_compute_health_check.${key}.id}`],
           backend: [{ group: `\${google_compute_instance_group.${lb.key}.self_link}` }],
         });

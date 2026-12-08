@@ -73,6 +73,7 @@ test("reports only autoscaled pools, with their bounds and nodes", async () => {
     assert.equal((await call("NodeGroupForNode", { node: { name: "demo-web-2" } })).nodeGroup.id, "web");
     assert.equal((await call("NodeGroupForNode", { node: { name: "demo-fixed-1" } })).nodeGroup.id, "", "fixed pools are left alone");
     assert.equal((await call("NodeGroupForNode", { node: { name: "demo-cp-1" } })).nodeGroup.id, "");
+    assert.equal((await call("NodeGroupForNode", { node: { name: "stardust://demo/demo-web-2" } })).nodeGroup.id, "web", "a node not registered yet goes by its provider id");
     assert.equal((await call("NodeGroupTargetSize", { id: "web" })).targetSize, 2);
     assert.deepEqual((await call("NodeGroupNodes", { id: "web" })).instances, [
       { id: "stardust://demo/demo-web-1", status: { instanceState: "instanceRunning", errorInfo: null } },
