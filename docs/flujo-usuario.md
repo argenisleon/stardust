@@ -58,7 +58,7 @@ La especificación de MCP prohíbe pedir datos sensibles con un formulario norma
 
 La página muestra lo mismo que `requirements`: para qué es cada token, qué marcar y el enlace del panel del proveedor.
 
-Los de Cloudflare (el token del monitor o del balanceador, y la llave de R2 de las copias) no hace falta crearlos a mano: con un token de instalación, `cloudflare_setup_plan` y `cloudflare_setup_apply` los crean y los guardan (ver [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). En Vultr, `vultr_setup_plan` y `vultr_setup_apply` crean los usuarios y sus llaves, y después de cada `apply` permiten las direcciones de los nodos ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)). Los tokens de DigitalOcean y de Hetzner sí hay que crearlos a mano: sus APIs no dejan.
+Los de Cloudflare (el token del monitor o del balanceador, y la llave de R2 de las copias) no hace falta crearlos a mano: con un token de instalación, `cloudflare_setup_plan` y `cloudflare_setup_apply` los crean y los guardan (ver [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). En Vultr, `vultr_setup_plan` y `vultr_setup_apply` crean los usuarios y sus llaves, y después de cada `apply` permiten las direcciones de los nodos ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)). Si las copias van a DigitalOcean Spaces, `spaces_setup_plan` y `spaces_setup_apply` crean el bucket y una llave limitada a él con un token de instalación de DigitalOcean ([tokens.md](tokens.md#que-stardust-cree-la-llave-de-spaces)). Los tokens de DigitalOcean y de Hetzner sí hay que crearlos a mano: sus APIs no dejan.
 
 ## Dónde se guardan
 

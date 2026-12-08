@@ -41,6 +41,15 @@ export const VULTR_SETUP = {
   ],
 };
 
+/**
+ * The DigitalOcean token that lets stardust create the Spaces bucket of the backups and a key
+ * limited to it (spaces-setup.ts). "create credentials" returns the secret of a new key.
+ */
+export const SPACES_SETUP = {
+  env: "STARDUST_DO_SPACES_SETUP_TOKEN",
+  permissions: ["spaces: read, update", "spaces_key: create, read, update, delete, create credentials"],
+};
+
 /** DigitalOcean custom scopes each OpenTofu resource needs. */
 const DO_SCOPES: Record<string, string> = {
   digitalocean_droplet: `droplet: ${CRUD}`,
@@ -383,6 +392,18 @@ const vultrSetupCredential = (): Requirement => ({
   note: "The key of a service user whose policy allows only these actions. Keep it on this computer: run vultr_setup again after apply to allow the addresses of the nodes.",
 });
 
+/** Optional: the DigitalOcean token that creates the Spaces bucket and key of the backups. */
+const spacesSetupCredential = (): Requirement => ({
+  name: SPACES_SETUP.env,
+  purpose: "Lets stardust create for you, for the backups, a Spaces bucket of DigitalOcean with a key limited to it (spaces_setup).",
+  kept: "local",
+  secret: true,
+  optional: "when the backups go to R2 (cloudflare_setup) or you create their key yourself",
+  permissions: SPACES_SETUP.permissions,
+  create: "https://cloud.digitalocean.com/account/api/tokens",
+  note: "Choose \"Custom Scopes\". Spaces costs 5 USD a month per account, with 250 GiB included. Delete the token when the key is created.",
+});
+
 export function requirements(spec: Spec): Requirement[] {
   const p = spec.platform;
   const backups = !!p && (p.mysql.length > 0 || p.postgres.length > 0);
@@ -394,6 +415,7 @@ export function requirements(spec: Spec): Requirement[] {
     ...appCredentials(spec),
     ...cloudflare,
     ...(backups || cloudflare.length ? [cloudflareSetupCredential()] : []),
+    ...(backups ? [spacesSetupCredential()] : []),
     ...(spec.provider === "vultr" ? [vultrSetupCredential()] : []),
   ];
 }

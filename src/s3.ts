@@ -16,14 +16,14 @@ const sha256 = (data: string) => createHash("sha256").update(data).digest("hex")
 const hmac = (key: string | Buffer, data: string) => createHmac("sha256", key).update(data).digest();
 const encode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 
-/** AWS signature version 4 of a GET without a body. */
-export function signedHeaders(config: BucketConfig, path: string, query: string, now: Date): Record<string, string> {
+/** AWS signature version 4 of a request without a body. */
+export function signedHeaders(config: BucketConfig, path: string, query: string, now: Date, method = "GET"): Record<string, string> {
   const date = now.toISOString().replace(/[-:]|\.\d{3}/g, "");
   const day = date.slice(0, 8);
   const region = config.region ?? DEFAULT_REGION;
   const headers: Record<string, string> = { host: config.endpoint, "x-amz-content-sha256": sha256(""), "x-amz-date": date };
   const names = Object.keys(headers).sort();
-  const canonical = ["GET", path, query, names.map((n) => `${n}:${headers[n]}\n`).join(""), names.join(";"), sha256("")].join("\n");
+  const canonical = [method, path, query, names.map((n) => `${n}:${headers[n]}\n`).join(""), names.join(";"), sha256("")].join("\n");
   const scope = `${day}/${region}/s3/aws4_request`;
   const key = [day, region, "s3", "aws4_request"].reduce<string | Buffer>((k, part) => hmac(k, part), `AWS4${config.secretKey}`);
   const signature = hmac(key, ["AWS4-HMAC-SHA256", date, scope, sha256(canonical)].join("\n")).toString("hex");
@@ -58,4 +58,19 @@ export async function listFolders(config: BucketConfig, prefix: string, request:
 export async function listKeys(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<string[]> {
   const pages = await listPages(config, { prefix }, request, now);
   return pages.flatMap((body) => [...body.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1]!.slice(prefix.length)));
+}
+
+/** A new key takes a few seconds to work everywhere: it is tried until it reads the bucket. */
+export async function waitForKey(config: BucketConfig, request: typeof fetch, sleep: (ms: number) => Promise<void>): Promise<void> {
+  let last: unknown;
+  for (let i = 0; i < 12; i++) {
+    try {
+      await listFolders(config, "", request);
+      return;
+    } catch (err) {
+      last = err;
+      await sleep(5_000);
+    }
+  }
+  throw new Error(`The new key of bucket ${config.bucket} does not work after a minute: ${(last as Error).message}`);
 }

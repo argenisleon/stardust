@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cloudflare, CLOUDFLARE, type Call, type Request } from "./cloudflare.js";
 import { requirements } from "./requirements.js";
-import { listFolders } from "./s3.js";
+import { waitForKey } from "./s3.js";
+import { BACKUP_VARS as BACKUP } from "./backup.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
@@ -16,13 +17,6 @@ type Env = Record<string, string | undefined>;
 const SETUP_TOKEN_ENV = CLOUDFLARE.setupTokenEnv;
 const SETUP_PERMISSIONS = CLOUDFLARE.setupPermissions;
 const DEFAULT_BUCKET = "stardust-backups";
-const BACKUP = {
-  endpoint: "STARDUST_BACKUP_ENDPOINT",
-  bucket: "STARDUST_BACKUP_BUCKET",
-  access: "STARDUST_BACKUP_ACCESS_KEY",
-  secret: "STARDUST_BACKUP_SECRET_KEY",
-  password: "STARDUST_BACKUP_PASSWORD",
-};
 /** The permission group that reads and writes the objects of a bucket. */
 const R2_OBJECTS = "Workers R2 Storage Bucket Item Write";
 
@@ -71,15 +65,15 @@ export function wanted(spec: Spec, env: Env, account: string): Omit<SetupPlan, "
     sets.push(CLOUDFLARE.tokenEnv);
   } else if (cf) notes.push(`${CLOUDFLARE.tokenEnv} is already set: kept.`);
   if (cf && !set(env, CLOUDFLARE.accountEnv)) sets.push(CLOUDFLARE.accountEnv);
-  const backups = list.some((r) => r.name === BACKUP.access);
-  if (backups && set(env, BACKUP.access)) notes.push(`${BACKUP.access} is already set: the backups keep their key.`);
+  const backups = list.some((r) => r.name === BACKUP.accessKey);
+  if (backups && set(env, BACKUP.accessKey)) notes.push(`${BACKUP.accessKey} is already set: the backups keep their key.`);
   else if (backups) {
     const b = backupBucket(env, account);
     if ("skip" in b) notes.push(b.skip);
     else {
       bucketName = b.name;
       tokens.push({ name: `stardust-${spec.name}-backups`, permissions: [`Object Read & Write on bucket ${b.name} only`], bucket: b.name });
-      sets.push(BACKUP.endpoint, BACKUP.bucket, BACKUP.access, BACKUP.secret);
+      sets.push(BACKUP.endpoint, BACKUP.bucket, BACKUP.accessKey, BACKUP.secretKey);
     }
   }
   const password = backups && !set(env, BACKUP.password);
@@ -167,21 +161,6 @@ function policiesFor(t: PlannedToken, account: string, groups: PermissionGroup[]
 /** An R2 key is a token seen through S3: its id, and the SHA-256 of its value. */
 export const r2Key = (token: { id: string; value: string }) => ({ access: token.id, secret: createHash("sha256").update(token.value).digest("hex") });
 
-/** A new token takes a few seconds to work everywhere: the key is tried until it reads the bucket. */
-async function waitForKey(config: { endpoint: string; bucket: string; accessKey: string; secretKey: string }, request: Request, sleep: (ms: number) => Promise<void>): Promise<void> {
-  let last: unknown;
-  for (let i = 0; i < 12; i++) {
-    try {
-      await listFolders(config, "", request);
-      return;
-    } catch (err) {
-      last = err;
-      await sleep(5_000);
-    }
-  }
-  throw new SpecError(`The new key of bucket ${config.bucket} does not work after a minute: ${(last as Error).message}`);
-}
-
 /** Creates what planSetup said and returns the values to keep. The caller saves them; they are never printed. */
 export async function runSetup(spec: Spec, env: Env = process.env, request: Request = fetch, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<{ values: Record<string, string>; lines: string[] }> {
   const call = setupCall(env, request);
@@ -201,7 +180,7 @@ export async function runSetup(spec: Spec, env: Env = process.env, request: Requ
       continue;
     }
     const key = r2Key(created);
-    Object.assign(values, { [BACKUP.endpoint]: r2Endpoint(plan.account), [BACKUP.bucket]: t.bucket, [BACKUP.access]: key.access, [BACKUP.secret]: key.secret });
+    Object.assign(values, { [BACKUP.endpoint]: r2Endpoint(plan.account), [BACKUP.bucket]: t.bucket, [BACKUP.accessKey]: key.access, [BACKUP.secretKey]: key.secret });
     await waitForKey({ endpoint: r2Endpoint(plan.account), bucket: t.bucket, accessKey: key.access, secretKey: key.secret }, request, sleep);
     lines.push(`Its key reads bucket ${t.bucket}.`);
   }

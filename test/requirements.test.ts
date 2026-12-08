@@ -66,7 +66,7 @@ test("only what the spec creates is asked for", () => {
 test("volumes need their own token, and databases the backup storage", () => {
   assert.deepEqual(names(spec("platform: { storage: true }")), ["DIGITALOCEAN_TOKEN", "STARDUST_CSI_TOKEN"]);
   const dbs = spec("platform: { storage: true, postgres: [{ name: blog }] }");
-  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION", "STARDUST_CLOUDFLARE_SETUP_TOKEN"]);
+  assert.deepEqual(names(dbs).slice(2), ["STARDUST_BACKUP_ENDPOINT", "STARDUST_BACKUP_BUCKET", "STARDUST_BACKUP_ACCESS_KEY", "STARDUST_BACKUP_SECRET_KEY", "STARDUST_BACKUP_PASSWORD", "STARDUST_BACKUP_REGION", "STARDUST_CLOUDFLARE_SETUP_TOKEN", "STARDUST_DO_SPACES_SETUP_TOKEN"]);
   assert.equal(byName(dbs, "STARDUST_CSI_TOKEN").kept, "cluster");
   assert.ok(byName(dbs, "STARDUST_BACKUP_REGION").optional);
 });

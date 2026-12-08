@@ -645,7 +645,7 @@ server.registerTool(
   "cloudflare_setup_plan",
   {
     title: "Cloudflare credentials plan",
-    description: "Says which Cloudflare credentials of the spec stardust would create itself from STARDUST_CLOUDFLARE_SETUP_TOKEN, instead of the user making them in the dashboard: the token of the monitor and of the load balancer, and for the backups an R2 bucket with a key limited to it (and STARDUST_BACKUP_PASSWORD if missing). Only what is not set yet. Returns an id; creates nothing. Call it when requirements lists those as missing and the user has, or agrees to create, the setup token (requirements shows its two permissions). Not for backups outside R2, nor for provider tokens: DigitalOcean and Hetzner tokens cannot be created by API.",
+    description: "Says which Cloudflare credentials of the spec stardust would create itself from STARDUST_CLOUDFLARE_SETUP_TOKEN, instead of the user making them in the dashboard: the token of the monitor and of the load balancer, and for the backups an R2 bucket with a key limited to it (and STARDUST_BACKUP_PASSWORD if missing). Only what is not set yet. Returns an id; creates nothing. Call it when requirements lists those as missing and the user has, or agrees to create, the setup token (requirements shows its two permissions). Not for backups outside R2 (for Spaces, spaces_setup_plan), nor for provider tokens: DigitalOcean and Hetzner tokens cannot be created by API.",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -680,6 +680,51 @@ server.registerTool(
       await approved(t, "cloudflare_setup", planId);
       const { values, lines } = await runSetup(t.spec);
       return text([...lines, await keep.save(values), "Next: check, to try them."].join("\n"));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "spaces_setup_plan",
+  {
+    title: "Spaces key plan",
+    description: "For a spec with databases: says which Spaces bucket of DigitalOcean stardust would create for the backups from STARDUST_DO_SPACES_SETUP_TOKEN, with a key limited to it (and STARDUST_BACKUP_PASSWORD if missing), instead of the user making the key in the panel. Only when the backup key is not set and the backups do not go elsewhere. Returns an id; creates nothing. Call it when requirements lists the backup keys as missing and the user prefers Spaces to R2 (for R2, cloudflare_setup_plan), and has, or agrees to create, the setup token (requirements shows its scopes). The bucket goes to the cluster's region if Spaces has it, else nyc3; STARDUST_BACKUP_ENDPOINT and STARDUST_BACKUP_BUCKET, if set, choose the region and the name.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    try {
+      const { describeSpacesSetup, planSpacesSetup } = await import("./spaces-setup.js");
+      const t = await targetAt(specFile);
+      const plan = await planSpacesSetup(t.spec, engine.workdir(t.spec));
+      const lines = describeSpacesSetup(t.spec, plan);
+      if (!plan.sets.length) return text(lines.join("\n"));
+      return text(await reviewed(t, "spaces_setup", [...lines, `They are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "spaces_setup_apply",
+  {
+    title: "Spaces key apply",
+    description: "Creates the Spaces bucket and the key limited to it that spaces_setup_plan described, and keeps the values (encrypted, or in the linked Infisical project); never shows them. Only call it with the id of a spaces_setup_plan the user approved. Then call check: it tries the key.",
+    inputSchema: { specFile: specFileArg, planId: reviewId },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, planId }) => {
+    try {
+      const { runSpacesSetup } = await import("./spaces-setup.js");
+      const t = await targetAt(specFile);
+      const keep = newCredentialsKeeper(t.spec, t.baseDir);
+      await approved(t, "spaces_setup", planId);
+      const { values, lines } = await runSpacesSetup(t.spec, engine.workdir(t.spec));
+      const saved = Object.keys(values).length ? [await keep.save(values)] : [];
+      return text([...lines, ...saved, "Next: check, to try the key."].join("\n"));
     } catch (err) {
       return fail(err);
     }

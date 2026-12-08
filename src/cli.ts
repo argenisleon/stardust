@@ -38,6 +38,8 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
   credentials-unset  Forget them: NAME ...
   cloudflare-setup   Create the Cloudflare token and the R2 bucket and key of the backups that are not set, with
                      STARDUST_CLOUDFLARE_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
+  spaces-setup       Create the Spaces bucket of the backups and a key limited to it, with
+                     STARDUST_DO_SPACES_SETUP_TOKEN, and keep them: --yes (without it, says what it would create)
   vultr-setup        Create the Vultr users and keys that are not set, with STARDUST_VULTR_SETUP_KEY, and allow
                      the addresses of the nodes in their Access Control (again after apply): --yes
   compile    Print the OpenTofu configuration (JSON)
@@ -372,6 +374,9 @@ async function main(): Promise<void> {
     case "cloudflare-setup":
       await cloudflareSetupCommand(spec, file, Boolean(values.yes));
       break;
+    case "spaces-setup":
+      await spacesSetupCommand(spec, file, Boolean(values.yes));
+      break;
     case "vultr-setup":
       await vultrSetupCommand(spec, file, Boolean(values.yes));
       break;
@@ -672,7 +677,7 @@ interface Setup {
   run: () => Promise<{ values: Record<string, string>; lines: string[] }>;
 }
 
-/** Cloudflare and Vultr setup: without --yes says what it would do; with it, does it and keeps the new credentials. */
+/** Cloudflare, Spaces and Vultr setup: without --yes says what it would do; with it, does it and keeps the new credentials. */
 async function setupCommand(spec: Spec, file: string, yes: boolean, setup: Setup): Promise<void> {
   const keep = (await import("./credentials.js")).newCredentialsKeeper(spec, path.dirname(path.resolve(file)));
   if (!yes) {
@@ -688,6 +693,12 @@ async function setupCommand(spec: Spec, file: string, yes: boolean, setup: Setup
 async function cloudflareSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
   const cf = await import("./cloudflare-setup.js");
   await setupCommand(spec, file, yes, { describe: async () => cf.describeSetup(spec, await cf.planSetup(spec)), run: () => cf.runSetup(spec) });
+}
+
+async function spacesSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {
+  const sp = await import("./spaces-setup.js");
+  const dir = engine.workdir(spec);
+  await setupCommand(spec, file, yes, { describe: async () => sp.describeSpacesSetup(spec, await sp.planSpacesSetup(spec, dir)), run: () => sp.runSpacesSetup(spec, dir) });
 }
 
 async function vultrSetupCommand(spec: Spec, file: string, yes: boolean): Promise<void> {

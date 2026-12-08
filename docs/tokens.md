@@ -257,6 +257,41 @@ Lo que encontró: `check` daba por inválido un token **de cuenta** (como los qu
 
 Sin probar: guardar en Infisical en vez del archivo cifrado (los tests lo cubren con un CLI falso), y que la llave escriba (`check` solo lee; el permiso es el de lectura y escritura de R2).
 
+### Que stardust cree la llave de Spaces
+
+Si las copias van a DigitalOcean Spaces en vez de R2, stardust crea el bucket y su llave con **un token de DigitalOcean** de instalación: `STARDUST_DO_SPACES_SETUP_TOKEN`. Se crea en <https://cloud.digitalocean.com/account/api/tokens> con "Custom Scopes" y solo:
+
+| Permiso | Para qué |
+|---|---|
+| `spaces: read, update` | El servicio de Spaces de la cuenta |
+| `spaces_key: create, read, update, delete, create credentials` | Crear la llave del bucket (y la temporaria que crea el bucket), y borrar la temporaria. `create credentials` es lo que devuelve el secreto de una llave nueva |
+
+Luego `spaces_setup_plan` (CLI: `spaces-setup stardust.yaml`) dice qué crearía, y `spaces_setup_apply` (`--yes`) lo crea, solo si el spec tiene bases de datos y `STARDUST_BACKUP_ACCESS_KEY` no está puesta:
+
+- El bucket, en la región de `STARDUST_BACKUP_ENDPOINT` si es de Spaces; si no está puesto, en la del clúster si Spaces la tiene (`nyc3`, `sfo2`, `sfo3`, `ams3`, `sgp1`, `fra1`, `syd1`, `blr1`, `lon1`, `tor1`, `atl1`), y si no, en `nyc3`. Si `STARDUST_BACKUP_ENDPOINT` apunta a otro almacenamiento, no hace nada.
+- Su nombre es `STARDUST_BACKUP_BUCKET` o, si no está, `<clúster>-backups-<6 letras al azar>`: los nombres de Spaces son de todas las cuentas a la vez. El nombre elegido se guarda en `.stardust/<clúster>/spaces-bucket`, así repetir el plan usa el mismo. Un bucket que ya es de la cuenta se usa tal cual; uno de otra cuenta da error.
+- La API de DigitalOcean no crea buckets, y no deja crear una llave limitada a un bucket que todavía no existe (responde `invalid grant`). Por eso crea una llave **temporaria con acceso total**, crea el bucket con ella por S3, y la borra siempre, también si algo falla.
+- La llave `stardust-<clúster>-backups`, con lectura y escritura solo en ese bucket. Antes de terminar comprueba que lee el bucket.
+- `STARDUST_BACKUP_PASSWORD`, aleatoria, si no está.
+
+Los guarda como `cloudflare_setup`: cifrados, o en Infisical si la carpeta está enlazada. Spaces cuesta 5 USD al mes por cuenta (250 GiB y 1 TiB de tráfico incluidos); si la cuenta ya tiene buckets, no cambia. Con todo creado, borre el token de instalación: crea llaves con acceso a todos los buckets de la cuenta.
+
+#### Probado el 7 de diciembre de 2026 (Spaces)
+
+Con un token de instalación con solo esos dos permisos, en la cuenta de DigitalOcean de las pruebas, que ya tenía otros buckets:
+
+| Qué | Resultado |
+|---|---|
+| A mano, antes de escribir el código | Una llave limitada a un bucket que no existe: `403 invalid grant`. La llave temporaria creó el bucket por S3 (firmando con `us-east-1`) y la limitada se creó después. Las llaves nuevas tardan unos 5 s en funcionar. |
+| CLI, spec en `fra1` con PostgreSQL | Creó el bucket `sptest-backups-…` en `fra1`, la llave y la contraseña en 12,8 s; borró la temporaria. |
+| La llave creada | Leyó su bucket, escribió y borró un archivo en él; el bucket `canine` de la misma cuenta le respondió `AccessDenied`. `check` la dio por buena. |
+| Repetir el plan | "Nothing": la llave ya está puesta. |
+| MCP: `spaces_setup_plan` y `spaces_setup_apply`, spec en `nyc1` (sin Spaces) | Eligió `nyc3`; un id inventado fue rechazado; con el id del plan creó todo en unos 10 s. |
+
+Al terminar se borraron los 2 buckets y las 2 llaves; en la cuenta no quedó ninguna llave ni bucket de la prueba.
+
+Sin probar: un clúster real que guarde sus copias en un bucket creado así (las copias en Spaces ya estaban probadas con una llave hecha a mano, ver `postgresql.md`); guardar en Infisical; y si sobra alguno de los permisos (no se midió quitándolos uno a uno, y no se anotó qué scopes agregó el panel por su cuenta).
+
 ## Testigo
 
 El testigo tiene su propio spec y su propio token, aparte del de los clústeres.
@@ -285,4 +320,4 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 | Google Cloud, autoscaler | **Probado** el 2026-12-07 (clúster `gt1`): creó y borró un nodo. Con solo `instanceAdmin.v1` y `viewer` no pudo crecer: le faltaban `compute.addresses.create` y `compute.firewalls.update`. |
 | Hetzner | Sin probar con tokens limitados. |
 | Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
-| Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`). La que crea `cloudflare_setup` está limitada a su bucket: probado el 2026-12-07, otro bucket le respondió `AccessDenied`. |
+| Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`). La que crea `cloudflare_setup` está limitada a su bucket: probado el 2026-12-07, otro bucket le respondió `AccessDenied`. La de Spaces que crea `spaces_setup`, igual: leyó y escribió en su bucket, y otro le respondió `AccessDenied` (2026-12-07). |
