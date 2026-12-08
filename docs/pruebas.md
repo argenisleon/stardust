@@ -96,6 +96,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | 2026-12-07 | Cache: la imagen de Talos guardada en la cuenta, un clúster que arranca de ella, `destroy` del clúster y borrado de la cache | DigitalOcean, nyc3 | `apply` en 7 min 45 s contra 16 min 31 s sin cache; máquinas en 2 min 36 s contra 8 min 11 s; la imagen sobrevivió al `destroy` | [cache.md](cache.md#prueba) |
 | 2026-12-07 | Cuánto tardan los nodos en bajar las imágenes de contenedores en un `apply` completo | DigitalOcean, nyc3 | 23 imágenes, 1.36 GB, de 4 registros; cerca de 100 s de los 5 min 22 s de los pasos | [cache.md](cache.md#cuánto-tardan-las-descargas-de-contenedores) |
 | 2026-12-07 | Registro de la cache: una máquina que guarda copia de las imágenes de contenedores; el clúster desplegado con el registro vacío y lleno, y el registro sin salida a internet | DigitalOcean, nyc3 | No acelera (8 min 34 s y 8 min 28 s contra 8 min 6 s); sin internet sirvió las 23 imágenes guardadas | [cache.md](cache.md#prueba-del-registro) |
+| 2026-12-08 | Vultr: la ISO de Talos desconectada de un servidor a la vez, y un nodo detenido en el instalador rescatado por `apply` | Vultr, ewr | 3 ISO desconectadas en el primer `apply` (7 min 37 s); el nodo en el instalador volvió `Ready` en cuanto cumplió 10 min; `plan` sin cambios | [vultr.md](vultr.md#la-iso-de-un-servidor-a-la-vez) |
 
 ## Sin probar todavía
 
