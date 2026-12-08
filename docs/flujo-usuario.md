@@ -141,6 +141,20 @@ La negativa de `plan` solo tiene pruebas automáticas (`test/plan-checks.test.ts
 
 **Probado el 7 de diciembre de 2026 en DigitalOcean**, lo que no son credenciales, con `check` (spec `preflight-do`, por el CLI y por el MCP, solo lecturas, nada creado): con una clave SSH que la cuenta no tiene y una etiqueta de ghcr.io que no existe, `check` falló esas dos líneas y dio por buena la imagen pública de Docker Hub; con la clave y la etiqueta reales no encontró nada. Sin OpenTofu ni kubectl en el `PATH`, `check` falló sus dos líneas y `plan` se detuvo en menos de 1 s nombrando los dos. El 8 de diciembre, ya unidas estas comprobaciones a la negativa única de `plan`, se repitió por el CLI: `check` dio lo mismo y `plan` con la clave y la etiqueta falsas respondió `Not planned: 2 of what check tries would make apply fail` con esas dos líneas, sin planificar nada. Por el MCP, y con `--skip-check`, esa negativa no se repitió. Sin probar: las búsquedas de Hetzner y Google Cloud (solo con respuestas simuladas) y una imagen privada.
 
+## Errores que dicen qué hacer
+
+Cuando un error de un proveedor o del clúster dice poco por sí solo y stardust ya lo conoce, el mensaje termina con un párrafo que dice qué hacer (`src/hints.ts`). Así el remedio llega con el error, igual desde la CLI que desde el MCP, y el skill no tiene que recordar cada caso: solo indica al agente que lea ese párrafo a la persona y lo siga.
+
+| Error | Lo que dice |
+|---|---|
+| DigitalOcean no deja crear la llave SSH del clúster (403) | Qué permiso agregar al token, o nombrar una llave de la cuenta |
+| A un token le falta un permiso (DigitalOcean lo nombra; Google Cloud también) | Cuál falta, que hay que crear un token nuevo con todos los de `requirements`, y que lo ya creado se reutiliza |
+| Vultr rechaza la dirección (`Unauthorized IP address`) | Qué dirección agregar al Access Control del usuario de esa llave, y que repetir no sirve |
+| El puerto 6443 o 50000 del clúster no responde | Que la dirección de salida probablemente no está en `adminCidrs` |
+| El estado no se puede leer | Ejecutar `restore-state`, y no restaurar si el clúster responde |
+
+Cada caso salió de una prueba real; el siguiente que aparezca se agrega ahí en vez de al skill. Los textos solo tienen pruebas automáticas (`test/hints.test.ts`) con errores copiados o reconstruidos: el de Google Cloud y el del estado no se han visto con este párrafo en una nube real.
+
 ## Lo que `apply` se niega a hacer
 
 Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.

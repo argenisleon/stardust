@@ -12,6 +12,7 @@ import { expandNodes, membersFromState, parseSpec, stringifySpec, type Members, 
 import * as state from "./state.js";
 import { mirrorEnv } from "./cache/spec.js";
 import { expiredRefusal, IMAGE_ADDRESS_MS, machinesChanged, offlineRefusal, type ApplyAllow } from "./apply-guards.js";
+import { hintFor } from "./hints.js";
 import { imageArgs, imageWarnings } from "./talos-image.js";
 import { guardVolumes, type VolumeChoice } from "./storage.js";
 
@@ -58,21 +59,10 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
       const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
       if (e.code === "ENOENT") throw new EngineError(`OpenTofu not found ('${TOFU}'). Install it or set STARDUST_TOFU to its path.`);
       const text = e.stderr || e.stdout || e.message;
-      throw new EngineError(`tofu ${args[0]} failed:\n${text}${tofuHint(text)}`);
+      throw new EngineError(`tofu ${args[0]} failed:\n${text}${hintFor(text)}`);
     }
   };
   return REPEATABLE.has(args[0]!) ? retryUnreachable(once) : once();
-}
-
-/**
- * What to do about a provider error that says too little by itself. A DigitalOcean token made before 2026-12-08
- * cannot create the cluster's own SSH key, and DigitalOcean only answers 403 (seen in the new-user test).
- */
-export function tofuHint(text: string): string {
-  if (/Error creating SSH Key[\s\S]*\b403\b/.test(text)) {
-    return "\n\nThe DigitalOcean token cannot create SSH keys. Add the scope ssh_key: create, read, delete to it (Custom Scopes; tokens made before 2026-12-08 lack it) and enter it again with credentials, or name an SSH key of the account in providers.digitalocean.sshKeys. Then plan and apply again: what was created stays and is reused.";
-  }
-  return "";
 }
 
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
@@ -103,7 +93,8 @@ function kubectlExec(dir: string, args: string[], stdin?: string): Promise<strin
     const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new EngineError(`kubectl not found ('${KUBECTL}'). Install it or set STARDUST_KUBECTL to its path.`));
-      reject(new EngineError(`kubectl ${args[0]} failed: ${stderr || err.message}`));
+      const said = stderr || err.message;
+      reject(new EngineError(`kubectl ${args[0]} failed: ${said}${hintFor(said)}`));
     });
     child.stdin?.end(stdin ?? "");
   });
