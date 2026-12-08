@@ -89,7 +89,7 @@ Si el otro no responde pero este ya es el principal, sigue y lo avisa. En `plan`
 
 ### Pareja sin bases: la base fuera de los dos clústeres
 
-> **Sin probar en una nube todavía** (8 de diciembre de 2026): solo pruebas automáticas (`test/pair-apps.test.ts`).
+> **[Probado en DigitalOcean](#prueba-de-la-pareja-sin-bases) el 8 de diciembre de 2026**, entre dos regiones: ida y vuelta A → B → A sin editar ningún spec ni borrar nada. Sin probar: entre dos nubes, con `traffic`, y con el principal apagado durante el `failover`.
 
 Cuando las apps usan una base que no está en ningún clúster (AWS RDS, por ejemplo), `pair` va sin `databases`:
 
@@ -111,6 +111,21 @@ Los dos clústeres corren las mismas apps contra la misma base. El suplente tien
 Los dos clústeres salen a internet por las direcciones de sus nodos: si la base solo deja entrar a ciertas direcciones, tienen que estar las de los dos.
 
 La sección `standby` también puede ir sin `databases` (`standby: { of: a.yaml }`) y no necesita entonces `platform.storage`; después de un `failover` se editan los specs como siempre con `standby`.
+
+#### Prueba de la pareja sin bases
+
+En DigitalOcean, el 8 de diciembre de 2026: `pa-a` en nyc3 y `pa-b` en tor1, cada uno con 1 nodo de control y 1 de trabajo, sin bases ni `platform`, con una app web (`hello`, con puerto) y una de fondo (`worker`, sin puerto). Los dos specs con `pair: { with: ... }` y nada más. Ningún archivo se editó en toda la prueba.
+
+| Paso | Resultado |
+|---|---|
+| `plan` y `apply` de A | 5 min 12 s. `plan` dijo que A sería el principal (B no estaba desplegado); la marca quedó en `main` y las dos apps corriendo |
+| `plan` y `apply` de B | 3 min 25 s, en una sola vuelta (no hay puerto de bases que abrir). Marca `standby`; `hello` corriendo y `worker` en 0 |
+| `failover` a B, con A respondiendo | 14 s. Paró las apps de A, marcó B como principal (`took-over-from: pa-a`) y arrancó `worker` en B |
+| `plan` y `apply` de A otra vez | El plan no tocó máquinas y dijo que A queda de suplente (`'pa-b' took over from it`). `apply` en 40 s, sin `--replace-databases`: marca `standby`, `hello` corriendo, `worker` en 0 |
+| `plan` de B después | `'pa-b' is the main cluster` |
+| `destroy` de los dos | A la vez, 12 recursos cada uno. Nada quedó en DigitalOcean |
+
+Lo que encontró: el suplente listaba sus apps paradas bajo "Running", justo encima de la línea que decía que estaban paradas. Arreglado: ya no las lista como corriendo.
 
 ### Prueba de la pareja
 

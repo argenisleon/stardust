@@ -413,3 +413,14 @@ test("each branch that is built has a workflow file of its own, so a branch per 
   assert.equal(workflowFile("web", "develop"), ".github/workflows/build-web-develop.yml");
   assert.equal(workflowFile("web", "release/1.x"), ".github/workflows/build-web-release-1.x.yml");
 });
+
+test("a standby lists its apps without a port as stopped, not as running", async () => {
+  const queue = "  - { name: queue, image: 'ghcr.io/acme/worker:main', command: [work], replicas: 1 }";
+  const both = spec(`${shop}\n${queue}`);
+  const standing = { ...both, standby: { of: "a.yaml", databases: [] } };
+  const out = await deployApps(standing, cluster().run, { fetch: registry({ "acme/shop:latest": DIGEST, "acme/worker:main": OTHER }).fetch, sleep: async () => {} });
+  const running = out.split("Stopped while")[0]!;
+  assert.match(running, /Running:\n  shop/);
+  assert.doesNotMatch(running, /queue/);
+  assert.match(out, /Stopped while this cluster stands by, until failover: queue\./);
+});

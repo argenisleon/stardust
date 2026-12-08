@@ -499,8 +499,10 @@ async function rollOut(spec: Spec, run: Kubectl, opts: DeployOptions, { auth, im
   }
   const following = await settle(spec, run);
   const stopped = spec.standby ? apps.filter((a) => a.port === undefined) : [];
+  // Seen on 2026-12-08: a standby listed its stopped worker as running, one line above saying it was stopped.
+  const running = apps.filter((a) => !stopped.includes(a));
   return [
-    ...(apps.length ? ["Running:", ...apps.map((a) => `  ${describe(a)}`)] : ["No apps are running."]),
+    ...(running.length ? ["Running:", ...running.map((a) => `  ${describe(a)}`)] : ["No apps are running."]),
     ...(stopped.length ? [`Stopped while this cluster stands by, until failover: ${stopped.map((a) => a.name).join(", ")}.`] : []),
     following,
     ...appWarnings(spec).map((w) => `Warning: ${w}`),
