@@ -48,6 +48,22 @@ Los roles van **por clúster** (o testigo), por su nombre: `{ shop-test: deploye
 
 Un `*_apply` a través del gateway solo acepta el id de un `*_plan` hecho **a través del mismo gateway** para esa herramienta. Además vale lo de siempre: se rechaza si el spec o sus secretos cambiaron desde el plan, y el id caduca a los 15 minutos. Un `viewer` puede hacer el plan y un `deployer` aplicarlo. El registro guarda quién hizo el plan (`plannedBy`) y quién lo aplicó.
 
+Los ids de los planes hechos por el gateway se guardan en `.stardust/gateway-plans.json` de su copia del repositorio (esa carpeta nunca se sube), así que un reinicio del gateway no los pierde. Siguen caducando a los 15 minutos y se usan una sola vez.
+
+### Dos personas
+
+En producción puede pedirse que **quien aplica no sea quien hizo el plan**: una persona prepara el cambio y otra lo revisa y lo aplica con el mismo id. Se activa por clúster en `stardust-access.yaml`:
+
+```yaml
+secondPerson: [shop-prod]   # o [*] para todos
+access:
+  - ...
+```
+
+Desde el agente, con `access_second_person` (`{ cluster: shop-prod }`, y `on: false` para quitarlo); desde una terminal, `stardust access stardust-access.yaml second-person --cluster shop-prod` (`--off` para quitarlo). Después, commit y push, como con los tokens. En ese clúster, si `ana` hace `apps_plan` y luego `apps_apply` con su propio id, el gateway lo rechaza; `olga`, con el rol que haga falta, lo aplica con ese id. `gateway_info` y `access_list` dicen en qué clústeres está activo.
+
+Solo vale para lo que pasa por el gateway: en el ordenador del dueño, plan y apply siguen siendo de una persona.
+
 ## Registro
 
 Cada llamada, aceptada o rechazada, deja una línea JSON en la salida estándar del gateway, con estos campos:
@@ -55,6 +71,10 @@ Cada llamada, aceptada o rechazada, deja una línea JSON en la salida estándar 
 - `who` y `token` (la parte pública del token);
 - `tool`, `targets` (clústeres) y `args` (un spec dado como texto aparece solo con su tamaño);
 - `plannedBy`, `commit`, `ok` y `error`.
+
+`gateway_info` también deja su línea. Una petición con un token que no vale deja una con `address` (de dónde vino), la parte pública del token (o `malformed`) y `error: "token not valid"`.
+
+**Límite de intentos.** Tras 10 peticiones con un token que no vale desde una misma dirección en 15 minutos, esa dirección recibe HTTP 429 (con `Retry-After`) hasta que pasen los 15 minutos, aunque luego traiga un token bueno. Las demás direcciones siguen igual. Detrás de un proxy en la misma máquina (Caddy) todas las peticiones llegan desde `127.0.0.1`, así que el gateway toma la dirección que el proxy añade al final de `X-Forwarded-For`; esa cabecera solo se cree si la petición llega desde la propia máquina.
 
 Las llamadas van **de una en una**, porque cada una carga en el proceso las credenciales de su clúster.
 
@@ -96,7 +116,9 @@ Las llamadas van **de una en una**, porque cada una carga en el proceso las cred
 |---|---|
 | HTTP 401 | El token no existe, se revocó o caducó (los tokens duran 90 días por defecto) |
 | `X on 'shop-prod' needs the role deployer` | Su rol no alcanza en ese clúster |
-| `was not given by a plan made through this gateway` | El id viene de un plan hecho en otro sitio, o el gateway se reinició: hay que repetir el `_plan` |
+| HTTP 429 | Demasiados tokens que no valen desde esa dirección: esperar los segundos de `Retry-After` |
+| `was not given by a plan made through this gateway` | El id viene de un plan hecho en otro sitio, ya se usó, o pasaron más de 15 minutos: hay que repetir el `_plan` |
+| `On 'shop-prod' a second person applies` | En ese clúster aplica otra persona: hay que pasarle el plan y el id |
 | `not deployed from here … the owner gives it one` | La máquina del gateway no tiene el acceso a ese clúster: falta `STARDUST_ACCESS_<NOMBRE>` en Infisical o la carpeta `.stardust/<nombre>` |
 | `is not in the repository at this commit` | Esa ruta no existe en la rama que sigue el gateway (por ejemplo, el PR aún no se ha mezclado) |
 
@@ -140,7 +162,7 @@ En DigitalOcean (nyc3), el 8 de diciembre de 2026. El clúster `gw-do` tenía 1 
 | Revocar a `bob` y hacer push | Siguió valiendo hasta el siguiente fetch; a los 16 s, 401. `ana` siguió entrando |
 | `destroy --yes` desde la copia del dueño | Nada quedó cobrando |
 
-Lo que encontró: `apps_plan` no dice que cambia una variable de `env`. Con `GREETING` de `v1` a `v2` mostró lo mismo que sin cambios, aunque `apps_apply` sí la aplicó (en `TODO.md`).
+Lo que encontró: `apps_plan` no decía que cambiaba una variable de `env`. Con `GREETING` de `v1` a `v2` mostró lo mismo que sin cambios, aunque `apps_apply` sí la aplicó. Ahora añade una línea `env changes:` por app (por ejemplo `GREETING: v1 -> v2`, `adds X=1`, `removes Y`), con los valores, que están en el spec y no son secretos. Probado con tests, no en un clúster real.
 
 ### En otra máquina, detrás de Caddy, y con el acceso de Infisical
 
@@ -173,10 +195,11 @@ El gateway y Caddy corrían como servicios de systemd.
 Lo que encontró:
 
 - **Contraseña de root caducada.** DigitalOcean crea un droplet sin clave SSH de la cuenta con la contraseña de root caducada. Así SSH no deja entrar sin terminal, aunque la clave se haya puesto con `cloud-config` y `chpasswd: { expire: false }`. Lo resolvió un `runcmd` con `chage -d $(date +%F) root`, porque `runcmd` corre después de que DigitalOcean caduque la contraseña. También sirve un token que pueda registrar claves SSH en la cuenta.
-- **Mensajes de Infisical repetidos.** Si el repositorio tiene `.infisical.json` y la máquina del gateway no tiene la CLI de Infisical, cada llamada escribe "Could not read the credentials from Infisical". No afecta a nada: el gateway sigue con las credenciales que tiene.
-- **Lo que no queda en el registro.** No registra `gateway_info` ni la lista de herramientas: solo las llamadas a herramientas de stardust.
+- **Mensajes de Infisical repetidos.** Si el repositorio tiene `.infisical.json` y la máquina del gateway no tiene la CLI de Infisical, cada llamada escribía "Could not read the credentials from Infisical". No afectaba a nada. Ahora el gateway escribe cada aviso una sola vez.
+- **Lo que no quedaba en el registro.** No registraba `gateway_info` ni la lista de herramientas. Ahora `gateway_info` sí; la lista de herramientas no, porque no hace nada.
 
 **Sin probar:**
 
 - una identidad de máquina de Infisical en el servidor del gateway (aquí Infisical se usó con la sesión de una persona, en el ordenador del dueño);
-- `database_restore` y `monitor_apply` por el gateway.
+- `database_restore` y `monitor_apply` por el gateway;
+- con un clúster real y detrás de Caddy (solo con tests): los ids guardados tras reiniciar el gateway, el límite de intentos, la opción de dos personas y la línea `env changes` de `apps_plan`.

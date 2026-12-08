@@ -121,6 +121,8 @@ Team access through the gateway (docs/acceso-remoto.md); <file> is stardust-acce
 repository of the specs, committed like them:
   access     list (default) | grant --name <who> --role <cluster>=<viewer|deployer|operator> ... [--days N]
              (* for every cluster; the token is printed once, only in a terminal) | revoke --name <who>
+             | second-person --cluster <name or *> [--off]: there, who applies a plan through the
+             gateway must be someone else than who made it
   gateway    stardust gateway <checkout of the repository>: serve the MCP tools over HTTP to people with a
              token, only the ones their role allows. [--branch <branch to follow>] [--port 8787]
              [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
@@ -298,6 +300,8 @@ async function main(): Promise<void> {
       host: { type: "string" },
       port: { type: "string" },
       access: { type: "string" },
+      cluster: { type: "string" },
+      off: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });

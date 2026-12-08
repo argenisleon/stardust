@@ -1394,7 +1394,7 @@ server.registerTool(
   "access_list",
   {
     title: "Who may use the gateway",
-    description: "Lists the people who have a token for the stardust gateway (docs/acceso-remoto.md): their role on each cluster and until when the token works; never the tokens. Reads only stardust-access.yaml. Call it before access_grant or access_revoke, or when the user asks who has access.",
+    description: "Lists the people who have a token for the stardust gateway (docs/acceso-remoto.md): their role on each cluster and until when the token works; never the tokens. It also says on which clusters a second person must apply. Reads only stardust-access.yaml. Call it before access_grant or access_revoke, or when the user asks who has access.",
     inputSchema: { accessFile: accessFileArg },
     annotations: readOnly,
   },
@@ -1451,6 +1451,28 @@ server.registerTool(
     try {
       const { ACCESS_FILE, revokeAccess } = await import("./access.js");
       return text(await revokeAccess(accessFile ?? ACCESS_FILE, name));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "access_second_person",
+  {
+    title: "Ask for a second person to apply",
+    description: "Turns on (or off, with on: false) that on a cluster the one who applies a plan through the stardust gateway (apps_apply, platform_apply, database_restore, monitor_apply) must be someone else than who made the plan: one person plans, another reviews and applies with the same id. Writes it to stardust-access.yaml (secondPerson). Use it when the user wants production changes reviewed by two people; * turns it on for every cluster. It changes nothing on the owner's computer, where plan and apply stay one person's. Then tell the user to commit and push stardust-access.yaml.",
+    inputSchema: {
+      accessFile: accessFileArg,
+      cluster: z.string().describe("The cluster name, such as shop-prod, or * for every cluster"),
+      on: z.boolean().optional().describe("false to turn it off. Default: true"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ accessFile, cluster, on }) => {
+    try {
+      const { ACCESS_FILE, setSecondPerson } = await import("./access.js");
+      return text(await setSecondPerson(accessFile ?? ACCESS_FILE, cluster, on !== false));
     } catch (err) {
       return fail(err);
     }

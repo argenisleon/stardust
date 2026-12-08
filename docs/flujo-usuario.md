@@ -113,7 +113,7 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 
 Cuando despliega más de una persona, el agente ofrece `deploy_workflow`: los cambios del spec se proponen con un pull request, GitHub comenta el plan y el costo, y alguien con permiso de escritura aplica el plan revisado. Nadie tiene el token de despliegue en su ordenador; las credenciales y el acceso al clúster viven en Infisical. El primer despliegue sigue siendo desde un ordenador. Ver [ci.md](ci.md).
 
-Para que el equipo opere desde su propio agente sin tener las credenciales, el dueño levanta el **gateway** y da a cada persona un token con un rol por clúster (`access_grant`). Cada persona conecta su Claude Code al gateway y ve solo lo que su rol permite: planes, despliegue de apps, copias, telemetría. Ver [acceso-remoto.md](acceso-remoto.md).
+Para que el equipo opere desde su propio agente sin tener las credenciales, el dueño levanta el **gateway** y da a cada persona un token con un rol por clúster (`access_grant`). Cada persona conecta su Claude Code al gateway y ve solo lo que su rol permite: planes, despliegue de apps, copias, telemetría. En producción, `access_second_person` hace que quien aplica un plan no pueda ser quien lo hizo. Ver [acceso-remoto.md](acceso-remoto.md).
 
 ## Con varios ambientes
 

@@ -106,7 +106,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Cache: token limitado, clúster con solo `image: read`, dos clústeres a la vez, `rollout`, y por el MCP | [cache.md](cache.md#prueba) |
 | Los pasos de `apply`: un fallo en un paso de la plataforma, y los pasos en Vultr, Google Cloud, un suplente y con telemetría | [plataforma.md](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026) |
 | La vuelta (A → B → A) con `traffic: cloudflare` (reactivar A en el balanceador) | [standby.md](standby.md#prueba-de-la-vuelta) |
-| El gateway con una identidad de máquina de Infisical en su servidor; `database_restore` y `monitor_apply` por el gateway | [acceso-remoto.md](acceso-remoto.md#en-otra-máquina-detrás-de-caddy-y-con-el-acceso-de-infisical) |
+| El gateway con una identidad de máquina de Infisical en su servidor; `database_restore` y `monitor_apply` por el gateway; con un clúster real, los ids de plan tras reiniciar, el límite de intentos detrás de Caddy, la opción de dos personas y `env changes` en `apps_plan` (solo tests) | [acceso-remoto.md](acceso-remoto.md#en-otra-máquina-detrás-de-caddy-y-con-el-acceso-de-infisical) |
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |

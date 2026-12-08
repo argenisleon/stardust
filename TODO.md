@@ -15,15 +15,12 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 
 ## Gateway del equipo (fase 2 y siguientes)
 
-La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens con rol por clúster, herramientas filtradas, registro y la rama como fuente de verdad. Falta:
+La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens con rol por clúster, herramientas filtradas, registro y la rama como fuente de verdad. También: ids de plan guardados en disco, límite de intentos, apply con dos personas y `env changes` en `apps_plan`. Falta:
 
-- **`apps_plan` debería decir qué variables de `env` cambian**: en la prueba del gateway, cambiar `GREETING` mostró lo mismo que no cambiar nada, aunque `apps_apply` lo aplicó.
 - **Instalarlo dentro del clúster** desde `platform` (Deployment, Ingress con TLS, ServiceAccount con RBAC limitado, token de nube calculado por `requirements`), en vez de en una máquina aparte. Haría falta una imagen con `kubectl` y una etiqueta `vX.Y.Z` nueva.
-- **Apply con dos personas**: una opción por clúster para que quien aplica no pueda ser quien hizo el plan, en producción.
 - **OAuth 2.1** (el de la especificación de MCP) con GitHub o Google, para entrar sin pegar tokens y para usarlo desde claude.ai.
 - **`rollout` por el gateway**, leyendo el spec de la rama en vez del texto que manda el agente.
-- **Ids de plan que sobreviven a un reinicio**: hoy viven en memoria, y tras reiniciar el gateway hay que repetir el `_plan`.
-- **Límite de intentos** con tokens inválidos.
+- **Probar con un clúster real** lo hecho después de la fase 1 (solo tiene tests): ids de plan tras un reinicio, límite de intentos detrás de Caddy, dos personas en `shop-prod` y `env changes` en `apps_plan`. Cabe en la próxima prueba del gateway.
 
 ## Decisiones abiertas
 

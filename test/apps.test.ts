@@ -327,6 +327,19 @@ test("the preview names what would be deleted and changes nothing", async () => 
   assert.doesNotMatch(await previewApps(spec(shop), runs(spec(shop).apps![0]!.image)), /image changes/);
 });
 
+test("the preview says which plain variables change, and nothing when they are the same", async () => {
+  const app = spec(shop).apps![0]!;
+  const want: Record<string, string> = { ...(app.port !== undefined ? { PORT: String(app.port) } : {}), ...app.env };
+  const runs = (env: Record<string, string>) => async () =>
+    JSON.stringify({ items: [{ kind: "Deployment", metadata: { name: "shop", annotations: { "stardust.dev/image": app.image } }, spec: { template: { spec: { containers: [{ name: "app", env: Object.entries(env).map(([name, value]) => ({ name, value })) }] } } } }] });
+  assert.doesNotMatch(await previewApps(spec(shop), runs(want)), /env changes/);
+  const first = "MODE";
+  const out = await previewApps(spec(shop), runs({ ...want, [first]: "old", GONE: "1" }));
+  assert.ok(out.includes("    env changes: removes GONE; MODE: old -> production"), out);
+  const { [first]: _, ...without } = want;
+  assert.match(await previewApps(spec(shop), runs(without)), new RegExp(`env changes: adds ${first}=`));
+});
+
 test("the workflow pushes the tag the cluster follows and one that never moves", () => {
   const text = workflowFor(spec(worker).apps![0]!);
   const workflow = YAML.parse(text);

@@ -1,4 +1,4 @@
-import { grantAccess, listAccess, parseRoles, revokeAccess } from "./access.js";
+import { grantAccess, listAccess, parseRoles, revokeAccess, setSecondPerson } from "./access.js";
 import { SpecError } from "./spec.js";
 
 /** `stardust access` and `stardust gateway` (docs/acceso-remoto.md). */
@@ -31,15 +31,22 @@ async function revoke(file: string, values: Values): Promise<void> {
   console.log(await revokeAccess(file, name));
 }
 
+async function secondPerson(file: string, values: Values): Promise<void> {
+  const cluster = str(values.cluster);
+  if (!cluster) throw new SpecError("access second-person needs --cluster <name> (or * for every cluster).");
+  console.log(await setSecondPerson(file, cluster, values.off !== true));
+}
+
 const ACTIONS: Record<string, (file: string, values: Values) => Promise<void>> = {
   list: async (file) => console.log(await listAccess(file)),
   grant,
   revoke,
+  "second-person": secondPerson,
 };
 
 export async function runAccessCommand(command: string, file: string, rest: string[], values: Values): Promise<void> {
   if (command === "gateway") return gateway(file, values);
   const action = ACTIONS[rest[0] ?? "list"];
-  if (!action) throw new SpecError(`access ${rest[0]}: the actions are list, grant and revoke.`);
+  if (!action) throw new SpecError(`access ${rest[0]}: the actions are list, grant, revoke and second-person.`);
   return action(file, values);
 }

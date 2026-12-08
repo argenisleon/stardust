@@ -332,19 +332,40 @@ const describe = (app: App) => {
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
-/** The image each running app was deployed from (the tag its spec named), by app. Empty when the cluster does not say. */
-async function deployedImages(run: Kubectl): Promise<Map<string, string>> {
+interface Running { image?: string; env?: Record<string, string> }
+interface DeploymentItem { metadata: { name: string; annotations?: Record<string, string> }; spec?: { template?: { spec?: { containers?: { name: string; env?: { name: string; value?: string }[] }[] } } } }
+
+/** What each running app was deployed with: the image its spec named and its plain variables. Empty when the cluster does not say. */
+async function deployedApps(run: Kubectl): Promise<Map<string, Running>> {
   const raw = await run(["get", "deployments", "-n", APPS.namespace, "--ignore-not-found", "-o", "json"]).catch(() => "");
   if (!raw.trim()) return new Map();
-  const items = (JSON.parse(raw) as { items?: { metadata: { name: string; annotations?: Record<string, string> } }[] }).items ?? [];
-  return new Map(items.flatMap((i) => (i.metadata.annotations?.[FOLLOW.annotation] ? [[i.metadata.name, i.metadata.annotations[FOLLOW.annotation]!] as const] : [])));
+  const items = (JSON.parse(raw) as { items?: DeploymentItem[] }).items ?? [];
+  return new Map(items.map((i) => {
+    const container = i.spec?.template?.spec?.containers?.find((c) => c.name === APPS.container);
+    const env = container ? Object.fromEntries((container.env ?? []).filter((e) => e.value !== undefined).map((e) => [e.name, e.value!])) : undefined;
+    return [i.metadata.name, { image: i.metadata.annotations?.[FOLLOW.annotation], env }];
+  }));
 }
 
 /** For who reviews a plan: promoting a version is this line. */
-const imageChange = (app: App, running: Map<string, string>) => {
-  const now = running.get(app.name);
-  return now && now !== app.image ? `\n    image changes: it runs ${now}` : "";
-};
+const imageChange = (app: App, now?: Running) => (now?.image && now.image !== app.image ? `
+    image changes: it runs ${now.image}` : "");
+
+/** The plain variables (env and PORT) that would change, with their values: they are in the spec, not secrets. */
+function envChange(app: App, now?: Running): string {
+  if (!now?.env) return "";
+  const want: Record<string, string> = { ...(app.port !== undefined ? { PORT: String(app.port) } : {}), ...app.env };
+  const names = [...new Set([...Object.keys(want), ...Object.keys(now.env)])].sort();
+  const changes = names.flatMap((n) => {
+    const [was, will] = [now.env![n], want[n]];
+    if (was === will) return [];
+    if (was === undefined) return [`adds ${n}=${will}`];
+    if (will === undefined) return [`removes ${n}`];
+    return [`${n}: ${was} -> ${will}`];
+  });
+  return changes.length ? `
+    env changes: ${changes.join("; ")}` : "";
+}
 
 /** What `deployApps` would do. Reads the cluster and changes nothing. */
 export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOptions, "baseDir" | "secretsPassword"> = {}): Promise<string> {
@@ -360,9 +381,9 @@ export async function previewApps(spec: Spec, run: Kubectl, opts: Pick<DeployOpt
       secrets = [`warning: the secret variables could not be read, so --yes would stop: ${(err as Error).message.split("\n")[0]}`];
     }
   }
-  const running = apps.length ? await deployedImages(run) : new Map<string, string>();
+  const running = apps.length ? await deployedApps(run) : new Map<string, Running>();
   return [
-    ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}${imageChange(a, running)}`)] : [`Cluster '${spec.name}' would have no apps.`]),
+    ...(apps.length ? [`Would deploy in cluster '${spec.name}', namespace ${APPS.namespace}:`, ...apps.map((a) => `  ${describe(a)}${imageChange(a, running.get(a.name))}${envChange(a, running.get(a.name))}`)] : [`Cluster '${spec.name}' would have no apps.`]),
     ...secrets,
     ...(apps.some((a) => a.domain) ? ["Would install or update Traefik and cert-manager."] : []),
     ...(stale.length ? [`Would DELETE, because the spec no longer has them: ${withCertificates(stale).join(", ")}.`] : []),
