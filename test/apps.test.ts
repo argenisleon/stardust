@@ -146,6 +146,23 @@ ${clock}`);
   assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, command: [] }"), /command/);
 });
 
+test("an app's own metrics: annotations vmagent reads, a port of their own, or kept out", () => {
+  const pod = (app: string) => find(appManifests(spec(app).apps![0]!, `ghcr.io/acme/shop@${DIGEST}`), "Deployment").spec.template;
+  const same = pod("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: {} }");
+  assert.deepEqual(same.metadata.annotations, { "prometheus.io/scrape": "true", "prometheus.io/port": "3000", "prometheus.io/path": "/metrics" });
+  assert.deepEqual(same.spec.containers[0].ports, [{ containerPort: 3000 }]);
+  // A worker serves them on a port of its own, which the container must declare.
+  const worker = pod("  - { name: jobs, image: ghcr.io/acme/shop, command: [work], metrics: { port: 9100, path: /stats } }");
+  assert.deepEqual(worker.metadata.annotations, { "prometheus.io/scrape": "true", "prometheus.io/port": "9100", "prometheus.io/path": "/stats" });
+  assert.deepEqual(worker.spec.containers[0].ports, [{ name: "metrics", containerPort: 9100 }]);
+  // Off: a port named metrics is not read either.
+  const off = pod("  - { name: web, image: ghcr.io/acme/shop, port: 3000, metrics: { enabled: false } }");
+  assert.deepEqual(off.metadata.annotations, { "prometheus.io/scrape": "false" });
+  assert.equal(pod(shop).metadata.annotations, undefined);
+  assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, metrics: {} }"), /without port needs metrics.port/);
+  assert.doesNotThrow(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, metrics: { enabled: false } }"));
+});
+
 test("the deployer can only change deployments of its namespace", () => {
   const items = deployerManifests() as any[];
   assert.ok(!items.some((i) => i.kind.startsWith("ClusterRole")));

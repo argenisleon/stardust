@@ -80,6 +80,14 @@ export function platformNeeds(spec: Spec, env: Record<string, string | undefined
   return config;
 }
 
+function describeTelemetry(t: NonNullable<NonNullable<Spec["platform"]>["telemetry"]>): string {
+  const extra = [
+    t.metricsPorts ? "every container port named metrics" : "",
+    t.exporters ? "an exporter for each MySQL and Redis, kept by a watcher as they come and go" : "",
+  ].filter(Boolean);
+  return `telemetry: metrics of the nodes, pods, PostgreSQL and the apps that ask for it${extra.length ? `, ${extra.join(", ")}` : ""}, sent to the witness of ${t.witness}`;
+}
+
 /** What `apply` would install, for `plan` and `platform` without --yes. */
 export function describePlatform(spec: Spec): string[] {
   const p = spec.platform;
@@ -89,7 +97,7 @@ export function describePlatform(spec: Spec): string[] {
     ...p.mysql.map((d) => `MySQL '${d.name}' (${d.size} GiB)`),
     ...p.postgres.map((d) => `PostgreSQL '${d.name}' (${d.instances} x ${d.size} GiB)`),
     ...p.redis.map((r) => `Redis '${r.name}' (${r.memory} of memory, ${r.size} GiB of disk)`),
-    ...(p.telemetry ? [`telemetry: metrics of the nodes, pods and databases sent to the witness of ${p.telemetry.witness}`] : []),
+    ...(p.telemetry ? [describeTelemetry(p.telemetry)] : []),
   ];
 }
 

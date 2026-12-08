@@ -43,7 +43,7 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 | 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan y el costo. |
 | 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. | El resultado. |
 
-Si el spec pide `platform.telemetry`, el testigo que nombra se crea antes (`witness_plan` / `witness_apply`, con `telemetry` en su spec) y `apply` lo lee desde la carpeta del spec. Después, `telemetry_query` responde preguntas sobre la carga y `telemetry_open` da la dirección de Grafana ([telemetria.md](telemetria.md)).
+En diseño, todo clúster de producción lleva `platform.telemetry` por omisión (el skill escribe el spec del testigo si falta y muestra su costo; quitar la línea la apaga). Si el spec pide `platform.telemetry`, el testigo que nombra se crea antes (`witness_plan` / `witness_apply`, con `telemetry` en su spec) y `apply` lo lee desde la carpeta del spec. Después, `telemetry_query` responde preguntas sobre la carga y `telemetry_open` da la dirección de Grafana ([telemetria.md](telemetria.md)). Las bases que aparezcan después tienen su exporter sin aplicar de nuevo, y las métricas propias de una app se piden con `metrics` en su entrada de `apps`.
 
 `plan` y `apply` leen las credenciales guardadas. Las variables de entorno siguen funcionando y tienen prioridad, para CI y para quien ya las usa.
 

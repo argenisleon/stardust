@@ -87,7 +87,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | `traffic: cloudflare` (necesita Load Balancing de pago) | [standby.md](standby.md) |
 | Suplente entre dos nubes con `traffic: cloudflare`, y con el monitor de Cloudflare (se probó el del testigo) | [standby.md](standby.md#prueba-entre-dos-nubes) |
 | Testigo en Hetzner y Vultr | [witness.md](witness.md) |
-| Telemetría: varios clústeres en un testigo, volumen lleno | [telemetria.md](telemetria.md#sin-probar-todavía) |
+| Telemetría: varios clústeres en un testigo, volumen lleno, el vigilante de exporters, los puertos `metrics` y el campo `metrics` de las apps | [telemetria.md](telemetria.md#sin-probar-todavía) |
 | Avisos por correo SMTP del testigo, y avisos de réplica sin sincronía con el testigo | [witness.md](witness.md) |
 | Revisiones de MySQL del monitor con clústeres; por el MCP, el monitor con testigo y las alertas | [monitor.md](monitor.md) |
 | `destroy` que para solo el agente de autoescalado | [digitalocean.md](digitalocean.md#autoescalado) |

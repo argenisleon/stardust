@@ -24,7 +24,7 @@ export const APPS = {
   deployer: "stardust-deployer",
   registrySecret: "stardust-registry",
   // The agent image also carries the deployer.
-  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.14",
+  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.15",
   /** How long a replica with a port keeps serving after it is told to stop, while the nodes stop sending it requests. */
   drainSeconds: 10,
   /** On the pods of an app whose variables stardust keeps: changes when they change. */
@@ -44,6 +44,31 @@ export const minReplicas = (app: App) => app.autoscale?.min ?? app.replicas ?? 2
  * its old replica stops before the new one starts, so two never run at once.
  */
 export const runsAlone = (app: App) => app.port === undefined && fixedReplicas(app) === 1;
+
+/**
+ * What tells telemetry's vmagent to read an app's own metrics (telemetry.ts),
+ * as Prometheus annotations; `false` keeps a port named metrics unread.
+ */
+function metricsAnnotations(app: App): Record<string, string> {
+  const m = app.metrics;
+  if (!m) return {};
+  if (!m.enabled) return { "prometheus.io/scrape": "false" };
+  return { "prometheus.io/scrape": "true", "prometheus.io/port": String(m.port ?? app.port), "prometheus.io/path": m.path };
+}
+
+/** The container's ports: the app's, and the one of its metrics when it is another. */
+function containerPorts(app: App): Obj[] {
+  const ports: Obj[] = app.port !== undefined ? [{ containerPort: app.port }] : [];
+  const m = app.metrics;
+  // vmagent only reads a port the container declares.
+  if (m?.enabled && m.port !== undefined && m.port !== app.port) ports.push({ name: "metrics", containerPort: m.port });
+  return ports;
+}
+
+function podAnnotations(app: App, envDigest?: string): { annotations?: Record<string, string> } {
+  const annotations = { ...(envDigest ? { [APPS.envAnnotation]: envDigest } : {}), ...metricsAnnotations(app) };
+  return Object.keys(annotations).length ? { annotations } : {};
+}
 
 /** `image` is what its pods run first: the one the app follows, pinned to a digest. */
 export function appManifests(app: App, image: string, opts: { pullSecret?: boolean; envDigest?: string } = {}): Obj[] {
@@ -65,7 +90,7 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
         selector: { matchLabels: selector },
         template: {
           // A change of its secret variables replaces the replicas, as a new image does.
-          metadata: { labels, ...(opts.envDigest ? { annotations: { [APPS.envAnnotation]: opts.envDigest } } : {}) },
+          metadata: { labels, ...podAnnotations(app, opts.envDigest) },
           spec: {
             automountServiceAccountToken: false,
             ...(opts.pullSecret ? { imagePullSecrets: [{ name: APPS.registrySecret }] } : {}),
@@ -75,7 +100,7 @@ export function appManifests(app: App, image: string, opts: { pullSecret?: boole
             containers: [{
               name: APPS.container, image,
               ...(app.command ? { args: app.command } : {}),
-              ...(port !== undefined ? { ports: [{ containerPort: port }] } : {}),
+              ...(containerPorts(app).length ? { ports: containerPorts(app) } : {}),
               env: Object.entries(env).map(([name, value]) => ({ name, value })),
               // For passwords, which do not belong in the spec. Created by hand; it may not exist.
               envFrom: [{ secretRef: { name: `${app.name}-env`, optional: true } }],

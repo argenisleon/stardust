@@ -3,10 +3,11 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
-import { platformNeeds } from "../src/platform.js";
+import { estimate, formatEstimate } from "../src/cost.js";
+import { describePlatform, platformNeeds } from "../src/platform.js";
 import { witnessRequirements } from "../src/requirements.js";
 import { parseSpec } from "../src/spec.js";
-import { exporter, installTelemetry, removeTelemetry, scrapeConfig, TELEMETRY, telemetryManifests, telemetryWitness } from "../src/telemetry.js";
+import { exporter, exporterChanges, installTelemetry, removeTelemetry, scrapeConfig, TELEMETRY, telemetryManifests, telemetryWitness, watcherManifests } from "../src/telemetry.js";
 import { cloudInit, compileWitness, witnessCost } from "../src/witness/compile.js";
 import { parseWitness, telemetryKeys, witnessSettings } from "../src/witness/spec.js";
 import { formatSamples, openTelemetry, queryTelemetry } from "../src/witness/telemetry-client.js";
@@ -40,6 +41,13 @@ test("cluster spec: platform.telemetry names a witness spec next to it, and need
   assert.throws(() => cluster("{ telemetry: { witness: /etc/w.yaml } }"), /from the folder of this spec/);
   assert.throws(() => platformNeeds(cluster(), {}), /STARDUST_BACKUP_PASSWORD/);
   assert.equal(platformNeeds(cluster(), { STARDUST_BACKUP_PASSWORD: "pw" }), undefined);
+});
+
+test("the plan says what telemetry adds, and the estimate what the witness costs apart", () => {
+  assert.match(describePlatform(cluster()).join(), /port named metrics, an exporter for each MySQL and Redis, kept by a watcher/);
+  assert.doesNotMatch(describePlatform(cluster("{ telemetry: { witness: w.yaml, metricsPorts: false, exporters: false } }")).join(), /exporter|port named/);
+  assert.match(formatEstimate(estimate(cluster())), /witness that keeps the metrics \(w\.yaml\), about 12\.00 USD a month .*20 GiB: 14\.00/);
+  assert.doesNotMatch(formatEstimate(estimate(cluster("{ storage: true }"))), /witness/);
 });
 
 test("telemetryWitness: reads the witness from the folder of the cluster's spec, and wants telemetry on it", async () => {
@@ -141,7 +149,21 @@ test("telemetryManifests: vmagent writes with the key that only writes, trusting
   const ksm = items.find((i) => i.kind === "ClusterRole" && i.metadata.name === "stardust-kube-state-metrics")!;
   assert.ok(!JSON.stringify(ksm.rules).includes("secrets"));
   const jobs = (scrapeConfig().scrape_configs as Obj[]).map((j) => j.job_name);
-  assert.deepEqual(jobs, ["node", "kubelet", "cadvisor", "kube-state-metrics", "databases", "apps"]);
+  assert.deepEqual(jobs, ["node", "kubelet", "cadvisor", "kube-state-metrics", "databases", "apps", "metrics-ports"]);
+});
+
+test("metrics-ports: any port named metrics, but annotated pods and the namespaces with jobs of their own", () => {
+  const job = (scrapeConfig().scrape_configs as Obj[]).find((j) => j.job_name === "metrics-ports")!;
+  const rule = (label: string) => job.relabel_configs.find((r: Obj) => r.source_labels[0] === label);
+  assert.deepEqual([rule("__meta_kubernetes_pod_container_port_name").regex, rule("__meta_kubernetes_pod_container_port_name").action], ["metrics", "keep"]);
+  assert.equal(rule("__meta_kubernetes_pod_annotation_prometheus_io_scrape").action, "drop");
+  assert.ok("false".match(new RegExp(`^(?:${rule("__meta_kubernetes_pod_annotation_prometheus_io_scrape").regex})$`)));
+  assert.equal(rule("__meta_kubernetes_namespace").regex, `${TELEMETRY.namespace}|${TELEMETRY.databases}`);
+  // Turned off in the spec, the job is not there.
+  const off = cluster("{ telemetry: { witness: w.yaml, metricsPorts: false, exporters: false } }").platform!.telemetry!;
+  assert.deepEqual([off.metricsPorts, off.exporters], [false, false]);
+  assert.ok(!(scrapeConfig({ metricsPorts: false, exporters: true }).scrape_configs as Obj[]).some((j) => j.job_name === "metrics-ports"));
+  assert.deepEqual([cluster().platform!.telemetry!.metricsPorts, cluster().platform!.telemetry!.exporters], [true, true]);
 });
 
 test("exporter: reads each database with the password of its own secret, on a port named metrics", () => {
@@ -180,11 +202,50 @@ test("installTelemetry: an exporter per MySQL and Redis, and the ones of databas
     { metadata: { name: "other" } },
   ], ["shop-exporter", "old-exporter"]);
   const lines = await installTelemetry(cluster(), witness(), k.run, { endpoint, password: "pw" });
-  const exporters = k.applied.filter((i) => i.metadata.namespace === TELEMETRY.databases).map((i) => i.metadata.name);
+  const exporters = k.applied.filter((i) => i.kind === "Deployment" && i.metadata.namespace === TELEMETRY.databases).map((i) => i.metadata.name);
   assert.deepEqual(exporters, ["shop-exporter", "queue-exporter"]);
   assert.equal(k.applied.find((i) => i.kind === "Secret")!.stringData.ingest, telemetryKeys("pw").ingest);
   assert.deepEqual(k.calls.find((c) => c[0] === "delete"), ["delete", "deployment", "old-exporter", "-n", TELEMETRY.databases, "--ignore-not-found"]);
   assert.match(lines[0]!, /with exporters for shop, queue/);
+});
+
+test("installTelemetry: the watcher comes with the exporters, and without them neither is left", async () => {
+  const on = kube([{ metadata: { name: "shop", labels: { "stardust.dev/mysql": "shop" } } }]);
+  await installTelemetry(cluster(), witness(), on.run, { endpoint, password: "pw" });
+  assert.ok(on.applied.some((i) => i.kind === "Deployment" && i.metadata.name === TELEMETRY.watcher));
+  const off = kube([{ metadata: { name: "shop", labels: { "stardust.dev/mysql": "shop" } } }], ["shop-exporter"]);
+  const lines = await installTelemetry(cluster("{ telemetry: { witness: w.yaml, exporters: false } }"), witness(), off.run, { endpoint, password: "pw" });
+  assert.ok(!off.applied.some((i) => i.metadata.namespace === TELEMETRY.databases || i.metadata.name === TELEMETRY.watcher));
+  const deletes = off.calls.filter((c) => c[0] === "delete").map((c) => c.join(" "));
+  assert.ok(deletes[0]!.startsWith(`delete deployment ${TELEMETRY.watcher}`), "the watcher goes first, so it does not put them back");
+  assert.ok(deletes.some((d) => d.includes(`-l ${TELEMETRY.exporterLabel}`)));
+  assert.match(lines[0]!, /without exporters/);
+});
+
+test("watcher: may only list statefulsets and make or delete deployments of the databases, never read their secrets", () => {
+  const items = watcherManifests() as Obj[];
+  const role = items.find((i) => i.kind === "Role")!;
+  assert.equal(role.metadata.namespace, TELEMETRY.databases);
+  assert.ok(!JSON.stringify(role.rules).includes("secrets"));
+  assert.ok(!items.some((i) => i.kind === "ClusterRole"));
+  assert.equal(items.find((i) => i.kind === "RoleBinding")!.subjects[0].namespace, TELEMETRY.namespace);
+  const pod = items.find((i) => i.kind === "Deployment")!.spec.template.spec;
+  assert.deepEqual(pod.containers[0].command, ["tini", "--", "bun", "src/exporters-main.ts"]);
+  assert.match(pod.containers[0].image, /stardust-agent:/);
+});
+
+test("exporterChanges: one for each MySQL and Redis that has none, and the ones whose database is gone", () => {
+  const list = (items: Obj[]) => JSON.stringify({ items });
+  const sets = list([
+    { metadata: { name: "shop", labels: { "stardust.dev/mysql": "shop" } } },
+    { metadata: { name: "queue", labels: { "stardust.dev/redis": "queue" } } },
+    { metadata: { name: "tienda-1", labels: { "cnpg.io/cluster": "tienda" } } },
+  ]);
+  const { create, remove } = exporterChanges(sets, list([{ metadata: { name: "shop-exporter" } }, { metadata: { name: "old-exporter" } }]));
+  assert.deepEqual(create.map((d: Obj) => d.metadata.name), ["queue-exporter"]);
+  assert.deepEqual(create[0], exporter({ engine: "redis", name: "queue" }));
+  assert.deepEqual(remove, ["old-exporter"]);
+  assert.deepEqual(exporterChanges(list([]), list([])), { create: [], remove: [] });
 });
 
 test("removeTelemetry: takes it out once, and says the metrics stay on the witness", async () => {

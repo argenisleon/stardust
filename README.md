@@ -182,7 +182,7 @@ bun run mcp
 | `apply` | Aplica el plan con ese identificador y despliega las apps | **Sí** |
 | `apps_plan` | En un clúster en marcha, qué cambiaría desplegar de nuevo las apps (imágenes, variables, apps nuevas o borradas), con un identificador | No |
 | `apps_apply` | Despliega las apps con ese identificador, una réplica a la vez, sin tocar máquinas | **Sí** |
-| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis) falta instalar, y las instancias de un PostgreSQL que cambiaron en el spec, con un identificador | No |
+| `platform_plan` | Qué de la sección `platform` (volúmenes, bases de datos, Redis, telemetría) falta instalar o cambió, y las instancias de un PostgreSQL que cambiaron en el spec, con un identificador | No |
 | `database_backups` | Copias de las bases PostgreSQL o MySQL que se pueden recuperar | No |
 | `database_backup` | Guarda una copia completa de una base ahora | No (no cambia datos) |
 | `database_restore_plan` | Qué crearía restaurar una copia en una base **nueva**, y su costo, con un identificador | No |
