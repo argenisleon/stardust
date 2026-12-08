@@ -22,16 +22,16 @@ const Memory = z.string().regex(/^[1-9]\d*(Mi|Gi)$/, "must be memory such as 256
 /** Talos API, trustd, Kubernetes API and KubeSpan: their own rules decide who reaches them. */
 export const RESERVED_PORTS = [50000, 50001, 6443, 51820];
 
-const LoadBalancer = z.object({
-  ports: z.array(z.object({ listen: Port, target: Port }).strict()).min(1),
-}).strict();
+const LoadBalancer = z.strictObject({
+  ports: z.array(z.strictObject({ listen: Port, target: Port })).min(1),
+});
 
-const ControlPlane = z.object({
+const ControlPlane = z.strictObject({
   size: z.enum(SIZES).default("small"),
   count: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
-}).strict();
+});
 
-const Pool = z.object({
+const Pool = z.strictObject({
   name: Name,
   size: z.enum(SIZES).default("small"),
   count: z.number().int().min(0).max(100),
@@ -41,15 +41,15 @@ const Pool = z.object({
    * bounds, according to the pods waiting for room. `count` is then only the
    * size at the first deployment.
    */
-  autoscale: z.object({ min: z.number().int().min(1).max(100), max: z.number().int().min(1).max(100) }).strict().optional(),
-}).strict();
+  autoscale: z.strictObject({ min: z.number().int().min(1).max(100), max: z.number().int().min(1).max(100) }).optional(),
+});
 
 /**
  * An application the cluster runs from an image in GitHub's registry. With a
  * tag, the cluster follows it: a new image under that tag is deployed within a
  * minute. With a digest it stays on that image.
  */
-const App = z.object({
+const App = z.strictObject({
   name: Name.refine((n) => !n.startsWith("stardust-"), "names starting with 'stardust-' are reserved"),
   image: z.string().regex(
     /^(ghcr|docker)\.io\/[a-z0-9]+([._-]+[a-z0-9]+)*(\/[a-z0-9]+([._-]+[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})?$/,
@@ -73,11 +73,11 @@ const App = z.object({
   /** 2 when neither this nor `autoscale` is given. */
   replicas: z.number().int().min(1).max(100).optional(),
   /** Adds and removes replicas to keep their CPU use near `cpuPercent` of what they ask for. */
-  autoscale: z.object({
+  autoscale: z.strictObject({
     min: z.number().int().min(1).max(100),
     max: z.number().int().min(1).max(100),
     cpuPercent: z.number().int().min(10).max(95).default(70),
-  }).strict().optional(),
+  }).optional(),
   /** Path that answers 200 when a replica can take requests. Without it, an open port counts as ready. */
   healthcheck: z.string().regex(/^\/\S*$/, "must be a path such as /health").optional(),
   /**
@@ -89,11 +89,11 @@ const App = z.object({
    * Variables kept in Infisical, read with the infisical CLI at deploy time: a project (its id), an
    * environment and a folder. The file of `secrets` wins over them, and the cluster's database and Redis over both.
    */
-  infisical: z.object({
+  infisical: z.strictObject({
     project: z.string().regex(/^[0-9a-f-]{36}$/, "the id of the Infisical project (Project Settings), such as dfabd144-51fb-44da-ac61-a415c293ffb8"),
     environment: z.string().regex(/^[a-z0-9-]{1,64}$/, "the slug of an environment of the project, such as dev or prod").default("prod"),
     path: z.string().regex(/^\/[A-Za-z0-9_\-/]*$/, "a folder of the project, such as / or /web").default("/"),
-  }).strict().optional(),
+  }).optional(),
   /** A database of the cluster (MySQL or PostgreSQL): the app gets how to reach it as DATABASE_URL and DB_ variables. */
   database: Name.optional(),
   /** A Redis of the platform: the app gets how to reach it as REDIS_URL and REDIS_HOST, REDIS_PORT, REDIS_PASSWORD. */
@@ -104,14 +104,14 @@ const App = z.object({
    * with a container port named metrics are scraped even without this;
    * `enabled: false` stops it.
    */
-  metrics: z.object({
+  metrics: z.strictObject({
     enabled: z.boolean().default(true),
     port: Port.optional(),
     path: z.string().regex(/^\/\S*$/, "must be a path such as /metrics").default("/metrics"),
-  }).strict().optional(),
+  }).optional(),
   /** Not for passwords: these are stored in the spec. */
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a variable name"), z.string()).default({}),
-}).strict();
+});
 
 const DbName = z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/, "up to 32 lowercase letters, digits and hyphens, starting with a letter");
 const DbSize = z.number().int().min(1).max(16384).default(10);
@@ -128,22 +128,22 @@ const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), 
  * (traffic/): `cloudflare` is Cloudflare Load Balancing; `{ witness: [specs] }`
  * is DNS answered by those witnesses, each in a provider of its own.
  */
-const Traffic = z.union([z.literal("cloudflare"), z.object({ witness: z.array(SpecPath).min(1) }).strict()]);
+const Traffic = z.union([z.literal("cloudflare"), z.strictObject({ witness: z.array(SpecPath).min(1) })]);
 
-const Platform = z.object({
+const Platform = z.strictObject({
   /** Volumes on the disks of the provider (DigitalOcean, Vultr); databases need them. */
   storage: z.boolean().default(false),
   /** One instance each, with a daily encrypted dump (mysql.ts). GiB of disk. */
-  mysql: z.array(z.object({ name: DbName, size: DbSize }).strict()).default([]),
+  mysql: z.array(z.strictObject({ name: DbName, size: DbSize })).default([]),
   /** With replicas on other nodes and continuous backups (postgres.ts). GiB of disk of each instance. */
-  postgres: z.array(z.object({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) }).strict()).default([]),
+  postgres: z.array(z.strictObject({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) })).default([]),
   /** For queues and caches, one instance each, kept on its disk and never evicting (redis.ts). GiB of disk; memory of the instance. */
-  redis: z.array(z.object({ name: DbName, size: DbSize.default(1), memory: Memory.default("256Mi") }).strict()).default([]),
+  redis: z.array(z.strictObject({ name: DbName, size: DbSize.default(1), memory: Memory.default("256Mi") })).default([]),
   /**
    * Sends the metrics of the nodes, pods and databases to a witness that keeps
    * them (telemetry.ts), by the path to its spec, from the folder of this one.
    */
-  telemetry: z.object({
+  telemetry: z.strictObject({
     witness: SpecPath,
     /** Scrapes, without annotations, every container port named metrics in any namespace. */
     metricsPorts: z.boolean().default(true),
@@ -152,11 +152,11 @@ const Platform = z.object({
      * removes them as the databases come and go, between applies too.
      */
     exporters: z.boolean().default(true),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 const SpecObject = z
-  .object({
+  .strictObject({
     name: Name,
     /** A cluster lives in a single provider and region; run one cluster per provider. */
     provider: z.enum(PROVIDERS),
@@ -172,28 +172,27 @@ const SpecObject = z
      * example the nodes of another cluster that follows a database of this one
      * (postgres-replica --sync). What answers on the port is up to the cluster.
      */
-    inbound: z.array(z.object({
+    inbound: z.array(z.strictObject({
       port: Port,
       from: z.array(Ipv4Cidr).min(1),
       note: z.string().regex(/^[ -~]{1,60}$/, "up to 60 plain characters").optional(),
-    }).strict()).optional(),
+    })).optional(),
     providers: z
-      .object({
-        hetzner: z.object({ imageSelector: z.string().default("os=talos") }).strict().optional(),
-        digitalocean: z.object({ sshKeys: z.array(z.string()).default([]) }).strict().optional(),
+      .strictObject({
+        hetzner: z.strictObject({ imageSelector: z.string().default("os=talos") }).optional(),
+        digitalocean: z.strictObject({ sshKeys: z.array(z.string()).default([]) }).optional(),
         /** `zone` defaults to the first zone of the region (`<region>-a`, or `-b` in us-east1 and europe-west1); `image` is the name of the Talos image uploaded to the project. */
-        gcp: z.object({ zone: z.string().optional(), image: z.string().optional() }).strict().optional(),
+        gcp: z.strictObject({ zone: z.string().optional(), image: z.string().optional() }).optional(),
       })
-      .strict()
       .default({}),
     /**
      * Where the tokens of this cluster are kept when its folder is linked to Infisical: the environment
      * of that project, such as staging. Each environment of an app (test, production) names its own, so
      * the tokens of one are never used on another. Without it, STARDUST_INFISICAL_ENV, or prod.
      */
-    credentials: z.object({
+    credentials: z.strictObject({
       infisical: z.string().regex(/^[a-z0-9-]{1,64}$/, "the slug of an environment of the Infisical project, such as staging or prod"),
-    }).strict().optional(),
+    }).optional(),
     /** Installed by `apply` after the machines; see Platform. */
     platform: Platform.optional(),
     /** Deployed by `apply` after the platform, and by the `apps` command alone. */
@@ -203,7 +202,7 @@ const SpecObject = z
      * keeps a copy in sync of the databases named, and `failover` makes this
      * cluster the main one when the other is lost.
      */
-    standby: z.object({
+    standby: z.strictObject({
       /** The spec of the main cluster, from the folder of this one. Deployed from the same place. */
       of: SpecPath,
       /**
@@ -216,7 +215,7 @@ const SpecObject = z
        * Who sends the visitors of the domains of the apps to the cluster that works.
        */
       traffic: Traffic.optional(),
-    }).strict().optional(),
+    }).optional(),
     /**
      * This cluster and another, in another cloud, run the same apps and hold
      * the same databases: one is the main cluster and the other stands by for
@@ -224,7 +223,7 @@ const SpecObject = z
      * neither says which is the main one: that is read from the clusters, so a
      * failover changes no file.
      */
-    pair: z.object({
+    pair: z.strictObject({
       /** The spec of the other cluster, from the folder of this one. Deployed from the same place. */
       with: SpecPath,
       /**
@@ -236,21 +235,20 @@ const SpecObject = z
       databases: z.array(DbName).default([]),
       /** As standby.traffic. */
       traffic: Traffic.optional(),
-    }).strict().optional(),
+    }).optional(),
     /**
      * Where the `monitor` command makes this cluster report the state of its
      * database replicas (monitor/): `cloudflare`, the default, or a witness
      * machine on a third provider, by the path to its spec (witness/).
      */
-    monitor: z.union([z.literal("cloudflare"), z.object({ witness: SpecPath }).strict()]).optional(),
+    monitor: z.union([z.literal("cloudflare"), z.strictObject({ witness: SpecPath })]).optional(),
     /**
      * The cache this cluster takes its Talos image from, by the path to its
      * spec (cache/): the machines boot from the image the cache keeps in the
      * account, instead of uploading one for this cluster.
      */
     cache: SpecPath.optional(),
-  })
-  .strict();
+  });
 
 function checkCache(spec: Raw, ctx: Ctx): void {
   if (spec.cache && spec.provider !== "digitalocean") issue(ctx, ["cache"], "a cache is only available on DigitalOcean for now");
@@ -382,6 +380,9 @@ export type App = NonNullable<Spec["apps"]>[number];
 
 export class SpecError extends Error {}
 
+/** A missing field says "Required", as zod 3 did, instead of "expected string, received undefined". */
+export const requiredError: z.core.$ZodErrorMap = (issue) => (issue.input === undefined ? "Required" : undefined);
+
 export function parseSpec(text: string): Spec {
   let raw: unknown;
   try {
@@ -389,7 +390,7 @@ export function parseSpec(text: string): Spec {
   } catch (err) {
     throw new SpecError(`Spec is not valid YAML: ${(err as Error).message}`);
   }
-  const result = SpecSchema.safeParse(raw);
+  const result = SpecSchema.safeParse(raw, { error: requiredError });
   if (!result.success) {
     const lines = result.error.issues.map((i) => `- ${i.path.join(".") || "(root)"}: ${i.message}`);
     throw new SpecError(`Invalid spec:\n${lines.join("\n")}`);

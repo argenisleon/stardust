@@ -36,6 +36,7 @@ test("rejects invalid specs with a readable message", () => {
     assert.match(err.message, /adminCidrs/);
     return true;
   });
+  assert.throws(() => parseSpec("name: a\nprovider: vultr\nregion: ewr\ncontrolPlane: {}"), /- adminCidrs: Required$/m, "a missing field says Required");
   assert.throws(() => parseSpec("name: a\nprovider: vultr\nregion: ewr\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { count: 2 }"), SpecError);
   assert.throws(() => parseSpec("name: a\nprovider: hetzner\nregion: nbg1\nadminCidrs: ['1.2.3.4/32']\ncontrolPlane: { provider: vultr }"), /controlPlane/, "provider is set per cluster, not per group");
   assert.throws(

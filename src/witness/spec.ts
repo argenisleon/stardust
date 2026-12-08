@@ -3,7 +3,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import { CATALOG } from "../catalog.js";
 import { pingKey } from "../monitor/check.js";
-import { Ipv4Cidr, Name, SpecError } from "../spec.js";
+import { Ipv4Cidr, Name, requiredError, SpecError } from "../spec.js";
 
 /**
  * The witness: a small machine in a provider where neither cluster is, which
@@ -21,8 +21,8 @@ export type WitnessProvider = (typeof WITNESS_PROVIDERS)[number];
 
 const HostName = z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as apps.example.com");
 
-const WitnessSchema = z.object({
-  witness: z.object({
+const WitnessSchema = z.strictObject({
+  witness: z.strictObject({
     name: Name,
     provider: z.enum(WITNESS_PROVIDERS),
     region: z.string().min(1),
@@ -36,7 +36,7 @@ const WitnessSchema = z.object({
      * clusters (traffic/witness.ts): `zone` holds the domains of the apps;
      * `nameserver` is the host name, outside the zone, that points to the witness.
      */
-    dns: z.object({ zone: HostName, nameserver: HostName }).strict().optional(),
+    dns: z.strictObject({ zone: HostName, nameserver: HostName }).optional(),
     /**
      * Keeps the metrics of the clusters that send them (platform.telemetry of
      * their specs) and shows them in Grafana (telemetry.ts): `disk` GiB of a
@@ -44,18 +44,18 @@ const WitnessSchema = z.object({
      * witness's channels when a node, volume, database or pod is in trouble
      * (alerts.ts), with these thresholds.
      */
-    telemetry: z.object({
+    telemetry: z.strictObject({
       disk: z.number().int().min(10).max(1000).default(20),
       retention: z.number().int().min(7).max(3650).default(30),
-      alerts: z.object({
+      alerts: z.strictObject({
         enabled: z.boolean().default(true),
         diskPercent: z.number().int().min(50).max(99).default(85),
         memoryPercent: z.number().int().min(50).max(99).default(90),
         restarts: z.number().int().min(1).max(100).default(3),
-      }).strict().default({}),
-    }).strict().optional(),
-  }).strict().refine((w) => !w.telemetry || w.provider === "digitalocean", { message: "telemetry is only available on DigitalOcean for now", path: ["telemetry"] }),
-}).strict();
+      }).prefault({}),
+    }).optional(),
+  }).refine((w) => !w.telemetry || w.provider === "digitalocean", { error: "telemetry is only available on DigitalOcean for now", path: ["telemetry"] }),
+});
 
 export type Witness = z.infer<typeof WitnessSchema>["witness"];
 
@@ -76,7 +76,7 @@ export function parseWitness(text: string): Witness {
   } catch (err) {
     throw new SpecError(`The witness spec is not valid YAML: ${(err as Error).message}`);
   }
-  const result = WitnessSchema.safeParse(raw);
+  const result = WitnessSchema.safeParse(raw, { error: requiredError });
   if (!result.success) {
     const lines = result.error.issues.map((i) => `- ${i.path.join(".") || "(root)"}: ${i.message}`);
     throw new SpecError(`Invalid witness spec:\n${lines.join("\n")}`);

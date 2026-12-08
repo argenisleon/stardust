@@ -3,7 +3,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { z } from "zod";
 import { CATALOG } from "../catalog.js";
-import { Name, SpecError } from "../spec.js";
+import { Name, requiredError, SpecError } from "../spec.js";
 
 /**
  * The cache: what a deployment downloads, kept in the provider's account while
@@ -22,8 +22,8 @@ import { Name, SpecError } from "../spec.js";
 const CACHE_PROVIDERS = ["digitalocean"] as const;
 const TalosVersion = z.string().regex(/^v\d+\.\d+\.\d+$/, "must be a Talos version such as v1.11.0");
 
-const CacheSchema = z.object({
-  cache: z.object({
+const CacheSchema = z.strictObject({
+  cache: z.strictObject({
     name: Name,
     provider: z.enum(CACHE_PROVIDERS),
     /** Where the image is kept: a cluster only boots from it in one of them. */
@@ -35,9 +35,9 @@ const CacheSchema = z.object({
      * clusters pull (registry.ts), on a volume of `disk` GiB, in the first of
      * `regions`. A volume can grow but not shrink.
      */
-    registry: z.object({ disk: z.number().int().min(10).max(1000).default(20) }).strict().optional(),
-  }).strict(),
-}).strict();
+    registry: z.strictObject({ disk: z.number().int().min(10).max(1000).default(20) }).optional(),
+  }),
+});
 
 /** `kind` tells it from a cluster and from a witness where one of the three is taken (credentials.ts). */
 export type Cache = z.infer<typeof CacheSchema>["cache"] & { kind: "cache" };
@@ -52,7 +52,7 @@ export function parseCache(text: string): Cache {
   } catch (err) {
     throw new SpecError(`The cache spec is not valid YAML: ${(err as Error).message}`);
   }
-  const result = CacheSchema.safeParse(raw);
+  const result = CacheSchema.safeParse(raw, { error: requiredError });
   if (!result.success) {
     const lines = result.error.issues.map((i) => `- ${i.path.join(".") || "(root)"}: ${i.message}`);
     throw new SpecError(`Invalid cache spec:\n${lines.join("\n")}`);

@@ -1,6 +1,6 @@
 import { downsizeCheck, instanceFor } from "./catalog.js";
 import { estimate, type Estimate } from "./cost.js";
-import { SIZES, SpecError, SpecSchema, type Size, type Spec } from "./spec.js";
+import { requiredError, SIZES, SpecError, SpecSchema, type Size, type Spec } from "./spec.js";
 
 export interface ScaleRequest {
   /** Pool name, or "controlPlane". */
@@ -75,7 +75,7 @@ export function scale(spec: Spec, req: ScaleRequest): ScaleResult {
 
   if (changes.length === 0) warnings.push("The spec already matches the request; nothing changes.");
 
-  const checked = SpecSchema.safeParse(next);
+  const checked = SpecSchema.safeParse(next, { error: requiredError });
   if (!checked.success) {
     throw new SpecError(`Scaling would produce an invalid spec: ${checked.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   }
