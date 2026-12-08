@@ -7,7 +7,7 @@ import { autoscalerManifests } from "../src/autoscaler.js";
 import { followedApps, imagePatch, syncApps, type Followed } from "../src/deployer.js";
 import { lint } from "../src/lint.js";
 import { authFromDockerConfig, dockerConfig, parseImage, resolveDigest } from "../src/registry.js";
-import { parseSpec } from "../src/spec.js";
+import { domainsOf, parseSpec } from "../src/spec.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const OTHER = `sha256:${"b".repeat(64)}`;
@@ -101,6 +101,30 @@ test("the deployment runs a digest and remembers the tag it follows; the domain 
   assert.equal(ingress.metadata.annotations["cert-manager.io/cluster-issuer"], "letsencrypt");
   assert.deepEqual(ingress.spec.tls[0].hosts, ["shop.example.com"]);
   assert.equal(ingress.spec.rules[0].http.paths[0].backend.service.port.number, find(items, "Service").spec.ports[0].port);
+});
+
+test("an app on several domains: every one routed to it and in its one certificate", () => {
+  const many = "  - { name: shop, image: ghcr.io/acme/shop, port: 3000, domains: [shop.example.com, www.shop.example.com, acme.example.org] }";
+  const app = spec(many).apps![0]!;
+  assert.deepEqual(domainsOf(app), ["shop.example.com", "www.shop.example.com", "acme.example.org"]);
+  assert.deepEqual(domainsOf(spec(shop).apps![0]!), ["shop.example.com"]);
+  assert.deepEqual(domainsOf(spec(worker).apps![0]!), []);
+  const ingress = find(appManifests(app, `ghcr.io/acme/shop@${DIGEST}`) as any[], "Ingress");
+  assert.deepEqual(ingress.spec.tls, [{ hosts: ["shop.example.com", "www.shop.example.com", "acme.example.org"], secretName: "shop-tls" }]);
+  assert.deepEqual(ingress.spec.rules.map((r: any) => r.host), ["shop.example.com", "www.shop.example.com", "acme.example.org"]);
+  for (const r of ingress.spec.rules) assert.equal(r.http.paths[0].backend.service.name, "shop");
+});
+
+test("the domains of an app: valid host names, each once in the spec, and domain or domains", () => {
+  const app = (extra: string, name = "shop") => `  - { name: ${name}, image: ghcr.io/acme/shop, port: 3000, ${extra} }`;
+  assert.throws(() => spec(app("domains: [shop.example.com, 'https://www.shop.example.com']")), /host name/);
+  assert.throws(() => spec(app("domains: [shop.example.com, www.shop.example.com, shop.example.com]")), /'shop\.example\.com' is listed twice/);
+  assert.throws(() => spec(`${app("domains: [shop.example.com, www.shop.example.com]")}\n${app("domain: www.shop.example.com", "blog")}`), /'www\.shop\.example\.com' is used by another app/);
+  assert.throws(() => spec(app("domain: shop.example.com, domains: [www.shop.example.com]")), /domain or domains, not both/);
+  assert.throws(() => spec(app("domains: []")), /domains/);
+  const hundredOne = Array.from({ length: 101 }, (_, i) => `d${i}.example.com`).join(", ");
+  assert.throws(() => spec(app(`domains: [${hundredOne}]`)), /at most 100 domains/);
+  assert.throws(() => spec("  - { name: jobs, image: ghcr.io/acme/shop, domains: [jobs.example.com] }"), /without port cannot have a domain/);
 });
 
 test("an app with one replica has no budget, so its node can drain, and says so", () => {

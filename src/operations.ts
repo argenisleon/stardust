@@ -1,7 +1,7 @@
 import { backupConfig, type BackupConfig } from "./backup.js";
 import * as engine from "./engine.js";
 import type { Kubectl } from "./ingress.js";
-import { SpecError, type Spec } from "./spec.js";
+import { domainsOf, SpecError, type Spec } from "./spec.js";
 
 /**
  * What the CLI and the MCP server share for a standby taking over (failover)
@@ -63,7 +63,7 @@ export async function runFailover(given: Spec, baseDir: string, log: Log): Promi
   const run = kubectlIn(dir);
   const { deployApps, registryAuthFor } = await import("./apps.js");
   const promoted = { ...last, standby: undefined };
-  const domains = (applied.apps ?? []).flatMap((a) => (a.domain ? [a.domain] : []));
+  const domains = (applied.apps ?? []).flatMap(domainsOf);
   const traffic = applied.standby?.traffic;
   return sb.failover(applied, run, { spec: main, run: kubectlIn(mainDir) }, {
     log,

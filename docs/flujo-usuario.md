@@ -119,7 +119,7 @@ Para que el equipo opere desde su propio agente sin tener las credenciales, el d
 
 Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambientes.md)). Cuando el usuario pide otro ambiente de un sistema que ya tiene spec, el agente:
 
-1. Pregunta el nombre, el dominio de cada app y, si usa Infisical, el ambiente de sus tokens.
+1. Pregunta el nombre, el dominio o los dominios de cada app y, si usa Infisical, el ambiente de sus tokens.
 2. Llama a `environment_new`, que escribe el spec nuevo y dice lo que queda por decidir.
 3. Repasa con el usuario los tamaños y cambia el archivo.
 4. Abre `app_secrets_edit` con `like`: la página lista cada variable que el otro ambiente tiene, para escribir su valor en este.

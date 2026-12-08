@@ -22,7 +22,7 @@ apps:
   - name: shop
     image: ghcr.io/your-user/shop    # in lowercase; follows the tag "latest"
     port: 3000
-    domain: shop.example.com         # point it to the IP of the load balancer
+    domain: shop.example.com         # point it to the IP of the load balancer; several: domains: [shop.example.com, www.shop.example.com]
     healthcheck: /health
     cpu: 250m                        # vertical scaling: what each replica gets
     memory: 256Mi

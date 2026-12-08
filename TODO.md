@@ -90,6 +90,5 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 
 Lo que hace falta para llevar a stardust una app de producción como las de Sevalla o Heroku:
 
-- **Varios dominios por app.** `domain` admite uno; una app con su dominio raíz, `www` y dominios de clientes necesita una lista, con un certificado para cada uno.
 - **El tráfico de un dominio raíz entre dos clústeres.** El DNS de los testigos solo sirve una subzona delegada, así que un dominio raíz solo puede ir con `traffic: cloudflare`, que no se ha probado (necesita Load Balancing de pago).
 - **IP de salida fija.** Las apps salen a internet por la IP de su nodo, que cambia con el autoscaler; una base de afuera (AWS RDS) solo se puede cerrar a los clústeres con una IP de salida que no cambie.

@@ -152,6 +152,23 @@ test("routesOf: both clusters must serve the same domains, from a pool that rece
   assert.throws(() => routesOf(main, {}, standby, lbs("192.0.2.2")), /not known yet/);
 });
 
+test("routesOf: every domain of every app goes to the main cluster and follows a failover", () => {
+  const many = (name: string, region: string, platform: string) => parseSpec(base(name, region, `${platform}
+apps:
+  - { name: web, image: ghcr.io/acme/shop:main, port: 8080, domains: [shop.example.com, www.shop.example.com, acme.example.org], healthcheck: /up }
+  - { name: blog, image: ghcr.io/acme/blog:main, port: 8080, domain: blog.example.com }`));
+  const a = many("a", "nyc3", "platform: { storage: true, postgres: [{ name: tienda, size: 5 }] }");
+  const b = many("b", "tor1", "platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda], traffic: cloudflare }");
+  const routes = routesOf(a, lbs("192.0.2.1"), b, lbs("192.0.2.2"));
+  assert.deepEqual(routes.domains, ["shop.example.com", "www.shop.example.com", "acme.example.org", "blog.example.com"]);
+  assert.deepEqual(routes.check, { host: "shop.example.com", path: "/up" }, "the main domain of the first app");
+  assert.deepEqual(routes.paths, { "shop.example.com": "/up", "www.shop.example.com": "/up", "acme.example.org": "/up", "blog.example.com": "/" });
+  // The main cluster lacks one domain of the app: refused, so no domain is left out of a failover.
+  const fewer = parseSpec(base("a", "nyc3", `platform: { storage: true, postgres: [{ name: tienda, size: 5 }] }
+apps: [{ name: web, image: ghcr.io/acme/shop:main, port: 8080, domains: [shop.example.com, www.shop.example.com] }, { name: blog, image: ghcr.io/acme/blog:main, port: 8080, domain: blog.example.com }]`));
+  assert.throws(() => routesOf(fewer, lbs("192.0.2.1"), b, lbs("192.0.2.2")), /no app for acme\.example\.org/);
+});
+
 /** Cloudflare's API, keeping what was created. */
 function cloudflareFake() {
   const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];

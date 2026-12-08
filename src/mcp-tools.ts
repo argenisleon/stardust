@@ -394,13 +394,13 @@ server.registerTool(
   "environment_new",
   {
     title: "New environment from another",
-    description: "Writes the spec of a new environment (production, when test exists; or the other way) as a copy of another's, with its own cluster name, in a folder of its own. Creates nothing in any provider and costs nothing: it only writes that file. Call it when the user wants another environment of a system that already has a spec, instead of copying the file by hand: it refuses what would make the two share a name, a folder, a domain or their tokens, and returns what is left to decide (sizes, secret variables, image tags, credentials). Before calling, ask the user the name, the domain of each app that has one and, if the folder is linked to Infisical, the environment of its tokens. Do not use it to change an environment that exists: edit its spec.",
+    description: "Writes the spec of a new environment (production, when test exists; or the other way) as a copy of another's, with its own cluster name, in a folder of its own. Creates nothing in any provider and costs nothing: it only writes that file. Call it when the user wants another environment of a system that already has a spec, instead of copying the file by hand: it refuses what would make the two share a name, a folder, a domain or their tokens, and returns what is left to decide (sizes, secret variables, image tags, credentials). Before calling, ask the user the name, the domain or domains of each app that has any and, if the folder is linked to Infisical, the environment of its tokens. Do not use it to change an environment that exists: edit its spec.",
     inputSchema: {
       specFile: z.string().describe("Path of the spec to copy from, such as test/stardust.yaml"),
       name: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Name of the new cluster, such as shop-prod"),
       folder: z.string().describe("Folder of the new spec, which must not be the one of specFile, such as prod. Its secrets files go in it"),
       infisicalEnvironment: z.string().optional().describe("Slug of the Infisical environment that holds the tokens of the new cluster and the variables of its apps, such as prod. Required when the spec to copy names one"),
-      domains: z.record(z.string(), z.string()).optional().describe("The domain of each app that has one in the spec to copy, by the name of the app: { web: shop.example.com }"),
+      domains: z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1)])).optional().describe("The domain or domains of each app that has any in the spec to copy, by the name of the app: { web: shop.example.com } or { web: [shop.example.com, www.shop.example.com] }. The new environment needs domains of its own (none of the copy's), but not as many: a test environment of an app with eleven domains can take one"),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },

@@ -42,5 +42,17 @@ export function lint(spec: Spec): Finding[] {
     findings.push({ level: "warning", message: "No worker nodes: workloads will be scheduled on the control plane." });
   }
   for (const message of appWarnings(spec)) findings.push({ level: "warning", message });
+  const cacheHint = noCacheHint(spec);
+  if (cacheHint) findings.push({ level: "warning", message: cacheHint });
   return findings;
+}
+
+/**
+ * A cluster of a pair or a standby is created more than once in its account (and
+ * again after a loss): on DigitalOcean, a cache spares each first apply the
+ * upload of the Talos image. The design skill once left it out of such a spec.
+ */
+function noCacheHint(spec: Spec): string | undefined {
+  if (spec.cache || spec.provider !== "digitalocean" || !(spec.pair || spec.standby)) return undefined;
+  return `No cache: as one of a pair or a standby, this cluster is created more than once in the account, and each first apply uploads the Talos image (2 to 5 minutes). A cache spec (cache: <file>, regions: [${spec.region}]) keeps it in the account for cents a month; see docs/cache.md.`;
 }

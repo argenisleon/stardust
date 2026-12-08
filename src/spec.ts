@@ -47,6 +47,14 @@ const Pool = z.strictObject({
   autoscale: z.strictObject(AutoscaleBounds).optional(),
 });
 
+const Host = z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as app.example.com");
+
+/** Names in one certificate of Let's Encrypt. */
+const MAX_DOMAINS = 100;
+
+/** The host names an app is published at, from `domain` or `domains`; the first is the main one. Empty when it is not published. */
+export const domainsOf = (app: { domain?: string; domains?: string[] }): string[] => app.domains ?? (app.domain ? [app.domain] : []);
+
 /**
  * An application the cluster runs from an image in GitHub's registry. With a
  * tag, the cluster follows it: a new image under that tag is deployed within a
@@ -68,8 +76,14 @@ const App = z.strictObject({
   command: z.array(z.string().min(1)).min(1).optional(),
   /** How long it may take to finish its work after it is told to stop (SIGTERM), before it is killed. */
   stopSeconds: z.number().int().min(1).max(3600).default(30),
-  /** Published at https://<domain> with a certificate. Without it, only the cluster reaches the application. */
-  domain: z.string().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/, "must be a host name such as app.example.com").optional(),
+  /** Published at https://<domain> with a certificate. Without it (or `domains`), only the cluster reaches the application. */
+  domain: Host.optional(),
+  /**
+   * Several host names instead of one `domain`, such as the apex, www and the
+   * domains of customers: each is routed to the app and all are in its one
+   * certificate. The first is the main one, where a single one is needed.
+   */
+  domains: z.array(Host).min(1).max(MAX_DOMAINS, `at most ${MAX_DOMAINS} domains per app: Let's Encrypt puts no more names in one certificate`).optional(),
   /** What each replica asks for. Memory is also its limit. */
   cpu: z.string().regex(/^([1-9]\d*m|[1-9]\d*|\d+\.\d+)$/, "must be CPU such as 250m or 1").default("100m"),
   memory: Memory.default("256Mi"),
@@ -273,16 +287,33 @@ function checkAppMetrics(app: NonNullable<Raw["apps"]>[number], i: number, ctx: 
   if (app.metrics?.enabled && app.port === undefined && app.metrics.port === undefined) issue(ctx, ["apps", i, "metrics", "port"], "an app without port needs metrics.port: where its metrics are served");
 }
 
+/** Why a domain of an app cannot be there: listed twice in it, or taken by another app. */
+const domainClash = (d: string, mine: Set<string>, seen: Set<string>): string | undefined =>
+  mine.has(d) ? `domain '${d}' is listed twice` : seen.has(d) ? `domain '${d}' is used by another app` : undefined;
+
+/** Each domain of an app once in the whole spec, and only on an app that listens. */
+function checkAppDomains(app: NonNullable<Raw["apps"]>[number], i: number, seen: Set<string>, ctx: Ctx): void {
+  const hosts = domainsOf(app);
+  const at = ["apps", i, app.domains ? "domains" : "domain"];
+  if (app.domain && app.domains) issue(ctx, ["apps", i, "domain"], "give domain or domains, not both: put every host name in domains");
+  if (app.port === undefined && hosts.length) issue(ctx, at, "an app without port cannot have a domain");
+  const mine = new Set<string>();
+  for (const d of hosts) {
+    const clash = domainClash(d, mine, seen);
+    if (clash) issue(ctx, at, clash);
+    mine.add(d);
+  }
+  for (const d of mine) seen.add(d);
+}
+
 function checkApps(spec: Raw, ctx: Ctx): void {
   const apps = new Set<string>();
   const domains = new Set<string>();
   (spec.apps ?? []).forEach((app, i) => {
     if (apps.has(app.name)) issue(ctx, ["apps", i, "name"], `duplicate app name '${app.name}'`);
     apps.add(app.name);
-    if (app.domain && domains.has(app.domain)) issue(ctx, ["apps", i, "domain"], `domain '${app.domain}' is used by another app`);
-    if (app.domain) domains.add(app.domain);
+    checkAppDomains(app, i, domains, ctx);
     if (app.replicas !== undefined && app.autoscale) issue(ctx, ["apps", i, "replicas"], "give replicas or autoscale, not both");
-    if (app.port === undefined && app.domain) issue(ctx, ["apps", i, "domain"], "an app without port cannot have a domain");
     if (app.port === undefined && app.healthcheck) issue(ctx, ["apps", i, "healthcheck"], "an app without port cannot have a healthcheck");
     checkAppMetrics(app, i, ctx);
     if (app.autoscale && app.autoscale.min > app.autoscale.max) issue(ctx, ["apps", i, "autoscale"], "min must not be greater than max");
@@ -329,6 +360,8 @@ function checkAppLinks(spec: Raw, ctx: Ctx): void {
   });
 }
 
+const hasDomain = (spec: Raw): boolean => (spec.apps ?? []).some((a) => domainsOf(a).length > 0);
+
 function checkStandby(spec: Raw, ctx: Ctx): void {
   const standby = spec.standby;
   if (!standby) return;
@@ -339,13 +372,11 @@ function checkStandby(spec: Raw, ctx: Ctx): void {
     if (standby.databases.indexOf(name) !== i) issue(ctx, ["standby", "databases", i], `'${name}' is listed twice`);
   });
   if (standby.databases.length && !platform?.storage) issue(ctx, ["standby"], "the copies of the databases need platform.storage: true for their disks");
-  if (standby.traffic && !(spec.apps ?? []).some((a) => a.domain)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
+  if (standby.traffic && !hasDomain(spec)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
 }
 
 /** The PostgreSQL and MySQL databases of the platform: the ones a pair can share. */
 const copiable = (platform: Raw["platform"]): Set<string> => new Set(platform ? [...platform.mysql, ...platform.postgres].map((d) => d.name) : []);
-
-const hasDomain = (spec: Raw): boolean => (spec.apps ?? []).some((a) => a.domain);
 
 function checkPair(spec: Raw, ctx: Ctx): void {
   const pair = spec.pair;

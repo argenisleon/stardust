@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diffEnvironments, newEnvironment } from "../src/environments.js";
+import { diffEnvironments, newEnvironment, runEnvironmentCommand } from "../src/environments.js";
 import { updateSecretsFile } from "../src/secrets.js";
 import { parseSpec } from "../src/spec.js";
 import { tempDir } from "./tmp.js";
@@ -65,6 +65,37 @@ test("a new environment is the same cluster with its own name, folder, domain an
   assert.match(text, /web \(ghcr\.io\/acme\/web:main\).*follow the same tag/);
   assert.match(text, /Databases start empty in 'shop-prod'/);
   assert.equal(readFileSync(source, "utf8"), TEST, "the source is not touched");
+});
+
+test("a new environment takes a list of domains for an app, and refuses keeping any of the copy's", async () => {
+  const { root, source } = await repository();
+  const { file, text } = await newEnvironment(source, { ...prod(root), domains: { web: ["shop.example.com", "www.shop.example.com"] } });
+  const spec = parseSpec(readFileSync(file, "utf8"));
+  assert.deepEqual(spec.apps![0]!.domains, ["shop.example.com", "www.shop.example.com"]);
+  assert.equal(spec.apps![0]!.domain, undefined, "domains replaces domain");
+  assert.match(text, /web answers at shop\.example\.com, www\.shop\.example\.com/);
+
+  // From that one with several, back to one: domain again; and none of the copy's may stay.
+  const o = { name: "shop-test2", folder: path.join(root, "test2"), infisicalEnvironment: "test2" };
+  await assert.rejects(newEnvironment(file, { ...o, domains: { web: ["t2.shop.example.com", "www.shop.example.com"] } }), /web \(www\.shop\.example\.com\) would keep the domain/);
+  await assert.rejects(newEnvironment(file, { ...o, domains: { web: [] } }), /Give the domain of web \(shop\.example\.com, www\.shop\.example\.com in 'shop-prod'\)/);
+  const back = await newEnvironment(file, { ...o, domains: { web: "t2.shop.example.com" } });
+  const one = parseSpec(readFileSync(back.file, "utf8")).apps![0]!;
+  assert.deepEqual([one.domain, one.domains], ["t2.shop.example.com", undefined]);
+});
+
+test("env-new takes several domains of an app, with commas or --domain repeated", async () => {
+  const { root, source } = await repository();
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const folder = path.join(root, "prod");
+    await runEnvironmentCommand("env-new", source, [], { name: "shop-prod", folder, "infisical-env": "prod", domain: ["web=shop.example.com,www.shop.example.com", "web=acme.example.org"] });
+    assert.deepEqual(parseSpec(readFileSync(path.join(folder, "stardust.yaml"), "utf8")).apps![0]!.domains, ["shop.example.com", "www.shop.example.com", "acme.example.org"]);
+  } finally {
+    console.log = log;
+  }
+  await assert.rejects(runEnvironmentCommand("env-new", source, [], { name: "x", folder: path.join(root, "x"), "infisical-env": "x", domain: ["shop.example.com"] }), /--domain must be <app>=<domain>/);
 });
 
 test("it refuses what would make two environments share something", async () => {

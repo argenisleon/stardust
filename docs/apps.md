@@ -35,6 +35,7 @@ apps:
 | `command` | Sustituye el `CMD` de la imagen, como en Docker Compose; el `ENTRYPOINT` se sigue ejecutando | El `CMD` de la imagen |
 | `stopSeconds` | Segundos para terminar su trabajo después de recibir la orden de apagarse (SIGTERM) | 30 |
 | `domain` | Publica la app en `https://<domain>` con certificado de Let's Encrypt | Solo se alcanza desde dentro del clúster |
+| `domains` | En lugar de `domain`: una lista de dominios, todos con la app y en un mismo certificado ([varios dominios](#varios-dominios)) | Solo se alcanza desde dentro del clúster |
 | `healthcheck` | Ruta que responde 200 cuando la réplica puede atender | Cuenta como lista en cuanto abre el puerto |
 | `metrics` | Sus métricas propias, en formato Prometheus, para la [telemetría](telemetria.md): `{}` las lee en su `port` y `/metrics`; `{ port, path }` en otro puerto o ruta (una app sin `port` lo necesita); `{ enabled: false }` no las lee aunque tenga un puerto llamado `metrics` | Solo se leen si algún puerto del contenedor se llama `metrics` |
 | `cpu`, `memory` | Lo que pide cada réplica. La memoria es también su límite | `100m` y `256Mi` |
@@ -45,6 +46,42 @@ apps:
 Use `replicas` o `autoscale`, no los dos. Se admiten imágenes de `ghcr.io` (públicas o privadas, con el token de [requirements](tokens.md)) e imágenes **públicas** de Docker Hub, escritas completas: `docker.io/library/nginx:1.29`, `docker.io/valkey/valkey:9.2`. El token de ghcr.io nunca se envía a Docker Hub. Los nodos descargan de Docker Hub sin cuenta, con su límite de descargas por dirección; para la imagen propia de una app, mejor ghcr.io.
 
 El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30443, como en [`examples/digitalocean-apps.yaml`](../examples/digitalocean-apps.yaml).
+
+### Varios dominios
+
+Una app puede responder en varios dominios, por ejemplo el dominio raíz, `www` y los de sus clientes. En lugar de `domain`, escriba `domains` con la lista:
+
+```yaml
+apps:
+  - name: tienda
+    image: ghcr.io/su-usuario/tienda
+    port: 3000
+    domains: [tienda.com, www.tienda.com, tienda.cliente-a.com, tienda.cliente-b.com]
+```
+
+- Cada dominio va a la app, y **todos van en un solo certificado** de Let's Encrypt (el secreto `<app>-tls`).
+- El primero es el principal: el balanceador de tráfico de un `standby` o una pareja comprueba el clúster con él. En lo demás, el orden da igual.
+- `domain: x` es lo mismo que `domains: [x]`, y sigue funcionando. No se pueden poner los dos en la misma app.
+- Un dominio no puede repetirse en la lista ni estar en dos apps. Cada uno es un nombre de host en minúsculas, sin `https://`.
+- Con `standby` o `pair` y `traffic`, **todos** los dominios de todas las apps van al clúster principal y cambian juntos en un `failover`; los dos clústeres deben servir los mismos. Con el DNS de los testigos, además, todos deben estar dentro de su zona: un dominio de un cliente en otra zona solo puede ir con `traffic: cloudflare`, que crea un balanceador por dominio.
+
+**Límites de Let's Encrypt** (dígaselos al usuario antes de cambiar la lista):
+
+| Límite | Valor | Qué significa aquí |
+|---|---|---|
+| Nombres por certificado | 100 | `domains` admite como máximo 100 |
+| Certificados nuevos por dominio registrado | 50 cada 7 días | `tienda.com` y `www.tienda.com` cuentan para `tienda.com` |
+| Certificados con exactamente los mismos nombres | 5 cada 7 días | Volver a crear el clúster muchas veces, o quitar y volver a poner la misma lista, lo agota |
+| Validaciones fallidas por nombre y cuenta | 5 por hora | Un dominio que no apunta al clúster falla en cada intento de cert-manager |
+| Pedidos nuevos por cuenta | 300 cada 3 horas | No se alcanza con unas pocas apps |
+
+Como el certificado es uno, **basta con que un dominio no apunte todavía al balanceador para que falle el certificado de toda la app**: Let's Encrypt valida cada nombre por HTTP y no emite el certificado si uno falla. Si la app ya tenía uno, se sigue sirviendo el anterior, que no incluye los dominios nuevos. Por eso:
+
+- Apunte el DNS de cada dominio nuevo a la IP del balanceador **antes** de añadirlo a la lista.
+- Cada cambio de la lista pide un certificado nuevo con todos los nombres: agrupe los cambios en lugar de añadir los dominios de uno en uno muchas veces a la semana.
+- Si un cliente deja de apuntar su dominio al clúster, quítelo de la lista: en la siguiente renovación haría fallar el certificado de todos.
+
+**Sin probar en una nube todavía** (solo tests): el certificado con varios nombres, un dominio que no apunta al clúster, añadir y quitar dominios, y los de un suplente ([pruebas](pruebas.md#sin-probar-todavía)).
 
 ## Construir la imagen
 
@@ -111,13 +148,13 @@ bun run cli -- apps stardust.yaml --email usted@dominio.com --yes
 ```
 
 - Comprueba que todas las imágenes existen antes de cambiar las apps.
-- Si alguna app tiene `domain`, instala Traefik y cert-manager. El correo es opcional y se envía a Let's Encrypt; páselo cada vez, porque sin él se quita.
+- Si alguna app tiene `domain` o `domains`, instala Traefik y cert-manager. El correo es opcional y se envía a Let's Encrypt; páselo cada vez, porque sin él se quita.
 - Instala el desplegador y crea las apps en `stardust-apps`.
 - **Borra las apps que ya no están en el archivo**, también al quitar la sección `apps` entera. `apps` sin `--yes` las nombra antes; `apply` no avisa.
 - Si `apply` cambia las máquinas pero las apps fallan (por ejemplo, una imagen que aún no existe), lo dice y termina con error; corríjalo y ejecute `apps --yes`.
 - `rollout` no toca las apps.
 
-Apunte el dominio a la IP del balanceador.
+Apunte el dominio (o cada uno de `domains`) a la IP del balanceador.
 
 Si la red pierde conexiones con la API del clúster, `kubectl` y las órdenes de OpenTofu que no cambian máquinas lo intentan hasta 5 veces en unos 40 s.
 
@@ -200,7 +237,7 @@ Ponga en `image` la etiqueta del commit (`ghcr.io/su-usuario/tienda:<commit>`) y
 ## Qué crea por cada app
 
 - **Deployment:** sustituye las réplicas de una en una sin bajar de las que había y las reparte entre nodos. Con `port`, cada una sigue atendiendo 10 s después de recibir la orden de apagarse, y luego tiene `stopSeconds` para terminar.
-- **Service**, e **Ingress** con certificado si hay `domain`.
+- **Service**, e **Ingress** con un certificado si hay `domain` o `domains` (una regla por dominio y todos en el mismo certificado).
 - **HorizontalPodAutoscaler** si hay `autoscale`.
 - **PodDisruptionBudget** con 2 réplicas o más, para que vaciar un nodo no las quite todas a la vez.
 

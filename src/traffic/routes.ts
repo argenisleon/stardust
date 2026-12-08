@@ -1,5 +1,5 @@
 import { INGRESS } from "../ingress.js";
-import { SpecError, type Spec } from "../spec.js";
+import { domainsOf, SpecError, type Spec } from "../spec.js";
 
 /**
  * Where visitors of each domain go: the main cluster, and the one that stands
@@ -33,16 +33,17 @@ export function siteOf(spec: Spec, addresses: Record<string, string>): Site {
 
 /** The domains the standby cluster serves, which the main one must serve too. */
 export function routesOf(main: Spec, mainAddresses: Record<string, string>, standby: Spec, standbyAddresses: Record<string, string>): Routes {
-  const apps = (standby.apps ?? []).filter((a) => a.domain);
-  const domains = apps.map((a) => a.domain!);
-  const served = new Set((main.apps ?? []).map((a) => a.domain).filter(Boolean));
+  const apps = (standby.apps ?? []).filter((a) => domainsOf(a).length > 0);
+  // Every domain of every app, not only the main one of each: all of them must follow a failover.
+  const domains = apps.flatMap(domainsOf);
+  const served = new Set((main.apps ?? []).flatMap(domainsOf));
   const missing = domains.filter((d) => !served.has(d));
   if (missing.length) throw new SpecError(`Cluster '${main.name}' has no app for ${missing.join(", ")}: both clusters must serve the same domains.`);
   const first = apps[0]!;
   return {
     domains,
-    check: { host: first.domain!, path: first.healthcheck ?? "/" },
-    paths: Object.fromEntries(apps.map((a) => [a.domain!, a.healthcheck ?? "/"])),
+    check: { host: domainsOf(first)[0]!, path: first.healthcheck ?? "/" },
+    paths: Object.fromEntries(apps.flatMap((a) => domainsOf(a).map((d) => [d, a.healthcheck ?? "/"]))),
     main: siteOf(main, mainAddresses),
     standby: siteOf(standby, standbyAddresses),
   };
