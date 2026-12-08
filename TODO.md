@@ -46,8 +46,8 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
   - **Los manifiestos** de cert-manager, CloudNativePG y el plugin, guardados en la cache en vez de leerlos de GitHub en cada `apply`.
   - **Otras nubes:** en Vultr es una ISO y en Google Cloud la imagen ya se sube una vez por fuera.
 - **El balanceador:** medido el 2026-12-08, OpenTofu lo espera 1 min 40 s, y los nodos quedan arrancados (`bootstrap`) unos 35 s después de crearse. No esperarlo ahorraría como mucho 1 minuto, y solo con balanceador, a cambio de partir el `apply` de OpenTofu en dos (`-exclude`) con el estado a medio mover al clúster. Por ahora no compensa; el camino más largo es PostgreSQL (3 min 32 s).
-- **PostgreSQL más corto:** su primera copia completa está dentro de los 2 min 21 s de la base. Es la decisión de abajo.
-- **Sin decidir:** no esperar la primera copia completa de PostgreSQL antes de desplegar las apps (la base estaría unos minutos sin copia restaurable), y crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
+- **PostgreSQL más corto:** casi todo es crear la base con sus 2 instancias. No esperar su primera copia completa se probó el 2026-12-08 y se descartó: la copia de una base nueva tardó 11 s (el `apply` bajó solo 16 s), no compensa dejarla sin copia restaurable.
+- **Sin decidir:** crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
 - **Vultr y Google Cloud:** las máquinas tardan más del doble que en DigitalOcean (4 min 41 s y 5 min 32 s contra 1 min 50 s). En Vultr, una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar.
 
 ## Menos pasos en los paneles

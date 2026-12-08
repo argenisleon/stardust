@@ -101,6 +101,8 @@ El mismo clúster (`nyc3`, 1 nodo de control y 2 de trabajo `small`, un balancea
 
 Ahora el camino más largo es el de PostgreSQL: cert-manager (30 s), el operador (21 s), el plugin (20 s) y la base con su primera copia (2 min 21 s). Todo lo demás cabe a su lado.
 
+Se probó también no esperar la primera copia completa de una base nueva: la copia tardó solo **11 s** (casi todo el paso es crear la base con sus 2 instancias) y el total dentro del clúster bajó de 3 min 52 s a 3 min 36 s. No compensa dejar la base sin copia restaurable: se descartó y `apply` la sigue esperando.
+
 El primer intento encontró dos fallos que los tests no veían, ya arreglados:
 
 - **Dos pasos creaban a la vez el namespace de las bases** y uno fallaba con `AlreadyExists`: `kubectl apply` lee y después crea. Ahora un `apply` que choca así se repite.
