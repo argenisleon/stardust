@@ -129,6 +129,17 @@ Probado el 7 de diciembre de 2026 en `ewr`, con un nodo de control y uno de trab
 | Con la opción: 4 imágenes mayores (Python, Node, Go, PostgreSQL) y `halt` 3 s después de la última | Las 4 funcionaron al volver |
 | **Sin la opción**, mismo nodo: otras 4 imágenes y `halt` 3 s después | **Las 4 también funcionaron** |
 
-Es decir: **no se pudo reproducir la corrupción, así que no está demostrado que la opción la evite.** Las dos corrupciones vistas fueron en otras condiciones: una en las imágenes del propio Talos (etcd y kubelet, que esta opción no cubre) al reiniciar por la ISO justo tras instalar, y otra en `mia`, en nodos de control. Tampoco se comprobó si la opción estaba activa en las dos primeras rondas: el archivo suelto no se ve desde un pod, y la configuración combinada, donde sí aparece, se miró después. Queda como protección razonable; la causa sigue sin confirmar.
+Repetido el mismo día en `mia`, donde apareció una de las corrupciones, con dos clústeres a la vez: uno con la opción y otro sin ella.
+
+| Paso, en los dos clústeres | Con la opción | Sin la opción |
+|---|---|---|
+| 4 imágenes y `halt` entre 16 y 53 s después | 4 de 4 bien | 4 de 4 bien |
+| 4 imágenes mayores y `halt` 2 s después de la última | 4 de 4 bien | 4 de 4 bien |
+| 8 imágenes en el nodo de control y su ISO desconectada 9 s después | 7 de 7 bien | 7 de 7 bien |
+| El servidor reiniciado (`reboot`) a los 5 s de empezar 4 descargas | 3 de 3 bien | 3 de 3 bien |
+
+En las dos últimas filas una imagen no cuenta, igual en los dos clústeres: un error de comillas en el comando de Python, y una etiqueta de Java que no existe.
+
+Es decir: **en 4 intentos y 2 regiones la corrupción no se reprodujo, ni con la opción ni sin ella, así que no está demostrado que la opción la evite ni cuál es la causa.** Lo visto en los dos incidentes (`exec format error` en etcd y kubelet tras desconectar la ISO recién instalado un clúster; código 139 en `csi-attacher` en dos nodos de control de `mia`) sigue sin explicación. Tampoco se comprobó si la opción estaba activa en las dos primeras rondas de `ewr`: el archivo suelto no se ve desde un pod, y la configuración combinada, donde sí aparece, se miró después. La opción queda como protección razonable y barata.
 
 **Sin probar todavía:** la copia diaria programada de una base creada en Vultr (se probó la copia pedida a mano), el `rollout` de los nodos de control, que el balanceador del API rechace otras direcciones, y las regiones `sao`, `scl`, `mex`, `fra` y `ams`.
