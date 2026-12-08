@@ -172,6 +172,24 @@ El suplente completo, con `failover` y el DNS de un testigo, se probó el 8 de d
 - `check` falló justo después con "Google does not accept this key": una clave nueva tarda unos segundos en valer. Arreglado: `gcp_setup` espera hasta que Google acepta cada clave.
 - `apply`: 13 recursos en 1 min 55 s, sin ningún error de permisos; los 2 nodos en `Ready` 1 minuto después. `destroy`: 13 recursos en 56 s. No quedó nada.
 
+### Desplegar sin esperar al balanceador de la API
+
+**2026-12-08.** Un clúster con 3 nodos de control (`gha`: 3 de control y 2 `web`, con balanceador de la API y del grupo) tardaba en `apply` **5 min 49 s**. Medido con un vigilante que anotaba cada hito:
+
+| Hito | Segundos desde el inicio |
+|---|---|
+| OpenTofu termina | 219 |
+| La API responde directamente en un nodo de control | 221 |
+| Los 5 nodos en `Ready` | 330 |
+| La API responde por el balanceador global de Google | 346 |
+
+Los nodos no necesitan el balanceador (se hablan por la red privada), pero `apply` usaba la dirección del balanceador y lo esperó 2 minutos. Ahora, mientras no responde, `apply` habla con un nodo de control directamente (en el puerto 6443, abierto a `adminCidrs`; el certificado de la API nombra su dirección) y deja una marca. Al terminar, si el balanceador ya responde, lo vuelve a poner en el kubeconfig; si no, lo dice, y el siguiente `plan` o `apply` lo pone.
+
+- Con el cambio, el mismo `apply`: **3 min 22 s**, terminando en cuanto termina OpenTofu. Avisó que el kubeconfig apuntaba a un nodo; un `plan` posterior, con el balanceador ya respondiendo, lo volvió a poner y quitó la marca.
+- El primer intento perdió 80 s: cada prueba del balanceador pasaba por los reintentos de `kubectl`. Ahora es un solo intento.
+- `destroy` funcionó con el kubeconfig apuntando al nodo. No quedó nada.
+- En un clúster con plataforma o apps, lo de dentro dura más que la espera del balanceador, así que al terminar ya responde.
+
 ## Lo más incierto
 
 - **Red por defecto.** Se usa la red `default` del proyecto. Si su organización la eliminó, el despliegue falla.

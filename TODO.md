@@ -57,7 +57,7 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
 - **El balanceador:** medido el 2026-12-08, OpenTofu lo espera 1 min 40 s, y los nodos quedan arrancados (`bootstrap`) unos 35 s después de crearse. No esperarlo ahorraría como mucho 1 minuto, y solo con balanceador, a cambio de partir el `apply` de OpenTofu en dos (`-exclude`) con el estado a medio mover al clúster. Por ahora no compensa; el camino más largo es PostgreSQL (3 min 32 s).
 - **PostgreSQL más corto:** casi todo es crear la base con sus 2 instancias. No esperar su primera copia completa se probó el 2026-12-08 y se descartó: la copia de una base nueva tardó 11 s (el `apply` bajó solo 16 s), no compensa dejarla sin copia restaurable.
 - **Sin decidir:** crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
-- **Vultr y Google Cloud:** las máquinas tardan más del doble que en DigitalOcean (4 min 41 s y 5 min 32 s contra 1 min 50 s). En Vultr, una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar.
+- **Vultr:** las máquinas tardan 4 min 41 s contra 1 min 50 s en DigitalOcean; una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar. En Google Cloud, con 3 nodos de control, `apply` ya no espera al balanceador de la API (de 5 min 49 s a 3 min 22 s); queda la creación del servicio *backend* del balanceador (1 min 24 s a 1 min 54 s), que solo empieza tras las máquinas.
 
 ## Menos pasos en los paneles
 
