@@ -234,3 +234,22 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   assert.equal(own.status, "ok");
   assert.match(own.detail, /its control plane uses/);
 });
+
+test("Google Cloud: the autoscaler updates the firewall rules, but is not asked to create or delete them", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = (who: string) => JSON.stringify({ type: "service_account", client_email: `${who}@p.iam.gserviceaccount.com`, private_key: privateKey.export({ type: "pkcs8", format: "pem" }), project_id: "p" });
+  const lists: string[][] = [];
+  const google = provider((url, init) => {
+    if (url.includes("oauth2")) return { status: 200, body: { access_token: "at" } };
+    const permissions = JSON.parse(String(init!.body)).permissions as string[];
+    lists.push(permissions);
+    return { status: 200, body: { permissions } };
+  });
+  const s = spec("gcp");
+  s.pools[0]!.autoscale = { min: 2, max: 3 };
+  const results = await checkCredentials(s, { GOOGLE_CREDENTIALS: key("deploy"), STARDUST_AUTOSCALER_TOKEN: key("auto"), GOOGLE_PROJECT: "p" }, google.fetchFn);
+  assert.equal(results.find((r) => r.name === "STARDUST_AUTOSCALER_TOKEN")!.status, "ok");
+  const autoscaler = lists.find((l) => !l.includes("compute.firewalls.create"))!;
+  for (const p of ["compute.firewalls.update", "compute.networks.updatePolicy", "compute.addresses.create", "compute.instances.create"]) assert.ok(autoscaler.includes(p), p);
+  assert.ok(!autoscaler.includes("compute.firewalls.delete"));
+});

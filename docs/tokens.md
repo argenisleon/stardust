@@ -204,7 +204,13 @@ Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccoun
 |---|---|
 | `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin`, y `roles/compute.loadBalancerAdmin` si el spec tiene balanceador |
 | `STARDUST_CSI_TOKEN` | Otra cuenta de servicio con `roles/compute.storageAdmin` (crea, amplía y borra discos) y `roles/compute.instanceAdmin.v1` (los conecta a las máquinas; sin él, `check` dice que faltan `compute.instances.attachDisk` y `detachDisk`) |
-| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.securityAdmin` (las reglas de firewall listan la dirección de cada nodo) y `roles/compute.viewer` |
+| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.viewer` y el rol a medida `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (las reglas de firewall listan la dirección de cada nodo) |
+
+**El rol a medida** `stardustFirewallRules` tiene solo `compute.firewalls.update` y `compute.networks.updatePolicy` (Google pide el segundo para cambiar una regla; medido el 8 de diciembre de 2026). Deja al autoscaler cambiar las direcciones de las reglas, pero no crear ni borrar firewalls, como sí permitía `roles/compute.securityAdmin`, que usaba antes. Se crea una vez por proyecto:
+
+```sh
+gcloud iam roles create stardustFirewallRules --project PROYECTO --title "stardust firewall rules"   --permissions compute.firewalls.update,compute.networks.updatePolicy --stage GA
+```
 
 `GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
 

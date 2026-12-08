@@ -218,11 +218,23 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
   }),
   gcp: () => ({
     // Measured on Google Cloud on 2026-12-07: every node has a reserved address, which instanceAdmin cannot create,
-    // and the firewall rules list every node's address, so a node added or removed updates them.
-    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.publicIpAdmin", "roles/compute.securityAdmin", "roles/compute.viewer"],
+    // and the firewall rules list every node's address, so a node added or removed updates them. On 2026-12-08 a
+    // custom role replaced roles/compute.securityAdmin, which also creates and deletes firewalls.
+    permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.publicIpAdmin", "roles/compute.viewer", GCP_FIREWALL_ROLE.name],
     create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
-    note: "The JSON key of another service account, with only these roles: it creates machines and their addresses, updates the firewall rules to let them in, and reads the rest.",
+    note: `The JSON key of another service account, with only these roles: it creates machines and their addresses, updates the firewall rules to let them in, and reads the rest. ${GCP_FIREWALL_ROLE.name} is a custom role of the project with only ${GCP_FIREWALL_ROLE.permissions.join(" and ")}: it cannot create or delete firewalls.`,
   }),
+};
+
+/**
+ * The custom role that lets the autoscaler change the addresses in the firewall rules of the cluster and nothing
+ * else (measured on 2026-12-08: updating a rule also asks for updatePolicy on the network).
+ */
+export const GCP_FIREWALL_ROLE = {
+  id: "stardustFirewallRules",
+  name: "projects/GOOGLE_PROJECT/roles/stardustFirewallRules",
+  title: "stardust firewall rules",
+  permissions: ["compute.firewalls.update", "compute.networks.updatePolicy"],
 };
 
 function autoscalerCredential(d: Deploy): Requirement {

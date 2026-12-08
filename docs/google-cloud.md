@@ -141,6 +141,15 @@ Sin probar en Google: un suplente completo con `failover` y DNS, otras regiones 
 - Tras destruir `gt6` y sus discos (1 min 39 s), `postgres-promote` en `gt7` tardó 66 s; la base tenía las 500 filas y aceptó escrituras.
 - `destroy` de los dos, con sus discos: no quedó nada.
 
+### Autoscaler con un rol a medida en vez de `securityAdmin`
+
+**2026-12-08**, con el agente 0.1.18. Antes el autoscaler tenía `roles/compute.securityAdmin` solo para cambiar las direcciones de las reglas de firewall, pero ese rol también deja crear y borrar cualquier firewall del proyecto.
+
+- **Medido con una regla de prueba** y la clave del autoscaler: con un rol a medida que solo tenía `compute.firewalls.update`, Google se negó a cambiar la regla: pide también `compute.networks.updatePolicy` sobre la red. Con los dos, la cambió, y se negó a crear otra regla y a borrar esa (403 en `compute.firewalls.create` y `compute.firewalls.delete`). Google tardó unos 2 minutos en aplicar cada cambio de roles.
+- **Autoescalado real** (`gt3`: 1 nodo de control, pool `web` de 1 a 2 detrás de un balanceador), con el rol a medida (`stardustFirewallRules`) en lugar de `securityAdmin`: con 3 pods que no cabían, `gt3-web-2` quedó en `Ready` a los **87 s**, al primer intento, y las reglas pasaron a tener su dirección. Sin carga, se quitó a los 13 min 14 s (10 de ellos, la espera de Cluster Autoscaler): la máquina, su dirección y su nodo de Kubernetes se borraron y las reglas volvieron a 2 direcciones. Ningún 403 en el registro del autoscaler.
+- `check` ya no pide al autoscaler crear ni borrar firewalls, solo actualizarlos.
+- `destroy` borró los 20 recursos; no quedó nada.
+
 ## Lo más incierto
 
 - **Red por defecto.** Se usa la red `default` del proyecto. Si su organización la eliminó, el despliegue falla.

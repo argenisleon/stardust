@@ -43,7 +43,6 @@ Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el
 
 ## Google Cloud, tras la primera prueba (2026-12-07)
 
-- **Autoscaler con menos permisos:** hoy necesita `roles/compute.securityAdmin` solo para actualizar las reglas de firewall, que listan la IP pública de cada nodo; ese rol también deja crear y borrar firewalls. Opciones: un rol a medida con `compute.firewalls.get/update` y `compute.networks.updatePolicy`, o que las reglas usen la etiqueta del clúster en vez de las IPs (si el agente llega a los nodos por la red privada).
 - **Despliegue sin balanceador:** las direcciones de los nodos piden `roles/compute.loadBalancerAdmin`; bastaría `roles/compute.publicIpAdmin`. Medirlo en una prueba.
 - **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-csi`), o solo sus claves. La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
 

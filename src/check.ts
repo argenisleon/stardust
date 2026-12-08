@@ -131,8 +131,12 @@ async function checkVultrVolumes(token: string, request: Fetch): Promise<CheckRe
 }
 
 // Each node has its own reserved address, and the firewall rules list every node's address, so the autoscaler
-// creates addresses and updates the rules too (seen on 2026-12-07).
-const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group", "google_compute_address", "google_compute_firewall"];
+// creates addresses and updates the rules too (seen on 2026-12-07), without creating or deleting rules.
+const AUTOSCALER_CHANGES = ["google_compute_instance", "google_compute_instance_group", "google_compute_address"];
+const AUTOSCALER_UPDATES = ["google_compute_firewall"];
+const autoscalerAsks = (resource: string, permission: string) =>
+  AUTOSCALER_CHANGES.includes(resource) || permission.endsWith(".get") ||
+  (AUTOSCALER_UPDATES.includes(resource) && !/\.(create|delete)$/.test(permission));
 
 /** The autoscaler token is kept in the cluster: its own, and nothing beyond what it needs. */
 async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[], request: Fetch): Promise<CheckResult> {
@@ -149,7 +153,7 @@ async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[],
       return refusedHere(own) ? keptInCluster(AUTOSCALER_TOKEN) : own;
     }
     case "gcp":
-      return checkGoogle(AUTOSCALER_TOKEN, token, spec, env, request, (r) => !AUTOSCALER_CHANGES.includes(r));
+      return checkGoogle(AUTOSCALER_TOKEN, token, spec, env, request, autoscalerAsks);
   }
 }
 
@@ -206,10 +210,10 @@ const GCP_PERMISSIONS: Record<string, string[]> = {
   google_compute_target_tcp_proxy: ["compute.targetTcpProxies.create", "compute.targetTcpProxies.get", "compute.targetTcpProxies.delete", "compute.targetTcpProxies.use"],
 };
 
-/** `onlyRead`: resources whose permissions are only read (the autoscaler reads them, never changes them). */
-function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, request: Fetch, onlyRead: (resource: string) => boolean = () => false): Promise<CheckResult> {
+/** `asks`: whether the token needs a permission of a resource (the autoscaler only reads most of them). */
+function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, request: Fetch, asks: (resource: string, permission: string) => boolean = () => true): Promise<CheckResult> {
   const resources = Object.keys(compile(spec).resource ?? {});
-  const wanted = [...new Set(resources.flatMap((r) => (GCP_PERMISSIONS[r] ?? []).filter((p) => !onlyRead(r) || p.endsWith(".get"))))];
+  const wanted = [...new Set(resources.flatMap((r) => (GCP_PERMISSIONS[r] ?? []).filter((p) => asks(r, p))))];
   return checkGooglePermissions(name, keyText, wanted, env, request);
 }
 
