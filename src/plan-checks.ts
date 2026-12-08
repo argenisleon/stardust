@@ -47,3 +47,25 @@ export async function checkBeforePlan(spec: Spec, skip: boolean | undefined, env
 
 /** What the cluster of the spec costs each month, for the plan. */
 export const costLines = (spec: Spec): string[] => ["Monthly cost of this cluster once applied:", formatEstimate(estimate(spec))];
+
+/**
+ * A plan, as the command line and the MCP tool both make it. What would stop apply (a credential, what the platform
+ * needs, a cache without its image) stops here, before anything is planned.
+ */
+export async function planCluster(spec: Spec, baseDir: string, skipCheck?: boolean) {
+  const engine = await import("./engine.js");
+  const pair = await import("./pair.js");
+  const dir = engine.workdir(spec);
+  const checks = await checkBeforePlan(spec, skipCheck);
+  // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
+  const role = await pair.planRole(spec, baseDir);
+  (await import("./platform.js")).platformNeeds(role.spec);
+  const { describeClusterSteps } = await import("./cluster-steps.js");
+  const steps = [...role.lines, ...describeClusterSteps(role.spec, await engine.loadApplied(dir))];
+  // The cache it names must keep its image where its machines are.
+  const cache = await (await import("./cache/index.js")).useCache(spec, baseDir, dir);
+  if (cache) steps.unshift(cache);
+  // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+  const summary = await engine.plan(await pair.openToPeer(spec, baseDir), dir);
+  return { summary, steps, checks: [...checks, ...costLines(spec)] };
+}

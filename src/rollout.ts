@@ -481,7 +481,7 @@ export async function runRollout(plan: RolloutPlan, target: Spec, dir: string, r
 }
 
 /** Plans the rollout from the deployed cluster to `target`, with the nodes the autoscaler currently has. */
-export async function previewRollout(target: Spec, dir: string, opts: RolloutOptions = {}): Promise<{ current: Spec; plan: RolloutPlan }> {
+async function previewRollout(target: Spec, dir: string, opts: RolloutOptions = {}): Promise<{ current: Spec; plan: RolloutPlan }> {
   const current = await engine.loadApplied(dir);
   if (!current) throw new RolloutError(`Cluster '${target.name}' has not been deployed from this directory; use plan and apply for the first deployment.`);
   let members = {};
@@ -490,6 +490,16 @@ export async function previewRollout(target: Spec, dir: string, opts: RolloutOpt
     members = await engine.loadMembers(current, dir);
   }
   return { current, plan: planRollout(current, target, opts, members) };
+}
+
+/** The rollout to a spec as its file has it, as the command line and the MCP tools both prepare it. */
+export async function prepareRollout(spec: Spec, baseDir: string, opts: RolloutOptions = {}) {
+  const dir = engine.workdir(spec);
+  // New machines boot from the image of the cache it names: it must keep it where they are.
+  const cache = await (await import("./cache/index.js")).useCache(spec, baseDir, dir);
+  // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
+  const target = await (await import("./pair.js")).openToPeer(spec, baseDir);
+  return { target, dir, cache, rollout: (await previewRollout(target, dir, opts)).plan };
 }
 
 /**

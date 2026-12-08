@@ -8,7 +8,7 @@ import * as engine from "./engine.js";
 import type { Holder } from "./credentials.js";
 import { takeInfisicalCredentials } from "./infisical.js";
 import { lint } from "./lint.js";
-import { executeRollout, formatRollout, previewRollout, RolloutError } from "./rollout.js";
+import { executeRollout, formatRollout, prepareRollout, RolloutError } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from "./spec.js";
 
@@ -364,6 +364,9 @@ async function main(): Promise<void> {
   const ci = await import("./ci-commands.js");
   if (ci.CI_COMMANDS.has(command)) return ci.runCiCommand(command, file, spec, values);
   const reviewedPlanId = await ci.beforeDeploy(command, spec, values);
+  const baseDir = path.dirname(path.resolve(file));
+  // The spec with its text and its folder, as the modules shared with the MCP server take it.
+  const target = { spec, specText: text, baseDir };
 
   switch (command) {
     case "validate":
@@ -410,25 +413,11 @@ async function main(): Promise<void> {
     }
     case "plan": {
       check(spec);
-      const planChecks = await import("./plan-checks.js");
-      // Before anything is planned: a token that would fail half way through apply stops here.
-      const tried = await planChecks.checkBeforePlan(spec, values["skip-check"]);
-      // Before anything is planned: the cache it names must keep its image where its machines are.
-      const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), engine.workdir(spec));
-      const pair = await import("./pair.js");
-      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
-      const summary = await engine.plan(await pair.openToPeer(spec, path.dirname(path.resolve(file))), engine.workdir(spec));
-      if (cache) console.error(cache);
+      // What would make apply fail (a credential, what the platform needs, a cache without its image) stops it first.
+      const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(spec, baseDir, values["skip-check"]);
       console.log(JSON.stringify(summary, null, 2));
       await ci.afterPlan(spec, values);
-      // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
-      const role = await pair.planRole(spec, path.dirname(path.resolve(file)));
-      for (const line of role.lines) console.error(line);
-      const { describeClusterSteps } = await import("./cluster-steps.js");
-      for (const line of describeClusterSteps(role.spec, await engine.loadApplied(engine.workdir(spec)))) console.error(line);
-      // Before the machines are created, not after.
-      (await import("./platform.js")).platformNeeds(role.spec);
-      for (const line of [...tried, ...planChecks.costLines(spec)]) console.error(line);
+      for (const line of [...steps, ...checks]) console.error(line);
       if (spec.apps?.length) console.error("Run apps without --yes to see the changes in the apps.");
       break;
     }
@@ -459,25 +448,13 @@ async function main(): Promise<void> {
       console.log(await engine.destroy(engine.workdir(spec), values["keep-volumes"] ? "keep" : values["delete-volumes"] ? "delete" : undefined));
       break;
     case "platform": {
-      const { applyPlatform, describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
-      // Of a pair that stands by: its databases of the pair are copies, which apply makes, not the platform.
-      const pair = await import("./pair.js");
-      const resolved = await pair.resolvePair(spec, path.dirname(path.resolve(file)));
-      if (!describePlatform(resolved.spec).length) throw new SpecError("The spec has no platform section; see docs/apps.md.");
-      platformNeeds(resolved.spec);
-      for (const line of pair.describeRole(resolved)) console.error(line);
+      const changes = await import("./cluster-changes.js");
       if (!values.yes) {
-        console.log(`Would install in cluster '${spec.name}' what is missing, in these steps, several at once when they do not need each other:`);
-        for (const line of platformPlan(resolved.spec)) console.log(line);
-        console.log("Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed. Run it again with --yes to do it.");
+        for (const line of await changes.describePlatformChange(target)) console.log(line);
+        console.log("Run it again with --yes to do it.");
         break;
       }
-      const dir = engine.workdir(spec);
-      const applied = await engine.loadApplied(dir);
-      if (!applied) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      const lines = await applyPlatform(resolved.spec, (args, stdin) => engine.kubectl(dir, args, stdin), { dir, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) });
-      await engine.saveAppliedSection(spec, dir, "platform");
-      console.log(lines.join("\n"));
+      console.log(await changes.installPlatformChange(target, (m) => console.error(m)));
       break;
     }
     case "failover": {
@@ -532,20 +509,12 @@ async function main(): Promise<void> {
     }
     case "apps": {
       check(spec);
-      const { deployApps, previewApps, registryAuthFromEnv } = await import("./apps.js");
-      const auth = registryAuthFromEnv();
-      const dir = engine.workdir(spec);
-      if (!(await engine.loadApplied(dir))) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
-      const run = (args: string[], stdin?: string) => engine.kubectl(dir, args, stdin);
+      const changes = await import("./cluster-changes.js");
       if (!values.yes) {
-        console.log(await previewApps(spec, run, { baseDir: path.dirname(path.resolve(file)) }));
-        if (auth) console.log("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
+        for (const line of await changes.describeAppsChange(target)) console.log(line);
         break;
       }
-      // Of a pair that stands by, its apps without a port stay stopped (pair.ts).
-      const { spec: asItIs } = await (await import("./pair.js")).resolvePair(spec, path.dirname(path.resolve(file)));
-      console.log(await deployApps(asItIs, run, { email: values.email, auth, log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)) }));
-      await engine.saveAppliedSection(spec, dir, "apps");
+      console.log(await changes.deployAppsChange(target, { email: values.email, log: (m) => console.error(m) }));
       break;
     }
     case "apps-workflow": {
@@ -614,11 +583,16 @@ async function main(): Promise<void> {
       console.log(await setAppEnv(names, vars, run));
       break;
     }
-    case "mysql":
-    case "mysql-create":
     case "mysql-backup":
     case "mysql-backups":
     case "mysql-restore":
+    case "postgres-backup":
+    case "postgres-backups":
+    case "postgres-restore":
+      await databaseCommand(command, spec, values);
+      break;
+    case "mysql":
+    case "mysql-create":
     case "mysql-replica":
     case "mysql-promote": {
       const my = await import("./mysql.js");
@@ -631,11 +605,6 @@ async function main(): Promise<void> {
         if (!found) throw new SpecError("MySQL needs the STARDUST_BACKUP_ variables for its dumps; see docs/mysql.md.");
         return found;
       };
-      if (command === "mysql-backups") {
-        const found = await my.listDumps(config(), values["from-cluster"] ?? spec.name);
-        console.log(found.length ? found.join("\n") : "There are none.");
-        break;
-      }
       if (command === "mysql") {
         const backup = config();
         if (!values.yes) {
@@ -647,10 +616,6 @@ async function main(): Promise<void> {
         break;
       }
       if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
-      if (command === "mysql-backup") {
-        console.log(await my.backupDatabase(values.name, run));
-        break;
-      }
       if (command === "mysql-promote") {
         if (!values.yes) throw new SpecError(`mysql-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
         const { mysqlPromote } = await import("./mysql-sync.js");
@@ -676,22 +641,16 @@ async function main(): Promise<void> {
       }
       const db = { name: values.name, size: values.size === undefined ? 10 : Number(values.size) };
       my.checkDatabase(db);
-      if (command === "mysql-restore" && !values.from) throw new SpecError("mysql-restore needs --from <name>; see mysql-backups.");
       if (!values.yes) {
         console.log(`Would create MySQL database '${db.name}' in cluster '${spec.name}': 1 instance with a disk of ${db.size} GiB, about ${(db.size * my.MYSQL.usdPerGib).toFixed(2)} USD per month.`);
         console.log("Run it again with --yes to create it.");
         break;
       }
-      console.log(command === "mysql-create"
-        ? await my.createDatabase(db, run, opts)
-        : await my.restoreDatabase(spec, config(), { ...db, from: values.from!, fromCluster: values["from-cluster"], at: values.at }, run, opts));
+      console.log(await my.createDatabase(db, run, opts));
       break;
     }
     case "postgres":
     case "postgres-create":
-    case "postgres-backup":
-    case "postgres-backups":
-    case "postgres-restore":
     case "postgres-replica":
     case "postgres-promote": {
       const pg = await import("./postgres.js");
@@ -709,11 +668,6 @@ async function main(): Promise<void> {
         if (!found) throw new SpecError(`Cluster '${spec.name}' is not deployed from here. Run plan and apply first.`);
         return found;
       };
-      if (command === "postgres-backups") {
-        const found = await pg.listArchives(config(), values["from-cluster"] ?? spec.name);
-        console.log(found.length ? found.join("\n") : "There are none.");
-        break;
-      }
       if (command === "postgres") {
         const backup = config();
         if (!values.yes) {
@@ -726,10 +680,6 @@ async function main(): Promise<void> {
         break;
       }
       if (!values.name) throw new SpecError(`${command} needs --name <name>.`);
-      if (command === "postgres-backup") {
-        console.log(await pg.backupDatabase(values.name, run));
-        break;
-      }
       if (command === "postgres-promote") {
         if (!values.yes) throw new SpecError(`postgres-promote makes replica '${values.name}' of cluster '${spec.name}' accept writes and stop following the other database, which must not be used again. There is no undo. Run it again with --yes to confirm.`);
         console.log(await pg.promoteDatabase(values.name, run, opts));
@@ -738,7 +688,7 @@ async function main(): Promise<void> {
       const number = (value: string | undefined, fallback: number) => (value === undefined ? fallback : Number(value));
       const db = { name: values.name, size: number(values.size, 10), instances: number(values.instances, 2) };
       pg.checkDatabase(spec, db);
-      if (command !== "postgres-create" && !values.from) throw new SpecError(`${command} needs --from <name>; see postgres-backups.`);
+      if (command === "postgres-replica" && !values.from) throw new SpecError("postgres-replica needs --from <name>; see postgres-backups.");
       if (command === "postgres-replica" && values.sync) {
         if (!values["from-spec"]) throw new SpecError("postgres-replica --sync needs --from-spec <file>, the spec of the cluster that has the database: it changes that cluster too.");
         values["from-cluster"] ??= parseSpec(await readFile(values["from-spec"], "utf8")).name;
@@ -761,9 +711,7 @@ async function main(): Promise<void> {
       }
       console.log(command === "postgres-create"
         ? await pg.createDatabase(await applied(), db, run, opts)
-        : command === "postgres-replica"
-          ? await pg.replicateDatabase(await applied(), config(), source, run, opts)
-          : await pg.restoreDatabase(await applied(), config(), { ...source, at: values.at }, run, opts));
+        : await pg.replicateDatabase(await applied(), config(), source, run, opts));
       break;
     }
     case "restore-state":
@@ -771,21 +719,16 @@ async function main(): Promise<void> {
       break;
     case "rollout": {
       check(spec);
-      const dir = engine.workdir(spec);
       const options = { surge: !values["no-surge"], allowControlPlaneOutage: values["allow-control-plane-outage"] };
-      // New machines boot from the image of the cache it names: it must keep it where they are.
-      const cache = await (await import("./cache/index.js")).useCache(spec, path.dirname(path.resolve(file)), dir);
+      const { target: to, dir, cache, rollout } = await prepareRollout(spec, baseDir, options);
       if (cache) console.error(cache);
-      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
-      const target = await (await import("./pair.js")).openToPeer(spec, path.dirname(path.resolve(file)));
-      const { plan: rollout } = await previewRollout(target, dir, options);
       if (!values.run) {
         console.log(formatRollout(rollout));
         if (rollout.blockers.length) process.exitCode = 1;
         break;
       }
       if (rollout.id !== values["rollout-id"]) throw new SpecError(`--rollout-id does not match the current rollout (${rollout.id || "blocked"}). Review it again without --run.`);
-      await executeRollout(target, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
+      await executeRollout(to, dir, rollout.id, (m) => console.error(m), { ...options, allowDisruption: values["allow-disruption"] });
       console.log("Rollout complete.");
       break;
     }
@@ -800,7 +743,29 @@ main().catch((err: Error) => {
   process.exitCode = 1;
 });
 
-/** check, credentials, credentials-set and credentials-unset: the tokens of the cluster. */
+type DatabaseValues = { name?: string; from?: string; "from-cluster"?: string; at?: string; size?: string; instances?: string; yes?: boolean };
+
+/** An option a command cannot do without. */
+function given(command: string, option: string, value: string | undefined, hint = ""): string {
+  if (!value) throw new SpecError(`${command} needs --${option} <name>${hint}.`);
+  return value;
+}
+
+/** The copies of the databases: list them, save one now, restore one into a new database. As the MCP tools do. */
+async function databaseCommand(command: string, spec: Spec, values: DatabaseValues): Promise<void> {
+  const tools = await import("./database-tools.js");
+  const which: import("./database-tools.js").Engine = command.startsWith("mysql") ? "mysql" : "postgres";
+  if (command.endsWith("-backups")) return console.log(await tools.listBackups(spec, which, values["from-cluster"]));
+  const name = given(command, "name", values.name);
+  if (command.endsWith("-backup")) return console.log(await tools.backupNow(spec, which, name));
+  const number = (value: string | undefined) => (value === undefined ? undefined : Number(value));
+  const from = given(command, "from", values.from, `; see ${which}-backups`);
+  const args = { engine: which, name, from, fromCluster: values["from-cluster"], at: values.at, size: number(values.size), instances: number(values.instances) };
+  if (values.yes) return console.log(await tools.restoreNow(spec, args, (m) => console.error(m)));
+  for (const line of await tools.describeRestore(spec, args)) console.log(line);
+  console.log("Run it again with --yes to create it.");
+}
+
 /** What a setup command needs: what it would do, and doing it. */
 interface Setup {
   describe: () => Promise<string[]>;

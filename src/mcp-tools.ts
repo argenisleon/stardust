@@ -13,7 +13,7 @@ import { infisicalEnvironmentOf, loadCredentials, newCredentialsKeeper, plannedS
 import { lint } from "./lint.js";
 import { takeInfisicalCredentials } from "./infisical.js";
 import { formatRequirements } from "./requirements.js";
-import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
+import { executeRollout, formatRollout, prepareRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
 
@@ -275,15 +275,6 @@ async function planFolder(dir: string): Promise<string | undefined> {
   return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
 }
 
-/** The steps apply does after the machines, and a failure now if the credentials of the platform are missing. */
-async function stepsNote(given: Spec, dir: string, baseDir?: string): Promise<string[]> {
-  // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
-  const { spec, lines } = await (await import("./pair.js")).planRole(given, baseDir);
-  (await import("./platform.js")).platformNeeds(spec);
-  const { describeClusterSteps } = await import("./cluster-steps.js");
-  return [...lines, ...describeClusterSteps(spec, await engine.loadApplied(dir))];
-}
-
 server.registerTool(
   "plan",
   {
@@ -304,20 +295,12 @@ server.registerTool(
     const dir = engine.workdir(parsed);
     // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
     await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
-    // A token that would fail half way through apply stops here, before anything is planned.
-    const planChecks = await import("./plan-checks.js");
-    const tried = await planChecks.checkBeforePlan(parsed, skipCheck);
-    // What the platform needs is checked before any machine is created, as the CLI does.
-    const platform = await stepsNote(parsed, dir, baseDir);
-    // And the cache it names must keep its image where its machines are.
-    const cache = await (await import("./cache/index.js")).useCache(parsed, baseDir, dir);
-    if (cache) platform.unshift(cache);
-    // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
-    const summary = await engine.plan(await (await import("./pair.js")).openToPeer(parsed, baseDir), dir);
+    // What would make apply fail stops it, before anything is planned.
+    const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(parsed, baseDir, skipCheck);
     await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
     // The warnings of the spec go with the plan: they are part of what the user approves.
     const warnings = f.report === "No findings." ? [] : [f.report];
-    return text([JSON.stringify(summary, null, 2), ...platform, ...warnings, ...tried, ...planChecks.costLines(parsed)].join("\n"));
+    return text([JSON.stringify(summary, null, 2), ...steps, ...warnings, ...checks].join("\n"));
   },
 );
 
@@ -1248,12 +1231,9 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   const f = findings(given);
   if (f.hasErrors) throw new Error(f.report);
   await loadCredentials(given);
-  // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts). The spec comes as
-  // text: the other's, and the cache it names, are read from the server's folder, where its clusters are deployed from.
-  const target = await (await import("./pair.js")).openToPeer(given, process.cwd());
-  const dir = engine.workdir(target);
-  const cache = await (await import("./cache/index.js")).useCache(target, process.cwd(), dir);
-  return { target, dir, cache, rollout: (await previewRollout(target, dir, opts)).plan };
+  // The spec comes as text: the other of its pair, and the cache it names, are read from the server's folder, where
+  // its clusters are deployed from.
+  return prepareRollout(given, process.cwd(), opts);
 }
 
 server.registerTool(

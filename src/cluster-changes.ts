@@ -6,10 +6,11 @@ import { readSecretsFile } from "./secrets.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
- * Changes to a running cluster that touch no machine, from the MCP server, in
- * two steps (reviewed.ts): deploying the apps of the spec again (new images,
- * new variables, apps added or removed) and installing what is missing of its
- * platform (volumes, databases).
+ * Changes to a running cluster that touch no machine: deploying the apps of the
+ * spec again (new images, new variables, apps added or removed) and installing
+ * what is missing of its platform (volumes, databases). The command line says
+ * what would change and does it with --yes; the MCP server does it in two steps
+ * with an id (reviewed.ts). Both go through here, so they say and do the same.
  */
 
 export interface Target {
@@ -38,19 +39,19 @@ async function inputs(t: Target): Promise<unknown> {
 
 const idLine = (id: string, tool: string) => `To do it, call ${tool} with the id ${id}, valid for 15 minutes, after the user approves.`;
 
-export async function previewAppsChange(t: Target): Promise<string> {
-  const { dir, run } = await deployed(t.spec);
+type Log = (m: string) => void;
+
+/** What deploying the apps again would change. */
+export async function describeAppsChange(t: Target): Promise<string[]> {
+  const { run } = await deployed(t.spec);
   const { previewApps, registryAuthFor } = await import("./apps.js");
-  // Without the hint for the command line: here the change is apps_apply.
-  const lines = [(await previewApps(t.spec, run, { baseDir: t.baseDir })).split("\n").filter((l) => !l.includes("--yes")).join("\n")];
+  const lines = (await previewApps(t.spec, run, { baseDir: t.baseDir })).split("\n");
   if (registryAuthFor(t.spec)) lines.push("The registry token would be kept in the cluster, where the apps' namespace can use it to pull images.");
-  lines.push(idLine(await saveReview(dir, "apps", await inputs(t)), "apps_apply"));
-  return lines.join("\n");
+  return lines;
 }
 
-export async function applyAppsChange(t: Target, id: string, opts: { email?: string; log?: (m: string) => void } = {}): Promise<string> {
+export async function deployAppsChange(t: Target, opts: { email?: string; log?: Log } = {}): Promise<string> {
   const { dir, run } = await deployed(t.spec);
-  await takeReview(dir, "apps", id, await inputs(t));
   const { deployApps, registryAuthFor } = await import("./apps.js");
   // Of a pair that stands by, its apps without a port stay stopped (pair.ts).
   const { spec } = await (await import("./pair.js")).resolvePair(t.spec, t.baseDir);
@@ -59,31 +60,61 @@ export async function applyAppsChange(t: Target, id: string, opts: { email?: str
   return said;
 }
 
-export async function previewPlatformChange(t: Target): Promise<string> {
+export async function previewAppsChange(t: Target): Promise<string> {
+  // Without the hint for the command line: here the change is apps_apply.
+  const lines = (await describeAppsChange(t)).filter((l) => !l.includes("--yes"));
+  lines.push(idLine(await saveReview(engine.workdir(t.spec), "apps", await inputs(t)), "apps_apply"));
+  return lines.join("\n");
+}
+
+export async function applyAppsChange(t: Target, id: string, opts: { email?: string; log?: Log } = {}): Promise<string> {
   const { dir } = await deployed(t.spec);
-  const { describePlatform, platformNeeds, platformPlan } = await import("./platform.js");
+  await takeReview(dir, "apps", id, await inputs(t));
+  return deployAppsChange(t, opts);
+}
+
+/** The spec as this cluster of a pair takes it, once it is known to have a platform and what it needs. */
+async function platformOf(t: Target) {
+  const { describePlatform, platformNeeds } = await import("./platform.js");
   const pair = await import("./pair.js");
   // Of a pair that stands by: its databases of the pair are copies, which apply makes, not the platform.
   const resolved = await pair.resolvePair(t.spec, t.baseDir);
-  if (!describePlatform(resolved.spec).length) throw new SpecError("The spec has no platform section, so there is nothing to install.");
+  if (!describePlatform(resolved.spec).length) throw new SpecError("The spec has no platform section, so there is nothing to install; see docs/apps.md.");
   // Throws, before anything is shown as possible, when a credential it needs is missing.
   platformNeeds(resolved.spec);
+  return { resolved, role: pair.describeRole(resolved) };
+}
+
+/** What installing the platform would do. It does not need the cluster to say it. */
+export async function describePlatformChange(t: Target): Promise<string[]> {
+  const { resolved, role } = await platformOf(t);
+  const { platformPlan } = await import("./platform.js");
   return [
-    ...pair.describeRole(resolved),
+    ...role,
     `Would install in cluster '${t.spec.name}' what is missing, in these steps, several at once when they do not need each other:`,
     ...platformPlan(resolved.spec),
     "Databases that already exist keep their data and their disk, and none is ever deleted; a PostgreSQL one gets the instances of the spec, if they changed.",
     ...(t.spec.platform?.redis.length ? ["A Redis that already exists only gets the memory of the spec, if it changed: it restarts for a few seconds and keeps its jobs."] : []),
-    idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply"),
-  ].join("\n");
+  ];
+}
+
+export async function installPlatformChange(t: Target, log?: Log): Promise<string> {
+  const { resolved, role } = await platformOf(t);
+  const { dir, run } = await deployed(t.spec);
+  for (const line of role) log?.(line);
+  const { applyPlatform } = await import("./platform.js");
+  const lines = await applyPlatform(resolved.spec, run, { dir, baseDir: t.baseDir, ...(log ? { log } : {}) });
+  await engine.saveAppliedSection(t.spec, dir, "platform");
+  return lines.join("\n");
+}
+
+export async function previewPlatformChange(t: Target): Promise<string> {
+  const { dir } = await deployed(t.spec);
+  return [...(await describePlatformChange(t)), idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply")].join("\n");
 }
 
 export async function applyPlatformChange(t: Target, id: string): Promise<string> {
-  const { dir, run } = await deployed(t.spec);
+  const { dir } = await deployed(t.spec);
   await takeReview(dir, "platform", id, await inputs(t));
-  const { applyPlatform } = await import("./platform.js");
-  const { spec } = await (await import("./pair.js")).resolvePair(t.spec, t.baseDir);
-  const lines = await applyPlatform(spec, run, { dir, baseDir: t.baseDir });
-  await engine.saveAppliedSection(t.spec, dir, "platform");
-  return lines.join("\n");
+  return installPlatformChange(t);
 }
