@@ -198,7 +198,7 @@ const VULTR_FIND = `SYSTEM=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -
 [ -n "$SYSTEM" ] || SYSTEM=$(basename "$(findmnt -no SOURCE /)")
 DISKS=
 for i in $(seq 1 120); do
-  DISKS=$(lsblk -dno NAME,TYPE | awk -v system="$SYSTEM" '$2 == "disk" && $1 != system { print $1 }')
+  DISKS=$(lsblk -dno NAME,TYPE | awk -v sys="$SYSTEM" '$2 == "disk" && $1 != sys { print $1 }')
   [ -n "$DISKS" ] && break
   sleep 5
 done
