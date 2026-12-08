@@ -7,6 +7,7 @@ import { access, rm } from "node:fs/promises";
 import path from "node:path";
 import { BACKUP_VARS as BACKUP } from "./backup.js";
 import { changeCredentials } from "./credentials.js";
+import { digitalOceanJson } from "./digitalocean-api.js";
 import { SPACES_SETUP } from "./requirements.js";
 import { saveReview, takeReview } from "./reviewed.js";
 import { listKeys, signedHeaders, waitForKey, type BucketConfig } from "./s3.js";
@@ -16,7 +17,6 @@ type Env = Record<string, string | undefined>;
 type Request = typeof fetch;
 
 const SPACES = /^[a-z0-9]+\.digitaloceanspaces\.com$/;
-const API = "https://api.digitalocean.com/v2";
 const BUCKET_FILE = "spaces-bucket";
 
 export interface RemoveDeps { env?: Env; request?: Request; sleep?: (ms: number) => Promise<void> }
@@ -53,13 +53,7 @@ export async function previewBackupsRemove(spec: Spec, dir: string, deps: Remove
 function doApi(env: Env, request: Request) {
   const token = env[SPACES_SETUP.env]?.trim();
   if (!token) throw new SpecError(`Removing the bucket needs ${SPACES_SETUP.env}, the token spaces_setup used. Enter it with credentials.`);
-  return async <T>(method: string, route: string, body?: { name: string; grants: { bucket: string; permission: string }[] }): Promise<T> => {
-    const res = await request(`${API}${route}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    const text = await res.text();
-    if (!res.ok) throw new SpecError(`DigitalOcean answered HTTP ${res.status} to ${method} ${route}: ${text.slice(0, 200)}`);
-    // SAFETY: the documented body of that route of DigitalOcean's API; empty for a DELETE.
-    return (text ? JSON.parse(text) : null) as T;
-  };
+  return digitalOceanJson(token, request);
 }
 
 async function s3Delete(config: BucketConfig, objectPath: string, request: Request): Promise<void> {

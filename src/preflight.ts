@@ -3,6 +3,7 @@ import { registryAuthFor } from "./apps.js";
 import { CATALOG } from "./catalog.js";
 import type { Cache } from "./cache/spec.js";
 import { checkHolder, type CheckResult, type Fetch } from "./check.js";
+import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { parseImage, resolveDigest } from "./registry.js";
 import type { Spec } from "./spec.js";
@@ -87,7 +88,7 @@ async function checkSshKeys(spec: Spec, env: Env, request: Fetch): Promise<Check
   const name = "providers.digitalocean.sshKeys";
   const unknown: string[] = [];
   for (const key of keys) {
-    const res = await request(`https://api.digitalocean.com/v2/account/keys/${encodeURIComponent(key)}`, { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
+    const res = await digitalOcean(token, request, 20_000)("GET", `/account/keys/${encodeURIComponent(key)}`);
     if (res.status === 404) unknown.push(key);
     // Without ssh_key: read, or with a token that is not valid, the token's own line says so.
     else if (!res.ok) return [];

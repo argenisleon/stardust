@@ -1,5 +1,6 @@
 import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
 import { compile } from "./compile.js";
+import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { resolveDigest } from "./registry.js";
 import type { Cache } from "./cache/spec.js";
@@ -24,7 +25,8 @@ export interface CheckResult {
   detail: string;
 }
 
-const timeout = () => AbortSignal.timeout(20_000);
+const CHECK_MS = 20_000;
+const timeout = () => AbortSignal.timeout(CHECK_MS);
 const result = (name: string, status: CheckResult["status"], detail: string): CheckResult => ({ name, status, detail });
 
 /** DigitalOcean endpoints that answer 403 without the read permission of their scope. */
@@ -59,8 +61,7 @@ const IMPLIED_BY_DROPLET = ["image", "regions", "sizes"];
 const scopesOf = (permissions: string[]) => permissions.map((p) => p.split(":")[0]!.trim());
 
 async function doStatus(token: string, path: string, request: Fetch): Promise<number> {
-  const res = await request(`https://api.digitalocean.com/v2/${path}`, { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
-  return res.status;
+  return (await digitalOcean(token, request, CHECK_MS)("GET", `/${path}`)).status;
 }
 
 /** The read permissions the spec uses that the token lacks. 403 on account is only a lack when the spec uses it. */

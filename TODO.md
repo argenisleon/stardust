@@ -10,6 +10,8 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 |---|---|---|
 | Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
+| Un solo llamador de la API de Vultr, con sus dos reintentos (límite de peticiones y dirección no autorizada) en todas las llamadas | Aprobar una imagen nueva del agente y, mejor, una prueba real en Vultr: `vultr-setup.ts`, `vultr-iso.ts` y `storage.ts` también corren dentro del clúster. Lo mismo para pasar `firewalls.ts` y `storage.ts` a `digitalocean-api.ts`, que ya usan las llamadas a DigitalOcean hechas desde el computador | Hoy cada reintento existe en un solo archivo, y las demás llamadas a Vultr fallan donde ese reintenta |
+| Diez órdenes del CLI sin herramienta en el MCP (`postgres`, `postgres-create`, `postgres-replica`, `postgres-promote`, `mysql`, `mysql-create`, `mysql-replica`, `mysql-promote`, `storage`, `apps-env`) | Decidir si se quitan: la plataforma, el suplente y `failover` hacen lo mismo | Serían unas 170 a 220 líneas y documentación menos; quien use el CLI a mano las pierde |
 
 ## Resiliencia entre nubes: del failover manual al automático
 

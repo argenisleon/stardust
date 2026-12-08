@@ -1,3 +1,4 @@
+import { digitalOcean } from "./digitalocean-api.js";
 import { SpecError, type Spec } from "./spec.js";
 
 /**
@@ -8,7 +9,6 @@ import { SpecError, type Spec } from "./spec.js";
  */
 
 type Fetch = typeof fetch;
-const API = "https://api.digitalocean.com/v2";
 
 const doorPrefix = (cluster: string): string => `${cluster}-ci-`;
 
@@ -20,12 +20,7 @@ function requireDigitalOcean(spec: Spec, env: Record<string, string | undefined>
 }
 
 async function call(request: Fetch, token: string, method: string, url: string, body?: unknown): Promise<Response> {
-  const res = await request(`${API}${url}`, {
-    method,
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
+  const res = await digitalOcean(token, request)(method, url, body);
   if (!res.ok && res.status !== 404) throw new SpecError(`DigitalOcean answered HTTP ${res.status} to ${method} ${url}: ${(await res.text()).slice(0, 200)}`);
   return res;
 }
