@@ -4,6 +4,10 @@ Lo que falta hacer en stardust, fuera de las pruebas. Lo que todavía no se prob
 
 Al terminar una tarea, se quita de aquí y se anota donde corresponda (la sección "Probado" del documento del tema, `docs/pruebas.md`).
 
+## Translate the docs to English
+
+The README is in English since 2026-12-08 and the rule in `AGENTS.md` says everything is. Still in Spanish: every file in `docs/` and this file. Each one gets translated when it is next changed; translating them all at once is pending, updating the links between them (their anchors are Spanish headings).
+
 ## Necesitan algo de una persona
 
 | Tarea | Qué hace falta | Para qué |
