@@ -16,7 +16,8 @@ import { zoneChanges } from "./dns.js";
  *
  * With telemetry (telemetry.ts), INGEST_KEY lets the clusters write metrics
  * to VictoriaMetrics, and VIEW_KEY reads them and opens Grafana: both listen
- * on the machine alone, at VM_URL and GRAFANA_URL.
+ * on the machine alone, at VM_URL and GRAFANA_URL. With LOGS, the same keys
+ * write and read the logs of VictoriaLogs, at VL_URL.
  */
 /** Above this share of the volume of the metrics in use, the witness warns; below DISK_CLEAR, it says it is over. */
 export const DISK_ALERT = 90;
@@ -234,8 +235,10 @@ db.run("CREATE TABLE IF NOT EXISTS metric_alerts (id INTEGER PRIMARY KEY CHECK (
 let alertRows = JSON.parse(db.query("SELECT body FROM metric_alerts WHERE id = 1").get()?.body ?? "[]");
 const saveAlerts = () => db.query("INSERT INTO metric_alerts (id, body) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET body = ?1").run(JSON.stringify(alertRows));
 async function firingOf(rule) {
-  const res = await fetch(VM_URL + "/api/v1/query?query=" + encodeURIComponent(rule.query), { signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error("VictoriaMetrics answered " + res.status + " to " + rule.name);
+  // A rule of the logs is a LogsQL stats query, which VictoriaLogs answers as VictoriaMetrics does.
+  const url = rule.source === "logs" ? VL_URL + "/select/logsql/stats_query" : VM_URL + "/api/v1/query";
+  const res = await fetch(url + "?query=" + encodeURIComponent(rule.query), { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error((rule.source === "logs" ? "VictoriaLogs" : "VictoriaMetrics") + " answered " + res.status + " to " + rule.name);
   const body = await res.json();
   return (body.data?.result ?? []).map((s) => {
     const { __name__, ...labels } = s.metric;
@@ -271,12 +274,14 @@ setInterval(evaluate, Number(env.TICK_MS ?? 60000));
 const authorized = (req) => req.headers.get("authorization") === "Bearer " + env.PING_KEY;
 const VM_URL = env.VM_URL ?? "http://127.0.0.1:8428";
 const GRAFANA_URL = env.GRAFANA_URL ?? "http://127.0.0.1:3000";
+const VL_URL = env.VL_URL ?? "http://127.0.0.1:9428";
 const keyed = (req, key) => !!key && req.headers.get("authorization") === "Bearer " + key;
 
 /** Passes a request on to a service of this machine, without the key; Grafana's user is set here only. */
 async function forward(req, url, base, user) {
   const headers = new Headers(req.headers);
-  for (const h of ["authorization", "host", "x-stardust-user", "origin", "cookie"]) headers.delete(h);
+  // AccountID and ProjectID would pick another tenant of VictoriaLogs.
+  for (const h of ["authorization", "host", "x-stardust-user", "origin", "cookie", "accountid", "projectid"]) headers.delete(h);
   if (user) headers.set("x-stardust-user", user);
   const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
   try {
@@ -289,9 +294,22 @@ async function forward(req, url, base, user) {
   }
 }
 
+/** The routes of the logs: the clusters write JSON lines, stardust reads with LogsQL. */
+function logs(req, url) {
+  if (!env.LOGS) return null;
+  if (url.pathname === "/insert/jsonline") {
+    if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+    return keyed(req, env.INGEST_KEY) ? forward(req, url, VL_URL) : new Response("forbidden", { status: 403 });
+  }
+  if (!/^\\/select\\/logsql\\/(query|hits|stats_query|stats_query_range|field_names|field_values|streams)$/.test(url.pathname)) return null;
+  return keyed(req, env.VIEW_KEY) ? forward(req, url, VL_URL) : new Response("forbidden", { status: 403 });
+}
+
 /** The routes of telemetry, or null for the others. */
 function telemetry(req, url) {
   if (!env.INGEST_KEY) return null;
+  const logged = logs(req, url);
+  if (logged) return logged;
   if (url.pathname === "/api/v1/write") {
     if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
     return keyed(req, env.INGEST_KEY) ? forward(req, url, VM_URL) : new Response("forbidden", { status: 403 });

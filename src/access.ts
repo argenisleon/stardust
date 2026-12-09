@@ -48,6 +48,7 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   database_restore_plan: "viewer",
   monitor_plan: "viewer",
   telemetry_query: "viewer",
+  telemetry_logs: "viewer",
   status: "viewer",
   // Logs carry what the app writes (users' data, and secrets its redaction may not recognize): whoever deploys the app, not every viewer.
   app_logs: "deployer",

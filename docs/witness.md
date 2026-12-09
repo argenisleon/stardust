@@ -21,7 +21,7 @@ Why on a third provider? If each cluster watched the other, there would be no wa
 | DigitalOcean | s-1vcpu-1gb, 6 USD | Reserved IP, free while assigned | 6 USD |
 | Google Cloud | e2-small, 12.23 USD in us-central1 (plus a 10 GiB boot disk, 1 USD) | Static IPv4 in use, 3.65 USD | 16.88 USD |
 
-With [telemetry](telemetry.md) the machine is bigger and has a volume: see the prices there. Telemetry is on DigitalOcean, Vultr and Google Cloud; not on Hetzner, because its machines accept at most 32 KiB of boot data and the witness with telemetry needs about 54 KiB.
+With [telemetry](telemetry.md) the machine is bigger and has a volume: see the prices there. Telemetry is on DigitalOcean, Vultr and Google Cloud; not on Hetzner yet, where stardust does not make its volume.
 
 **Where to put it:** on a provider that none of the clusters it watches use, and that goes for the metrics witness too. If it shares a cloud with the primary cluster, an outage of that cloud takes down the cluster, its metrics and the alerts at the same time.
 

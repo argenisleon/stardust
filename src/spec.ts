@@ -168,6 +168,8 @@ const Platform = z.strictObject({
      * removes them as the databases come and go, between applies too.
      */
     exporters: z.boolean().default(true),
+    /** The logs of every pod, when the witness keeps them (its telemetry.logs). */
+    logs: z.boolean().default(true),
   }).optional(),
 });
 

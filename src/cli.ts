@@ -101,8 +101,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              clusters report to. Without options, save a plan and print its cost; --plan-id <id>
              creates or changes it (a plan that deletes the volume of the metrics, only with
              --delete-metrics); --test sends a test alert; --remove --yes deletes it.
-             With telemetry (docs/telemetry.md): --query <PromQL> reads the metrics; --open
-             serves its Grafana on this computer
+             With telemetry (docs/telemetry.md): --query <PromQL> reads the metrics; --logs
+             <LogsQL> reads the logs (--since 24h, --limit 100); --open serves its Grafana
+             on this computer
   cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
              the clusters that name it (cache: <file>) do not upload one each. Without options,
              save a plan and print its cost; --plan-id <id> creates or changes it; --remove says
@@ -141,7 +142,7 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-type WitnessValues = { "plan-id"?: string; "delete-metrics"?: boolean; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean; fill?: string };
+type WitnessValues = { "plan-id"?: string; "delete-metrics"?: boolean; remove?: boolean; yes?: boolean; test?: boolean; query?: string; logs?: string; since?: string; limit?: string; open?: boolean; fill?: string };
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
@@ -164,6 +165,11 @@ const backupPassword = (): string => {
 const queryWitness: WitnessAction = async (w, _file, values) => {
   const { queryTelemetry } = await import("./witness/telemetry-client.js");
   console.log(await queryTelemetry(w, backupPassword(), values.query!));
+};
+
+const logsWitness: WitnessAction = async (w, _file, values) => {
+  const { queryLogs } = await import("./witness/logs-client.js");
+  console.log(await queryLogs(w, backupPassword(), values.logs!, { since: values.since, limit: values.limit ? Number(values.limit) : undefined }));
 };
 
 const openWitness: WitnessAction = async (w) => {
@@ -194,7 +200,7 @@ const planWitness: WitnessAction = async (w, file, _values, witness) => {
 /** The first option given picks the action; with none, a plan. */
 function witnessAction(values: WitnessValues): WitnessAction {
   const picks: [boolean, WitnessAction][] = [
-    [!!values.remove, removeWitness], [!!values.test, testWitness], [!!values.query, queryWitness],
+    [!!values.remove, removeWitness], [!!values.test, testWitness], [!!values.query, queryWitness], [!!values.logs, logsWitness],
     [!!values.open, openWitness], [!!values["plan-id"], applyWitness],
   ];
   return picks.find(([given]) => given)?.[1] ?? planWitness;
@@ -284,6 +290,8 @@ async function main(): Promise<void> {
       errors: { type: "boolean", default: false },
       grep: { type: "string" },
       previous: { type: "boolean", default: false },
+      logs: { type: "string" },
+      limit: { type: "string" },
       open: { type: "boolean", default: false },
       fill: { type: "string" },
       at: { type: "string" },

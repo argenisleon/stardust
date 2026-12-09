@@ -80,6 +80,7 @@ function describeTelemetry(t: NonNullable<NonNullable<Spec["platform"]>["telemet
   const extra = [
     t.metricsPorts ? "every container port named metrics" : "",
     t.exporters ? "an exporter for each MySQL and Redis, kept by a watcher as they come and go" : "",
+    t.logs ? "the logs of every pod, with secrets taken out, when the witness keeps logs" : "",
   ].filter(Boolean);
   return `telemetry: metrics of the nodes, pods, PostgreSQL and the apps that ask for it${extra.length ? `, ${extra.join(", ")}` : ""}, sent to the witness of ${t.witness}`;
 }

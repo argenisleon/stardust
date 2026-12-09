@@ -88,7 +88,7 @@ El [testigo](docs/es/witness.md) vive en un tercer proveedor porque dos clúster
 
 Con `telemetry` en el spec del testigo, cada clúster envía sus métricas al testigo: CPU, memoria, disco y red de cada nodo, CPU, memoria y reinicios de cada pod, uso de los volúmenes, y PostgreSQL, MySQL y Redis. Las apps que exponen un puerto `metrics` también se recogen. Todo es de código abierto: `vmagent` recoge en cada clúster, [VictoriaMetrics](https://victoriametrics.com) guarda en el testigo, y [Grafana](https://grafana.com) lo muestra. El testigo le avisa cuando un nodo, un volumen, una base de datos o un pod tiene problemas.
 
-Desde el agente, `telemetry_query` corre PromQL y `telemetry_open` abre Grafana en su computador. Vea [`docs/telemetry.md`](docs/es/telemetry.md). Por ahora, el testigo con telemetría corre en DigitalOcean.
+El testigo guarda también los logs de cada pod, sin los secretos, que se quitan antes de salir del clúster. Desde el agente, `telemetry_query` corre PromQL, `telemetry_logs` corre LogsQL (logs pasados, también de un clúster caído) y `telemetry_open` abre Grafana en su computador. Vea [`docs/telemetry.md`](docs/es/telemetry.md). Por ahora, el testigo con telemetría corre en DigitalOcean.
 
 ## Escalado
 
@@ -271,6 +271,7 @@ bun run mcp
 | `witness_plan` / `witness_apply` | Crean o cambian el testigo en un tercer proveedor (Hetzner, Vultr, DigitalOcean o Google Cloud; con telemetría, todos menos Hetzner), con plan y costo. `witness_apply` rechaza un plan que borra el volumen de métricas, salvo `deleteMetrics` | **Sí** |
 | `witness_test` | El testigo envía un aviso de prueba | No |
 | `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetry.md](docs/es/telemetry.md)); avisa si el volumen del testigo está casi lleno | No |
+| `telemetry_logs` | Consulta LogsQL sobre los logs de los pods que guarda un testigo con `telemetry`: las líneas más nuevas, con hora, clúster, pod y mensaje, sin secretos ([docs/telemetry.md](docs/es/telemetry.md#logs)) | No |
 | `telemetry_open` | Sirve el Grafana del testigo en este computador y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borran el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperan el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |

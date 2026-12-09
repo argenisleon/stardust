@@ -74,7 +74,7 @@ export function witnessCost(w: Witness): { monthly: number; currency: string; li
       `${label} ${machine.type}: ${money(machineMonthly)}`,
       `${m.ipNote}: ${money(m.ipMonthly)}`,
       ...(boot ? [`boot disk of ${GCP_BOOT_DISK.gib} GiB: ${money(boot)}`] : []),
-      ...(w.telemetry ? [`volume of ${w.telemetry.disk} GiB for the metrics: ${money(volume)}`] : []),
+      ...(w.telemetry ? [`volume of ${w.telemetry.disk} GiB for the metrics${w.telemetry.logs ? " and logs" : ""}: ${money(volume)}`] : []),
     ],
   };
 }

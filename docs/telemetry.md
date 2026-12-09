@@ -1,10 +1,10 @@
 # Telemetry
 
-> **[Tested on DigitalOcean](#tested) on December 7 and 8, 2026**: witness in San Francisco, cluster in New York with MySQL, PostgreSQL and Redis. The metrics of nodes, pods, volumes and the three databases arrived; the dashboard showed them; replacing the witness machine lost no samples. Also tested through the MCP, with a token limited to the `requirements` list. On December 8 the [automatic measuring](#automatic-measuring) was tested: the `metrics` field of apps, ports named `metrics` and the watcher that adds and removes the exporters. The same day, through the MCP, [two clusters on one witness and the full volume](#two-clusters-and-the-full-volume) were tested: the witness alerts, `telemetry_query` says so, and with more `disk` everything comes back without losing samples.
+> **[Tested on DigitalOcean](#tested) on December 7 and 8, 2026**: witness in San Francisco, cluster in New York with MySQL, PostgreSQL and Redis. The metrics of nodes, pods, volumes and the three databases arrived; the dashboard showed them; replacing the witness machine lost no samples. Also tested through the MCP, with a token limited to the `requirements` list. On December 8 the [automatic measuring](#automatic-measuring) was tested: the `metrics` field of apps, ports named `metrics` and the watcher that adds and removes the exporters. The same day, through the MCP, [two clusters on one witness and the full volume](#two-clusters-and-the-full-volume) were tested: the witness alerts, `telemetry_query` says so, and with more `disk` everything comes back without losing samples. On December 9, [the logs](#the-logs-on-digitalocean): labelled, redacted before leaving the cluster, kept after the pod and the cluster were gone, and in Grafana next to the metrics.
 
-The metrics of the clusters (CPU, memory, disk and network of each node; CPU, memory and restarts of each pod; volume usage; PostgreSQL, MySQL and Redis) are stored on the [witness](witness.md), outside the clusters, and shown in Grafana. A cluster that goes down does not take with it the metrics that explain why it went down.
+The metrics of the clusters (CPU, memory, disk and network of each node; CPU, memory and restarts of each pod; volume usage; PostgreSQL, MySQL and Redis) and the logs of every pod are stored on the [witness](witness.md), outside the clusters, and shown in Grafana. A cluster that goes down does not take with it the metrics and the logs that explain why it went down, and a pod that is replaced does not take its last lines.
 
-Everything is open source: [VictoriaMetrics](https://victoriametrics.com) stores the metrics, [Grafana](https://grafana.com) shows them and, in each cluster, `vmagent` collects and sends them.
+Everything is open source: [VictoriaMetrics](https://victoriametrics.com) stores the metrics and [VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) the logs, [Grafana](https://grafana.com) shows them and, in each cluster, `vmagent` collects and sends the metrics and [Vector](https://vector.dev) the logs.
 
 ## How to turn it on
 
@@ -18,6 +18,7 @@ witness:
   telemetry:
     disk: 20       # GiB of the metrics volume (10 to 1000; on Vultr with HDD only, from 40)
     retention: 30  # days kept (7 to 3650)
+    logs: { retention: 14 }   # days the logs are kept (1 to 3650; default 14); logs: false keeps none
 ```
 
 **Where to put it:** in a cloud where none of the clusters that send it metrics lives. If the witness shares a cloud with the primary cluster, an outage of that cloud takes down the cluster, its metrics and the alerts at the same time: just when they are needed most. With the clusters on DigitalOcean, for example, the metrics witness goes on Vultr or Google Cloud.
@@ -27,7 +28,7 @@ witness:
 | DigitalOcean | Yes (tested) | DigitalOcean volume, already formatted |
 | Vultr | Yes ([tested](#on-vultr-and-google-cloud)) | Block storage: NVMe (`high_perf`) in `ewr` and `ams`; in the other regions HDD only (`storage_opt`), 40 GiB minimum |
 | Google Cloud | Yes ([tested](#on-vultr-and-google-cloud)) | `pd-balanced` disk in the witness zone |
-| Hetzner | No | Hetzner accepts at most 32 KiB of boot data (user data), and the witness with telemetry needs about 54 KiB. `witness_plan` rejects it with that message. |
+| Hetzner | No | stardust does not make the volume of a Hetzner witness yet. `witness_plan` rejects it with that message. |
 
 On Vultr and Google Cloud the volume arrives empty: the machine gives it an ext4 file system only if it has nothing on it (if it has another file system or partitions, it stops without touching it) and mounts it by its UUID. On Google Cloud it appears under a fixed name (`/dev/disk/by-id/google-stardust-telemetry`). On Vultr the device name comes from the volume and the machine cannot know it in advance (the volume points to the machine, not the other way around), so it takes **the only disk besides the system one**; if it finds two or none in 10 minutes, it touches nothing and fails.
 
@@ -48,6 +49,7 @@ platform:
     witness: vigia.yaml
     metricsPorts: false   # do not read ports named metrics without annotations (default, true)
     exporters: false      # no MySQL and Redis exporters and no watcher for them (default, true)
+    logs: false           # do not send this cluster's logs (default, true, when the witness keeps logs)
 ```
 
 **An app's own metrics** (Prometheus format) are requested in its `apps` entry:
@@ -63,7 +65,25 @@ stardust puts the annotations `prometheus.io/scrape`, `prometheus.io/port` and `
 
 The design skill puts telemetry on every production cluster and writes the witness spec if it does not exist; removing the `telemetry` line turns it off.
 
-To stop sending metrics, remove `telemetry` from the cluster spec and apply again: what was installed in the cluster is deleted, and the metrics already sent stay on the witness.
+To stop sending metrics, remove `telemetry` from the cluster spec and apply again: what was installed in the cluster is deleted, and the metrics and logs already sent stay on the witness.
+
+## Logs
+
+With `telemetry`, the witness also keeps **the logs of every pod** of the clusters that send to it, by default 14 days (`logs.retention`). They outlive the pod that wrote them and the cluster itself: after a pod is replaced, or with the cluster down or destroyed, its lines are still on the witness.
+
+| What | How |
+|---|---|
+| What is kept | Every line every container writes to its standard output or error, in every namespace, with the fields `cluster`, `namespace`, `pod`, `container`, `app` (the stardust app, from its `stardust.dev/app` label), `node` and `stream` (`stdout` or `stderr`). Logs written to files inside the container are not collected. |
+| Secrets | Taken out **in the cluster, before they leave it**, and again when a line is shown: `password=`, `token:`, `secret`, `api_key`, `access_key`, `client_secret` (in plain text, query strings and JSON), `Authorization: Bearer`/`Basic` and any other bearer token, and the password of `user:password@` in URLs. They become `[REDACTED]`. Other secrets an app prints in its own words are not recognized: an app should not log them. |
+| Where | VictoriaLogs on the witness, on the same volume as the metrics, in its own folder. It never takes more than **half the volume**: past that it deletes its oldest days, so the logs never leave the metrics without room. |
+| How long | `logs.retention` days (14 by default), or less if half the volume fills first. |
+| While the witness does not answer | Vector keeps up to 512 MiB per node on the node's disk (`/var/lib/stardust-vector`) and sends them when it comes back. Past that it drops the **newest** lines (Vector's disk buffer keeps the oldest). A witness that **refuses** the lines (a key made from another password: 403) is not waited for: Vector drops them and says so in its log (`kubectl -n stardust-telemetry logs ds/vector`). |
+
+**Why Vector and not vlagent.** VictoriaLogs' own collector (`vlagent`, stable) tails the pods of Kubernetes and buffers on disk, but it cannot change the text of a line: the secrets would have left the cluster and could only be hidden when read. Vector's `kubernetes_logs` source is stable and its `remap` rewrites each line before sending it. Fluent Bit could too, but through Lua patterns, which are not regular expressions. Checked on December 8, 2026 against the docs of vlagent (VictoriaLogs 1.55), Vector 0.63 and Fluent Bit 5.2.
+
+**Turn them off:** `logs: false` in the witness spec (it keeps none; the witness machine is replaced, the metrics stay) or `logs: false` in `platform.telemetry` of one cluster (that cluster sends none). Logs already kept stay until their days are over.
+
+**Disk.** Logs grow much faster than metrics, and how fast depends on the apps more than on the cluster. A rule of thumb, **an estimate, not a measure**: a small cluster whose apps write about a line per request takes about 100 MiB a day on the volume (VictoriaLogs compresses plain lines about ten times); one whose apps log much more, 1 GiB a day or more. With `disk: 20`, the logs have 10 GiB: 14 days of about 7 small clusters. `witness_plan` gives this estimate for the spec's retention.
 
 ## Cost
 
@@ -75,7 +95,9 @@ With telemetry the witness uses a bigger machine and a volume of its own. List p
 | Vultr | `vc2-1c-2gb`, 10 USD (instead of 5) | NVMe 0.10 USD per GiB; HDD 0.025 USD per GiB (from 40 GiB) | 15 USD with NVMe (`ewr`); with HDD and 40 GiB, 14 USD |
 | Google Cloud | `e2-medium` (1 vCPU, 4 GB), 24.46 USD in us-central1 (without telemetry, `e2-small`, 12.23 USD) | 0.10 USD per GiB, plus 1 USD for the 10 GiB boot disk | 31.11 USD; more expensive in europe-west1, europe-west3 and southamerica-east1 |
 
-In each cluster, the agents request about 100 m of CPU and 300 MiB of memory in total, plus 10 m and 32 MiB for each node and for each MySQL or Redis database, and 10 m and 64 MiB for the exporters watcher.
+In each cluster, the agents request about 100 m of CPU and 300 MiB of memory in total, plus 10 m and 32 MiB for each node and for each MySQL or Redis database, and 10 m and 64 MiB for the exporters watcher. For the logs, Vector on each node requests 20 m of CPU and 64 MiB of memory (limit 256 MiB), and may use up to 512 MiB of the node's disk while the witness does not answer.
+
+The logs do not change the price of the witness: they use the same machine and the same volume. Size the volume for them (see [Logs](#logs)).
 
 `estimate` (and the design) shows a note with the witness cost when the spec has `platform.telemetry`, because it is not part of the cluster: it is paid once for all the clusters that send to it.
 
@@ -86,10 +108,12 @@ In each cluster, the agents request about 100 m of CPU and 300 MiB of memory in 
 | Piece | What for |
 |---|---|
 | VictoriaMetrics 1.157 (a single binary) | Stores the metrics on the volume. Listens only on the machine (`127.0.0.1:8428`). |
+| VictoriaLogs 1.55 (a single binary) | Stores the logs on the volume, in at most half of it. Listens only on the machine (`127.0.0.1:9428`). |
 | Grafana 13.3 (official package) | Shows the `stardust` dashboard. Listens only on the machine (`127.0.0.1:3000`). |
+| VictoriaLogs data source for Grafana 0.35 (official plugin, signed) | Lets Grafana read the logs: the `Logs` row of the dashboard. |
 | A provider volume (DigitalOcean, Vultr or Google Cloud) | Holds the data of both. If the machine is replaced, the volume is kept. It can grow but not shrink; the plan warns if it is going to be deleted, and applying it is refused unless you pass `--delete-metrics` (`deleteMetrics` in `witness_apply`). |
 
-Both are downloaded after checking their published checksum. The only open port is still 443: the witness server lets metrics and queries through according to the key.
+All are downloaded after checking their checksum (VictoriaMetrics and VictoriaLogs publish them; the plugin's was taken from its release). The only open port is still 443: the witness server lets metrics, logs and queries through according to the key.
 
 **In the cluster** (namespace `stardust-telemetry`)
 
@@ -104,6 +128,7 @@ Both are downloaded after checking their published checksum. The only open port 
 | `stardust-exporters` (the watcher) | Every 30 s it looks at the cluster's MySQL and Redis databases: it creates the exporter of a new database and deletes the one of a database that is gone, without waiting for the platform to be applied. It runs with the agent image and can only list the `statefulsets` and create or delete `deployments` in the `databases` namespace; it does not read their secrets. It does not touch an exporter that already exists: `platform_apply` updates it. |
 | The apps that ask for it | With `metrics` in their `apps` entry, or with the annotations `prometheus.io/scrape: "true"` and `prometheus.io/port` on their pods; that port must be among the container's `ports`. |
 | Ports named `metrics` | Any container in any namespace with a port named `metrics` is read without annotations (job `metrics-ports`), at `/metrics`. Pods with `prometheus.io/scrape: "false"` are left out. |
+| `vector` (one per node, the control node too) | The logs of every pod but its own, read from `/var/log/pods`, with the secrets taken out, sent to the witness with the write key. It runs as root (the kubelet writes the logs as root) with no capabilities and a read-only file system; it writes only `/var/lib/stardust-vector` on the node. Removing telemetry leaves that folder on the nodes. |
 
 Each metric carries the `cluster` label with the cluster name, so several clusters share the witness and the dashboard lets you choose which one to see.
 
@@ -113,21 +138,24 @@ All images are pinned by their digest (`@sha256:`).
 
 Both come from `STARDUST_BACKUP_PASSWORD`, like the monitor's, and they are different from each other:
 
-- **The write key** is held by each cluster: it can only send metrics, not read them.
-- **The read key** stays on the user's computer: it queries the metrics and opens Grafana. It never reaches the browser.
+- **The write key** is held by each cluster: it can only send metrics and logs, not read them.
+- **The read key** stays on the user's computer: it queries the metrics and the logs and opens Grafana. It never reaches the browser.
 
-VictoriaMetrics admin routes (deleting series, etc.) do not get through the witness server with any key.
+VictoriaMetrics admin routes (deleting series, etc.) do not get through the witness server with any key. Of VictoriaLogs only two things get through: writing JSON lines (`/insert/jsonline`, write key) and its queries (`/select/logsql/…`, read key).
 
 ## How to see them
 
-**From Claude Code**: `telemetry_query` runs a PromQL query and returns one line per series; `telemetry_open` gives an `http://127.0.0.1:…` address to open Grafana in the browser. That address only works on this computer and for 2 hours.
+**From Claude Code**: `telemetry_query` runs a PromQL query and returns one line per series; `telemetry_logs` runs a LogsQL query and returns the newest lines (100 by default, at most 1,000) of the last 24 hours (or `since`: `30m`, `6h`, `7d`), oldest first, as `time cluster namespace/pod [container] message`, with secrets taken out and each message cut at 2,000 characters; `telemetry_open` gives an `http://127.0.0.1:…` address to open Grafana in the browser. That address only works on this computer and for 2 hours.
 
 **From the terminal**:
 
 ```sh
 bun run cli -- witness vigia.yaml --query 'sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!="idle"}[5m]))'
+bun run cli -- witness vigia.yaml --logs 'app:=web i(error)' --since 1h --limit 50
 bun run cli -- witness vigia.yaml --open
 ```
+
+In Grafana, the `Logs` row of the `stardust` dashboard shows the lines and the error lines per minute of each app of the chosen clusters, under their metrics; the `Logs` box at the top filters the lines with LogsQL (`*` is all).
 
 Useful queries:
 
@@ -139,6 +167,15 @@ Useful queries:
 | Volumes above 80 % | `kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.8` |
 | Are the databases responding? | `pg_up`, `mysql_up`, `redis_up` |
 
+Useful log queries ([LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/): a word matches whole words and is case sensitive, `i(word)` in any case; fields with `field:=value`, `field:~"regex"`):
+
+| Question | LogsQL (`since`) |
+|---|---|
+| Errors of an app in the last hour | `app:=web (i(error) OR i(fatal) OR i(panic))` (`1h`) |
+| The last lines of a pod before it died | `pod:="web-5d9f8c7b4-x2k1p"` (`limit` 50) |
+| Everything a cluster said while it went down | `cluster:=shop` (`6h`) |
+| The errors of the databases | `namespace:=databases i(error)` |
+| A request by its id | `"9f1c2e"` |
 ## Alerts
 
 The witness checks the metrics every minute and alerts through its channels (ntfy or email, the same as the [monitor](witness.md)) when something gets into trouble, and again with "(resolved)" when it has not happened for 2 minutes. An alert groups by cluster and by rule, and arrives only after the rule has held for several minutes in a row, so a spike does not wake anyone up.
@@ -153,6 +190,7 @@ The witness checks the metrics every minute and alerts through its channels (ntf
 | Database that does not respond | `mysql_up`, `redis_up` or `cnpg_collector_up` at 0, or its exporter does not respond. | 2 min |
 | Container that restarts | `restarts` (3) restarts or more in 15 minutes. It resolves when 15 minutes pass without a restart. | 2 min |
 | Missing replicas | A deployment has fewer replicas available than it asks for. | 10 min, longer than a normal deployment |
+| Error lines of an app (off unless asked for) | An app writes more than `perMinute` (100) lines a minute with the word error, fatal or panic, in any case. | `minutes` (5) |
 
 They are on for every witness that has `telemetry`. They are adjusted or turned off in its spec, and the witness is applied:
 
@@ -164,6 +202,8 @@ witness:
   telemetry:
     alerts: { diskPercent: 80, memoryPercent: 90, restarts: 5 }   # or { enabled: false }
 ```
+
+The error lines alert is off by default: how many errors are normal depends on the app. It is turned on with `alerts: { logErrors: {} }` (or `{ perMinute: 50, minutes: 3 }`), and needs the logs.
 
 vmagent and `kube-state-metrics` can run on the control node and they flag a down node after 30 s, so a cluster whose only worker node goes down keeps reporting and the alert says which node it is.
 
@@ -179,6 +219,10 @@ vmagent and `kube-state-metrics` can run on the control node and they flag a dow
 | `platform_apply` says "node-exporter does not run on every node yet" | A node is down or still joining: it is not an error, its metrics arrive when it comes back. |
 | "The cluster stopped sending metrics" arrives | Its worker nodes went down or vmagent cannot reach the witness: `kubectl get nodes` and `kubectl -n stardust-telemetry logs deploy/vmagent`. A cluster with the telemetry from before December 8, 2026 does not move vmagent to the control node: apply its platform. |
 | Grafana answers 502 | Grafana did not start on the witness (on the first creation it takes a few minutes to install). |
+| `telemetry_logs` says "No logs" | Nothing matches in that time: widen `since` or the query. Right after `platform_apply` the first lines take a few seconds. If it lasts: `kubectl -n stardust-telemetry logs ds/vector`. |
+| `telemetry_logs` says the witness "refused the key" | The witness was applied before it kept logs: `witness_plan` and `witness_apply` (the machine is replaced, the metrics stay). Or the password on this computer is not the witness's. |
+| "keeps no logs" | The witness spec has `logs: false`. |
+| A secret shows in a line | The app printed it in a form the redaction does not know. It is on the witness until the line's days are over: tell the user, and fix the app so it does not log it. |
 | Alert "the metrics volume is at N %", or `telemetry_query` starts with "Warning: the witness's volume of metrics is N% full" | When it fills up, VictoriaMetrics stops storing (read-only) and the dashboard shows nothing new. Each cluster keeps what it could not send, up to 520 MiB, and sends it later. Raise `disk` in the witness spec (or lower `retention`) and apply it: the volume grows in place, the machine is replaced (about 3 minutes without watching the clusters) and its file system grows on boot. No alert comes back: `telemetry_query` stops warning. A witness created before December 8, 2026 does not alert: apply its spec again. |
 
 ## Tested
@@ -314,7 +358,35 @@ What it found:
 - **When deleting the Vultr witness, the reserved IP is not released right away** after the machine is deleted ("The server must be closed to detach this IP"): `--remove --yes` fails once and finishes the second time. Since that same day stardust waits 15 s and runs the delete again on its own, up to about 2 minutes, when that error appears (`tofuDestroy` in `src/engine.ts`, the same for the cluster, the witness and the cache); only with automated tests, not repeated on Vultr.
 - **An awk variable named `system`** (an awk function) made the disk search fail on Vultr; an automated test found it before the cloud did.
 
+### The logs on DigitalOcean
+
+On December 9, 2026, with the CLI and the MCP: witness `lg-witness` in sfo3 (`telemetry: { disk: 10, retention: 7, logs: { retention: 3 }, alerts: { logErrors: { perMinute: 20, minutes: 2 } } }`) and cluster `lg-do` in nyc1 (1 small control node and 1 small node). A busybox pod labelled `stardust.dev/app: noisy` wrote, once a second, a normal line, an error line with a password, a token, a database URL with its password and an `Authorization: Bearer` header (all fake), and a numbered marker.
+
+| Step | Result |
+|---|---|
+| Create the witness | It answered after `--plan-id`, with VictoriaLogs and its Grafana plugin installed on the volume; its user data, with the big files gzipped, about 28 KiB. |
+| Create the cluster | `apply` installed telemetry with Vector on both nodes in 50 s. |
+| Labels | Each line with `cluster`, `namespace`, `pod`, `container`, `app` (`noisy`), `node` and `stream`. |
+| Redaction | `password=[REDACTED] token=[REDACTED] mysql://root:[REDACTED]@db:3306/shop Authorization: Bearer [REDACTED]`; searching the witness for the four fake secrets found nothing. |
+| A Vector restart | The lines of the noisy pod arrived again 18 s after it; across five restarts, 370 markers in 370 seconds: none lost, none twice. |
+| A pod that lived 8 seconds | Its line was there, redacted. |
+| Delete the noisy pod | `telemetry_logs` (through the MCP) gave its last 4 lines, up to the second it was deleted; `| stats by (pod) count()` gave its error lines and the new pod's. |
+| Error lines alert | "lg-do: app con más de 20 líneas de error por minuto" arrived through ntfy after 2 minutes (53 lines), and "(resuelto)" when the lines stopped. |
+| Grafana | The `Logs` row under the metrics: the lines of the chosen cluster, redacted, and the error lines per minute of `noisy`. |
+| Vector's use | 1 to 6 m of CPU and 31 to 40 MiB of memory per node. |
+| Destroy the cluster | `destroy` deleted its 12 resources; afterwards `telemetry_logs` still gave its 2,852 lines, the last one from the second the noisy deployment was deleted. |
+
+What the test found, already fixed:
+
+- **Vector 0.63 did not replace `${STARDUST_INGEST_KEY}`** in its configuration: it sent that text as the key, the witness answered 403, and Vector dropped the lines without retrying (a 4xx is not retried). Now Vector reads the key from the file of its secret (`SECRET[telemetry.ingest]`, its `directory` backend), as vmagent does.
+- **Vector looked for new log files every 60 s**: after a restart it began up to a minute late, and a pod that lived less than that could be missed. Now every 5 s.
+- `telemetry_logs` showed `? ? ?/?` for the rows of a `stats` pipe: now it shows their fields.
+
 ## Not tested yet
+
+- **Logs over days, with real apps**: how much of the volume they really take (the 100 MiB a day per small cluster is an estimate), and VictoriaLogs dropping its oldest days at half the volume.
+- **Logs on Vultr and Google Cloud witnesses**, and with clusters on Vultr and Google Cloud (Talos writes the logs at `/var/log/pods` on every provider, but it was only seen on DigitalOcean).
+- **The error lines alert** with a real app's errors (a Laravel stack trace): only a test pod was tried.
 
 - **The witness with telemetry on Vultr**, in the HDD disk regions (`storage_opt`, 40 GiB minimum), and with the user that `vultr_setup` creates (the test used the key of the user `stardust-pruebas`).
 - **The witness on Google Cloud without telemetry**, and with `dns`. And that exactly the three roles of `requirements` are enough: the test account also had `compute.publicIpAdmin`.

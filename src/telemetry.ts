@@ -5,6 +5,7 @@ import { AUTOSCALER } from "./autoscaler.js";
 import type { Kubectl } from "./ingress.js";
 import type { Endpoint } from "./monitor/check.js";
 import { hostOf as mysqlHost } from "./mysql.js";
+import { logsManifests, logsMissing, removeLogs } from "./telemetry-logs.js";
 import { secretOf as redisSecret } from "./redis.js";
 import { SpecError, type Spec } from "./spec.js";
 import { telemetryKeys, type Witness } from "./witness/spec.js";
@@ -19,7 +20,8 @@ import { telemetryKeys, type Witness } from "./witness/spec.js";
  * with the prometheus.io/scrape annotation and those with a container port
  * named metrics; it sends them with the key that only writes, and keeps them
  * on its disk while the witness does not answer. A watcher in the cluster
- * adds and removes the exporters as the databases come and go.
+ * adds and removes the exporters as the databases come and go. When the witness
+ * keeps logs, Vector sends every pod's too (telemetry-logs.ts).
  */
 
 type Obj = Record<string, unknown>;
@@ -43,9 +45,11 @@ export const TELEMETRY = {
 export interface TelemetrySwitches {
   metricsPorts: boolean;
   exporters: boolean;
+  /** The logs of the pods: when the cluster's spec does not turn them off and the witness keeps them. */
+  logs: boolean;
 }
 
-const ALL_ON: TelemetrySwitches = { metricsPorts: true, exporters: true };
+const ALL_ON: TelemetrySwitches = { metricsPorts: true, exporters: true, logs: true };
 
 const { namespace } = TELEMETRY;
 const labels = { "app.kubernetes.io/managed-by": "stardust" };
@@ -316,6 +320,7 @@ export function telemetryManifests(cluster: string, witness: Endpoint, ingestKey
     ...vmagent(cluster, witness, switches),
     nodeExporter(),
     ...kubeStateMetrics(),
+    ...(switches.logs ? logsManifests(namespace, cluster, witness) : []),
   ];
 }
 
@@ -423,9 +428,9 @@ async function syncExporters(run: Kubectl, dbs: Watched[] | undefined): Promise<
   if (old.length) await run(["delete", "deployment", ...old.map((d) => d.name), "-n", TELEMETRY.databases, "--ignore-not-found"]);
 }
 
-const switchesOf = (spec: Spec): TelemetrySwitches => {
-  const t = spec.platform?.telemetry;
-  return { metricsPorts: t?.metricsPorts ?? true, exporters: t?.exporters ?? true };
+const switchesOf = (spec: Spec, w: Witness): TelemetrySwitches => {
+  const t = { ...ALL_ON, ...spec.platform?.telemetry };
+  return { metricsPorts: t.metricsPorts, exporters: t.exporters, logs: t.logs && Boolean(w.telemetry?.logs) };
 };
 
 export interface TelemetryOptions {
@@ -453,22 +458,24 @@ async function nodeExporterMissing(run: Kubectl): Promise<string> {
 export async function installTelemetry(spec: Spec, w: Witness, run: Kubectl, opts: TelemetryOptions): Promise<string[]> {
   const log = opts.log ?? (() => {});
   log(`Sending the metrics to witness '${w.name}'`);
-  const switches = switchesOf(spec);
+  const switches = switchesOf(spec, w);
   const dbs = switches.exporters ? await watched(run) : undefined;
   const items = [...telemetryManifests(spec.name, opts.endpoint, telemetryKeys(opts.password).ingest, switches), ...(dbs ? [...watcherManifests(), ...dbs.map(exporter)] : [])];
   await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
   await syncExporters(run, dbs);
+  if (!switches.logs) await removeLogs(run, namespace);
   for (const d of ["vmagent", "kube-state-metrics"]) await run(["rollout", "status", `deployment/${d}`, "-n", namespace, "--timeout=5m"]);
-  const missing = await nodeExporterMissing(run);
+  const missing = (await nodeExporterMissing(run)) + (switches.logs ? await logsMissing(run, namespace) : "");
   const exporters = !dbs ? ", without exporters for the databases" : dbs.length ? `, with exporters for ${dbs.map((d) => d.name).join(", ")}` : "";
-  return [`Telemetry: sent to witness '${w.name}' (${opts.endpoint.url})${exporters}.${missing}`];
+  const logs = switches.logs ? ", with the logs of every pod" : "";
+  return [`Telemetry: sent to witness '${w.name}' (${opts.endpoint.url})${exporters}${logs}.${missing}`];
 }
 
 /** Takes telemetry out of the cluster: the metrics already sent stay on the witness. */
 export async function removeTelemetry(run: Kubectl): Promise<string[]> {
   if (!(await run(["get", "namespace", namespace, "--ignore-not-found", "-o", "name"])).trim()) return [];
   await removeExporters(run);
-  await run(["delete", "clusterrolebinding,clusterrole", "stardust-vmagent", "stardust-kube-state-metrics", "--ignore-not-found"]);
+  await run(["delete", "clusterrolebinding,clusterrole", "stardust-vmagent", "stardust-kube-state-metrics", "stardust-vector", "--ignore-not-found"]);
   await run(["delete", "namespace", namespace, "--ignore-not-found", "--wait=false"]);
-  return ["Telemetry: removed from the cluster, as the spec no longer has it. The metrics it sent stay on the witness."];
+  return ["Telemetry: removed from the cluster, as the spec no longer has it. The metrics and logs it sent stay on the witness."];
 }

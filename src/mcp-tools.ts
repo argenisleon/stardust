@@ -1055,6 +1055,26 @@ server.registerTool(
 );
 
 server.registerTool(
+  "telemetry_logs",
+  {
+    title: "Telemetry logs",
+    description: "Runs a LogsQL query on the logs a witness with telemetry keeps (docs/telemetry.md): every pod's lines from the clusters that send telemetry to it, with secrets taken out. Returns the newest `limit` lines since `since`, oldest first, as: time cluster namespace/pod [container] message. Use it for past logs: what a pod said before it was replaced or died, an app's errors over hours, or a cluster that is down or destroyed (the logs stay on the witness). Fields: cluster, namespace, pod, container, app (the stardust app), node, stream (stdout/stderr); words match whole words, i(word) any case. Examples: app:=web i(error); cluster:=shop pod:=\"web-5d9f-abc\"; namespace:=databases i(error) OR i(fatal). Changes nothing.",
+    inputSchema: {
+      specFile: witnessFileArg,
+      query: z.string().min(1).describe("A LogsQL query, such as app:=web i(error)"),
+      since: z.string().regex(/^\d+[mhd]$/).default("24h").describe("How far back: 30m, 6h, 7d"),
+      limit: z.number().int().min(1).max(1000).default(100).describe("At most this many lines, the newest"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, query, since, limit }) => {
+    const { w } = await witnessAt(specFile);
+    const { queryLogs } = await import("./witness/logs-client.js");
+    return text(await queryLogs(w, telemetryPassword(), query, { since, limit }));
+  },
+);
+
+server.registerTool(
   "telemetry_open",
   {
     title: "Open telemetry dashboards",

@@ -21,7 +21,7 @@ El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máq
 | DigitalOcean | s-1vcpu-1gb, 6 USD | IP reservada, gratis mientras está asignada | 6 USD |
 | Google Cloud | e2-small, 12,23 USD en us-central1 (más un disco de arranque de 10 GiB, 1 USD) | IPv4 estática en uso, 3,65 USD | 16,88 USD |
 
-Con [telemetría](telemetry.md) la máquina es más grande y lleva un volumen: ver los precios allí. La telemetría está en DigitalOcean, Vultr y Google Cloud; en Hetzner no, porque sus máquinas aceptan como mucho 32 KiB de datos de arranque y el testigo con telemetría necesita unos 54 KiB.
+Con [telemetría](telemetry.md) la máquina es más grande y lleva un volumen: ver los precios allí. La telemetría está en DigitalOcean, Vultr y Google Cloud; en Hetzner todavía no, porque stardust no crea allí su volumen.
 
 **Dónde ponerlo:** en un proveedor que no use ninguno de los clústeres que vigila, y eso vale también para el testigo de métricas. Si comparte nube con el clúster principal, una caída de esa nube se lleva a la vez el clúster, sus métricas y los avisos.
 

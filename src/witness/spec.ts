@@ -48,11 +48,21 @@ const WitnessSchema = z.strictObject({
     telemetry: z.strictObject({
       disk: z.number().int().min(10).max(1000).default(20),
       retention: z.number().int().min(7).max(3650).default(30),
+      /**
+       * The logs of every pod, kept by VictoriaLogs on the same volume (telemetry.ts) `retention` days,
+       * and never more than half of it; false keeps none.
+       */
+      logs: z.union([z.literal(false), z.strictObject({ retention: z.number().int().min(1).max(3650).default(14) })]).prefault({}),
       alerts: z.strictObject({
         enabled: z.boolean().default(true),
         diskPercent: z.number().int().min(50).max(99).default(85),
         memoryPercent: z.number().int().min(50).max(99).default(90),
         restarts: z.number().int().min(1).max(100).default(3),
+        /** Off unless given: an app that logs more than `perMinute` error lines a minute for `minutes` in a row. */
+        logErrors: z.strictObject({
+          perMinute: z.number().int().min(1).max(100000).default(100),
+          minutes: z.number().int().min(1).max(60).default(5),
+        }).optional(),
       }).prefault({}),
     }).optional(),
   }).superRefine(witnessChecks),
@@ -62,18 +72,21 @@ export type Witness = z.infer<typeof WitnessSchema>["witness"];
 
 /**
  * What depends on the provider: Google Cloud only in the regions of the catalog (the zone comes from them),
- * and telemetry where its volume fits. Hetzner takes at most 32 KiB of user data, and the witness with
- * telemetry needs about 54 KiB; on Vultr, HDD volumes start at 40 GiB.
+ * and telemetry where its volume is supported: not yet on Hetzner (machines.ts makes no volume there); on Vultr,
+ * HDD volumes start at 40 GiB.
  */
-function witnessChecks(w: { provider: WitnessProvider; region: string; telemetry?: { disk: number } }, ctx: z.RefinementCtx): void {
+function witnessChecks(w: { provider: WitnessProvider; region: string; telemetry?: { disk: number; logs: unknown; alerts: { logErrors?: unknown } } }, ctx: z.RefinementCtx): void {
   const regions = CATALOG.providers.gcp.regions;
   if (w.provider === "gcp" && !regions.includes(w.region)) {
     ctx.addIssue({ code: "custom", path: ["region"], message: `on Google Cloud, one of ${regions.join(", ")}` });
   }
   if (!w.telemetry) return;
   if (w.provider === "hetzner") {
-    ctx.addIssue({ code: "custom", path: ["telemetry"], message: "telemetry is not available on Hetzner: its machines take at most 32 KiB of setup (user data), and the witness with telemetry needs about 54 KiB. Put this witness on DigitalOcean, Vultr or Google Cloud." });
+    ctx.addIssue({ code: "custom", path: ["telemetry"], message: "telemetry is not available on a Hetzner witness yet: stardust makes its volume only on DigitalOcean, Vultr and Google Cloud. Put this witness on one of them." });
     return;
+  }
+  if (w.telemetry.logs === false && w.telemetry.alerts.logErrors) {
+    ctx.addIssue({ code: "custom", path: ["telemetry", "alerts", "logErrors"], message: "alerts on error lines need the logs: take out logs: false, or this alert" });
   }
   const min = telemetryDisk(w).minGib;
   if (w.telemetry.disk < min) ctx.addIssue({ code: "custom", path: ["telemetry", "disk"], message: `at least ${min} GiB in ${w.provider} ${w.region}: its smallest volume there` });
@@ -200,6 +213,7 @@ export function witnessSettings(env: Record<string, string | undefined> = proces
     PING_KEY: pingKey(password), PORT: "443",
     ...(w?.dns ? { PDNS_API_KEY: pdnsKey(password), ADMIN_KEY: adminKey(password) } : {}),
     ...(w?.telemetry ? { INGEST_KEY: keys.ingest, VIEW_KEY: keys.view } : {}),
+    ...(w?.telemetry?.logs ? { LOGS: "1" } : {}),
   };
   for (const c of given) Object.assign(values, c.values);
   const channels = given.map((c) => c.channel);

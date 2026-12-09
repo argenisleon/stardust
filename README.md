@@ -88,7 +88,7 @@ The [witness](docs/witness.md) lives in a third provider because two clusters wa
 
 With `telemetry` in the witness spec, every cluster sends its metrics to the witness: CPU, memory, disk and network of each node, CPU, memory and restarts of each pod, volume usage, and PostgreSQL, MySQL and Redis. Apps that expose a `metrics` port are scraped too. It is all open source: `vmagent` collects in each cluster, [VictoriaMetrics](https://victoriametrics.com) stores in the witness, and [Grafana](https://grafana.com) shows it. The witness alerts when a node, volume, database or pod has problems.
 
-From the agent, `telemetry_query` runs PromQL and `telemetry_open` opens Grafana on your computer. See [`docs/telemetry.md`](docs/telemetry.md). The witness with telemetry runs on DigitalOcean for now.
+The witness keeps every pod's logs too, with secrets taken out before they leave the cluster. From the agent, `telemetry_query` runs PromQL, `telemetry_logs` runs LogsQL (past logs, also of a cluster that is down) and `telemetry_open` opens Grafana on your computer. See [`docs/telemetry.md`](docs/telemetry.md). The witness with telemetry runs on DigitalOcean for now.
 
 ## Scaling
 
@@ -271,6 +271,7 @@ bun run mcp
 | `witness_plan` / `witness_apply` | Create or change the witness in a third provider (Hetzner, Vultr, DigitalOcean or Google Cloud; with telemetry, all but Hetzner), with plan and cost. `witness_apply` refuses a plan that deletes the metrics volume, unless `deleteMetrics` | **Yes** |
 | `witness_test` | The witness sends a test alert | No |
 | `telemetry_query` | PromQL query over the metrics a witness with `telemetry` keeps ([docs/telemetry.md](docs/telemetry.md)); warns if the witness volume is almost full | No |
+| `telemetry_logs` | LogsQL query over the pod logs a witness with `telemetry` keeps: the newest lines, with time, cluster, pod and message, redacted ([docs/telemetry.md](docs/telemetry.md#logs)) | No |
 | `telemetry_open` | Serves the witness's Grafana on this computer and gives the address to open it, without a password | No |
 | `witness_remove_plan` / `witness_remove` | Delete the witness, in two steps | **Yes** |
 | `restore_state_plan` / `restore_state` | Recover the state from the copy on disk when the cluster does not answer, in two steps | **Yes** |

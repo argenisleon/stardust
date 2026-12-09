@@ -56,6 +56,13 @@ export async function planWitness(w: Witness, env: Record<string, string | undef
 export const removalNote = (w: Witness): string =>
   `its machine, address and certificate${w.telemetry ? ", and the volume with every metric the clusters sent to it (they cannot be recovered)" : ""}. The clusters that report to it stop being watched${w.telemetry ? " and stop sending metrics" : ""}`;
 
+/**
+ * The logs and their room: an estimate, from VictoriaLogs compressing plain lines about ten times.
+ * Logs grow faster than metrics, and how fast depends on the apps more than on the cluster.
+ */
+const logsNote = (retention: number, disk: number): string =>
+  `Logs: VictoriaLogs keeps every pod's logs ${retention} days on the same volume, in at most half of it (${Math.floor(disk / 2)} GiB); past that the oldest days go first. Rule of thumb, an estimate: a small cluster whose apps log a line per request takes about 100 MiB a day on the volume, 1 GiB a day for one that logs much more; ${retention} days of 3 small clusters take about ${Math.ceil((3 * 0.1 * retention) * 10) / 10} GiB. The witness alerts when the volume is nearly full. logs: false keeps none.`;
+
 /** What the plan does to telemetry: above all, whether the metrics are lost. */
 function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
   const notes: string[] = [];
@@ -63,6 +70,7 @@ function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
     notes.push("WARNING: the volume of the metrics is deleted, and every metric kept on it is lost. A volume can grow but not shrink: give telemetry.disk back its size to keep it. Applying this plan is refused unless it is given --delete-metrics (deleteMetrics: true in the MCP tool).");
   }
   if (w.telemetry) notes.push(`Telemetry: VictoriaMetrics keeps the metrics ${w.telemetry.retention} days on a volume of ${w.telemetry.disk} GiB; Grafana shows them. Then each cluster gets platform: { telemetry: { witness: <this file> } }.`);
+  if (w.telemetry?.logs) notes.push(logsNote(w.telemetry.logs.retention, w.telemetry.disk));
   return notes;
 }
 

@@ -99,3 +99,8 @@ What is needed to bring a production app like those on Sevalla or Heroku to star
 ## The alerts are still in Spanish (2026-12-08)
 
 - **The texts the monitor and the witness send are in Spanish** (`src/monitor/decide.ts`, `src/monitor/check.ts`, `src/witness/alerts.ts`, `src/witness/server.ts`): "no responde", "sin sincronía", "resuelto" and the titles of the telemetry rules. `docs/monitor.md` quotes them in Spanish, as they arrive; `docs/telemetry.md` gives the rule titles in English. Translating them changes code that runs in the clusters and the witness, so it needs a new agent image and a witness `apply`; then update the quotes in `docs/monitor.md`, `docs/telemetry.md` and `docs/standby.md` and their Spanish translations.
+
+## Logs on the witness (2026-12-09)
+
+- **Telemetry on a Hetzner witness.** With the big boot files gzipped, the witness with telemetry and logs takes about 28 KiB of user data, under Hetzner's 32 KiB; what is missing is the volume (`hcloud_volume`) in `src/witness/machines.ts` and finding it in `findVolume` (`src/witness/telemetry.ts`), plus its token permissions and a real test.
+- **How much of the volume the logs take**, measured over days with real apps, to replace the estimate of about 100 MiB a day per small cluster in the plan note, the design skill and docs/telemetry.md.

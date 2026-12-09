@@ -9,8 +9,10 @@ export interface AlertRule {
   name: string;
   /** Said in the alert, in Spanish as the witness's other alerts. */
   title: string;
-  /** PromQL: each series it returns is one thing in trouble; its value is shown. */
+  /** PromQL (LogsQL stats for the logs): each series it returns is one thing in trouble; its value is shown. */
   query: string;
+  /** Asked of VictoriaLogs instead of VictoriaMetrics. */
+  source?: "logs";
   /** The labels that name the thing, besides cluster. */
   labels: string[];
   unit: string;
@@ -22,7 +24,15 @@ export interface AlertThresholds {
   diskPercent: number;
   memoryPercent: number;
   restarts: number;
+  logErrors?: { perMinute: number; minutes: number };
 }
+
+/**
+ * The lines of each app in the last minute that say error, fatal or panic, by
+ * word and in any case ("production.ERROR:" of Laravel too), above perMinute.
+ */
+const logErrorsQuery = (perMinute: number): string =>
+  `_time:1m (i(error) OR i(fatal) OR i(panic)) app:~".+" | stats by (cluster, app) count() as errors | filter errors:>${perMinute}`;
 
 /** The rules of a witness with telemetry, with its thresholds. */
 export function alertRules(t: AlertThresholds): AlertRule[] {
@@ -40,6 +50,7 @@ export function alertRules(t: AlertThresholds): AlertRule[] {
     rule("restarts", `contenedor que reinició ${t.restarts} veces o más en 15 minutos`, `sum by (cluster, namespace, pod) (increase(kube_pod_container_status_restarts_total[15m])) >= ${t.restarts}`, ["namespace", "pod"], " reinicios"),
     // Ten minutes in a row, longer than a rollout.
     rule("replicas", "despliegue con réplicas que faltan desde hace 10 minutos", "kube_deployment_spec_replicas - kube_deployment_status_replicas_available > 0", ["namespace", "deployment"], " réplicas", 10),
+    ...(t.logErrors ? [{ ...rule("log-errors", `app con más de ${t.logErrors.perMinute} líneas de error por minuto`, logErrorsQuery(t.logErrors.perMinute), ["app"], " líneas de error en el último minuto", t.logErrors.minutes), source: "logs" as const }] : []),
   ];
 }
 
