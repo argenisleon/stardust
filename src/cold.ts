@@ -254,7 +254,7 @@ async function newestDump(db: Database, main: Spec, config: BackupConfig, now: D
   const hourly = main.platform?.mysql.find((m) => m.name === db.name)?.backups === "hourly";
   const stale = !found.at || now.getTime() - found.at.getTime() > (hourly ? 2 : 26) * 3_600_000;
   const advice = hourly ? "" : " It is dumped once a day: an activation without the main cluster loses up to a day. With backups: hourly on it in the main cluster's spec, up to an hour.";
-  return { line: `MySQL '${db.name}': newest dump ${found.text}.${stale && found.at ? " Older than its schedule: check its backup job in the main cluster." : ""}${advice}`, ok: !!found.at && !stale };
+  return { line: `MySQL '${db.name}': ${found.at ? `newest dump ${found.text}` : `no dumps of it in the folder of '${main.name}'`}.${stale && found.at ? " Older than its schedule: check its backup job in the main cluster." : ""}${advice}`, ok: !!found.at && !stale };
 }
 
 /** PostgreSQL: the newest change its archive saved. */
