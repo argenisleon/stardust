@@ -83,6 +83,8 @@ With `telemetry`, the witness also keeps **the logs of every pod** of the cluste
 
 **Turn them off:** `logs: false` in the witness spec (it keeps none; the witness machine is replaced, the metrics stay) or `logs: false` in `platform.telemetry` of one cluster (that cluster sends none). Logs already kept stay until their days are over.
 
+**Reading them by the cluster's name.** `logs` (MCP) and `stardust logs <cluster> --app <name>` (CLI) read an app's or a database's lines from the pods while they have them and from the witness otherwise (the cluster down, its pods gone or newer than the window, or `since` over an hour), and say which ([docs/apps.md](apps.md#from-wherever-they-are-logs)). `telemetry_logs` is the free query, for several apps or clusters at once. Both, and `telemetry_query` and `telemetry_open`, take the witness by `specFile`, by its name (`witness`) or as the one a cluster sends to (`cluster`), from the [inventory](inventory.md).
+
 **Disk.** Logs grow much faster than metrics, and how fast depends on the apps more than on the cluster. A rule of thumb, **an estimate, not a measure**: a small cluster whose apps write about a line per request takes about 100 MiB a day on the volume (VictoriaLogs compresses plain lines about ten times); one whose apps log much more, 1 GiB a day or more. With `disk: 20`, the logs have 10 GiB: 14 days of about 7 small clusters. `witness_plan` gives this estimate for the spec's retention.
 
 ## Cost

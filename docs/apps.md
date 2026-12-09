@@ -255,11 +255,38 @@ What it shows:
 
 **The answer is capped** at about 48,000 characters: it keeps the newest lines and says how many older ones were left out.
 
-**Limits:** only what the pods still have. Kubernetes keeps the current container's log and the one before its last restart; a pod that was deleted or replaced (a new version, a node that died), or a cluster whose API does not answer, has no logs here. Keeping logs outside the cluster, on the [witness](witness.md), is separate work. Only the containers of each pod, not its init containers.
+**Limits:** only what the pods still have. Kubernetes keeps the current container's log and the one before its last restart; a pod that was deleted or replaced (a new version, a node that died), or a cluster whose API does not answer, has no logs here. Only the containers of each pod, not its init containers.
+
+### From wherever they are: `logs`
+
+A cluster with [telemetry](telemetry.md#logs) sends every pod's lines to its witness too, which keeps them for days. `logs` (MCP) and `stardust logs` (CLI) take the cluster **by its name** and pick where to read, with the same `app`, `since`, `lines`, `errors`, `grep` and `previous`:
+
+```bash
+stardust logs shop --app web --since 15m      # live: the pods have the whole window
+stardust logs shop --app web --since 2d       # the witness: longer than 1 hour
+stardust logs shop --app cache --source witness
+```
+
+| The case | Read from |
+|---|---|
+| The cluster answers, its pods started before the window, `since` is 1 h or less (or not given) | The pods, live (as `app_logs`) |
+| `previous` | The pods, live: only they keep the container before its restart |
+| `since` longer than 1 hour | The witness |
+| The cluster does not answer | The witness |
+| No pod of it is running (deleted, scaled to zero, crashed out) | The witness |
+| A pod started within the window (a deploy, a restart, a new node): the lines of the pod before it are gone from the cluster | The witness |
+
+One hour because a deploy replaces every pod, and Kubernetes cuts a container's log at 10 MiB: past an hour the pods rarely hold the whole window. The answer starts (witness) or ends (live) with the source it used, why, and whether the other may have more: the witness gets the lines a few seconds late, and the pods do not keep what a replaced pod said. `source: live` or `source: witness` forces one. Without telemetry in the spec it is always live, and it says that nothing keeps the lines of a deleted pod.
+
+From the witness it builds the [LogsQL](telemetry.md#logs) query itself: the cluster, the app by its label (`app:="web"`), a database or Redis by its pods (`namespace:="databases" pod:~"^cache-[0-9]+$"`), `errors` and `grep` as regular expressions on the message, at most 1000 lines (default 200), `since` 24 h when not given. The secrets were already taken out in the cluster, before the lines left; the app's own secret values, which `app_logs` also hides by value, are not known there.
+
+Tested on DigitalOcean on December 9, 2026 ([details](mysql.md#tested-on-digitalocean-2026-12-09)), by the cluster's name from another folder: live with a window the pods held; the witness with `since: 2h`, with a pod one minute old and a 30 minute window (it found the lines of the pod before it), and after `destroy` (by its spec file); `source: witness` on a cluster that answers. A line read on the witness a few seconds after it was written was not there yet: the witness gets them with that delay. Not tested: a cluster whose machines are off but whose folder of state is here, and the gateway's `deployer` role for `logs`.
+
+`app_logs`, `status`, `drift` and the `telemetry_*` tools take the name too (`cluster: "shop"`, from the [inventory](inventory.md)), or `specFile` as before. In the CLI, `status`, `logs` and `drift` take a name where they took a spec file.
 
 ## Limits
 
-- **No web panel:** logs are read with [`app_logs` or `stardust logs`](#logs), only while the pods keep them.
+- **No web panel:** logs are read with [`logs`, `app_logs` or `stardust logs`](#logs); once the pods no longer keep them, only from a witness with telemetry.
 - **No disks or databases.** These are stateless apps; data goes elsewhere ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) or an external service).
 - **With 1 replica**, changing its node cuts the app off; `validate` warns about it.
 - **One port and one container per app.** Scheduled tasks go in a [background process](#background-processes) that launches them, not as a CronJob.

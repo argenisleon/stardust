@@ -11,6 +11,10 @@ Stardust uses only cloud primitives: virtual machines, firewalls, load balancers
 
 Reply in the user's language.
 
+## Before designing
+
+When the user asks what they already have running, what it costs, or wants to change a cluster they deployed before, call `inventory` (it only reads): it lists every cluster, witness and cache deployed from this computer with its spec file, whether it answers and its monthly cost, and what is left over in the providers, still billing. Read the spec file it gives for the cluster to change, instead of asking the user where it is. Before ending a test, the stardust-deploy skill checks with `inventory` that nothing is left billing.
+
 ## Workflow
 
 1. **Understand the need.** Ask only what you cannot infer: what runs on the cluster, expected load, where the users are, whether downtime is acceptable (decides 1 or 3 control plane nodes), monthly budget, and the public IP that will administer the cluster (`adminCidrs`). Ask whether that address changes (mobile data, some home providers alternate two): list every address they use, or the cluster's API will answer only some of the time.
@@ -47,6 +51,7 @@ What the apps need inside the cluster goes in `platform` (DigitalOcean, Vultr an
 platform:
   storage: true
   mysql: [{ name: shop, size: 20 }]            # GiB; or postgres: [{ name, size, instances }]
+                                                # slowQueries: 2 on either puts queries slower than 2 s in its logs (off by default)
   redis: [{ name: queue, memory: 256Mi }]      # size: GiB of disk, 1 by default
 apps:
   - { name: web, image: ghcr.io/acme/shop, port: 80, database: shop, redis: queue }

@@ -82,6 +82,17 @@ const fail = (err: unknown) => ({ ...text((err as Error).message), isError: true
 const specArg = z.string().describe("The cluster spec as YAML text");
 const holderArg = z.string().describe("The spec as YAML text: a cluster's, a witness's (it starts with witness:) or a cache's (it starts with cache:)");
 const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
+/** By name instead of by path (inventory/targets.ts): what inventory lists. */
+const byName = {
+  specFile: specFileArg.optional(),
+  cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).optional().describe("Instead of specFile: the name of a cluster deployed from this computer, as inventory lists it"),
+};
+const witnessByName = {
+  specFile: z.string().optional().describe("Path of the witness spec file (it starts with witness:)"),
+  witness: z.string().optional().describe("Instead of specFile: the name of a witness deployed from this computer, as inventory lists it"),
+  cluster: z.string().optional().describe("Instead of specFile: a cluster deployed from this computer; its telemetry witness is used"),
+};
+const targets = () => import("./inventory/targets.js");
 
 /** A cluster spec, or a witness spec (witness/), which keeps credentials of its own. */
 async function holderOf(text: string): Promise<Holder> {
@@ -294,9 +305,11 @@ async function specOrFile(spec: string | undefined, specFile: string | undefined
   return { parsed, baseDir };
 }
 
-async function planFolder(dir: string): Promise<string | undefined> {
+/** The folder of the spec plan was given, and its file when it was given as one. */
+async function planFolder(dir: string): Promise<{ baseDir?: string; specFile?: string }> {
   const raw = await readFile(path.join(dir, PLAN_FOLDER), "utf8").catch(() => undefined);
-  return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
+  // SAFETY: written by planTool.
+  return raw ? (JSON.parse(raw) as { baseDir?: string; specFile?: string }) : {};
 }
 
 server.registerTool(
@@ -338,8 +351,8 @@ async function applyTool(cluster: string, planId: string, more: { allowOffline?:
   const dir = engine.workdir({ name: cluster } as Spec);
   const planned = await plannedSpec(dir);
   if (planned) await loadCredentials(planned);
-  const baseDir = await planFolder(dir);
-  const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), ...more });
+  const { baseDir, specFile } = await planFolder(dir);
+  const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), ...(specFile ? { specFile } : {}), ...more });
   if (planned) await (await import("./ci-commands.js")).afterApply(planned);
   return text(result.text);
 }
@@ -408,11 +421,7 @@ server.registerTool(
 
 /** The spec in that file, and its folder, from which the paths of the spec are read. */
 async function specAt(file: string): Promise<{ spec: Spec; baseDir: string }> {
-  const full = path.resolve(file);
-  const spec = parseSpec(await readFile(full, "utf8"));
-  // The password of the secrets files may be kept in Infisical, in the environment this spec names.
-  await takeInfisicalCredentials(spec.credentials?.infisical);
-  return { spec, baseDir: path.dirname(full) };
+  return (await targets()).specFromFile(file);
 }
 
 const likeArg = z.string().optional().describe("Path of the spec of another environment of the same system (test, when this one is production): the variables its apps hold and the ones of this spec lack are listed as missing. Only their names are read");
@@ -631,12 +640,12 @@ server.registerTool(
   {
     title: "Database backups",
     description: "Lists the copies of the PostgreSQL or MySQL databases of a cluster that can be recovered, from the backup storage. Reads only. Use it before database_restore_plan, or to check that backups are happening.",
-    inputSchema: { specFile: specFileArg, engine: engineArg, fromCluster: z.string().optional().describe("Another cluster whose copies to list, for example one that was lost") },
+    inputSchema: { ...byName, engine: engineArg, fromCluster: z.string().optional().describe("Another cluster whose copies to list, for example one that was lost") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile, engine: which, fromCluster }) => {
+  async ({ specFile, cluster, engine: which, fromCluster }) => {
     const { listBackups } = await import("./database-tools.js");
-    return text(await listBackups((await targetAt(specFile)).spec, which, fromCluster));
+    return text(await listBackups((await (await targets()).clusterWithCredentials({ specFile, cluster })).spec, which, fromCluster));
   },
 );
 
@@ -960,7 +969,7 @@ server.registerTool(
   },
   async ({ specFile, planId }) => {
     const { c, cache } = await cacheAt(specFile);
-    return text(`${await cache.applyCache(c, planId)}\nNext, in the spec of each cluster: cache: ${path.basename(specFile)}, then plan. It is used by the machines created from then on.`);
+    return text(`${await cache.applyCache(c, planId, cache.cacheDir(c), specFile)}\nNext, in the spec of each cluster: cache: ${path.basename(specFile)}, then plan. It is used by the machines created from then on.`);
   },
 );
 
@@ -1054,7 +1063,7 @@ server.registerTool(
   },
   async ({ specFile, planId, deleteMetrics }) => {
     const { w, witness } = await witnessAt(specFile);
-    return text(`${await witness.applyWitness(w, planId, { deleteMetrics })}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
+    return text(`${await witness.applyWitness(w, planId, { deleteMetrics, specFile })}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
   },
 );
 
@@ -1109,6 +1118,12 @@ server.registerTool(
 /** The Grafana pages served from this process, one per witness. */
 const telemetryPages = new Map<string, import("./witness/telemetry-client.js").TelemetryPage>();
 
+/** Where a witness answers, from the folder of its state. */
+const endpointOf = async (w: import("./witness/spec.js").Witness, dir: string) => {
+  const { witnessEndpoint } = await import("./witness/index.js");
+  return () => witnessEndpoint(w, dir);
+};
+
 const telemetryPassword = (): string => {
   const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
   if (!password) throw new Error("Reading the telemetry needs STARDUST_BACKUP_PASSWORD, the witness's key: save it with credentials for the witness spec.");
@@ -1119,14 +1134,14 @@ server.registerTool(
   "telemetry_query",
   {
     title: "Telemetry query",
-    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetry.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Changes nothing. When the answer starts with a Warning that the witness's volume of metrics is nearly full, tell the user before the answer: recent data may be missing; a bigger disk in the witness spec fixes it.",
-    inputSchema: { specFile: witnessFileArg, query: z.string().min(1).describe("A PromQL (MetricsQL) expression") },
+    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetry.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Give the witness by specFile, by its name (witness), or as the one a cluster sends its telemetry to (cluster). Changes nothing. When the answer starts with a Warning that the witness's volume of metrics is nearly full, tell the user before the answer: recent data may be missing; a bigger disk in the witness spec fixes it.",
+    inputSchema: { ...witnessByName, query: z.string().min(1).describe("A PromQL (MetricsQL) expression") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile, query }) => {
-    const { w } = await witnessAt(specFile);
+  async ({ query, ...which }) => {
+    const { w, dir } = await (await targets()).witnessTarget(which);
     const { queryTelemetry } = await import("./witness/telemetry-client.js");
-    return text(await queryTelemetry(w, telemetryPassword(), query));
+    return text(await queryTelemetry(w, telemetryPassword(), query, { find: await endpointOf(w, dir) }));
   },
 );
 
@@ -1134,19 +1149,19 @@ server.registerTool(
   "telemetry_logs",
   {
     title: "Telemetry logs",
-    description: "Runs a LogsQL query on the logs a witness with telemetry keeps (docs/telemetry.md): every pod's lines from the clusters that send telemetry to it, with secrets taken out. Returns the newest `limit` lines since `since`, oldest first, as: time cluster namespace/pod [container] message. Use it for past logs: what a pod said before it was replaced or died, an app's errors over hours, or a cluster that is down or destroyed (the logs stay on the witness). Fields: cluster, namespace, pod, container, app (the stardust app), node, stream (stdout/stderr); words match whole words, i(word) any case. Examples: app:=web i(error); cluster:=shop pod:=\"web-5d9f-abc\"; namespace:=databases i(error) OR i(fatal). Changes nothing.",
+    description: "Runs a LogsQL query on the logs a witness with telemetry keeps (docs/telemetry.md): every pod's lines from the clusters that send telemetry to it, with secrets taken out. Returns the newest `limit` lines since `since`, oldest first, as: time cluster namespace/pod [container] message. Use it for past logs: what a pod said before it was replaced or died, an app's errors over hours, or a cluster that is down or destroyed (the logs stay on the witness). Fields: cluster, namespace, pod, container, app (the stardust app), node, stream (stdout/stderr); words match whole words, i(word) any case. Examples: app:=web i(error); cluster:=shop pod:=\"web-5d9f-abc\"; namespace:=databases i(error) OR i(fatal). Give the witness by specFile, by its name (witness), or as the one a cluster sends its telemetry to (cluster). For one app or database of one cluster, logs builds this query itself. Changes nothing.",
     inputSchema: {
-      specFile: witnessFileArg,
+      ...witnessByName,
       query: z.string().min(1).describe("A LogsQL query, such as app:=web i(error)"),
       since: z.string().regex(/^\d+[mhd]$/).default("24h").describe("How far back: 30m, 6h, 7d"),
       limit: z.number().int().min(1).max(1000).default(100).describe("At most this many lines, the newest"),
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile, query, since, limit }) => {
-    const { w } = await witnessAt(specFile);
+  async ({ query, since, limit, ...which }) => {
+    const { w, dir } = await (await targets()).witnessTarget(which);
     const { queryLogs } = await import("./witness/logs-client.js");
-    return text(await queryLogs(w, telemetryPassword(), query, { since, limit }));
+    return text(await queryLogs(w, telemetryPassword(), query, { since, limit, find: await endpointOf(w, dir) }));
   },
 );
 
@@ -1154,15 +1169,15 @@ server.registerTool(
   "telemetry_open",
   {
     title: "Open telemetry dashboards",
-    description: "Serves the Grafana of a witness with telemetry on this computer and returns an address for the user to open in their browser: no password, the key stays here. It stays up 2 hours or until this server stops; calling it again gives a new address. Call it when the user wants to see the dashboards; to answer a question yourself, use telemetry_query.",
-    inputSchema: { specFile: witnessFileArg },
+    description: "Serves the Grafana of a witness with telemetry on this computer and returns an address for the user to open in their browser: no password, the key stays here. It stays up 2 hours or until this server stops; calling it again gives a new address. Call it when the user wants to see the dashboards; to answer a question yourself, use telemetry_query. The witness by specFile, name (witness) or a cluster's (cluster).",
+    inputSchema: witnessByName,
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile }) => {
-    const { w } = await witnessAt(specFile);
+  async (which) => {
+    const { w, dir } = await (await targets()).witnessTarget(which);
     const { openTelemetry } = await import("./witness/telemetry-client.js");
     telemetryPages.get(w.name)?.close();
-    const page = await openTelemetry(w, telemetryPassword());
+    const page = await openTelemetry(w, telemetryPassword(), { find: await endpointOf(w, dir) });
     telemetryPages.set(w.name, page);
     return text(`Grafana of witness '${w.name}': ${page.url}
 Give the user this address to open in their browser; it works only on this computer, for 2 hours.`);
@@ -1208,14 +1223,14 @@ server.registerTool(
   "status",
   {
     title: "Cluster status",
-    description: "Says how a running cluster is right now, only reading: each node (Ready or not, and whether the node guard marked its machine as off), the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why (Pending and its reason, CrashLoopBackOff with the exit code, an image that does not pull). Call it first when the user says something stopped working (a page that does not load, an app that errors), before reading anything else, and after a fix to confirm everything is back. If the Kubernetes API does not answer, it says so: then the control plane machines may be off. Changes nothing.",
-    inputSchema: { specFile: specFileArg },
+    description: "Says how a running cluster is right now, only reading: each node (Ready or not, and whether the node guard marked its machine as off), the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why (Pending and its reason, CrashLoopBackOff with the exit code, an image that does not pull). Call it first when the user says something stopped working (a page that does not load, an app that errors), before reading anything else, and after a fix to confirm everything is back. If the Kubernetes API does not answer, it says so: then the control plane machines may be off. Give the cluster by its name (cluster, as inventory lists it) or by specFile. Changes nothing.",
+    inputSchema: byName,
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile }) => {
-    const { spec } = await specAt(specFile);
+  async (which) => {
+    const { spec, dir } = await (await targets()).clusterTarget(which);
     const { clusterStatus } = await import("./status.js");
-    return text(await clusterStatus(spec));
+    return text(await clusterStatus(spec, dir));
   },
 );
 
@@ -1223,14 +1238,14 @@ server.registerTool(
   "drift",
   {
     title: "Drift",
-    description: "Says what changed in the provider's account outside stardust since the cluster's last apply or rollout: a firewall rule, a machine size or a load balancer changed in the panel, or a resource deleted by hand. OpenTofu reads every resource of the cluster from the provider and compares; it changes nothing, neither the resources nor the state. Call it when the user asks whether someone touched the cluster, before a plan of a cluster that was not applied from here for a while, or when a plan shows updates or replacements the spec does not explain. Do not call it for the apps or databases inside the cluster (use status). It needs the cluster's tokens and takes as long as a plan.",
-    inputSchema: { specFile: specFileArg },
+    description: "Says what changed in the provider's account outside stardust since the cluster's last apply or rollout: a firewall rule, a machine size or a load balancer changed in the panel, or a resource deleted by hand. OpenTofu reads every resource of the cluster from the provider and compares; it changes nothing, neither the resources nor the state. Call it when the user asks whether someone touched the cluster, before a plan of a cluster that was not applied from here for a while, or when a plan shows updates or replacements the spec does not explain. Do not call it for the apps or databases inside the cluster (use status). It needs the cluster's tokens and takes as long as a plan. Give the cluster by name (cluster) or by specFile.",
+    inputSchema: byName,
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile }) => {
-    const { spec } = await targetAt(specFile);
+  async (which) => {
+    const { dir } = await (await targets()).clusterWithCredentials(which);
     const { checkDrift } = await import("./drift.js");
-    return text(await checkDrift(engine.workdir(spec)));
+    return text(await checkDrift(dir));
   },
 );
 
@@ -1238,9 +1253,9 @@ server.registerTool(
   "app_logs",
   {
     title: "Logs of an app",
-    description: "Reads the recent logs of an app of a running cluster, live from its pods: every pod's lines merged in time order and labelled by pod, with values that look like secrets hidden as … (passwords, tokens, keys, Authorization headers, passwords in URLs, and the app's own secret values). It also says which pods restarted, how many times and their last exit reason (OOMKilled, Error with its code). app can also be a MySQL, PostgreSQL or Redis of the platform, or deployer (the stardust deployer that follows the images). Call it when an app fails (500s, CrashLoopBackOff, a deploy that does not become ready, a scheduled command that fails), after status, before guessing at the cause; after restarts, with previous: true for the logs before the crash. Only what the pods still have: a deleted pod, or a cluster that does not answer, has none. Changes nothing. Never paste secrets to the user even if one slipped through.",
+    description: "Reads the recent logs of an app of a running cluster, live from its pods: every pod's lines merged in time order and labelled by pod, with values that look like secrets hidden as … (passwords, tokens, keys, Authorization headers, passwords in URLs, and the app's own secret values). It also says which pods restarted, how many times and their last exit reason (OOMKilled, Error with its code). app can also be a MySQL, PostgreSQL or Redis of the platform, or deployer (the stardust deployer that follows the images). Call it when an app fails (500s, CrashLoopBackOff, a deploy that does not become ready, a scheduled command that fails), after status, before guessing at the cause; after restarts, with previous: true for the logs before the crash. Only what the pods still have: a deleted pod, or a cluster that does not answer, has none; logs reads the witness then, and is the one to call when the cluster sends its logs to a witness. Give the cluster by name (cluster) or by specFile. Changes nothing. Never paste secrets to the user even if one slipped through.",
     inputSchema: {
-      specFile: specFileArg,
+      ...byName,
       app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
       lines: z.number().int().min(1).max(5000).optional().describe("Lines per container, from the newest. Default 200 (1000 with since). With errors or grep it counts the matching lines, searched in the last 20,000 lines of each container (or the whole since window)"),
       since: z.string().optional().describe("Only this recent, such as 30s, 15m or 2h"),
@@ -1250,11 +1265,54 @@ server.registerTool(
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ specFile, ...options }) => {
-    const { spec } = await specAt(specFile);
+  async ({ specFile, cluster, ...options }) => {
+    const { spec, dir } = await (await targets()).clusterTarget({ specFile, cluster });
     const { appLogs } = await import("./app-logs.js");
-    return text(await appLogs(spec, options));
+    return text(await appLogs(spec, options, dir));
   },
+);
+
+server.registerTool(
+  "logs",
+  {
+    title: "Logs, from wherever they are",
+    description: "The one way to read the logs of an app, a MySQL, PostgreSQL or Redis of the platform (by its name in the spec, such as cache for the Redis named cache) or the deployer, by the cluster's name: it picks where to read them. Live from the pods (as app_logs) when the cluster answers and its pods hold the whole window; from the witness that keeps the cluster's logs (platform.telemetry with logs, as telemetry_logs) when the cluster does not answer, no pod of it is running, a pod started within the window (what the pod before it said is gone from the cluster), or since is longer than 1 hour. The answer starts or ends with which source it used and why, and whether the other may have more: tell the user. Secrets are hidden. Call it when an app fails, after status; with previous: true after restarts; with since: 6h or 2d for what happened earlier. source forces one: live, or witness. Changes nothing. Never paste secrets to the user even if one slipped through.",
+    inputSchema: {
+      ...byName,
+      app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
+      since: z.string().regex(/^\d{1,5}[smhd]$/).optional().describe("Only this recent: 30s, 15m, 2h, 7d. Longer than 1h reads the witness"),
+      lines: z.number().int().min(1).max(5000).optional().describe("Lines per container live (default 200, 1000 with since); at most 1000 in all from the witness"),
+      errors: z.boolean().optional().describe("Only the lines that look like errors; heuristic, so read without it when it finds nothing"),
+      grep: z.string().optional().describe("Only the lines with this text, case-insensitive"),
+      previous: z.boolean().optional().describe("Live only: the logs of each container before its last restart"),
+      source: z.enum(["auto", "live", "witness"]).default("auto").describe("auto picks; live or witness forces one"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, cluster, ...options }) => {
+    const t = await (await targets()).clusterTarget({ specFile, cluster });
+    const { readLogsAnywhere } = await import("./logs.js");
+    const keeps = t.spec.platform?.telemetry?.logs === true;
+    const witness = async () => {
+      const { w, dir } = await (await targets()).witnessTarget({ specFile: await (await targets()).telemetryWitnessFile(t) });
+      return { w, find: await endpointOf(w, dir), password: telemetryPassword };
+    };
+    return text(await readLogsAnywhere(t.spec, options, { run: (args) => engine.kubectl(t.dir, args), ...(keeps ? { witness } : {}) }));
+  },
+);
+
+server.registerTool(
+  "inventory",
+  {
+    title: "Inventory",
+    description: "Lists everything deployed from this computer (clusters, witnesses, caches), from the list apply keeps in the stardust home, and checks each, only reading: whether it answers (the cluster's API, the witness's HTTPS), whether its provider still has it, what it costs a month, where its spec and its state are, and a total. It also asks each provider whose token this computer has (in the environment, or in the encrypted credentials files with STARDUST_SECRETS_PASSWORD) for what stardust made (by its tags, labels and names) that is in no entry: left over and still billing, such as a test destroyed half way; and it marks the entries whose resources are gone. It never deletes: for each it says what to do (destroy_plan with the spec, or the provider's console). Call it when the user asks what they have running or what it costs, before ending a test to check nothing is left billing, and when a read tool says it does not know a cluster's name. folders adds what was deployed from those folders before the list existed. Takes from a few seconds to a minute.",
+    inputSchema: {
+      folders: z.array(z.string()).optional().describe("Folders that clusters, witnesses or caches were deployed from (the ones with a .stardust inside), to add what they hold to the list"),
+      offline: z.boolean().optional().describe("Do not ask the providers: only the list and whether each answers"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ folders, offline }) => text(await (await import("./inventory/index.js")).inventory({ ...(folders ? { folders } : {}), ...(offline ? { offline } : {}) })),
 );
 
 server.registerTool(

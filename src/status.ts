@@ -156,8 +156,7 @@ export async function clusterView(run: Run): Promise<ClusterView> {
 }
 
 /** status for a cluster deployed from this folder; an API that does not answer is said, not thrown. */
-export async function clusterStatus(spec: Spec): Promise<string> {
-  const dir = engine.workdir(spec);
+export async function clusterStatus(spec: Spec, dir = engine.workdir(spec)): Promise<string> {
   let view: ClusterView;
   try {
     view = await clusterView((args) => engine.kubectl(dir, args));

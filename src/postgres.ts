@@ -1,4 +1,5 @@
 import { createHash, scryptSync, X509Certificate } from "node:crypto";
+import { postgresSlowParameters } from "./slow-queries.js";
 import type { BackupConfig } from "./backup.js";
 import { INGRESS, type Kubectl } from "./ingress.js";
 import { listFolders } from "./s3.js";
@@ -145,6 +146,8 @@ export interface Database {
   /** GiB of each instance. */
   size: number;
   instances: number;
+  /** Statements slower than this many seconds go to its logs (log_min_duration_statement, slow-queries.ts). */
+  slowQueries?: number;
 }
 
 export interface RestorePoint {
@@ -222,7 +225,7 @@ export function databaseManifests(db: Database, archive: string, restore?: Resto
         // The autoscaler keeps forever the nodes of pods it does not know how to move. With one instance, moving is an outage.
         ...(db.instances > 1 ? { inheritedMetadata: { annotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "true" } } } : {}),
         resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
-        postgresql: { parameters: { archive_timeout: `${POSTGRES.archiveSeconds}s` } },
+        postgresql: { parameters: { archive_timeout: `${POSTGRES.archiveSeconds}s`, ...postgresSlowParameters(db.slowQueries) } },
         plugins: [{ ...plugin(POSTGRES.store, archive), isWALArchiver: true }],
         ...(restore
           ? {

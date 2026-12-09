@@ -106,6 +106,11 @@ test("a viewer sees only reading tools, and is refused the rest on a cluster", a
     assert.match(firstText(prod), /apps_plan on 'shop-prod' needs the role viewer; the token of 'ana' has no role there/);
     const outside = await client.callTool({ name: "apps_plan", arguments: { specFile: "../outside.yaml" } });
     assert.match(firstText(outside), /not a path inside the repository/);
+    // A name would be looked up in the gateway machine's inventory, past the roles.
+    const named = await client.callTool({ name: "status", arguments: { cluster: "shop-prod" } });
+    assert.ok(named.isError);
+    assert.match(firstText(named), /give specFile, a path in the repository/);
+    assert.ok(!tools.includes("inventory"), "the inventory reads the owner's tokens: never through the gateway");
     const audit = lines.map((l) => JSON.parse(l));
     assert.ok(audit.some((a) => a.who === "ana" && a.tool === "apps_plan" && a.targets?.[0] === "shop-prod" && a.ok === false && a.commit === "abc1234"));
   } finally {

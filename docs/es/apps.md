@@ -255,11 +255,38 @@ Qué muestra:
 
 **La respuesta tiene un tope** de unos 48.000 caracteres: guarda las líneas más nuevas y dice cuántas más viejas se dejaron fuera.
 
-**Límites:** solo lo que los pods aún tienen. Kubernetes guarda el log del contenedor actual y el del anterior a su último reinicio; un pod borrado o reemplazado (una versión nueva, un nodo que murió), o un clúster cuya API no responde, no tiene logs aquí. Guardar los logs fuera del clúster, en el [testigo](witness.md), es otro trabajo. Solo los contenedores de cada pod, no sus contenedores de inicio.
+**Límites:** solo lo que los pods aún tienen. Kubernetes guarda el log del contenedor actual y el del anterior a su último reinicio; un pod borrado o reemplazado (una versión nueva, un nodo que murió), o un clúster cuya API no responde, no tiene logs aquí. Solo los contenedores de cada pod, no sus contenedores de inicio.
+
+### Desde donde estén: `logs`
+
+Un clúster con [telemetría](telemetry.md#logs) manda también las líneas de cada pod a su testigo, que las guarda por días. `logs` (MCP) y `stardust logs` (CLI) toman el clúster **por su nombre** y eligen dónde leer, con los mismos `app`, `since`, `lines`, `errors`, `grep` y `previous`:
+
+```bash
+stardust logs shop --app web --since 15m      # en vivo: los pods tienen toda la ventana
+stardust logs shop --app web --since 2d       # el testigo: más de 1 hora
+stardust logs shop --app cache --source witness
+```
+
+| El caso | Se lee de |
+|---|---|
+| El clúster responde, sus pods arrancaron antes de la ventana, `since` es 1 h o menos (o no se da) | Los pods, en vivo (como `app_logs`) |
+| `previous` | Los pods, en vivo: solo ellos guardan el contenedor anterior al reinicio |
+| `since` de más de 1 hora | El testigo |
+| El clúster no responde | El testigo |
+| No corre ningún pod suyo (borrado, escalado a cero, caído) | El testigo |
+| Un pod arrancó dentro de la ventana (un despliegue, un reinicio, un nodo nuevo): las líneas del pod anterior ya no están en el clúster | El testigo |
+
+Una hora porque un despliegue reemplaza todos los pods, y Kubernetes corta el log de un contenedor en 10 MiB: pasada una hora los pods rara vez tienen toda la ventana. La respuesta empieza (testigo) o termina (en vivo) con la fuente que usó, por qué, y si la otra puede tener más: el testigo recibe las líneas unos segundos tarde, y los pods no guardan lo que dijo un pod reemplazado. `source: live` o `source: witness` fuerza una. Sin telemetría en la spec siempre es en vivo, y dice que nada guarda las líneas de un pod borrado.
+
+Desde el testigo arma la consulta [LogsQL](telemetry.md#logs) sola: el clúster, la app por su etiqueta (`app:="web"`), una base de datos o un Redis por sus pods (`namespace:="databases" pod:~"^cache-[0-9]+$"`), `errors` y `grep` como expresiones regulares sobre el mensaje, a lo sumo 1000 líneas (200 por defecto), `since` de 24 h si no se da. Los secretos ya se quitaron en el clúster, antes de que las líneas salieran; los valores de los secretos de la propia app, que `app_logs` además oculta por valor, allí no se conocen.
+
+Probado en DigitalOcean el 9 de diciembre de 2026 ([detalles](mysql.md#probado-en-digitalocean-2026-12-09)), por el nombre del clúster desde otra carpeta: en vivo con una ventana que los pods tenían; el testigo con `since: 2h`, con un pod de un minuto y una ventana de 30 minutos (encontró las líneas del pod anterior), y después de `destroy` (por su archivo de spec); `source: witness` con un clúster que responde. Una línea leída en el testigo segundos después de escribirse aún no estaba: el testigo las recibe con ese retraso. No probado: un clúster con las máquinas apagadas pero con su carpeta de estado aquí, y el rol `deployer` del gateway para `logs`.
+
+`app_logs`, `status`, `drift` y las herramientas `telemetry_*` toman también el nombre (`cluster: "shop"`, del [inventario](inventory.md)), o `specFile` como antes. En la CLI, `status`, `logs` y `drift` toman un nombre donde tomaban el archivo de la spec.
 
 ## Límites
 
-- **Sin panel web:** los logs se leen con [`app_logs` o `stardust logs`](#logs), solo mientras los pods los guardan.
+- **Sin panel web:** los logs se leen con [`logs`, `app_logs` o `stardust logs`](#logs); cuando los pods ya no los guardan, solo desde un testigo con telemetría.
 - **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) o un servicio externo).
 - **Con 1 réplica**, cambiar su nodo corta la app; `validate` lo avisa.
 - **Un puerto y un contenedor por app.** Las tareas programadas van en un [proceso de fondo](#procesos-de-fondo) que las lanza, no como CronJob.

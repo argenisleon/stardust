@@ -9,6 +9,18 @@ The spec in the user's repository (for example `stardust.yaml`) is what gets dep
 
 Reply in the user's language. Deploying creates real machines and costs money: never call `apply`, `rollout_run` or `destroy` without the user's explicit yes to what you showed them.
 
+## What the user has running
+
+When the user asks what they have deployed, what is running, what it all costs, or where a cluster's spec is, call `inventory` first. It lists every cluster, witness and cache deployed from this computer (with its spec file, its state folder, whether it answers and its monthly cost, and a total), and what stardust made in the providers that is in no entry: **left over, still billing**. It only reads.
+
+- Show the list and the total. For each left-over group, say what it costs and what to do, as it says: `destroy_plan` with its spec when its state folder is on this computer (call `inventory` with that folder in `folders` first), else the provider's console. Never delete anything without the user's explicit yes; for the console, tell the user where.
+- An entry marked `GONE` was destroyed from elsewhere or deleted in the console: say so; it stays in the list until `destroy` runs from its folder (or the user deletes the line of `~/.stardust/inventory.json`).
+- `not checked in <provider>` means this computer has no token of that account; a note about `STARDUST_SECRETS_PASSWORD` means the kept credentials were not opened, so only the environment's tokens were used: say what was not checked.
+- A cluster deployed before the inventory existed is missing until `inventory` gets the folder it was deployed from (`folders: ["<folder>"]`, the one with `.stardust` inside); ask the user for it when they mention a cluster that is not listed.
+- **Before ending a test** (after `destroy` and `witness_remove`), call `inventory` and confirm nothing is left over; tell the user plainly what is still billing if anything is.
+
+The read tools take a cluster by its name, as `inventory` lists it: `status`, `logs`, `app_logs`, `drift`, `database_backups` with `cluster: "<name>"`, and `telemetry_query`, `telemetry_logs`, `telemetry_open` with `witness: "<name>"` or `cluster: "<name>"` (the witness it sends telemetry to). Use the name when the user names a cluster and you do not know where its spec is; an unknown or repeated name answers with the ones known: pick from them, or ask. Tools that change something still take `specFile`.
+
 ## First deployment
 
 ### 1. Credentials
@@ -163,25 +175,26 @@ Resizing down on Hetzner and DigitalOcean works only down to the size each node 
 
 ## When something stopped working
 
-When the user says a page does not load, an app errors or something is down, call `status` with the spec file first, before reading logs or code. It only reads, and says each node, the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why. What it usually means:
+When the user says a page does not load, an app errors or something is down, call `status` (with the cluster's name, or the spec file) first, before reading logs or code. It only reads, and says each node, the apps and databases with their ready replicas, and every pod stardust runs that is not well, with why. What it usually means:
 
 - **A node NOT READY and marked out of service by the node guard:** its machine is off (powered off in the panel, or the provider stopped it). With one node in its pool, the apps and databases on it wait in `Pending` until it is back; their disks keep the data. Call `power_on_plan`: it says which machines are off in the provider and returns an id. Show it, and with the user's yes call `power_on`; each machine boots from its disk as it was, its node rejoins in a minute or two and the guard takes the mark off. Call `status` two minutes later to confirm. Ask the user whether they powered it off on purpose before turning it on. Then suggest a second node in that pool if the outage matters.
 - **Pods in `Pending` with no node down:** the pools are full; offer `scale` or a bigger size (a rollout).
-- **CrashLoopBackOff of an app:** the app itself fails; its exit code is in the line. Read why with `app_logs` (below), with `previous: true`. An image that does not pull says so (a wrong tag, or a private image without `STARDUST_REGISTRY_TOKEN`).
+- **CrashLoopBackOff of an app:** the app itself fails; its exit code is in the line. Read why with `logs` (below), with `previous: true`. An image that does not pull says so (a wrong tag, or a private image without `STARDUST_REGISTRY_TOKEN`).
 - **The Kubernetes API does not answer:** the control plane machines are off, or the address the user goes out with is no longer in `adminCidrs` (a new network): check the panel, then the address.
 
 - **`What to do:` at the end of `status`:** stardust recognised something it has seen before (pieces of the cluster running the agent of an older stardust, volumes without the node guard, a known fault of a provider). Tell the user each line and follow it before looking elsewhere; the commands it gives by hand need the user's yes.
 
 ### Reading the logs of an app
 
-When an app fails (pages answering 500, CrashLoopBackOff, a deploy or `apps_apply` whose app does not become ready, a scheduled command or a queue worker that fails, an app that never says it started), call `app_logs` with the spec file and the app's name after `status`, and read the errors before guessing at the cause or changing anything. It reads the recent lines of every pod of the app live from the cluster, merged in time order and labelled by pod, and says which pods restarted, how many times and their last exit reason.
+When an app fails (pages answering 500, CrashLoopBackOff, a deploy or `apps_apply` whose app does not become ready, a scheduled command or a queue worker that fails, an app that never says it started), call `logs` with the cluster's name (`cluster`, or `specFile`) and the app's name after `status`, and read the errors before guessing at the cause or changing anything. It reads the lines of every pod of the app, merged in time order and labelled by pod, and says which pods restarted, how many times and their last exit reason. It picks the source: live from the pods when the cluster answers and they hold the window, or the witness's copy (a cluster with telemetry) when the cluster does not answer, no pod runs, a pod is newer than the window, or `since` is over 1 hour. Its answer says which source and why: tell the user, and when it says the other source may have more (older lines on the witness; the last seconds only live), use `source` to read it. `app_logs` is the live-only reading, and `telemetry_logs` the free LogsQL query (several apps or clusters at once).
 
 - Start with `errors: true` to see only the lines that look like errors with their stack traces. It is a guess from the text: when it finds nothing, read again without it (some apps log errors without any of those words).
 - When it lists restarts, call it again with `previous: true`: the logs of the container before it crashed are where the reason is (an exception at boot, a missing variable, `OOMKilled` means it ran out of memory: offer more `memory` for the app).
 - Narrow with `since` (`"15m"`, `"2h"`) to when the user saw the failure, `grep` for a word (a route, a job name), or `lines` for more lines per pod.
 - `app` can also be a MySQL, PostgreSQL or Redis of the platform, or `deployer` (the piece that follows the images): use them when a database does not become ready or a new image is not deployed.
 - Tell the user in plain words what failed and where ("the home page fails because the `users` table does not exist: the migrations did not run"), quoting at most the line or two that show it. Values that look like secrets come back as `…`; if one still slipped through, never repeat it to the user.
-- It only has what the pods still keep: a pod that was deleted or replaced, or a cluster whose API does not answer, has no logs here. **When to use each:** `app_logs` for what a running app says now (live, straight from its pods, no witness needed); `telemetry_logs` when the cluster sends telemetry to a witness and the lines are gone from the pods: a pod that was replaced or deleted (its last lines before it died), a window longer than the pods keep (`since: "7d"`), several apps or clusters at once, or a cluster that is down or destroyed. With no witness logs, say the old lines are lost and offer telemetry (docs/telemetry.md#logs).
+- Without telemetry, `logs` is always live: a pod that was deleted or replaced, or a cluster whose API does not answer, has no logs, and it says nothing keeps them. Say the old lines are lost and offer telemetry (docs/telemetry.md#logs). After a cluster is destroyed its name leaves the inventory: read its old lines with `logs` and its `specFile` (the cluster does not answer, so it reads the witness) or `telemetry_logs`.
+- **Slow database queries:** MySQL writes its slow queries to a file nobody reads, and PostgreSQL does not log slow statements, unless the database has `slowQueries: <seconds>` in the spec (`platform.mysql[]` or `platform.postgres[]`). Offer it when the user asks why the app or a page is slow and `status` shows nothing wrong: add it, `platform_plan`/`platform_apply` (say that **MySQL restarts**, about a minute offline with its one instance; PostgreSQL takes it without a restart), then `logs` with the database's name and `grep: "Query_time"` (MySQL) or `grep: "duration"` (PostgreSQL). Start with 1 or 2 seconds; a low threshold on a busy database writes many lines.
 - Through the gateway it needs the `deployer` role on that cluster.
 
 After a fix, call `status` again and tell the user what came back.

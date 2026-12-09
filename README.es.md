@@ -223,6 +223,13 @@ bun run cli -- rollout stardust.yaml --run --rollout-id <id>
 
 # Borrar todo el clúster (sin vuelta atrás)
 bun run cli -- destroy stardust.yaml --yes
+
+# Leer un clúster en marcha por su nombre, desde cualquier carpeta
+bun run cli -- status shop
+bun run cli -- logs shop --app web --since 6h          # en vivo, o desde el testigo cuando los pods no lo tienen
+
+# Todo lo desplegado desde este computador, lo que cuesta, y lo que sobra en los proveedores
+bun run cli -- list
 ```
 
 `scale` imprime el spec nuevo; con `--write` lo guarda en el archivo.
@@ -277,14 +284,16 @@ bun run mcp
 | `cache_remove_plan` / `cache_remove` | Borran la caché, en dos pasos; dice qué clústeres desplegados la usan | **Sí** |
 | `witness_plan` / `witness_apply` | Crean o cambian el testigo en un tercer proveedor (Hetzner, Vultr, DigitalOcean o Google Cloud; con telemetría, todos menos Hetzner), con plan y costo. `witness_apply` rechaza un plan que borra el volumen de métricas, salvo `deleteMetrics` | **Sí** |
 | `witness_test` | El testigo envía un aviso de prueba | No |
-| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetry.md](docs/es/telemetry.md)); avisa si el volumen del testigo está casi lleno | No |
+| `telemetry_query` | Consulta PromQL sobre las métricas que guarda un testigo con `telemetry` ([docs/telemetry.md](docs/es/telemetry.md)); avisa si el volumen del testigo está casi lleno. Las herramientas `telemetry_*` toman el testigo por `specFile`, por nombre (`witness`) o como el de un clúster (`cluster`) | No |
 | `telemetry_logs` | Consulta LogsQL sobre los logs de los pods que guarda un testigo con `telemetry`: las líneas más nuevas, con hora, clúster, pod y mensaje, sin secretos ([docs/telemetry.md](docs/es/telemetry.md#logs)) | No |
 | `telemetry_open` | Sirve el Grafana del testigo en este computador y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borran el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperan el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
-| `drift` | Qué cambió en la cuenta del proveedor fuera de stardust desde el último apply o rollout (una regla del firewall, el tamaño de una máquina, un recurso borrado a mano), con los atributos que difieren. No cambia nada | No |
-| `status` | Cómo está el clúster ahora: nodos (y si el vigilante marcó una máquina como apagada), apps y bases de datos con sus réplicas listas, y los pods que no están bien, con la razón. Termina con qué hacer cuando reconoce el caso: partes con un agente de stardust más viejo, volúmenes sin vigilante, o una falla conocida del proveedor | No |
-| `app_logs` | Los logs recientes de una app (o de una base de datos, un Redis o el desplegador) en vivo desde sus pods, mezclados en orden de tiempo y marcados con su pod, con los secretos ocultos; dice qué pods se reiniciaron y por qué; filtros `since`, `errors`, `grep`, `previous` ([docs/es/apps.md](docs/es/apps.md#logs)). No cambia nada; rol `deployer` a través del gateway | No |
+| `drift` | Por nombre (`cluster`) o `specFile`. Qué cambió en la cuenta del proveedor fuera de stardust desde el último apply o rollout (una regla del firewall, el tamaño de una máquina, un recurso borrado a mano), con los atributos que difieren. No cambia nada | No |
+| `inventory` | Todo lo desplegado desde este computador (clústeres, testigos, caches): dónde están su spec y su estado, si responde, si su proveedor todavía lo tiene, cuánto cuesta al mes y un total; y lo que stardust creó en los proveedores que no está en ninguna entrada, que sigue cobrando. Solo lee, nunca borra; `folders` agrega lo desplegado antes de que existiera la lista ([docs/inventory.md](docs/es/inventory.md)). Solo en el computador del dueño | No |
+| `status` | Por nombre (`cluster`) o `specFile`. Cómo está el clúster ahora: nodos (y si el vigilante marcó una máquina como apagada), apps y bases de datos con sus réplicas listas, y los pods que no están bien, con la razón. Termina con qué hacer cuando reconoce el caso: partes con un agente de stardust más viejo, volúmenes sin vigilante, o una falla conocida del proveedor | No |
+| `app_logs` | Los logs recientes de una app (o de una base de datos, un Redis o el desplegador) en vivo desde sus pods, mezclados en orden de tiempo y marcados con su pod, con los secretos ocultos; dice qué pods se reiniciaron y por qué; filtros `since`, `errors`, `grep`, `previous` ([docs/es/apps.md](docs/es/apps.md#logs)). Por nombre (`cluster`) o `specFile`. No cambia nada; rol `deployer` a través del gateway | No |
+| `logs` | Los logs de una app, base de datos, Redis o el desplegador por el nombre del clúster, desde donde estén: en vivo desde los pods cuando el clúster responde y tienen la ventana, desde el VictoriaLogs del testigo cuando el clúster no responde, no corre ningún pod, un pod es más nuevo que la ventana, o `since` pasa de 1 h. Dice qué fuente usó y por qué; `source` fuerza una ([docs/es/apps.md](docs/es/apps.md#logs)). Rol `deployer` a través del gateway | No |
 | `power_on_plan` / `power_on` | Qué máquinas del clúster están apagadas en el proveedor, y las enciende con ese id | **Sí** (`power_on`) |
 | `backups_remove_plan` / `backups_remove` | Después de `destroy`: qué hay en el bucket de copias de Spaces, y lo borra con su llave, en dos pasos | **Sí** (`backups_remove`) |
 | `destroy_plan` | Qué borraría destruir el clúster, discos incluidos, y qué cambia primero en los balanceadores de carga de Cloudflare si los tiene delante, con un id válido por 15 minutos | No |
@@ -318,6 +327,8 @@ OpenTofu necesita recordar qué máquinas creó. stardust guarda ese estado **de
 - En el primer despliegue el clúster todavía no existe, así que el estado empieza en disco y pasa al clúster en cuanto `apply` termina.
 - Tras cada cambio queda una copia en `.stardust/<name>/state-backup.json`. Si el clúster se pierde, `restore-state` recupera el estado desde esa copia.
 - `destroy` trae el estado de vuelta al disco antes de borrar el clúster.
+
+Cada `apply`, `witness_apply` y `cache_apply` escribe además una línea en `~/.stardust/inventory.json` (nombre, proveedor, región, spec, carpeta del estado, costo), y `destroy` la quita: con esa lista `inventory` (`stardust list`) y las herramientas que toman el nombre de un clúster lo encuentran, sea cual sea la carpeta desde la que se desplegó ([docs/inventory.md](docs/es/inventory.md)).
 
 La carpeta `.stardust/<name>/` guarda los secretos del clúster (la copia del estado y el `kubeconfig`) y no debe subirse al repositorio. Guárdela en un lugar seguro: con ella se puede administrar y recuperar el clúster.
 

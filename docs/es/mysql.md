@@ -98,6 +98,33 @@ Ponga `database: <nombre>` en la app del spec: la conecta en cada `apps --yes` o
 - Añade `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo de secretos. Funciona con bases MySQL y PostgreSQL del clúster.
 - **Para un servicio externo**, no ponga `database`: guarde sus credenciales en el archivo de secretos de la app con `secrets-set` (con el agente, `app_secrets_edit`).
 
+## Consultas lentas en los logs
+
+MySQL escribe sus propios errores en la salida del contenedor, así que llegan a [`logs`](apps.md#logs), `app_logs` y los [logs](telemetry.md#logs) del testigo. Su **registro de consultas lentas** y su registro general van a archivos dentro del contenedor, que ni `kubectl logs` ni Vector leen. Con `slowQueries` en la base de datos, las consultas que tardan más de esos segundos llegan también:
+
+```yaml
+platform:
+  mysql: [{ name: tienda, size: 5, slowQueries: 2 }]   # segundos, desde 0.01; apagado sin él
+```
+
+- mysqld corre con `--slow-query-log=ON --long-query-time=<segundos>` y escribe el archivo en una carpeta del pod (`emptyDir`, a lo sumo 200 MiB). No puede escribir directo en `/dev/stderr`: pertenece a root, y mysqld corre como el usuario `mysql`.
+- Un segundo contenedor del pod, `slow-queries`, con la misma imagen (nada nuevo que descargar), imprime cada línea nueva de ese archivo (`tail -F`) y lo vacía cuando pasa de 50 MiB. Pide 5m de CPU y 16 MiB de memoria.
+- Se leen con `logs` y el nombre de la base: `stardust logs shop --app tienda --grep Query_time`. Cada consulta lenta llega como `# Query_time: … Rows_examined: …` y la sentencia, marcadas `tienda-0/slow-queries`.
+- **Encenderlo, cambiar el umbral o apagarlo en una base que ya corre reinicia MySQL** (cerca de un minuto sin servicio con su única instancia): su pod cambia. `platform_plan` lo pone en el título del paso, y `platform_apply` dice `restarted to …`. El registro general sigue apagado: escribe cada consulta.
+
+### Probado en DigitalOcean (2026-12-09)
+
+En un clúster de 2 nodos pequeños (`nyc3`) que manda sus logs a un testigo en `tor1`:
+
+| Paso | Resultado |
+|---|---|
+| Una base nueva con `slowQueries: 1`, luego `SELECT SLEEP(2)` | La consulta (`Query_time: 2.006410`) en `logs tel-do --app tienda` en vivo, marcada `tienda-0/slow-queries`, y en el testigo con `source: witness` |
+| De 1 a 2 s en la base en marcha (`platform --yes`) | MySQL se reinició (2 min 31 s todo el `platform`); después `SLEEP(1)` no se registró y `SLEEP(3)` sí |
+| `logs --since 30m` con el pod de un minuto | Leyó el testigo, y encontró la consulta del pod anterior al reinicio |
+| Después de `destroy`, `logs` con su archivo de spec | El clúster no responde, así que leyó el testigo: las dos consultas estaban |
+
+No probado: el archivo vaciado a los 50 MiB, una base con mucho tráfico (cuántas líneas escribe un umbral bajo), y encenderlo por el MCP (`platform_apply`; el `platform` de la CLI corre el mismo código).
+
 ## Desde Claude Code, con las herramientas MCP (2026-12-06)
 
 Clúster `mcpdb-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con `platform: { storage: true, mysql: [{ name: tienda }] }` y las copias en Cloudflare R2, todo por el servidor MCP como lo usa el agente:

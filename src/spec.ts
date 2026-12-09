@@ -146,6 +146,9 @@ const SpecPath = z.string().min(1).refine((p) => !/^([a-zA-Z]:)?[\\/]/.test(p), 
  */
 const Traffic = z.union([z.literal("cloudflare"), z.strictObject({ witness: z.array(SpecPath).min(1) })]);
 
+/** Queries slower than this many seconds go to the database's logs, which logs reads (slow-queries.ts). Off without it. */
+const SlowQueries = z.number().min(0.01).max(3600).optional();
+
 const Platform = z.strictObject({
   /** Volumes on the disks of the provider (DigitalOcean, Vultr); databases need them. */
   storage: z.boolean().default(false),
@@ -154,9 +157,9 @@ const Platform = z.strictObject({
    * hour (`backups: hourly`) when losing up to a day of data is too much, as
    * with a cold standby that is restored from the dumps. GiB of disk.
    */
-  mysql: z.array(z.strictObject({ name: DbName, size: DbSize, backups: z.enum(["daily", "hourly"]).optional() })).default([]),
+  mysql: z.array(z.strictObject({ name: DbName, size: DbSize, backups: z.enum(["daily", "hourly"]).optional(), slowQueries: SlowQueries })).default([]),
   /** With replicas on other nodes and continuous backups (postgres.ts). GiB of disk of each instance. */
-  postgres: z.array(z.strictObject({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) })).default([]),
+  postgres: z.array(z.strictObject({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2), slowQueries: SlowQueries })).default([]),
   /** For queues and caches, one instance each, kept on its disk and never evicting (redis.ts). GiB of disk; memory of the instance. */
   redis: z.array(z.strictObject({ name: DbName, size: DbSize.default(1), memory: Memory.default("256Mi") })).default([]),
   /**

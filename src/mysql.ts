@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { BackupConfig } from "./backup.js";
 import type { Kubectl } from "./ingress.js";
+import { mysqlSlowParts } from "./slow-queries.js";
 import { encryptionKey, POSTGRES } from "./postgres.js";
 import { DEFAULT_REGION, listKeys } from "./s3.js";
 import { SpecError, type Spec } from "./spec.js";
@@ -59,6 +60,8 @@ export interface Database {
   size: number;
   /** How often it is dumped: daily unless told. */
   backups?: "daily" | "hourly";
+  /** Queries slower than this many seconds go to its logs (slow-queries.ts). */
+  slowQueries?: number;
 }
 
 /** When the dumps of a database are made. */
@@ -121,6 +124,7 @@ const mounted = { volumeMounts: [{ name: "dump", mountPath: "/dump" }] };
 /** The database, how to reach it, and its dumps. */
 export function databaseManifests(db: Database, password: string, root: string): Obj[] {
   const selector = { "stardust.dev/mysql": db.name };
+  const slow = mysqlSlowParts(db.slowQueries, MYSQL.image);
   const host = hostOf(db.name);
   return [
     {
@@ -148,7 +152,7 @@ export function databaseManifests(db: Database, password: string, root: string):
             terminationGracePeriodSeconds: 120,
             containers: [{
               name: "mysql", image: MYSQL.image,
-              args: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"],
+              args: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", ...slow.args],
               env: [
                 { name: "MYSQL_ROOT_PASSWORD", valueFrom: { secretKeyRef: { name: `${db.name}-app`, key: "root-password" } } },
                 { name: "MYSQL_DATABASE", value: MYSQL.database },
@@ -159,10 +163,10 @@ export function databaseManifests(db: Database, password: string, root: string):
               // While it prepares a new disk it does not listen on the network.
               readinessProbe: { tcpSocket: { port: 3306 }, periodSeconds: 5 },
               resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { memory: "1Gi" } },
-              volumeMounts: [{ name: "data", mountPath: "/var/lib/mysql" }, { name: "source", mountPath: SOURCE_DIR, readOnly: true }],
-            }],
+              volumeMounts: [{ name: "data", mountPath: "/var/lib/mysql" }, { name: "source", mountPath: SOURCE_DIR, readOnly: true }, ...slow.mounts],
+            }, ...slow.containers],
             // The certificate authority of the database it follows, if it is a replica of another cluster (mysql-sync.ts).
-            volumes: [{ name: "source", secret: { secretName: `${db.name}-source`, optional: true } }],
+            volumes: [{ name: "source", secret: { secretName: `${db.name}-source`, optional: true } }, ...slow.volumes],
           },
         },
         volumeClaimTemplates: [{

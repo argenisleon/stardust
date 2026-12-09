@@ -185,6 +185,10 @@ Solo tiene pruebas automáticas (`test/status-advice.test.ts`); con un clúster 
 
 Probado solo con pruebas automáticas, y con OpenTofu sobre un archivo local (la forma de su respuesta para un recurso borrado). Todavía no contra un clúster en una nube real.
 
+## Qué está desplegado, y por nombre
+
+Cada clúster, testigo y cache guarda su estado en `.stardust/` de la carpeta desde la que se desplegó, así que el usuario no tiene que recordar dónde está cada uno: `apply`, `witness_apply` y `cache_apply` lo escriben en una lista en `~/.stardust/inventory.json`, y `destroy` lo quita. `inventory` (`stardust list`) muestra esa lista, comprobada contra los proveedores, con el costo de cada uno y un total, y lo que stardust creó en los proveedores que no está en ninguna entrada y sigue cobrando. El agente lo llama cuando el usuario pregunta qué tiene, y antes de terminar una prueba. Las herramientas de lectura (`status`, `logs`, `app_logs`, `drift`, `database_backups`, `telemetry_*`) toman el nombre del clúster en vez de la ruta de su spec. Vea [inventory.md](inventory.md).
+
 ## Lo que `apply` se niega a hacer
 
 Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.

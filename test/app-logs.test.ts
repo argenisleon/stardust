@@ -94,7 +94,7 @@ test("errors: error lines of each framework and the stack traces under them, not
 });
 
 test("targets: apps, the databases and Redis of the platform, the deployer; an unknown name lists the known ones", () => {
-  assert.deepEqual(logTarget(spec, "web"), { what: "app 'web'", namespace: "stardust-apps", selector: "stardust.dev/app=web", secrets: ["web-env"] });
+  assert.deepEqual(logTarget(spec, "web"), { what: "app 'web'", namespace: "stardust-apps", selector: "stardust.dev/app=web", secrets: ["web-env"], kind: "app" });
   assert.equal(logTarget(spec, "appdb").selector, "stardust.dev/mysql=appdb");
   assert.equal(logTarget(spec, "pg").selector, "cnpg.io/cluster=pg");
   assert.equal(logTarget(spec, "queue").selector, "stardust.dev/redis=queue");

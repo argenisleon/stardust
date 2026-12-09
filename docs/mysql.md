@@ -98,6 +98,33 @@ Put `database: <name>` on the app in the spec: it connects it on every `apps --y
 - It adds `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`, which win over those in the secrets file. It works with MySQL and PostgreSQL databases in the cluster.
 - **For an external service**, do not set `database`: store its credentials in the app's secrets file with `secrets-set` (with the agent, `app_secrets_edit`).
 
+## Slow queries in the logs
+
+MySQL writes its own errors to the container's output, so they reach [`logs`](apps.md#logs), `app_logs` and the witness's [logs](telemetry.md#logs). Its **slow query log** and its general log go to files inside the container, which neither `kubectl logs` nor Vector read. With `slowQueries` on the database, the queries slower than that many seconds reach them too:
+
+```yaml
+platform:
+  mysql: [{ name: tienda, size: 5, slowQueries: 2 }]   # seconds, from 0.01; off without it
+```
+
+- mysqld runs with `--slow-query-log=ON --long-query-time=<seconds>` and writes the file to a folder of the pod (`emptyDir`, at most 200 MiB). It cannot write straight to `/dev/stderr`: that belongs to root, and mysqld runs as the `mysql` user.
+- A second container of the pod, `slow-queries`, with the same image (nothing new to pull), prints every new line of that file (`tail -F`) and empties it when it passes 50 MiB. It asks for 5m of CPU and 16 MiB of memory.
+- Read them with `logs` and the database's name: `stardust logs shop --app tienda --grep Query_time`. Each slow query comes as `# Query_time: … Rows_examined: …` and the statement, labelled `tienda-0/slow-queries`.
+- **Turning it on, changing the threshold or turning it off on a database that already runs restarts MySQL** (about a minute offline with its one instance): its pod changes. `platform_plan` lists it in the step's title, and `platform_apply` says `restarted to …`. The general log stays off: it writes every query.
+
+### Tested on DigitalOcean (2026-12-09)
+
+In a cluster of 2 small nodes (`nyc3`) sending its logs to a witness in `tor1`:
+
+| Step | Result |
+|---|---|
+| A new database with `slowQueries: 1`, then `SELECT SLEEP(2)` | The query (`Query_time: 2.006410`) in `logs tel-do --app tienda` live, labelled `tienda-0/slow-queries`, and on the witness with `source: witness` |
+| From 1 to 2 s on the running database (`platform --yes`) | MySQL restarted (2 min 31 s the whole `platform`); afterwards `SLEEP(1)` was not logged and `SLEEP(3)` was |
+| `logs --since 30m` on the pod one minute old | Read the witness, and found the query of the pod before the restart |
+| After `destroy`, `logs` with its spec file | The cluster does not answer, so it read the witness: both queries were there |
+
+Not tested: the file emptied at 50 MiB, a database with heavy traffic (how many lines a low threshold writes), and turning it on through the MCP (`platform_apply`; the CLI's `platform` runs the same code).
+
 ## From Claude Code, with the MCP tools (2026-12-06)
 
 Cluster `mcpdb-do` (1 control plane node and 1 `web`, `small`, in `nyc3`) with `platform: { storage: true, mysql: [{ name: tienda }] }` and the backups in Cloudflare R2, all through the MCP server as the agent uses it:

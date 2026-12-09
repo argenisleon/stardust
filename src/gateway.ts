@@ -44,6 +44,9 @@ const textOf = (r: Result): string => r.content.map((c) => (c.type === "text" ? 
 
 /** The arguments that are paths of specs. */
 const PATH_ARGS = ["specFile", "otherSpecFile", "like"];
+/** The arguments that name a cluster or a witness of the inventory (inventory/targets.ts), and the tools whose `cluster` is something else. */
+const NAME_ARGS = ["cluster", "witness"];
+const NAMED_TOOLS = new Set(["apply", "activate", "destroy_plan", "destroy", "access_second_person"]);
 
 /** A path the caller gave, inside the repository; anything that leaves it is refused. */
 export function inRepository(root: string, given: string): string {
@@ -177,9 +180,12 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
   }
 
   /** The paths of the call inside the repository, and the clusters or witnesses they are about. */
-  async function resolveTargets(args: Args, seen: Seen) {
+  async function resolveTargets(tool: string, args: Args, seen: Seen) {
     const mapped = { ...args };
     const specs: Spec[] = [];
+    // A name would be looked up in this machine's inventory, past the roles: through the gateway, a path of the repository.
+    const named = NAME_ARGS.find((k) => typeof args[k] === "string" && !NAMED_TOOLS.has(tool));
+    if (named) throw new SpecError(`Through the gateway give specFile, a path in the repository (gateway_info lists them), not ${named}.`);
     for (const k of PATH_ARGS.filter((k) => typeof args[k] === "string")) {
       mapped[k] = inRepository(o.root, args[k] as string);
       const t = await targetOf(mapped[k] as string);
@@ -211,7 +217,7 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
 
   async function guarded(c: Caller, tool: string, args: Args, call: Call, seen: Seen): Promise<Result> {
     await sync();
-    const { mapped, specs } = await resolveTargets(args, seen);
+    const { mapped, specs } = await resolveTargets(tool, args, seen);
     const refused = refusal(c.grant, tool, seen.targets) ?? (await checkPlan(c, tool, args, seen));
     if (refused) return textResult(refused, true);
     for (const spec of specs) await prepare(spec);

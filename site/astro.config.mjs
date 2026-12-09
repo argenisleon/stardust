@@ -23,7 +23,7 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/argenisleon/stardust" }],
       editLink: { baseUrl: "https://github.com/argenisleon/stardust/edit/master/docs/" },
       sidebar: [
-        group("Start", "Empezar", ["first-deployment", "user-flow", "infra-map", "tokens"]),
+        group("Start", "Empezar", ["first-deployment", "user-flow", "infra-map", "tokens", "inventory"]),
         group("Providers", "Proveedores", ["digitalocean", "vultr", "google-cloud"]),
         group("Platform", "Plataforma", ["platform", "apps", "environments", "volumes", "postgresql", "mysql", "redis", "cache"]),
         group("Surviving a cloud", "Sobrevivir a una nube", ["standby", "cold-standby", "witness", "monitor", "telemetry"]),

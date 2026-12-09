@@ -221,6 +221,13 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 bun run cli -- rollout stardust.yaml                          # shows the steps and an id
 bun run cli -- rollout stardust.yaml --run --rollout-id <id>
 
+# Read a running cluster by its name, from any folder
+bun run cli -- status shop
+bun run cli -- logs shop --app web --since 6h          # live, or from the witness when the pods do not have it
+
+# Everything deployed from this computer, what it costs, and what is left over in the providers
+bun run cli -- list
+
 # Delete the whole cluster (no way back)
 bun run cli -- destroy stardust.yaml --yes
 ```
@@ -277,14 +284,16 @@ bun run mcp
 | `cache_remove_plan` / `cache_remove` | Delete the cache, in two steps; says which deployed clusters use it | **Yes** |
 | `witness_plan` / `witness_apply` | Create or change the witness in a third provider (Hetzner, Vultr, DigitalOcean or Google Cloud; with telemetry, all but Hetzner), with plan and cost. `witness_apply` refuses a plan that deletes the metrics volume, unless `deleteMetrics` | **Yes** |
 | `witness_test` | The witness sends a test alert | No |
-| `telemetry_query` | PromQL query over the metrics a witness with `telemetry` keeps ([docs/telemetry.md](docs/telemetry.md)); warns if the witness volume is almost full | No |
+| `telemetry_query` | PromQL query over the metrics a witness with `telemetry` keeps ([docs/telemetry.md](docs/telemetry.md)); warns if the witness volume is almost full. The `telemetry_*` tools take the witness by `specFile`, by name (`witness`) or as a cluster's (`cluster`) | No |
 | `telemetry_logs` | LogsQL query over the pod logs a witness with `telemetry` keeps: the newest lines, with time, cluster, pod and message, redacted ([docs/telemetry.md](docs/telemetry.md#logs)) | No |
 | `telemetry_open` | Serves the witness's Grafana on this computer and gives the address to open it, without a password | No |
 | `witness_remove_plan` / `witness_remove` | Delete the witness, in two steps | **Yes** |
 | `restore_state_plan` / `restore_state` | Recover the state from the copy on disk when the cluster does not answer, in two steps | **Yes** |
-| `drift` | What changed in the provider's account outside stardust since the last apply or rollout (a firewall rule, a machine size, a resource deleted by hand), with the attributes that differ. Changes nothing | No |
-| `status` | How the cluster is now: nodes (and whether the watcher marked a machine as off), apps and databases with their ready replicas, and the pods that are not well, with the reason. Ends with what to do when it recognizes the case: parts with an older stardust agent, volumes without a watcher, or a known provider failure | No |
-| `app_logs` | The recent logs of an app (or a database, Redis, or the deployer) live from its pods, merged in time order and labelled by pod, with secrets hidden; says which pods restarted and why; filters `since`, `errors`, `grep`, `previous` ([docs/apps.md](docs/apps.md#logs)). Changes nothing; `deployer` role through the gateway | No |
+| `drift` | By name (`cluster`) or `specFile`. What changed in the provider's account outside stardust since the last apply or rollout (a firewall rule, a machine size, a resource deleted by hand), with the attributes that differ. Changes nothing | No |
+| `inventory` | Everything deployed from this computer (clusters, witnesses, caches): where its spec and state are, whether it answers, whether its provider still has it, what it costs a month and a total; and what stardust made in the providers that is in no entry, still billing. Only reads, never deletes; `folders` adds what was deployed before the list existed ([docs/inventory.md](docs/inventory.md)). Only on the owner's computer | No |
+| `status` | By name (`cluster`) or `specFile`. How the cluster is now: nodes (and whether the watcher marked a machine as off), apps and databases with their ready replicas, and the pods that are not well, with the reason. Ends with what to do when it recognizes the case: parts with an older stardust agent, volumes without a watcher, or a known provider failure | No |
+| `app_logs` | The recent logs of an app (or a database, Redis, or the deployer) live from its pods, merged in time order and labelled by pod, with secrets hidden; says which pods restarted and why; filters `since`, `errors`, `grep`, `previous` ([docs/apps.md](docs/apps.md#logs)). By name (`cluster`) or `specFile`. Changes nothing; `deployer` role through the gateway | No |
+| `logs` | The logs of an app, database, Redis or the deployer by the cluster's name, from wherever they are: live from the pods when the cluster answers and they hold the window, from the witness's VictoriaLogs when the cluster does not answer, no pod runs, a pod is newer than the window, or `since` is over 1 h. Says which source it used and why; `source` forces one ([docs/apps.md](docs/apps.md#logs)). `deployer` role through the gateway | No |
 | `power_on_plan` / `power_on` | Which cluster machines are off at the provider, and turn them on with that id | **Yes** (`power_on`) |
 | `backups_remove_plan` / `backups_remove` | After `destroy`: what is in the Spaces backups bucket, and delete it with its key, in two steps | **Yes** (`backups_remove`) |
 | `destroy_plan` | What destroying the cluster would delete, disks included, and what changes first in the Cloudflare load balancers if it has them in front, with an id valid for 15 minutes | No |
@@ -318,6 +327,8 @@ OpenTofu needs to remember which machines it created. stardust keeps that state 
 - On the first deploy the cluster does not exist yet, so the state starts on disk and moves into the cluster as soon as `apply` finishes.
 - After each change a copy stays in `.stardust/<name>/state-backup.json`. If the cluster is lost, `restore-state` recovers the state from that copy.
 - `destroy` brings the state back to disk before deleting the cluster.
+
+Each `apply`, `witness_apply` and `cache_apply` also writes a line in `~/.stardust/inventory.json` (name, provider, region, spec, state folder, cost), and `destroy` takes it out: that list is how `inventory` (`stardust list`) and the tools that take a cluster's name find it, whatever folder it was deployed from ([docs/inventory.md](docs/inventory.md)).
 
 The `.stardust/<name>/` folder holds the cluster's secrets (the state copy and the `kubeconfig`) and must not be committed. Keep it somewhere safe: with it the cluster can be managed and recovered.
 

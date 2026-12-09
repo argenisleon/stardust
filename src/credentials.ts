@@ -34,8 +34,10 @@ export function parseHolder(text: string): Holder {
   return /^witness:/m.test(text) ? parseWitness(text) : parseSpec(text);
 }
 
-export const credentialsFile = (cluster: string, env: Env = process.env): string =>
-  path.join(env.STARDUST_HOME || path.join(homedir(), ".stardust"), "credentials", `${cluster}.enc`);
+/** Where stardust keeps what is of this computer and not of a folder: the credentials, and the list of what is deployed (inventory/). */
+export const stardustHome = (env: Env = process.env): string => env.STARDUST_HOME || path.join(homedir(), ".stardust");
+
+export const credentialsFile = (cluster: string, env: Env = process.env): string => path.join(stardustHome(env), "credentials", `${cluster}.enc`);
 
 /**
  * Only the names this spec asks for can be kept or loaded: the file cannot set

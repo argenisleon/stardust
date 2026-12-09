@@ -18,6 +18,13 @@ const READ_ONLY = new Set(["status", "logs", "deploy-workflow", "validate", "dia
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
+What this computer deployed:
+  list       stardust list [<folder> ...] [--offline]: every cluster, witness and cache deployed from here, from
+             the list apply keeps in ~/.stardust/inventory.json; whether each answers and is still in its
+             provider, what it costs a month, and what stardust made in the providers that is in no entry
+             (left over, still billing). Folders add what was deployed from them before the list existed.
+             Only reads (docs/inventory.md)
+
 Commands that only read the spec:
   validate   Check the spec and report risks
   env-new    Write the spec of another environment (test, production) from this one, in a folder of its own:
@@ -72,11 +79,14 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  and applies the reviewed plans, and save the access to the cluster in Infisical for it:
                  [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
   ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
-  status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
+  status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads).
+             status, drift and logs take the cluster's name instead of its spec file: stardust status shop
   drift      What changed in the provider's account outside stardust since the last apply (only reads)
-  logs       The recent logs of an app, live from its pods, merged in time order with secrets hidden, and
-             which pods restarted: --app <app, database, Redis or deployer> [--lines N] [--since 15m]
-             [--errors] [--grep <text>] [--previous] (only reads; docs/apps.md)
+  logs       The logs of an app, merged in time order with secrets hidden: live from its pods, or from the
+             witness that keeps the cluster's logs when the cluster does not answer, its pods are gone or
+             newer than the window, or --since is over 1h: --app <app, database, Redis or deployer>
+             [--lines N] [--since 15m|6h|7d] [--errors] [--grep <text>] [--previous]
+             [--source auto|live|witness] (only reads; docs/apps.md)
   power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
@@ -135,13 +145,47 @@ repository of the specs, committed like them:
              [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
 `;
 
-type LogValues = { app?: string; lines?: string; since?: string; errors?: boolean; grep?: string; previous?: boolean };
+type LogValues = { app?: string; lines?: string; since?: string; errors?: boolean; grep?: string; previous?: boolean; source?: string };
 
-async function logsCommand(spec: Spec, values: LogValues): Promise<string> {
+/** The options of logs, checked. */
+function logRequest(values: LogValues): import("./logs.js").LogsRequest {
   if (!values.app) throw new SpecError("logs needs --app <name>: an app of the spec, a database or Redis of its platform, or deployer.");
-  const { appLogs } = await import("./app-logs.js");
-  const { app, since, grep } = values;
-  return appLogs(spec, { app, since, grep, errors: values.errors, previous: values.previous, lines: values.lines === undefined ? undefined : Number(values.lines) });
+  const source = values.source ?? "auto";
+  if (source !== "auto" && source !== "live" && source !== "witness") throw new SpecError("--source is auto, live or witness.");
+  const { app, since, grep, errors, previous } = values;
+  return { app, since, grep, errors, previous, source, ...(values.lines === undefined ? {} : { lines: Number(values.lines) }) };
+}
+
+/** logs: live from the pods, or from the witness that keeps the cluster's logs, whichever has them (logs.ts). */
+async function logsCommand(t: import("./inventory/targets.js").ClusterTarget, values: LogValues): Promise<string> {
+  const { readLogsAnywhere } = await import("./logs.js");
+  const witness = () => clusterLogsWitness(t);
+  return readLogsAnywhere(t.spec, logRequest(values), { run: (args) => engine.kubectl(t.dir, args), ...(t.spec.platform?.telemetry?.logs ? { witness } : {}) });
+}
+
+/** The witness that keeps a cluster's logs, for logs. */
+async function clusterLogsWitness(t: import("./inventory/targets.js").ClusterTarget) {
+  const targets = await import("./inventory/targets.js");
+  const { witnessEndpoint } = await import("./witness/index.js");
+  const { w, dir } = await targets.witnessTarget({ specFile: await targets.telemetryWitnessFile(t) });
+  return { w, find: () => witnessEndpoint(w, dir), password: backupPassword };
+}
+
+/** The commands that only read a running cluster, given by its spec file or by its name in the inventory. */
+const BY_NAME = new Set(["status", "drift", "logs"]);
+
+async function readCommand(command: string, given: string, values: LogValues): Promise<void> {
+  const isFile = await import("node:fs/promises").then((fs) => fs.stat(given).then((s) => s.isFile(), () => false));
+  const t = await (await import("./inventory/targets.js")).clusterTarget(isFile ? { specFile: given } : { cluster: given });
+  if (command === "status") return console.log(await (await import("./status.js")).clusterStatus(t.spec, t.dir));
+  if (command === "logs") return console.log(await logsCommand(t, values));
+  await (await import("./credentials.js")).loadCredentials(t.spec);
+  console.log(await (await import("./drift.js")).checkDrift(t.dir));
+}
+
+/** list: what this computer deployed, checked against the providers (inventory/). */
+async function listCommand(folders: string[], offline: boolean): Promise<void> {
+  console.log(await (await import("./inventory/index.js")).inventory({ folders, offline }));
 }
 
 function check(spec: Spec): void {
@@ -194,7 +238,7 @@ Open it in the browser; it stays open for 2 hours, or until Ctrl+C.`);
 };
 
 const applyWitness: WitnessAction = async (w, file, values, witness) => {
-  console.log(await witness.applyWitness(w, values["plan-id"] ?? "", { deleteMetrics: values["delete-metrics"] }));
+  console.log(await witness.applyWitness(w, values["plan-id"] ?? "", { deleteMetrics: values["delete-metrics"], specFile: file }));
   console.log(`Next, in the spec of each cluster: monitor: { witness: ${path.basename(file)} }, and stardust monitor <cluster spec> --yes.`);
   if (w.telemetry) console.log(`For its metrics: platform: { telemetry: { witness: ${path.basename(file)} } }, and stardust platform <cluster spec>.`);
 };
@@ -247,7 +291,7 @@ const fillFromCluster: CacheAction = async (c, _file, values, cache) => {
 };
 
 const applyCache: CacheAction = async (c, file, values, cache) => {
-  console.log(await cache.applyCache(c, values["plan-id"] ?? ""));
+  console.log(await cache.applyCache(c, values["plan-id"] ?? "", cache.cacheDir(c), file));
   console.log(`Next, in the spec of each cluster: cache: ${path.basename(file)}. It is used by the machines created from then on.`);
 };
 
@@ -303,6 +347,8 @@ async function main(): Promise<void> {
       limit: { type: "string" },
       open: { type: "boolean", default: false },
       fill: { type: "string" },
+      source: { type: "string" },
+      offline: { type: "boolean", default: false },
       at: { type: "string" },
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
@@ -341,6 +387,7 @@ async function main(): Promise<void> {
     },
   });
   const [command, file] = positionals;
+  if (command === "list" && !values.help) return listCommand(positionals.slice(1), Boolean(values.offline));
   if (values.help || !command || !file) {
     console.log(USAGE);
     process.exitCode = command && file ? 0 : values.help ? 0 : 1;
@@ -355,6 +402,7 @@ async function main(): Promise<void> {
     return;
   }
   if (command === "map") return (await import("./infra-map/command.js")).mapCommand(positionals.slice(1), values);
+  if (BY_NAME.has(command)) return readCommand(command, file, values);
   const access = await import("./access-commands.js");
   if (access.ACCESS_COMMANDS.has(command)) return access.runAccessCommand(command, file, positionals.slice(2), values);
   const environments = await import("./environments.js");
@@ -448,7 +496,7 @@ async function main(): Promise<void> {
       const { registryAuthFor } = await import("./apps.js");
       const { applyWithApps } = await import("./cluster-steps.js");
       const result = await applyWithApps(engine.workdir(spec), planId, {
-        email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)),
+        email: values.email, auth: registryAuthFor(spec), log: (m) => console.error(m), baseDir: path.dirname(path.resolve(file)), specFile: path.resolve(file),
         allowOffline: values["allow-offline"], replaceDatabases: values["replace-databases"],
       });
       console.log(result.text);
@@ -459,15 +507,6 @@ async function main(): Promise<void> {
     case "power-on":
     case "backups-remove":
       await (await import("./two-step-commands.js")).twoStepCommand(command, spec, Boolean(values.yes));
-      break;
-    case "status":
-      console.log(await (await import("./status.js")).clusterStatus(spec));
-      break;
-    case "drift":
-      console.log(await (await import("./drift.js")).checkDrift(engine.workdir(spec)));
-      break;
-    case "logs":
-      console.log(await logsCommand(spec, values));
       break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);

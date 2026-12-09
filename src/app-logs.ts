@@ -28,7 +28,7 @@ export interface LogOptions {
 
 type Run = (args: string[]) => Promise<string>;
 
-interface Target { what: string; namespace: string; selector: string; secrets: string[] }
+interface Target { what: string; namespace: string; selector: string; secrets: string[]; kind: "app" | "database" | "deployer" }
 
 const DEFAULT_LINES = 200;
 const DEFAULT_LINES_SINCE = 1000;
@@ -46,18 +46,18 @@ const DEPLOYER = new Set(["deployer", APPS.deployer]);
 function platformTarget(spec: Spec, name: string): Target | undefined {
   const p = spec.platform;
   const ns = POSTGRES.namespace;
-  if (p?.mysql.some((d) => d.name === name)) return { what: `MySQL '${name}'`, namespace: ns, selector: `stardust.dev/mysql=${name}`, secrets: [`${name}-app`] };
-  if (p?.postgres.some((d) => d.name === name)) return { what: `PostgreSQL '${name}'`, namespace: ns, selector: `cnpg.io/cluster=${name}`, secrets: [`${name}-app`] };
-  if (p?.redis.some((d) => d.name === name)) return { what: `Redis '${name}'`, namespace: ns, selector: `stardust.dev/redis=${name}`, secrets: [redisSecret(name)] };
+  if (p?.mysql.some((d) => d.name === name)) return { what: `MySQL '${name}'`, namespace: ns, selector: `stardust.dev/mysql=${name}`, secrets: [`${name}-app`], kind: "database" };
+  if (p?.postgres.some((d) => d.name === name)) return { what: `PostgreSQL '${name}'`, namespace: ns, selector: `cnpg.io/cluster=${name}`, secrets: [`${name}-app`], kind: "database" };
+  if (p?.redis.some((d) => d.name === name)) return { what: `Redis '${name}'`, namespace: ns, selector: `stardust.dev/redis=${name}`, secrets: [redisSecret(name)], kind: "database" };
   return undefined;
 }
 
 /** Where the pods of `name` are; an unknown name says the ones there are. */
 export function logTarget(spec: Spec, name: string): Target {
-  if ((spec.apps ?? []).some((a) => a.name === name)) return { what: `app '${name}'`, namespace: APPS.namespace, selector: `${APPS.label}=${name}`, secrets: [`${name}-env`] };
+  if ((spec.apps ?? []).some((a) => a.name === name)) return { what: `app '${name}'`, namespace: APPS.namespace, selector: `${APPS.label}=${name}`, secrets: [`${name}-env`], kind: "app" };
   const db = platformTarget(spec, name);
   if (db) return db;
-  if (DEPLOYER.has(name)) return { what: "the stardust deployer", namespace: APPS.namespace, selector: `app.kubernetes.io/name=${APPS.deployer}`, secrets: [] };
+  if (DEPLOYER.has(name)) return { what: "the stardust deployer", namespace: APPS.namespace, selector: `app.kubernetes.io/name=${APPS.deployer}`, secrets: [], kind: "deployer" };
   const p = spec.platform;
   const known = [...(spec.apps ?? []).map((a) => a.name), ...(p ? [...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name) : []), "deployer"];
   throw new SpecError(`'${name}' is not an app, database or Redis of '${spec.name}'. Logs can be read of: ${known.join(", ")}.`);
@@ -70,7 +70,7 @@ function checkOptions(o: LogOptions): void {
 
 interface Terminated { reason?: string; exitCode?: number; finishedAt?: string }
 interface ContainerStatus { name: string; restartCount: number; state?: { waiting?: { reason?: string } }; lastState?: { terminated?: Terminated } }
-interface Pod { metadata: { name: string }; spec?: { containers?: { name: string }[] }; status?: { phase?: string; containerStatuses?: ContainerStatus[] } }
+export interface Pod { metadata: { name: string }; spec?: { containers?: { name: string }[] }; status?: { phase?: string; startTime?: string; containerStatuses?: ContainerStatus[] } }
 
 /** The values of the target's secrets, to hide them by value too; none when they cannot be read. */
 async function secretValues(run: Run, t: Target): Promise<string[]> {
@@ -187,21 +187,25 @@ function describeLogs(cluster: string, t: Target, pods: Pod[], o: LogOptions, re
   ].join("\n");
 }
 
-/** Reads the logs of every container of every pod of the target. */
-export async function readLogs(run: Run, spec: Spec, o: LogOptions): Promise<string> {
+/** The pods of the target now. */
+export async function targetPods(run: Run, t: Target): Promise<Pod[]> {
+  // SAFETY: kubectl get pods -o json answers a PodList.
+  return (JSON.parse(await run(["get", "pods", "-n", t.namespace, "-l", t.selector, "--request-timeout=20s", "-o", "json"])) as { items: Pod[] }).items;
+}
+
+/** Reads the logs of every container of every pod of the target; `given`, its pods when already read. */
+export async function readLogs(run: Run, spec: Spec, o: LogOptions, given?: Pod[]): Promise<string> {
   checkOptions(o);
   const t = logTarget(spec, o.app);
-  // SAFETY: kubectl get pods -o json answers a PodList.
-  const pods = (JSON.parse(await run(["get", "pods", "-n", t.namespace, "-l", t.selector, "--request-timeout=20s", "-o", "json"])) as { items: Pod[] }).items;
+  const pods = given ?? (await targetPods(run, t));
   if (!pods.length) return `${t.what} has no pods in cluster '${spec.name}' (namespace ${t.namespace}): it is not deployed, is scaled to zero, or its pods were deleted. Call status to see why.`;
   const known = await secretValues(run, t);
   const reads = await Promise.all(pods.flatMap((p) => (p.spec?.containers ?? []).map((c) => readContainer(run, p, c.name, { t, o, known }))));
   return describeLogs(spec.name, t, pods, o, { lines: reads.flatMap((r) => r.lines), notes: reads.flatMap((r) => r.notes) });
 }
 
-/** app_logs and `stardust logs` for a cluster deployed from this folder; an API that does not answer is said. */
-export async function appLogs(spec: Spec, o: LogOptions): Promise<string> {
-  const dir = engine.workdir(spec);
+/** app_logs for a cluster deployed from this folder, or from `dir`; an API that does not answer is said. */
+export async function appLogs(spec: Spec, o: LogOptions, dir = engine.workdir(spec)): Promise<string> {
   try {
     return await readLogs((args) => engine.kubectl(dir, args), spec, o);
   } catch (err) {

@@ -83,6 +83,8 @@ Con `telemetry`, el testigo guarda también **los logs de cada pod** de los clú
 
 **Apagarlos:** `logs: false` en el spec del testigo (no guarda ninguno; la máquina del testigo se reemplaza, las métricas se quedan) o `logs: false` en `platform.telemetry` de un clúster (ese clúster no envía ninguno). Los logs ya guardados se quedan hasta que se cumplen sus días.
 
+**Leerlos por el nombre del clúster.** `logs` (MCP) y `stardust logs <clúster> --app <nombre>` (CLI) leen las líneas de una app o de una base de datos desde los pods mientras las tienen y desde el testigo si no (el clúster caído, sus pods ya no están o son más nuevos que la ventana, o `since` de más de una hora), y dicen de cuál ([docs/apps.md](apps.md#desde-donde-estén-logs)). `telemetry_logs` es la consulta libre, para varias apps o clústeres a la vez. Ambas, y `telemetry_query` y `telemetry_open`, toman el testigo por `specFile`, por su nombre (`witness`) o como el que usa un clúster (`cluster`), del [inventario](inventory.md).
+
 **Disco.** Los logs crecen mucho más rápido que las métricas, y cuánto depende más de las apps que del clúster. Una regla práctica, **una estimación, no una medida**: un clúster pequeño cuyas apps escriben más o menos una línea por petición ocupa unos 100 MiB al día en el volumen (VictoriaLogs comprime las líneas de texto unas diez veces); uno cuyas apps escriben mucho más, 1 GiB al día o más. Con `disk: 20`, los logs tienen 10 GiB: 14 días de unos 7 clústeres pequeños. `witness_plan` da esta estimación para la retención del spec.
 
 ## Costo

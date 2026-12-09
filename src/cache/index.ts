@@ -93,8 +93,8 @@ function registryNotes(c: Cache, plan: CachePlan): string[] {
   return notes;
 }
 
-/** Applies the saved plan. */
-export async function applyCache(c: Cache, planId: string, dir = cacheDir(c)): Promise<string> {
+/** Applies the saved plan. `specFile` goes in the inventory of what this computer deployed. */
+export async function applyCache(c: Cache, planId: string, dir = cacheDir(c), specFile?: string): Promise<string> {
   let actual: string;
   try {
     actual = await hash(path.join(dir, PLAN));
@@ -103,6 +103,8 @@ export async function applyCache(c: Cache, planId: string, dir = cacheDir(c)): P
   }
   if (actual !== planId) throw new EngineError(`Plan id mismatch: the saved plan is ${actual}, not ${planId}. Plan again and review it.`);
   await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", PLAN]);
+  const inventory = await import("../inventory/registry.js");
+  await inventory.recordQuietly(async () => inventory.otherEntry("cache", { ...c, region: c.regions.join(",") }, dir, specFile, cacheCost(c)));
   const kept = `The cache keeps Talos ${c.talosVersions.join(", ")} in ${c.regions.join(", ")}.`;
   if (!c.registry) return kept;
   const m = await mirrorOf(c, dir);
@@ -208,7 +210,9 @@ async function writeMirrorVars(c: Cache | undefined, clusterDir: string, request
 
 /** Deletes the cache: its images. */
 export async function destroyCache(c: Cache, dir = cacheDir(c)): Promise<string> {
-  return tofuDestroy(dir);
+  const out = await tofuDestroy(dir);
+  await (await import("../inventory/registry.js")).forgetQuietly("cache", dir);
+  return out;
 }
 
 /** The clusters deployed from this folder whose spec names a cache. */

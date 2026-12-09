@@ -76,8 +76,11 @@ function telemetryNotes(w: Witness, plan: WitnessPlan): string[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Applies the saved plan, then waits for the server to answer. One that deletes the metrics, only when told to. */
-export async function applyWitness(w: Witness, planId: string, allow: { deleteMetrics?: boolean } = {}, dir = witnessDir(w), wait = { tries: 60, ms: 10_000 }): Promise<string> {
+/**
+ * Applies the saved plan, then waits for the server to answer. One that deletes the metrics, only when told to.
+ * `specFile` goes in the inventory of what this computer deployed.
+ */
+export async function applyWitness(w: Witness, planId: string, allow: { deleteMetrics?: boolean; specFile?: string } = {}, dir = witnessDir(w), wait = { tries: 60, ms: 10_000 }): Promise<string> {
   let actual: string;
   try {
     actual = await hash(path.join(dir, PLAN));
@@ -88,6 +91,8 @@ export async function applyWitness(w: Witness, planId: string, allow: { deleteMe
   const refusal = metricsRefusal(await plannedChanges(dir, PLAN), !!allow.deleteMetrics);
   if (refusal) throw new EngineError(refusal);
   await tofu(dir, ["apply", "-input=false", "-no-color", "-lock-timeout=10m", PLAN]);
+  const inventory = await import("../inventory/registry.js");
+  await inventory.recordQuietly(async () => inventory.otherEntry("witness", w, dir, allow.specFile, witnessCost(w)));
   const endpoint = await witnessEndpoint(w, dir);
   for (let i = 0; ; i++) {
     try {
@@ -127,5 +132,7 @@ export async function testWitness(w: Witness, password: string, dir = witnessDir
 
 /** Deletes the witness: its machine, address and certificate. */
 export async function destroyWitness(w: Witness, dir = witnessDir(w)): Promise<string> {
-  return tofuDestroy(dir);
+  const out = await tofuDestroy(dir);
+  await (await import("../inventory/registry.js")).forgetQuietly("witness", dir);
+  return out;
 }

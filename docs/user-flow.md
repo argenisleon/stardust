@@ -185,6 +185,10 @@ It only has automated tests (`test/status-advice.test.ts`); with a real cluster 
 
 Tested only with automated tests, and with OpenTofu on a local file (the shape of its answer for a deleted resource). Not yet against a cluster in a real cloud.
 
+## What is deployed, and by name
+
+Each cluster, witness and cache keeps its state in `.stardust/` of the folder it was deployed from, so the user does not have to remember where each is: `apply`, `witness_apply` and `cache_apply` write it in a list in `~/.stardust/inventory.json`, and `destroy` takes it out. `inventory` (`stardust list`) shows that list, checked against the providers, with the cost of each and a total, and what stardust made in the providers that is in no entry and still bills. The agent calls it when the user asks what they have, and before ending a test. The read tools (`status`, `logs`, `app_logs`, `drift`, `database_backups`, `telemetry_*`) take the cluster's name instead of the path of its spec. See [inventory.md](inventory.md).
+
 ## What `apply` refuses to do
 
 A warning in the plan can be overlooked: a person in a hurry, or an agent that calls `apply` right after `plan`. That is why what loses something does not depend on the warning: `apply` and `witness_apply` check it themselves, the same from the CLI as from the MCP, and refuse without changing anything. Each case has its own option, which does not work for the others. The same plan id is valid to repeat with the option.

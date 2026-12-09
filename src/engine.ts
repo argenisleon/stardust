@@ -117,7 +117,7 @@ function kubectlOnce(dir: string, args: string[], stdin?: string): Promise<strin
 }
 
 /** kubectl once, without trying again: for probes that have somewhere else to try. */
-function kubectlExec(dir: string, args: string[], stdin?: string): Promise<string> {
+export function kubectlExec(dir: string, args: string[], stdin?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(KUBECTL, ["--kubeconfig", path.join(dir, "kubeconfig"), ...args], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
@@ -341,6 +341,7 @@ export async function destroy(dir: string, volumes?: VolumeChoice): Promise<stri
   }
   const out = await tofuDestroy(dir);
   for (const f of ["applied.yaml", "kubeconfig", "state-backup.json"]) await rm(path.join(dir, f), { force: true });
+  await (await import("./inventory/registry.js")).forgetQuietly("cluster", dir);
   return [...released, out, await finishVolumes()].filter(Boolean).join("\n");
 }
 

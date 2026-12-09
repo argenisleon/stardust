@@ -142,6 +142,19 @@ Probado en DigitalOcean (`nyc3`) el 7 de diciembre de 2026, con una base de 1 Gi
 
 Sin probar: con un suplente siguiéndola (la negativa a bajar de 2 solo está en las pruebas automáticas), y de 2 a 3.
 
+## Sentencias lentas en los logs
+
+CloudNativePG escribe todo lo que registra PostgreSQL en la salida del contenedor como líneas JSON, así que llegan tal cual a [`logs`](apps.md#logs), `app_logs` y los [logs](telemetry.md#logs) del testigo. stardust no pone ningún parámetro de registro propio (solo `archive_timeout`), así que por defecto PostgreSQL registra errores, conexiones rechazadas y checkpoints, pero **ninguna sentencia lenta**. Con `slowQueries` en la base, se registran las sentencias que tardan más de esos segundos (`log_min_duration_statement`):
+
+```yaml
+platform:
+  postgres: [{ name: pedidos, size: 10, slowQueries: 0.5 }]   # segundos; apagado sin él
+```
+
+Cada una llega como una línea JSON cuyo `record.message` es `duration: 1001.853 ms  statement: …`: se leen con `stardust logs shop --app pedidos --grep duration`. Cambiarlo en una base en marcha (`platform_plan`/`platform_apply`) **no la reinicia**: CloudNativePG recarga el parámetro.
+
+Probado en DigitalOcean el 9 de diciembre de 2026, con la [prueba de MySQL](mysql.md#probado-en-digitalocean-2026-12-09): una base nueva con `slowQueries: 0.5` registró un `pg_sleep(1)`, en vivo y en el testigo; quitarlo de la spec y `platform --yes` quitó el parámetro sin reiniciar el pod, y un `pg_sleep(1)` después no se registró. No probado: cambiar el umbral por el MCP, y con 2 instancias (CloudNativePG lo aplica a cada una).
+
 ## Decisiones
 
 - **Retención de 30 días**, como en la copia diaria. Una base restaurada usa otra ruta, y el complemento no limpia las rutas anteriores (incidencia 1253): se borran a mano.

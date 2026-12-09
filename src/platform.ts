@@ -128,6 +128,9 @@ interface Shared {
   disks: string[];
 }
 
+/** In the title of a database's step: its slow queries go to its logs (slow-queries.ts). */
+const slowNote = (seconds: number | undefined): string => (seconds ? `, queries slower than ${seconds} s to its logs` : "");
+
 function mysqlSteps({ spec, run, log, start, disks }: Shared): Step[] {
   const dbs = spec.platform!.mysql;
   if (!dbs.length) return [];
@@ -141,14 +144,18 @@ function mysqlSteps({ spec, run, log, start, disks }: Shared): Step[] {
       },
     },
     ...dbs.map((db): Step => ({
-      id: `mysql:${db.name}`, title: `MySQL '${db.name}' (${db.size} GiB)`, needs: ["mysql", ...disks],
+      id: `mysql:${db.name}`, title: `MySQL '${db.name}' (${db.size} GiB${slowNote(db.slowQueries)})`, needs: ["mysql", ...disks],
       run: async () => {
         const { before } = await start();
         const mysql = await import("./mysql.js");
-        if (before.mysql.includes(db.name)) return [(await mysql.keepSchedule(db, run)) ?? `MySQL '${db.name}': already there.`];
+        if (before.mysql.includes(db.name)) {
+          const { keepMysqlSlow } = await import("./slow-queries.js");
+          const changed = [await mysql.keepSchedule(db, run), await keepMysqlSlow(db, mysql.MYSQL.image, run)].filter((l): l is string => Boolean(l));
+          return changed.length ? changed : [`MySQL '${db.name}': already there.`];
+        }
         log(`Creating MySQL '${db.name}'`);
-        await mysql.createDatabase({ name: db.name, size: db.size, backups: db.backups }, run, { log });
-        return [`MySQL '${db.name}': created, ${db.size} GiB${db.backups === "hourly" ? ", dumped every hour" : ""}.`];
+        await mysql.createDatabase({ name: db.name, size: db.size, backups: db.backups, slowQueries: db.slowQueries }, run, { log });
+        return [`MySQL '${db.name}': created, ${db.size} GiB${db.backups === "hourly" ? ", dumped every hour" : ""}${db.slowQueries ? `, queries slower than ${db.slowQueries} s in its logs` : ""}.`];
       },
     })),
   ];
@@ -178,13 +185,16 @@ function postgresSteps({ spec, run, log, start, disks }: Shared): Step[] {
     part("cloudnative-pg", "CloudNativePG, the PostgreSQL operator", ["cert-manager"], "operator"),
     part("postgres-backups", "The backups plugin of PostgreSQL", ["cloudnative-pg"], "plugin"),
     ...dbs.map((db): Step => ({
-      id: `postgres:${db.name}`, title: `PostgreSQL '${db.name}' (${db.instances} x ${db.size} GiB)`, needs: ["postgres-backups", ...disks],
+      id: `postgres:${db.name}`, title: `PostgreSQL '${db.name}' (${db.instances} x ${db.size} GiB${slowNote(db.slowQueries)})`, needs: ["postgres-backups", ...disks],
       run: async () => {
         const { before } = await start();
         const pg = await import("./postgres.js");
-        const wanted = { name: db.name, size: db.size, instances: db.instances };
+        const wanted = { name: db.name, size: db.size, instances: db.instances, slowQueries: db.slowQueries };
         // Its instances follow the spec; its disk does not.
-        if (before.postgres.includes(db.name)) return [await pg.scaleDatabase(spec, wanted, run, { log }), ...(await pg.ensureBackedUp(db.name, run, { log }))];
+        if (before.postgres.includes(db.name)) {
+          const slow = await (await import("./slow-queries.js")).keepPostgresSlow(wanted, run);
+          return [await pg.scaleDatabase(spec, wanted, run, { log }), ...(slow ? [slow] : []), ...(await pg.ensureBackedUp(db.name, run, { log }))];
+        }
         log(`Creating PostgreSQL '${db.name}'`);
         await pg.createDatabase(spec, wanted, run, { log });
         return [`PostgreSQL '${db.name}': created, ${db.instances} x ${db.size} GiB.`];

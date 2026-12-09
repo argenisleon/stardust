@@ -54,6 +54,9 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   status: "viewer",
   // Logs carry what the app writes (users' data, and secrets its redaction may not recognize): whoever deploys the app, not every viewer.
   app_logs: "deployer",
+  logs: "deployer",
+  // It reads this computer's list and every token kept on it: only its owner.
+  inventory: "local",
   power_on_plan: "local",
   drift: "local",
   power_on: "local",

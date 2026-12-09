@@ -1,7 +1,8 @@
 // Prepares the provider mirror, then runs `bun test` with it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 /**
@@ -42,8 +43,11 @@ async function providerMirror() {
 }
 
 const mirror = await providerMirror();
+// What an apply in a test records (the inventory, src/inventory/) must never reach the real ~/.stardust.
+const home = mkdtempSync(path.join(tmpdir(), "stardust-home-"));
 const { status } = spawnSync(process.execPath, ["test", "--no-env-file", ...process.argv.slice(2)], {
   stdio: "inherit",
-  env: mirror ? { ...process.env, TF_CLI_CONFIG_FILE: mirror } : process.env,
+  env: { ...process.env, STARDUST_HOME: home, ...(mirror ? { TF_CLI_CONFIG_FILE: mirror } : {}) },
 });
+rmSync(home, { recursive: true, force: true });
 process.exit(status ?? 1);

@@ -236,7 +236,8 @@ export function report(results: StepResult<ClusterStep>[], totalMs?: number): st
 }
 
 /** What apply takes beyond the plan id: what deploying needs, and what it refuses unless told (apply-guards.ts). */
-type ApplyOptions = DeployOptions & { allowOffline?: boolean };
+/** `specFile`: the spec's file, for the inventory of what this computer deployed (inventory/). */
+type ApplyOptions = DeployOptions & { allowOffline?: boolean; specFile?: string };
 
 /**
  * Before any machine changes: a cluster that would stand by for the one that
@@ -271,6 +272,9 @@ export async function applyWithApps(dir: string, planId: string, opts: ApplyOpti
   const machines = await engine.apply(dir, planId, { offline: opts.allowOffline });
   const last = await engine.loadApplied(dir);
   if (!last) return { text: machines, appsFailed: false };
+  // Its machines exist from now on, whatever the steps inside do.
+  const inventory = await import("./inventory/registry.js");
+  await inventory.recordQuietly(() => inventory.clusterEntry(last, dir, opts.specFile, opts.baseDir));
   const role = await inRole(last, opts.baseDir);
   if (!role.spec) return { text: [machines, ...role.lines].join("\n"), appsFailed: true };
   const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);

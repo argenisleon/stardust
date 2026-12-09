@@ -142,6 +142,19 @@ Tested on DigitalOcean (`nyc3`) on December 7, 2026, with a 1 GiB database and 1
 
 Not tested: with a standby following it (the refusal to go below 2 is only in the automated tests), and from 2 to 3.
 
+## Slow statements in the logs
+
+CloudNativePG writes everything PostgreSQL logs to the container's output as JSON lines, so they reach [`logs`](apps.md#logs), `app_logs` and the witness's [logs](telemetry.md#logs) as they are. stardust sets no logging parameter of its own (only `archive_timeout`), so by default PostgreSQL logs errors, connections refused and checkpoints, but **no slow statement**. With `slowQueries` on the database, the statements slower than that many seconds are logged (`log_min_duration_statement`):
+
+```yaml
+platform:
+  postgres: [{ name: pedidos, size: 10, slowQueries: 0.5 }]   # seconds; off without it
+```
+
+Each comes as a JSON line whose `record.message` is `duration: 1001.853 ms  statement: …`: read them with `stardust logs shop --app pedidos --grep duration`. Changing it on a running database (`platform_plan`/`platform_apply`) needs **no restart**: CloudNativePG reloads the parameter.
+
+Tested on DigitalOcean on December 9, 2026, with the [MySQL test](mysql.md#tested-on-digitalocean-2026-12-09): a new database with `slowQueries: 0.5` logged a `pg_sleep(1)`, live and on the witness; taking it out of the spec and `platform --yes` removed the parameter without restarting the pod, and a `pg_sleep(1)` afterwards was not logged. Not tested: changing the threshold through the MCP, and with 2 instances (CloudNativePG applies it to each).
+
 ## Decisions
 
 - **30-day retention**, as in the daily backup. A restored database uses another path, and the plugin does not clean up the previous paths (issue 1253): they are deleted by hand.
