@@ -407,7 +407,7 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
   if (await exists(run, db.name)) throw new SpecError(`There is already a database '${db.name}'. Nothing was changed.`);
   await apply(run, databaseManifests(db, archiveName(db.name, now()), restore));
   log(restore ? "Recovering the data" : "Creating the database");
-  await run(["wait", `${CLUSTERS}/${db.name}`, ...inDb, "--for=condition=Ready", "--timeout=30m"]);
+  await waitReady(db.name, run);
   if (restore?.follow) {
     return [
       `Database '${db.name}' is running as a replica of '${restore.archive}'. It cannot be written to.`,
@@ -424,6 +424,27 @@ async function create(db: Database, run: Kubectl, opts: Options, restore?: Resto
     `  kubectl -n ${namespace} get secret ${db.name}-app -o jsonpath='{.data.uri}' | base64 -d`,
     "It only works inside the cluster. Give it to an app in its secret <app>-env, as DATABASE_URL (see docs/apps.md).",
   ].join("\n");
+}
+
+/**
+ * Until the database is ready, for up to 30 minutes. A restore that cannot end
+ * makes CloudNativePG try again and again, then give up: that is said at once,
+ * with why, instead of waiting out the 30 minutes (seen on 2026-12-08).
+ */
+async function waitReady(name: string, run: Kubectl): Promise<void> {
+  for (let minute = 0; minute < 30; minute++) {
+    const ready = await run(["wait", `${CLUSTERS}/${name}`, ...inDb, "--for=condition=Ready", "--timeout=60s"]).then(() => true, () => false);
+    if (ready) return;
+    const [phase = "", reason = ""] = (await run(["get", CLUSTERS, name, ...inDb, "-o", "jsonpath={.status.phase}|{.status.phaseReason}"])).split("|");
+    if (/unrecoverable/i.test(phase)) {
+      throw new SpecError([
+        `PostgreSQL '${name}' could not be created: ${phase}. ${reason}`.trim(),
+        `Its log says why: kubectl -n ${namespace} logs -l cnpg.io/cluster=${name} --all-containers --tail=50 (a restore that says "WAL ends before end of online backup" lacks the last WAL file in the bucket).`,
+        `Delete it (kubectl -n ${namespace} delete ${CLUSTERS} ${name}) before trying again.`,
+      ].join("\n"));
+    }
+  }
+  throw new SpecError(`PostgreSQL '${name}' was not ready in 30 minutes; see kubectl -n ${namespace} get ${CLUSTERS} ${name}.`);
 }
 
 export async function createDatabase(spec: Spec, db: Database, run: Kubectl, opts: Options = {}): Promise<string> {
@@ -474,6 +495,27 @@ export async function restoreDatabase(spec: Spec, config: BackupConfig, req: Res
   }
   const { name, size, instances } = req;
   return create({ name, size, instances }, run, opts, { archive, store, at, follow, ...(stream ? { stream } : {}) });
+}
+
+/**
+ * Closes the database's current WAL file and waits until the bucket has it,
+ * so that everything written until now can be recovered from there. Needed
+ * after a backup of a database nobody writes to: the record that ends the
+ * backup stays in a file PostgreSQL does not close on its own (archive_timeout
+ * does not count it as activity), and a restore then never ends ("WAL ends
+ * before end of online backup", seen on 2026-12-08).
+ */
+export async function archiveNow(name: string, run: Kubectl, opts: Options = {}): Promise<string> {
+  const { sleep = realSleep } = opts;
+  const primary = (await run(["get", CLUSTERS, name, ...inDb, "-o", "jsonpath={.status.currentPrimary}"])).trim();
+  const sql = (query: string) => run(["exec", primary, ...inDb, "-c", "postgres", "--", "psql", "-U", "postgres", "-tAc", query]).then((out) => out.trim());
+  const file = await sql("select pg_walfile_name(pg_switch_wal())");
+  for (let i = 0; i < 60; i++) {
+    // Names of the same timeline sort as their order.
+    if ((await sql("select coalesce(last_archived_wal, '') from pg_stat_archiver")) >= file) return file;
+    await sleep(5_000);
+  }
+  throw new SpecError(`The WAL file ${file} of '${name}' did not reach the bucket in 5 minutes; see kubectl -n ${namespace} get ${CLUSTERS} ${name} (its ContinuousArchiving condition).`);
 }
 
 /**

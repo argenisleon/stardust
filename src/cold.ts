@@ -72,12 +72,21 @@ export async function stopMainStep(spec: Spec, opts: { baseDir?: string; log?: L
   await here.run(["delete", "horizontalpodautoscalers", "--all", "-n", FOLLOW.namespace, "--ignore-not-found"]);
   await here.run(["scale", "deployment", "-n", FOLLOW.namespace, "-l", FOLLOW.label, "--replicas=0"]);
   const lines = [`'${main.name}' answered: its apps were stopped. Its databases are still there; do not use them again.`];
-  for (const db of databasesOf(spec, main)) {
-    const engine = db.engine === "postgres" ? await import("./postgres.js") : await import("./mysql.js");
-    await engine.backupDatabase(db.name, here.run, { log });
-    lines.push(`${db.engine === "postgres" ? "PostgreSQL" : "MySQL"} '${db.name}' of '${main.name}': last backup saved.`);
-  }
+  for (const db of databasesOf(spec, main)) lines.push(await lastBackup(db, here.run, main.name, log));
   return lines;
+}
+
+/** One database of the main cluster, with nothing left out of the bucket. */
+async function lastBackup(db: Database, run: Kubectl, main: string, log: Log): Promise<string> {
+  if (db.engine === "mysql") {
+    await (await import("./mysql.js")).backupDatabase(db.name, run, { log });
+    return `MySQL '${db.name}' of '${main}': last dump saved.`;
+  }
+  const pg = await import("./postgres.js");
+  await pg.backupDatabase(db.name, run, { log });
+  // Without it, the end of that backup stays out of the bucket while nothing writes, and the restore never ends.
+  const file = await pg.archiveNow(db.name, run, { log });
+  return `PostgreSQL '${db.name}' of '${main}': last backup saved, and its changes up to ${file} in the bucket.`;
 }
 
 const needFolder = (baseDir: string | undefined): string => {

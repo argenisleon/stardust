@@ -170,3 +170,39 @@ test("activating without domains sends nobody, and asks for no load balancer", a
   const quiet = parseSpec(base("b", "tor1", "platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda], cold: true }\napps:\n  - { name: web, image: ghcr.io/acme/shop:main, port: 8080, database: tienda }"));
   assert.deepEqual(await sendTrafficStep(quiet, "", { baseDir: folder() }), ["No app has a domain: there are no visitors to send."]);
 });
+
+test("the last backup of PostgreSQL ends with its WAL file in the bucket, waiting until it is there", async () => {
+  const { archiveNow } = await import("../src/postgres.js");
+  let archived = "000000010000000000000008";
+  const calls: string[] = [];
+  const run = async (args: string[]) => {
+    const line = args.join(" ");
+    calls.push(line);
+    if (line.includes("currentPrimary")) return "tienda-1";
+    if (line.includes("pg_switch_wal")) return "000000010000000000000009\n";
+    if (line.includes("pg_stat_archiver")) {
+      const now = archived;
+      archived = "000000010000000000000009";
+      return `${now}\n`;
+    }
+    return "";
+  };
+  assert.equal(await archiveNow("tienda", run, { sleep: async () => {} }), "000000010000000000000009");
+  assert.equal(calls.filter((c) => c.includes("pg_stat_archiver")).length, 2, "asked again until the bucket had it");
+});
+
+test("a restore CloudNativePG gives up on is said at once, with where to read why", async () => {
+  const { restoreDatabase } = await import("../src/postgres.js");
+  const run = async (args: string[]) => {
+    const line = args.join(" ");
+    if (line.startsWith("get deployment barman-cloud")) return "deployment.apps/barman-cloud\n";
+    if (line.startsWith("wait ")) throw new Error("timed out waiting for the condition");
+    if (line.includes("jsonpath={.status.phase}")) return "Cluster is unrecoverable and needs manual intervention|Instance creation failed";
+    return "";
+  };
+  const request = bucket({}, { "postgres/a/": ["tienda-20261201t000000z"] });
+  await assert.rejects(
+    restoreDatabase(cold, config, { name: "tienda", size: 5, instances: 2, from: "tienda", fromCluster: "a" }, run, { request }),
+    /could not be created: Cluster is unrecoverable[\s\S]*WAL ends before end of online backup/,
+  );
+});
