@@ -58,12 +58,17 @@ function vultr({ w, name, ports, res }: MachineArgs): void {
       firewall_group_id: "${vultr_firewall_group.this.id}", protocol: p.proto, ip_type: "v4", subnet: "0.0.0.0", subnet_size: 0, port: p.port, notes: p.note,
     });
   }
+  // Vultr changes the user data of a machine in place, and cloud-init does not run again: a new boot would
+  // never apply (seen on 2026-12-08). A change of it replaces the machine instead, as on the other providers.
+  const userData = cloudInit(w);
+  res("terraform_data", "boot", { input: userData });
   res("vultr_instance", "this", {
     label: name, hostname: name, plan: machineType(w), region: w.region,
     // Debian 13 x64 (trixie).
     os_id: 2625,
     reserved_ip_id: "${vultr_reserved_ip.this.id}", firewall_group_id: "${vultr_firewall_group.this.id}",
-    user_data: cloudInit(w), enable_ipv6: false, backups: "disabled", activation_email: false,
+    user_data: userData, enable_ipv6: false, backups: "disabled", activation_email: false,
+    lifecycle: { replace_triggered_by: ["terraform_data.boot"] },
   });
   if (w.telemetry) {
     // The volume points to the machine, so a new machine gets it attached, live (without a restart): it comes

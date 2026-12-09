@@ -28,6 +28,9 @@ test("witness spec: Google Cloud in the regions of the catalog, and the volume n
 test("compileWitness on Vultr with telemetry: a volume attached live to a bigger instance, NVMe where there is", () => {
   const tf = compileWitness(witness("vultr", "ewr", "telemetry: { disk: 30 }")) as Obj;
   assert.equal(tf.resource.vultr_instance.this.plan, "vc2-1c-2gb");
+  // Vultr would change the user data in place, without booting again: a change of it replaces the machine.
+  assert.deepEqual(tf.resource.vultr_instance.this.lifecycle, { replace_triggered_by: ["terraform_data.boot"] });
+  assert.equal(tf.resource.terraform_data.boot.input, tf.resource.vultr_instance.this.user_data);
   const volume = tf.resource.vultr_block_storage.telemetry;
   assert.deepEqual(
     [volume.label, volume.size_gb, volume.block_type, volume.attached_to_instance, volume.live],
