@@ -6,7 +6,7 @@ stardust turns a YAML file into your own Kubernetes cluster on Hetzner, Vultr, D
 
 It ships as an MCP server and two skills, so you design, deploy and operate all of it from an AI agent. The same engine is a CLI for people who prefer to type.
 
-> Detailed guides are in [`docs/`](docs), and on the [documentation site](https://argenisleon.github.io/stardust/) in English and Spanish.
+> Detailed guides are in [`docs/`](docs), and on the [documentation site](https://argenisleon.github.io/stardust/) in English and Spanish. For agents without the MCP server, the site also has [`llms.txt`](https://argenisleon.github.io/stardust/llms.txt) and [`llms-full.txt`](https://argenisleon.github.io/stardust/llms-full.txt).
 
 ## Why stardust
 
@@ -272,6 +272,7 @@ bun run mcp
 | `telemetry_open` | Serves the witness's Grafana on this computer and gives the address to open it, without a password | No |
 | `witness_remove_plan` / `witness_remove` | Delete the witness, in two steps | **Yes** |
 | `restore_state_plan` / `restore_state` | Recover the state from the copy on disk when the cluster does not answer, in two steps | **Yes** |
+| `drift` | What changed in the provider's account outside stardust since the last apply or rollout (a firewall rule, a machine size, a resource deleted by hand), with the attributes that differ. Changes nothing | No |
 | `status` | How the cluster is now: nodes (and whether the watcher marked a machine as off), apps and databases with their ready replicas, and the pods that are not well, with the reason. Ends with what to do when it recognizes the case: parts with an older stardust agent, volumes without a watcher, or a known provider failure | No |
 | `power_on_plan` / `power_on` | Which cluster machines are off at the provider, and turn them on with that id | **Yes** (`power_on`) |
 | `backups_remove_plan` / `backups_remove` | After `destroy`: what is in the Spaces backups bucket, and delete it with its key, in two steps | **Yes** (`backups_remove`) |

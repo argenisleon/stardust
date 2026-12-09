@@ -50,6 +50,7 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   telemetry_query: "viewer",
   status: "viewer",
   power_on_plan: "local",
+  drift: "local",
   power_on: "local",
   backups_remove_plan: "local",
   backups_remove: "local",

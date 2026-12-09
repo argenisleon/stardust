@@ -1124,6 +1124,21 @@ server.registerTool(
 );
 
 server.registerTool(
+  "drift",
+  {
+    title: "Drift",
+    description: "Says what changed in the provider's account outside stardust since the cluster's last apply or rollout: a firewall rule, a machine size or a load balancer changed in the panel, or a resource deleted by hand. OpenTofu reads every resource of the cluster from the provider and compares; it changes nothing, neither the resources nor the state. Call it when the user asks whether someone touched the cluster, before a plan of a cluster that was not applied from here for a while, or when a plan shows updates or replacements the spec does not explain. Do not call it for the apps or databases inside the cluster (use status). It needs the cluster's tokens and takes as long as a plan.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    const { spec } = await targetAt(specFile);
+    const { checkDrift } = await import("./drift.js");
+    return text(await checkDrift(engine.workdir(spec)));
+  },
+);
+
+server.registerTool(
   "power_on_plan",
   {
     title: "Power-on plan",

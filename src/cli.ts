@@ -67,6 +67,7 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
   ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
   status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
+  drift      What changed in the provider's account outside stardust since the last apply (only reads)
   power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
@@ -420,6 +421,9 @@ async function main(): Promise<void> {
       break;
     case "status":
       console.log(await (await import("./status.js")).clusterStatus(spec));
+      break;
+    case "drift":
+      console.log(await (await import("./drift.js")).checkDrift(engine.workdir(spec)));
       break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
