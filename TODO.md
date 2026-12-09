@@ -8,7 +8,7 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 
 | Tarea | Qué hace falta | Para qué |
 |---|---|---|
-| Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. |
+| Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. Y que `destroy` de cada uno deje bien Cloudflare (solo al otro, o sin balanceador y sin pools), que el renombrado de los pools viejos y la consulta de salud de los pools funcionen con la API real, y que el token no necesite más permisos para borrar. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
 
 ## Resiliencia entre nubes: del failover manual al automático

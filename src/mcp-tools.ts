@@ -1410,7 +1410,7 @@ server.registerTool(
   "destroy_plan",
   {
     title: "Destroy plan",
-    description: "Says what destroying a cluster deployed from here would delete (machines, load balancers, firewalls, and its disks with their data) and returns a destroy id. Deletes nothing. Show the whole text to the user before asking whether to destroy.",
+    description: "Says what destroying a cluster deployed from here would delete (machines, load balancers, firewalls, and its disks with their data) and returns a destroy id. Deletes nothing. For a standby or a pair with traffic: cloudflare it also says what destroy changes in Cloudflare first: each domain goes only to the other cluster while it answers, or its Cloudflare load balancer is deleted when no cluster is left, and then the domain has no address until the user points it somewhere else (say so plainly). That needs the Cloudflare credentials of the spec; without them it fails and nothing is changed. Show the whole text to the user before asking whether to destroy.",
     inputSchema: { cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -1431,7 +1431,7 @@ server.registerTool(
   "destroy",
   {
     title: "Destroy",
-    description: "Deletes a whole cluster: every machine, load balancer and firewall, and every app in it stops. Cannot be undone. Only call this with the id of a destroy_plan the user has seen, after they explicitly said to destroy that cluster, and with the choice they made for its disks.",
+    description: "Deletes a whole cluster: every machine, load balancer and firewall, and every app in it stops. With Cloudflare in front (traffic: cloudflare), it first does the Cloudflare changes destroy_plan listed. Cannot be undone. Only call this with the id of a destroy_plan the user has seen, after they explicitly said to destroy that cluster, and with the choice they made for its disks.",
     inputSchema: {
       cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Cluster name, as in the spec"),
       destroyId: z.string().describe("The id returned by destroy_plan"),

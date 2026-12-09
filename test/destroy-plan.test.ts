@@ -26,6 +26,7 @@ function setup(storage = false, volumes: DestroyDeps["volumes"] = async () => []
     destroy: async (_dir, choice) => { destroyed.push(choice); return "Destroy complete!"; },
     now: () => clock,
     answers: async () => true,
+    traffic: async () => [],
   };
   return { dir, deps, destroyed, later: (ms: number) => { clock += ms; } };
 }
@@ -99,4 +100,11 @@ test("a cluster that does not answer may have disks from elsewhere: destroy_plan
 test("a cluster that was never applied from here has nothing to destroy", async () => {
   const s = setup();
   await assert.rejects(previewDestroy(tempDir("stardust-destroy-"), s.deps), /nothing to destroy/);
+});
+
+test("destroy_plan says what changes in Cloudflare's load balancers first", async () => {
+  const s = setup();
+  s.deps.traffic = async () => ["Before the machines, in Cloudflare:", "  - shop.example.com: only to 'a' from now on."];
+  const { text } = await previewDestroy(s.dir, s.deps);
+  assert.match(text, /in Cloudflare:\n  - shop\.example\.com: only to 'a'/);
 });

@@ -4,7 +4,8 @@ import { backupConfig } from "../src/backup.js";
 import { CERT_EXPIRES } from "../src/postgres.js";
 import { applyStandby, databasesOf, failover, RENEW_DAYS } from "../src/standby.js";
 import { parseSpec, type Spec } from "../src/spec.js";
-import { ensureTraffic, switchTraffic } from "../src/traffic/cloudflare.js";
+import { ensureTraffic, followAddress, releaseTraffic, switchTraffic } from "../src/traffic/cloudflare.js";
+import { releaseCloudflare } from "../src/traffic/release.js";
 import { trafficFor } from "../src/traffic/index.js";
 import { routesOf } from "../src/traffic/routes.js";
 
@@ -169,8 +170,8 @@ apps: [{ name: web, image: ghcr.io/acme/shop:main, port: 8080, domains: [shop.ex
   assert.throws(() => routesOf(fewer, lbs("192.0.2.1"), b, lbs("192.0.2.2")), /no app for acme\.example\.org/);
 });
 
-/** Cloudflare's API, keeping what was created. */
-function cloudflareFake() {
+/** Cloudflare's API, keeping what was created. `healthy` says what its health checks see of each pool. */
+function cloudflareFake(healthy: (poolId: string) => boolean = () => true) {
   const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
   const store: Record<string, { id: string; [k: string]: unknown }[]> = { monitors: [], pools: [], lbs: [] };
   let n = 0;
@@ -179,17 +180,21 @@ function cloudflareFake() {
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     calls.push({ method: init.method!, path, body });
     const ok = (result: unknown) => new Response(JSON.stringify({ success: true, result }));
-    if (path === "/zones?name=shop.example.com") return ok([]);
-    if (path === "/zones?name=example.com") return ok([{ id: "z1", name: "example.com" }]);
+    if (path.startsWith("/zones?")) return ok(path.endsWith("page=1") ? [{ id: "z1", name: "example.com" }, { id: "z2", name: "other.org" }] : []);
+    if (path === "/zones/z2/load_balancers") return new Response(JSON.stringify({ success: false, errors: [{ message: "Authentication error" }] }), { status: 403 });
+    const health = path.match(/\/pools\/([^/]+)\/health$/);
+    if (health) return ok({ pool_id: health[1], pop_health: { "Newark, NJ, US": { healthy: healthy(health[1]!) } } });
     const kind = path.includes("/monitors") ? "monitors" : path.includes("/pools") ? "pools" : "lbs";
     const id = path.split("/").at(-1)!;
     if (init.method === "GET") return ok(store[kind]);
     if (init.method === "POST") { const item = { id: `${kind}-${++n}`, ...body }; store[kind]!.push(item); return ok(item); }
-    const item = store[kind]!.find((x) => x.id === id)!;
-    Object.assign(item, body);
-    return ok(item);
+    const at = store[kind]!.findIndex((x) => x.id === id);
+    if (init.method === "DELETE") { store[kind]!.splice(at, 1); return ok({ id }); }
+    Object.assign(store[kind]![at]!, body);
+    return ok(store[kind]![at]);
   }) as unknown as typeof fetch;
-  return { calls, store, request };
+  const writes = () => calls.filter((c) => c.method !== "GET");
+  return { calls, store, request, writes };
 }
 
 const cf = { token: "t", account: "0123456789abcdef0123456789abcdef" };
@@ -201,7 +206,7 @@ test("ensureTraffic: one pool per cluster, checked over HTTPS, and the domain to
   assert.equal(fake.store.monitors!.length, 2);
   assert.deepEqual(fake.store.monitors![0]!.header, { Host: ["shop.example.com"] });
   assert.equal(fake.store.monitors![0]!.path, "/up");
-  assert.deepEqual(fake.store.pools!.map((p) => [p.name, (p.origins as { address: string }[])[0]!.address]), [["stardust-a", "192.0.2.1"], ["stardust-b", "192.0.2.2"]]);
+  assert.deepEqual(fake.store.pools!.map((p) => [p.name, (p.origins as { address: string }[])[0]!.address]), [["stardust_a_b_a", "192.0.2.1"], ["stardust_a_b_b", "192.0.2.2"]]);
   const [lb] = fake.store.lbs!;
   assert.equal(lb!.name, "shop.example.com");
   assert.equal(lb!.proxied, true);
@@ -230,6 +235,107 @@ test("trafficFor: the Cloudflare balancer, with its account from the environment
   await traffic.ensure(routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")));
   assert.match((await traffic.switch(["shop.example.com"], { cluster: "b", address: "192.0.2.2" }, "a")).join(" "), /only to 'b'/);
   await assert.rejects(trafficFor("cloudflare", { env: {} }), /STARDUST_CLOUDFLARE_TOKEN and STARDUST_CLOUDFLARE_ACCOUNT/);
+});
+
+test("ensureTraffic: pools of the old name are renamed, not made again, and the domain keeps its balancer", async () => {
+  const fake = cloudflareFake();
+  fake.store.monitors!.push({ id: "m-old", description: "stardust-a" });
+  fake.store.pools!.push({ id: "p-old", name: "stardust-a", enabled: true, monitor: "m-old", origins: [{ name: "a", address: "192.0.2.1" }] });
+  fake.store.lbs!.push({ id: "lb-old", name: "shop.example.com", description: "stardust", default_pools: ["p-old"], fallback_pool: "p-old" });
+  await ensureTraffic(cf, routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")), fake.request);
+  assert.deepEqual(fake.store.pools!.map((p) => [p.id, p.name]), [["p-old", "stardust_a_b_a"], ["pools-2", "stardust_a_b_b"]]);
+  assert.equal(fake.store.monitors!.find((m) => m.id === "m-old")!.description, "stardust_a_b_a");
+  assert.deepEqual(fake.store.lbs!.map((b) => b.id), ["lb-old"]);
+});
+
+test("ensureTraffic: a balancer of the domain that stardust did not make is refused, changing nothing", async () => {
+  const fake = cloudflareFake();
+  fake.store.lbs!.push({ id: "theirs", name: "shop.example.com", description: "made by hand", default_pools: ["x"], fallback_pool: "x" });
+  await assert.rejects(ensureTraffic(cf, routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")), fake.request), /shop\.example\.com that stardust did not make[\s\S]*Nothing was changed/);
+  assert.deepEqual(fake.writes(), []);
+});
+
+test("ensureTraffic: a domain no app has any more loses its balancer; another pair's stays", async () => {
+  const fake = cloudflareFake();
+  const routes = routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2"));
+  await ensureTraffic(cf, { ...routes, domains: ["shop.example.com", "old.example.com"] }, fake.request);
+  fake.store.lbs!.push({ id: "other-pair", name: "blog.example.com", description: "stardust", default_pools: ["p-x"], fallback_pool: "p-y" });
+  const lines = await ensureTraffic(cf, routes, fake.request);
+  assert.deepEqual(fake.store.lbs!.map((b) => b.name), ["shop.example.com", "blog.example.com"]);
+  assert.match(lines.join("\n"), /old\.example\.com: no app has it any more/);
+});
+
+test("switchTraffic: finds the pools of the old name too", async () => {
+  const fake = cloudflareFake();
+  fake.store.pools!.push({ id: "pa", name: "stardust-a", enabled: true, origins: [{ name: "a", address: "192.0.2.1" }] }, { id: "pb", name: "stardust-b", enabled: true, origins: [{ name: "b", address: "192.0.2.2" }] });
+  fake.store.lbs!.push({ id: "lb", name: "shop.example.com", description: "stardust", default_pools: ["pa"], fallback_pool: "pb" });
+  await switchTraffic(cf, ["shop.example.com"], "b", "a", fake.request);
+  assert.deepEqual([fake.store.lbs![0]!.default_pools, fake.store.pools![0]!.enabled], [["pb"], false]);
+});
+
+/** Both clusters behind the balancer of shop.example.com, as the standby's apply leaves them. */
+async function behindCloudflare(healthy?: (poolId: string) => boolean) {
+  const fake = cloudflareFake(healthy);
+  await ensureTraffic(cf, routesOf(main, lbs("192.0.2.1"), standby, lbs("192.0.2.2")), fake.request);
+  fake.calls.length = 0;
+  return fake;
+}
+
+test("releaseTraffic: destroying the standby leaves the domain on the main cluster, and deletes only its pool", async () => {
+  const fake = await behindCloudflare();
+  const release = { addresses: ["192.0.2.2"], deployed: async (c: string) => c === "a" };
+  const preview = await releaseTraffic(cf, "b", { ...release, apply: false }, fake.request);
+  assert.deepEqual(fake.writes(), [], "the preview changes nothing");
+  const lines = await releaseTraffic(cf, "b", { ...release, apply: true }, fake.request);
+  assert.deepEqual(lines, preview);
+  const [poolA] = fake.store.pools!;
+  assert.deepEqual(fake.store.pools!.map((p) => p.name), ["stardust_a_b_a"]);
+  assert.deepEqual(fake.store.monitors!.map((m) => m.description), ["stardust_a_b_a"]);
+  assert.deepEqual([fake.store.lbs![0]!.default_pools, fake.store.lbs![0]!.fallback_pool], [[poolA!.id], poolA!.id]);
+  assert.match(lines.join("\n"), /shop\.example\.com: only to 'a' from now on/);
+});
+
+test("releaseTraffic: with the other cluster gone too, the balancer and both pools go", async () => {
+  const fake = await behindCloudflare(() => false);
+  const lines = await releaseTraffic(cf, "b", { addresses: ["192.0.2.2"], deployed: async () => false, apply: true }, fake.request);
+  assert.deepEqual([fake.store.lbs!.length, fake.store.pools!.length, fake.store.monitors!.length], [0, 0, 0]);
+  assert.match(lines.join("\n"), /no cluster is left to send its visitors to/);
+});
+
+test("releaseTraffic: a cluster seen answering keeps the domain even when not deployed from here", async () => {
+  const fake = await behindCloudflare(() => true);
+  await releaseTraffic(cf, "a", { addresses: ["192.0.2.1"], deployed: async () => false, apply: true }, fake.request);
+  assert.deepEqual(fake.store.pools!.map((p) => p.name), ["stardust_a_b_b"]);
+  assert.equal(fake.store.lbs!.length, 1);
+});
+
+test("releaseTraffic: a pool of the old name at another address is another account's cluster of the same name", async () => {
+  const fake = cloudflareFake();
+  fake.store.pools!.push({ id: "theirs", name: "stardust-b", enabled: true, origins: [{ name: "b", address: "198.51.100.7" }] });
+  assert.deepEqual(await releaseTraffic(cf, "b", { addresses: ["192.0.2.2"], deployed: async () => true, apply: true }, fake.request), []);
+  assert.deepEqual(fake.writes(), []);
+});
+
+test("releaseCloudflare: only with Cloudflare in front, and it needs its credentials", async () => {
+  const fake = await behindCloudflare();
+  const o = { apply: false, addresses: async () => lbs("192.0.2.2"), deployed: async () => true, request: fake.request };
+  assert.deepEqual(await releaseCloudflare(main, { ...o, env: {} }), []);
+  await assert.rejects(releaseCloudflare(standby, { ...o, env: {} }), /out of Cloudflare's load balancers[\s\S]*Nothing was changed/);
+  const env = { STARDUST_CLOUDFLARE_TOKEN: "t", STARDUST_CLOUDFLARE_ACCOUNT: cf.account };
+  const lines = await releaseCloudflare(standby, { ...o, env });
+  assert.equal(lines[0], "Before the machines, in Cloudflare:");
+  assert.match(lines.join("\n"), /only to 'a'/);
+});
+
+test("followAddress: the main cluster's pool follows its new address, and nothing is made without one", async () => {
+  const fake = await behindCloudflare();
+  assert.deepEqual(await followAddress(cf, ["a", "b"], { cluster: "a", address: "192.0.2.1" }, fake.request), []);
+  const lines = await followAddress(cf, ["b", "a"], { cluster: "a", address: "192.0.2.50" }, fake.request);
+  assert.match(lines.join(""), /to 192\.0\.2\.50 now \(it had 192\.0\.2\.1\)/);
+  assert.equal((fake.store.pools![0]!.origins as { address: string }[])[0]!.address, "192.0.2.50");
+  const empty = cloudflareFake();
+  assert.deepEqual(await followAddress(cf, ["a", "b"], { cluster: "a", address: "192.0.2.1" }, empty.request), []);
+  assert.deepEqual(empty.writes(), []);
 });
 
 // Keeps the type import used when the file is checked alone.

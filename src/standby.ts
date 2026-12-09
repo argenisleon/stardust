@@ -142,6 +142,23 @@ export async function trafficStep(spec: Spec, dir: string, opts: { baseDir?: str
   return [...certificates, ...(await traffic.ensure(routes))];
 }
 
+/**
+ * `apply` of the main cluster of a pair with Cloudflare in front: its pool in
+ * the balancer follows its load balancer's address, in case it was made again.
+ * The standby's apply sets both; this is for when only the main one is applied.
+ */
+export async function followTrafficStep(spec: Spec, dir: string, opts: { baseDir?: string; request?: typeof fetch }): Promise<string[]> {
+  if (spec.standby || spec.pair?.traffic !== "cloudflare") return [];
+  if (!opts.baseDir) throw new SpecError("A pair needs the folder of its spec, to read the other one's: give plan the spec file (specFile), not its text.");
+  const engine = await import("./engine.js");
+  const { readPeer } = await import("./pair.js");
+  const { siteOf } = await import("./traffic/routes.js");
+  const { cloudflareAccount } = await import("./cloudflare.js");
+  const { followAddress } = await import("./traffic/cloudflare.js");
+  const peer = await readPeer(spec, opts.baseDir);
+  return followAddress(cloudflareAccount(), [spec.name, peer.name], siteOf(spec, await engine.poolAddresses(dir)), opts.request);
+}
+
 /** What `apply` does for the standby section. One line per database. */
 export async function applyStandby(spec: Spec, config: BackupConfig, run: Kubectl, main: Main, ownAddresses: string[], opts: StandbyOptions = {}): Promise<string[]> {
   const dbs = databasesOf(spec, main.spec);

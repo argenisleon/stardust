@@ -155,6 +155,10 @@ Si B ya fue promovido, `apply` se niega y dice qué cambiar en el spec.
 - **Revisión de cada clúster:** Cloudflare la hace cada minuto por HTTPS, desde varios lugares, a `healthcheck` de la primera app con dominio (o a `/`). Un clúster se da por caído tras 2 fallos seguidos.
 - **Sin espera de DNS:** el cambio es inmediato, porque el dominio apunta a Cloudflare y no a los clústeres.
 - **Certificados:** B recibe su certificado de Let's Encrypt cuando empieza a recibir visitantes. Hasta entonces usa uno propio de Traefik, que Cloudflare acepta con el modo SSL **Full** de la zona. Con **Full (strict)** no funcionaría.
+- **Qué crea y cómo lo reconoce:** un monitor y un pool por clúster, con los nombres de los dos y el suyo (`stardust_a_b_a`, `stardust_a_b_b`), que no cambian tras un `failover`. Y un balanceador por dominio, con la descripción `stardust`. Los pools que se llamaban solo `stardust-<clúster>` (antes del 8 de diciembre de 2026) se renombran en el siguiente `apply` de B, sin crearse de nuevo.
+- **Un balanceador que no es de stardust:** si el dominio ya tiene en Cloudflare un balanceador sin la descripción `stardust`, `apply` se niega y no cambia nada. Para dárselo a stardust, bórralo o ponle esa descripción.
+- **Un dominio que se quita de las apps:** el `apply` de B borra su balanceador. Desde entonces el dominio no tiene dirección en Cloudflare.
+- **`destroy`:** antes de borrar las máquinas, saca al clúster de los balanceadores. Si el otro clúster sigue desplegado desde esta carpeta, o Cloudflare lo ve responder, cada dominio pasa a ir solo a él. Si no queda ninguno, borra el balanceador, y el dominio se queda sin dirección hasta que lo apuntes a otro sitio. Después borra los pools y monitores que ya no use nadie. `destroy_plan` lo muestra antes, y los dos necesitan las credenciales de Cloudflare del spec.
 
 **Importante**: si A cae, Cloudflare manda los visitantes a B **solo**, pero las bases de B siguen siendo de solo lectura hasta `failover`. Lo que escribe (formularios, compras, colas) falla mientras tanto. Promover sigue siendo decisión de una persona: si A solo estuviera aislado de B, promover sin parar A dejaría dos bases principales con datos distintos. El [monitor](monitor.md) avisa por correo.
 
@@ -346,7 +350,9 @@ Lo que encontró:
 
 - Los dos clústeres se despliegan desde la misma carpeta, porque `apply` de B usa el estado de A para llegar a él.
 - Solo los dominios de las apps de B pasan por el balanceador, y A debe servir los mismos.
-- El balanceador de A que queda desactivado tras un `failover` se borra a mano en Cloudflare.
+- Con Cloudflare, el pool de A queda desactivado tras un `failover`: no recibe visitantes aunque A vuelva. No hay que borrarlo: cuando A pasa a ser el suplente, su `apply` lo vuelve a activar, y si A se destruye, `destroy` lo borra.
+- Con `standby` (no con `pair`), el principal no sabe que tiene Cloudflare delante. Si se rehace su balanceador y cambia su dirección, hay que repetir el `apply` del suplente para que Cloudflare la conozca; con `pair`, el `apply` del principal la pone al día solo. Y al borrar los dos, conviene destruir el suplente el último: el `destroy` del principal no toca Cloudflare.
+- `destroy` necesita a los dos clústeres en la misma carpeta para saber si el otro sigue desplegado. Si no lo está, se fija en si Cloudflare lo ve responder.
 
 ## Desde Claude Code
 

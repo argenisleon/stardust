@@ -18,6 +18,8 @@ export interface DestroyDeps {
   now: () => number;
   /** Whether the cluster's API answers; when it does not, destroy cannot tell whether volumes were installed from elsewhere. */
   answers: (dir: string) => Promise<boolean>;
+  /** What destroy would change in Cloudflare's load balancers first, when the cluster has them in front. */
+  traffic: (spec: Spec, dir: string) => Promise<string[]>;
 }
 
 const defaults: DestroyDeps = {
@@ -26,6 +28,7 @@ const defaults: DestroyDeps = {
   destroy: (dir, volumes) => engine.destroy(dir, volumes),
   now: () => Date.now(),
   answers: (dir) => engine.kubectl(dir, ["get", "--raw", "/readyz", "--request-timeout=10s"]).then(() => true, () => false),
+  traffic: (spec, dir) => engine.releaseTrafficOf(spec, dir, false),
 };
 
 /** The providers whose clusters may have disks stardust does not keep in the state. */
@@ -56,6 +59,7 @@ export async function previewDestroy(dir: string, deps: DestroyDeps = defaults):
   });
   // The applied spec lacks storage when platform_apply installed it on a running cluster.
   const volumes = await disksOf(spec, dir, deps);
+  const traffic = await deps.traffic(spec, dir);
   const id = await saveReview(dir, "destroy", spec.name, deps);
   // Talos resources are settings kept in the state, not things in the provider's account.
   const cloud = resources.filter((r) => !r.startsWith("talos_") && !r.startsWith("terraform_data."));
@@ -65,6 +69,7 @@ export async function previewDestroy(dir: string, deps: DestroyDeps = defaults):
     ...cloud.map((r) => `  - ${r}`),
     ...(settings ? [`  and ${settings} Talos setting(s) of the cluster.`] : []),
     volumesText(volumes),
+    ...traffic,
     `This cannot be undone. The id ${id} is valid for 15 minutes.`,
   ].join("\n");
   return { id, text };

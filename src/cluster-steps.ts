@@ -129,6 +129,12 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
       },
     }]);
   }
+  if (spec.pair?.traffic === "cloudflare" && !spec.standby) {
+    add("traffic", [], [{
+      id: "traffic", title: "Keep this cluster's address in Cloudflare's load balancer", needs: [],
+      run: async () => (await import("./standby.js")).followTrafficStep(spec, dir, { baseDir: opts.baseDir }),
+    }]);
+  }
   return steps;
 }
 

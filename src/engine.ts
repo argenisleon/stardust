@@ -296,6 +296,8 @@ export async function applyReviewed(d: {
 export async function destroy(dir: string, volumes?: VolumeChoice): Promise<string> {
   const spec = await loadApplied(dir);
   const finishVolumes = await guardVolumes(dir, spec, volumes, (args) => kubectl(dir, args));
+  // Before the machines go: the domains must not be sent to them any more.
+  const released = spec ? await releaseTrafficOf(spec, dir, true) : [];
   const inCluster = (await state.backendOf(dir)) === "kubernetes";
   let paused = false;
   if (spec && hasAutoscaling(spec)) paused = await stopAutoscaler(inCluster, (args) => kubectl(dir, args));
@@ -310,7 +312,15 @@ export async function destroy(dir: string, volumes?: VolumeChoice): Promise<stri
   }
   const out = await tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
   for (const f of ["applied.yaml", "kubeconfig", "state-backup.json"]) await rm(path.join(dir, f), { force: true });
-  return [out, await finishVolumes()].filter(Boolean).join("\n");
+  return [...released, out, await finishVolumes()].filter(Boolean).join("\n");
+}
+
+/** destroy: the cluster out of Cloudflare's load balancers, when it has them in front; with apply false, what that would do. */
+export async function releaseTrafficOf(spec: Spec, dir: string, apply: boolean): Promise<string[]> {
+  const { releaseCloudflare } = await import("./traffic/release.js");
+  // The other cluster of the pair is deployed from the same folder, next to this one.
+  const deployed = async (name: string) => !!(await loadApplied(path.join(path.dirname(dir), name)));
+  return releaseCloudflare(spec, { apply, addresses: () => poolAddresses(dir), deployed });
 }
 
 /** Writes the kubeconfig of the cluster next to its state. */

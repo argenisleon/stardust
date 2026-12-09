@@ -117,6 +117,13 @@ test("a standby follows after its platform, and the traffic after its apps", () 
   assert.deepEqual(needs.traffic, ["standby", "apps-check", "ingress", "apps"]);
 });
 
+test("the main cluster of a pair with Cloudflare in front keeps its address there; with the witnesses' DNS it has no such step", () => {
+  const pair = (traffic: string) => spec(`platform: { storage: true, postgres: [{ name: tienda }] }\npair: { with: b.yaml, databases: [tienda], traffic: ${traffic} }\n${APPS[2]}`);
+  const steps = stepsOf(pair("cloudflare"));
+  assert.deepEqual(steps.filter((x) => x.group === "traffic").map((x) => [x.id, x.title, x.needs]), [["traffic", "Keep this cluster's address in Cloudflare's load balancer", []]]);
+  assert.ok(!stepsOf(pair("{ witness: [t.yaml] }")).some((x) => x.group === "traffic"));
+});
+
 test("on Vultr with the setup key, the nodes are allowed before the volumes", () => {
   const before = process.env.STARDUST_VULTR_SETUP_KEY;
   process.env.STARDUST_VULTR_SETUP_KEY = "key";
