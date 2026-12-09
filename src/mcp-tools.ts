@@ -13,7 +13,7 @@ import { infisicalEnvironmentOf, loadCredentials, newCredentialsKeeper, plannedS
 import { lint } from "./lint.js";
 import { takeInfisicalCredentials } from "./infisical.js";
 import { formatRequirements } from "./requirements.js";
-import { executeRollout, formatRollout, previewRollout } from "./rollout.js";
+import { executeRollout, formatRollout, prepareRollout } from "./rollout.js";
 import { scale } from "./scale.js";
 import { parseSpec, SIZES, stringifySpec, type Spec } from "./spec.js";
 
@@ -27,10 +27,20 @@ type Callback = (...args: unknown[]) => CallToolResult | Promise<CallToolResult>
 interface Definition { name: string; config: { inputSchema?: unknown }; callback: Callback }
 const definitions: Definition[] = [];
 
-/** Collects the tools as they are defined below; buildServer registers them on a real server. */
+/**
+ * Collects the tools as they are defined below; buildServer registers them on a real server.
+ * A tool that throws answers with the message of the error, so none needs a try of its own.
+ */
 const server = {
   registerTool: ((name: string, config: Definition["config"], callback: Callback) => {
-    definitions.push({ name, config, callback });
+    const guarded: Callback = async (...args) => {
+      try {
+        return await callback(...args);
+      } catch (err) {
+        return fail(err);
+      }
+    };
+    definitions.push({ name, config, callback: guarded });
   }) as unknown as McpServer["registerTool"],
 };
 
@@ -110,11 +120,7 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ spec }) => {
-    try {
-      return text(findings(parseSpec(spec)).report);
-    } catch (err) {
-      return fail(err);
-    }
+    return text(findings(parseSpec(spec)).report);
   },
 );
 
@@ -127,11 +133,7 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ spec }) => {
-    try {
-      return text(mermaidBlock(toMermaid(parseSpec(spec))));
-    } catch (err) {
-      return fail(err);
-    }
+    return text(mermaidBlock(toMermaid(parseSpec(spec))));
   },
 );
 
@@ -144,11 +146,7 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ spec }) => {
-    try {
-      return text(formatEstimate(estimate(parseSpec(spec))));
-    } catch (err) {
-      return fail(err);
-    }
+    return text(formatEstimate(estimate(parseSpec(spec))));
   },
 );
 
@@ -166,21 +164,17 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ spec, target, count, size }) => {
-    try {
-      const r = scale(parseSpec(spec), { target, count, size });
-      return text(
-        [
-          "## Changes", ...(r.changes.length ? r.changes.map((c) => `- ${c}`) : ["- none"]),
-          "## Warnings", ...(r.warnings.length ? r.warnings.map((w) => `- ${w}`) : ["- none"]),
-          "## Cost before", formatEstimate(r.before),
-          "## Cost after", formatEstimate(r.after),
-          "## Diagram after", mermaidBlock(toMermaid(r.spec, r.affected)),
-          "## New spec", "```yaml\n" + stringifySpec(r.spec) + "```",
-        ].join("\n\n"),
-      );
-    } catch (err) {
-      return fail(err);
-    }
+    const r = scale(parseSpec(spec), { target, count, size });
+    return text(
+      [
+        "## Changes", ...(r.changes.length ? r.changes.map((c) => `- ${c}`) : ["- none"]),
+        "## Warnings", ...(r.warnings.length ? r.warnings.map((w) => `- ${w}`) : ["- none"]),
+        "## Cost before", formatEstimate(r.before),
+        "## Cost after", formatEstimate(r.after),
+        "## Diagram after", mermaidBlock(toMermaid(r.spec, r.affected)),
+        "## New spec", "```yaml\n" + stringifySpec(r.spec) + "```",
+      ].join("\n\n"),
+    );
   },
 );
 
@@ -193,12 +187,8 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ spec }) => {
-    try {
-      const parsed = await holderOf(spec);
-      return text(formatRequirements(requirementsOf(parsed), process.env, await savedNames(parsed)));
-    } catch (err) {
-      return fail(err);
-    }
+    const parsed = await holderOf(spec);
+    return text(formatRequirements(requirementsOf(parsed), process.env, await savedNames(parsed)));
   },
 );
 
@@ -247,11 +237,7 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ spec, showLink }) => {
-    try {
-      return text(await offerCredentialsPage(await holderOf(spec), showLink));
-    } catch (err) {
-      return fail(err);
-    }
+    return text(await offerCredentialsPage(await holderOf(spec), showLink));
   },
 );
 
@@ -259,20 +245,16 @@ server.registerTool(
   "check",
   {
     title: "Check before deploying",
-    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. plan tries the same itself and refuses while one would make apply fail.",
+    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), that the provider offers every machine size of the spec in its region right now (also for a witness spec), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. plan tries the same itself and refuses while one would make apply fail.",
     inputSchema: { spec: holderArg },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
   async ({ spec }) => {
-    try {
-      const parsed = await holderOf(spec);
-      await loadCredentials(parsed);
-      const { formatChecks } = await import("./check.js");
-      const { checkEverything } = await import("./preflight.js");
-      return text(formatChecks(await checkEverything(parsed)));
-    } catch (err) {
-      return fail(err);
-    }
+    const parsed = await holderOf(spec);
+    await loadCredentials(parsed);
+    const { formatChecks } = await import("./check.js");
+    const { checkEverything } = await import("./preflight.js");
+    return text(formatChecks(await checkEverything(parsed)));
   },
 );
 
@@ -293,15 +275,6 @@ async function planFolder(dir: string): Promise<string | undefined> {
   return raw ? (JSON.parse(raw) as { baseDir?: string }).baseDir : undefined;
 }
 
-/** The steps apply does after the machines, and a failure now if the credentials of the platform are missing. */
-async function stepsNote(given: Spec, dir: string, baseDir?: string): Promise<string[]> {
-  // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
-  const { spec, lines } = await (await import("./pair.js")).planRole(given, baseDir);
-  (await import("./platform.js")).platformNeeds(spec);
-  const { describeClusterSteps } = await import("./cluster-steps.js");
-  return [...lines, ...describeClusterSteps(spec, await engine.loadApplied(dir))];
-}
-
 server.registerTool(
   "plan",
   {
@@ -315,31 +288,19 @@ server.registerTool(
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
   async ({ spec, specFile, skipCheck }) => {
-    try {
-      const { parsed, baseDir } = await specOrFile(spec, specFile);
-      const f = findings(parsed);
-      if (f.hasErrors) return fail(new Error(f.report));
-      await loadCredentials(parsed);
-      const dir = engine.workdir(parsed);
-      // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
-      await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
-      // A token that would fail half way through apply stops here, before anything is planned.
-      const planChecks = await import("./plan-checks.js");
-      const tried = await planChecks.checkBeforePlan(parsed, skipCheck);
-      // What the platform needs is checked before any machine is created, as the CLI does.
-      const platform = await stepsNote(parsed, dir, baseDir);
-      // And the cache it names must keep its image where its machines are.
-      const cache = await (await import("./cache/index.js")).useCache(parsed, baseDir, dir);
-      if (cache) platform.unshift(cache);
-      // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts).
-      const summary = await engine.plan(await (await import("./pair.js")).openToPeer(parsed, baseDir), dir);
-      await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
-      // The warnings of the spec go with the plan: they are part of what the user approves.
-      const warnings = f.report === "No findings." ? [] : [f.report];
-      return text([JSON.stringify(summary, null, 2), ...platform, ...warnings, ...tried, ...planChecks.costLines(parsed)].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { parsed, baseDir } = await specOrFile(spec, specFile);
+    const f = findings(parsed);
+    if (f.hasErrors) return fail(new Error(f.report));
+    await loadCredentials(parsed);
+    const dir = engine.workdir(parsed);
+    // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
+    await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
+    // What would make apply fail stops it, before anything is planned.
+    const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(parsed, baseDir, skipCheck);
+    await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
+    // The warnings of the spec go with the plan: they are part of what the user approves.
+    const warnings = f.report === "No findings." ? [] : [f.report];
+    return text([JSON.stringify(summary, null, 2), ...steps, ...warnings, ...checks].join("\n"));
   },
 );
 
@@ -357,19 +318,15 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ cluster, planId, allowOffline, replaceDatabases }) => {
-    try {
-      const { registryAuthFor } = await import("./apps.js");
-      const { applyWithApps } = await import("./cluster-steps.js");
-      const dir = engine.workdir({ name: cluster } as Spec);
-      const planned = await plannedSpec(dir);
-      if (planned) await loadCredentials(planned);
-      const baseDir = await planFolder(dir);
-      const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), allowOffline, replaceDatabases });
-      if (planned) await (await import("./ci-commands.js")).afterApply(planned);
-      return text(result.text);
-    } catch (err) {
-      return fail(err);
-    }
+    const { registryAuthFor } = await import("./apps.js");
+    const { applyWithApps } = await import("./cluster-steps.js");
+    const dir = engine.workdir({ name: cluster } as Spec);
+    const planned = await plannedSpec(dir);
+    if (planned) await loadCredentials(planned);
+    const baseDir = await planFolder(dir);
+    const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), allowOffline, replaceDatabases });
+    if (planned) await (await import("./ci-commands.js")).afterApply(planned);
+    return text(result.text);
   },
 );
 
@@ -405,11 +362,7 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ specFile, ...o }) => {
-    try {
-      return text((await (await import("./environments.js")).newEnvironment(specFile, o)).text);
-    } catch (err) {
-      return fail(err);
-    }
+    return text((await (await import("./environments.js")).newEnvironment(specFile, o)).text);
   },
 );
 
@@ -422,11 +375,7 @@ server.registerTool(
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   async ({ specFile, otherSpecFile }) => {
-    try {
-      return text(await (await import("./environments.js")).diffEnvironments(specFile, otherSpecFile));
-    } catch (err) {
-      return fail(err);
-    }
+    return text(await (await import("./environments.js")).diffEnvironments(specFile, otherSpecFile));
   },
 );
 
@@ -443,14 +392,10 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ specFile, example, like }) => {
-    try {
-      const { appSecretsStatus, formatAppSecrets } = await import("./app-secrets.js");
-      const reference = like === undefined ? undefined : await likeAt(like);
-      const { spec, baseDir } = await specAt(specFile);
-      return text(formatAppSecrets(await appSecretsStatus(spec, baseDir, example, reference)));
-    } catch (err) {
-      return fail(err);
-    }
+    const { appSecretsStatus, formatAppSecrets } = await import("./app-secrets.js");
+    const reference = like === undefined ? undefined : await likeAt(like);
+    const { spec, baseDir } = await specAt(specFile);
+    return text(formatAppSecrets(await appSecretsStatus(spec, baseDir, example, reference)));
   },
 );
 
@@ -463,15 +408,11 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ specFile, like, showLink }) => {
-    try {
-      const { startAppSecretsPage } = await import("./app-secrets.js");
-      const reference = like === undefined ? undefined : await likeAt(like);
-      const { spec, baseDir } = await specAt(specFile);
-      const after = "It works only on this computer, once, for 10 minutes. Never ask for the values in the chat. When the user says they saved, call app_secrets to confirm, and remind them to commit the secrets files.";
-      return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after, { showLink }));
-    } catch (err) {
-      return fail(err);
-    }
+    const { startAppSecretsPage } = await import("./app-secrets.js");
+    const reference = like === undefined ? undefined : await likeAt(like);
+    const { spec, baseDir } = await specAt(specFile);
+    const after = "It works only on this computer, once, for 10 minutes. Never ask for the values in the chat. When the user says they saved, call app_secrets to confirm, and remind them to commit the secrets files.";
+    return text(await offerPage(await startAppSecretsPage(spec, baseDir, { like: reference }), `edit the secret variables of the apps of '${spec.name}'`, after, { showLink }));
   },
 );
 
@@ -490,16 +431,12 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ spec, app, branch, context, dockerfile }) => {
-    try {
-      const { workflowFile, workflowFor } = await import("./apps.js");
-      const s = parseSpec(spec);
-      const found = (s.apps ?? []).find((a) => a.name === app);
-      if (!found) throw new Error(`The spec has no app '${app}'. Its apps: ${(s.apps ?? []).map((a) => a.name).join(", ") || "none"}.`);
-      const yaml = workflowFor(found, branch, context, dockerfile);
-      return text(`Save this as ${workflowFile(app, branch)} in the repository of '${app}', then commit and push it to ${branch ?? "main"} (GitHub runs it from the branch that is pushed, so the file must be in that branch). It publishes ${found.image}: the environment whose spec names that image follows this branch. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
-    } catch (err) {
-      return fail(err);
-    }
+    const { workflowFile, workflowFor } = await import("./apps.js");
+    const s = parseSpec(spec);
+    const found = (s.apps ?? []).find((a) => a.name === app);
+    if (!found) throw new Error(`The spec has no app '${app}'. Its apps: ${(s.apps ?? []).map((a) => a.name).join(", ") || "none"}.`);
+    const yaml = workflowFor(found, branch, context, dockerfile);
+    return text(`Save this as ${workflowFile(app, branch)} in the repository of '${app}', then commit and push it to ${branch ?? "main"} (GitHub runs it from the branch that is pushed, so the file must be in that branch). It publishes ${found.image}: the environment whose spec names that image follows this branch. If the package in ghcr.io is private, the cluster pulls it with STARDUST_REGISTRY_USER and STARDUST_REGISTRY_TOKEN (see requirements); a public package needs neither.\n\n${yaml}`);
   },
 );
 
@@ -516,17 +453,13 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, branch, environment }) => {
-    try {
-      const { spec } = await specAt(specFile);
-      const { deployWorkflowCommand } = await import("./ci-commands.js");
-      const { workflow, shared, target } = await deployWorkflowCommand(specFile, spec, { branch, environment });
-      return text(`${shared}
+    const { spec } = await specAt(specFile);
+    const { deployWorkflowCommand } = await import("./ci-commands.js");
+    const { workflow, shared, target } = await deployWorkflowCommand(specFile, spec, { branch, environment });
+    return text(`${shared}
 Save this as ${target} in the repository of the spec, then commit and push it. Its secrets INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET come from a machine identity of the Infisical project (docs/ci.md).
 
 ${workflow}`);
-    } catch (err) {
-      return fail(err);
-    }
   },
 );
 
@@ -552,12 +485,8 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { previewAppsChange } = await import("./cluster-changes.js");
-      return text(await previewAppsChange(await targetAt(specFile)));
-    } catch (err) {
-      return fail(err);
-    }
+    const { previewAppsChange } = await import("./cluster-changes.js");
+    return text(await previewAppsChange(await targetAt(specFile)));
   },
 );
 
@@ -574,14 +503,10 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId, email }) => {
-    try {
-      const { applyAppsChange } = await import("./cluster-changes.js");
-      const { checkEmail } = await import("./ingress.js");
-      checkEmail(email);
-      return text(await applyAppsChange(await targetAt(specFile), planId, { ...(email ? { email } : {}) }));
-    } catch (err) {
-      return fail(err);
-    }
+    const { applyAppsChange } = await import("./cluster-changes.js");
+    const { checkEmail } = await import("./ingress.js");
+    checkEmail(email);
+    return text(await applyAppsChange(await targetAt(specFile), planId, { ...(email ? { email } : {}) }));
   },
 );
 
@@ -594,12 +519,8 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { previewPlatformChange } = await import("./cluster-changes.js");
-      return text(await previewPlatformChange(await targetAt(specFile)));
-    } catch (err) {
-      return fail(err);
-    }
+    const { previewPlatformChange } = await import("./cluster-changes.js");
+    return text(await previewPlatformChange(await targetAt(specFile)));
   },
 );
 
@@ -612,12 +533,8 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { applyPlatformChange } = await import("./cluster-changes.js");
-      return text(await applyPlatformChange(await targetAt(specFile), planId));
-    } catch (err) {
-      return fail(err);
-    }
+    const { applyPlatformChange } = await import("./cluster-changes.js");
+    return text(await applyPlatformChange(await targetAt(specFile), planId));
   },
 );
 
@@ -642,12 +559,8 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile, engine: which, fromCluster }) => {
-    try {
-      const { listBackups } = await import("./database-tools.js");
-      return text(await listBackups((await targetAt(specFile)).spec, which, fromCluster));
-    } catch (err) {
-      return fail(err);
-    }
+    const { listBackups } = await import("./database-tools.js");
+    return text(await listBackups((await targetAt(specFile)).spec, which, fromCluster));
   },
 );
 
@@ -660,12 +573,8 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, engine: which, name }) => {
-    try {
-      const { backupNow } = await import("./database-tools.js");
-      return text(await backupNow((await targetAt(specFile)).spec, which, name));
-    } catch (err) {
-      return fail(err);
-    }
+    const { backupNow } = await import("./database-tools.js");
+    return text(await backupNow((await targetAt(specFile)).spec, which, name));
   },
 );
 
@@ -678,12 +587,8 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile, ...args }) => {
-    try {
-      const { previewRestore } = await import("./database-tools.js");
-      return text(await previewRestore((await targetAt(specFile)).spec, args));
-    } catch (err) {
-      return fail(err);
-    }
+    const { previewRestore } = await import("./database-tools.js");
+    return text(await previewRestore((await targetAt(specFile)).spec, args));
   },
 );
 
@@ -696,12 +601,8 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, planId, ...args }) => {
-    try {
-      const { restore } = await import("./database-tools.js");
-      return text(await restore((await targetAt(specFile)).spec, args, planId));
-    } catch (err) {
-      return fail(err);
-    }
+    const { restore } = await import("./database-tools.js");
+    return text(await restore((await targetAt(specFile)).spec, args, planId));
   },
 );
 
@@ -729,17 +630,13 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { describeSetup, planSetup } = await import("./cloudflare-setup.js");
-      const t = await targetAt(specFile);
-      const plan = await planSetup(t.spec);
-      const lines = describeSetup(t.spec, plan);
-      if (!plan.sets.length) return text(lines.join("\n"));
-      await mkdir(engine.workdir(t.spec), { recursive: true });
-      return text(await reviewed(t, "cloudflare_setup", [...lines, `They are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
-    } catch (err) {
-      return fail(err);
-    }
+    const { describeSetup, planSetup } = await import("./cloudflare-setup.js");
+    const t = await targetAt(specFile);
+    const plan = await planSetup(t.spec);
+    const lines = describeSetup(t.spec, plan);
+    if (!plan.sets.length) return text(lines.join("\n"));
+    await mkdir(engine.workdir(t.spec), { recursive: true });
+    return text(await reviewed(t, "cloudflare_setup", [...lines, `They are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
   },
 );
 
@@ -752,16 +649,12 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { runSetup } = await import("./cloudflare-setup.js");
-      const t = await targetAt(specFile);
-      const keep = newCredentialsKeeper(t.spec, t.baseDir);
-      await approved(t, "cloudflare_setup", planId);
-      const { values, lines } = await runSetup(t.spec);
-      return text([...lines, await keep.save(values), "Next: check, to try them."].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { runSetup } = await import("./cloudflare-setup.js");
+    const t = await targetAt(specFile);
+    const keep = newCredentialsKeeper(t.spec, t.baseDir);
+    await approved(t, "cloudflare_setup", planId);
+    const { values, lines } = await runSetup(t.spec);
+    return text([...lines, await keep.save(values), "Next: check, to try them."].join("\n"));
   },
 );
 
@@ -774,16 +667,12 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { describeSpacesSetup, planSpacesSetup } = await import("./spaces-setup.js");
-      const t = await targetAt(specFile);
-      const plan = await planSpacesSetup(t.spec, engine.workdir(t.spec));
-      const lines = describeSpacesSetup(t.spec, plan);
-      if (!plan.sets.length) return text(lines.join("\n"));
-      return text(await reviewed(t, "spaces_setup", [...lines, `They are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
-    } catch (err) {
-      return fail(err);
-    }
+    const { describeSpacesSetup, planSpacesSetup } = await import("./spaces-setup.js");
+    const t = await targetAt(specFile);
+    const plan = await planSpacesSetup(t.spec, engine.workdir(t.spec));
+    const lines = describeSpacesSetup(t.spec, plan);
+    if (!plan.sets.length) return text(lines.join("\n"));
+    return text(await reviewed(t, "spaces_setup", [...lines, `They are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
   },
 );
 
@@ -796,17 +685,13 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { runSpacesSetup } = await import("./spaces-setup.js");
-      const t = await targetAt(specFile);
-      const keep = newCredentialsKeeper(t.spec, t.baseDir);
-      await approved(t, "spaces_setup", planId);
-      const { values, lines } = await runSpacesSetup(t.spec, engine.workdir(t.spec));
-      const saved = Object.keys(values).length ? [await keep.save(values)] : [];
-      return text([...lines, ...saved, "Next: check, to try the key."].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { runSpacesSetup } = await import("./spaces-setup.js");
+    const t = await targetAt(specFile);
+    const keep = newCredentialsKeeper(t.spec, t.baseDir);
+    await approved(t, "spaces_setup", planId);
+    const { values, lines } = await runSpacesSetup(t.spec, engine.workdir(t.spec));
+    const saved = Object.keys(values).length ? [await keep.save(values)] : [];
+    return text([...lines, ...saved, "Next: check, to try the key."].join("\n"));
   },
 );
 
@@ -823,16 +708,12 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile, project, billingAccount }) => {
-    try {
-      const { describeGcpSetup, gcpSetupDone, planGcpSetup } = await import("./gcp-setup.js");
-      const t = await targetAt(specFile);
-      const plan = await planGcpSetup(t.spec, engine.workdir(t.spec), { project, billingAccount });
-      const lines = describeGcpSetup(t.spec, plan);
-      if (gcpSetupDone(plan)) return text([...lines, "Nothing to do: the project is ready. Next: check."].join("\n"));
-      return text(await reviewed(t, "gcp_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`], plan.project));
-    } catch (err) {
-      return fail(err);
-    }
+    const { describeGcpSetup, gcpSetupDone, planGcpSetup } = await import("./gcp-setup.js");
+    const t = await targetAt(specFile);
+    const plan = await planGcpSetup(t.spec, engine.workdir(t.spec), { project, billingAccount });
+    const lines = describeGcpSetup(t.spec, plan);
+    if (gcpSetupDone(plan)) return text([...lines, "Nothing to do: the project is ready. Next: check."].join("\n"));
+    return text(await reviewed(t, "gcp_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`], plan.project));
   },
 );
 
@@ -845,17 +726,13 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { chosenProject, runGcpSetup } = await import("./gcp-setup.js");
-      const t = await targetAt(specFile);
-      const dir = engine.workdir(t.spec);
-      await approved(t, "gcp_setup", planId, await chosenProject(dir));
-      const { values, lines } = await runGcpSetup(t.spec, dir);
-      const saved = Object.keys(values).length ? [await newCredentialsKeeper(t.spec, t.baseDir).save(values)] : [];
-      return text([...lines, ...saved, "Next: check, to try the new keys."].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { chosenProject, runGcpSetup } = await import("./gcp-setup.js");
+    const t = await targetAt(specFile);
+    const dir = engine.workdir(t.spec);
+    await approved(t, "gcp_setup", planId, await chosenProject(dir));
+    const { values, lines } = await runGcpSetup(t.spec, dir);
+    const saved = Object.keys(values).length ? [await newCredentialsKeeper(t.spec, t.baseDir).save(values)] : [];
+    return text([...lines, ...saved, "Next: check, to try the new keys."].join("\n"));
   },
 );
 
@@ -880,17 +757,13 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const v = await import("./vultr-setup.js");
-      const t = await holderAt(specFile);
-      const plan = await v.planVultrSetup(t.spec, process.env, fetch, v.holderNodes(t.spec));
-      const lines = v.describeVultrSetup(t.spec, plan);
-      if (!plan.users.some((u) => !u.id || u.key || u.allow.length || u.disallow.length)) return text(lines.join("\n"));
-      await mkdir(t.dir, { recursive: true });
-      return text(await reviewed(t, "vultr_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
-    } catch (err) {
-      return fail(err);
-    }
+    const v = await import("./vultr-setup.js");
+    const t = await holderAt(specFile);
+    const plan = await v.planVultrSetup(t.spec, process.env, fetch, v.holderNodes(t.spec));
+    const lines = v.describeVultrSetup(t.spec, plan);
+    if (!plan.users.some((u) => !u.id || u.key || u.allow.length || u.disallow.length)) return text(lines.join("\n"));
+    await mkdir(t.dir, { recursive: true });
+    return text(await reviewed(t, "vultr_setup", [...lines, `New keys are kept in ${newCredentialsKeeper(t.spec, t.baseDir).where}; their values never appear here.`]));
   },
 );
 
@@ -903,17 +776,13 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const v = await import("./vultr-setup.js");
-      const t = await holderAt(specFile);
-      const keep = newCredentialsKeeper(t.spec, t.baseDir);
-      await approved(t, "vultr_setup", planId);
-      const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, v.holderNodes(t.spec));
-      const saved = Object.keys(values).length ? [await keep.save(values)] : [];
-      return text([...lines, ...saved, "Next: check, to try them."].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const v = await import("./vultr-setup.js");
+    const t = await holderAt(specFile);
+    const keep = newCredentialsKeeper(t.spec, t.baseDir);
+    await approved(t, "vultr_setup", planId);
+    const { values, lines } = await v.runVultrSetup(t.spec, process.env, fetch, v.holderNodes(t.spec));
+    const saved = Object.keys(values).length ? [await keep.save(values)] : [];
+    return text([...lines, ...saved, "Next: check, to try them."].join("\n"));
   },
 );
 
@@ -926,13 +795,9 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { describeFailover } = await import("./operations.js");
-      const t = await targetAt(specFile);
-      return text(await reviewed(t, "failover", await describeFailover(t.spec, t.baseDir)));
-    } catch (err) {
-      return fail(err);
-    }
+    const { describeFailover } = await import("./operations.js");
+    const t = await targetAt(specFile);
+    return text(await reviewed(t, "failover", await describeFailover(t.spec, t.baseDir)));
   },
 );
 
@@ -945,14 +810,10 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { runFailover } = await import("./operations.js");
-      const t = await targetAt(specFile);
-      await approved(t, "failover", planId);
-      return text(await runFailover(t.spec, t.baseDir, () => {}));
-    } catch (err) {
-      return fail(err);
-    }
+    const { runFailover } = await import("./operations.js");
+    const t = await targetAt(specFile);
+    await approved(t, "failover", planId);
+    return text(await runFailover(t.spec, t.baseDir, () => {}));
   },
 );
 
@@ -965,13 +826,9 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile, remove }) => {
-    try {
-      const { describeMonitor } = await import("./operations.js");
-      const t = await targetAt(specFile);
-      return text(await reviewed(t, "monitor", await describeMonitor(t.spec, t.baseDir, remove), { remove }));
-    } catch (err) {
-      return fail(err);
-    }
+    const { describeMonitor } = await import("./operations.js");
+    const t = await targetAt(specFile);
+    return text(await reviewed(t, "monitor", await describeMonitor(t.spec, t.baseDir, remove), { remove }));
   },
 );
 
@@ -984,14 +841,10 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, remove, planId }) => {
-    try {
-      const { runMonitor } = await import("./operations.js");
-      const t = await targetAt(specFile);
-      await approved(t, "monitor", planId, { remove });
-      return text(await runMonitor(t.spec, t.baseDir, remove, () => {}));
-    } catch (err) {
-      return fail(err);
-    }
+    const { runMonitor } = await import("./operations.js");
+    const t = await targetAt(specFile);
+    await approved(t, "monitor", planId, { remove });
+    return text(await runMonitor(t.spec, t.baseDir, remove, () => {}));
   },
 );
 
@@ -1014,14 +867,10 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { c, cache } = await cacheAt(specFile);
-      const plan = await cache.planCache(c);
-      const changes = (["create", "update", "replace", "delete"] as const).filter((k) => plan[k].length).map((k) => `${k}: ${plan[k].join(", ")}`);
-      return text([`Cache '${c.name}' on ${c.provider}:`, ...(changes.length ? changes : ["no changes"]), ...plan.notes, `To do it, call cache_apply with the plan id ${plan.planId} after the user approves.`].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { c, cache } = await cacheAt(specFile);
+    const plan = await cache.planCache(c);
+    const changes = (["create", "update", "replace", "delete"] as const).filter((k) => plan[k].length).map((k) => `${k}: ${plan[k].join(", ")}`);
+    return text([`Cache '${c.name}' on ${c.provider}:`, ...(changes.length ? changes : ["no changes"]), ...plan.notes, `To do it, call cache_apply with the plan id ${plan.planId} after the user approves.`].join("\n"));
   },
 );
 
@@ -1034,12 +883,8 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { c, cache } = await cacheAt(specFile);
-      return text(`${await cache.applyCache(c, planId)}\nNext, in the spec of each cluster: cache: ${path.basename(specFile)}, then plan. It is used by the machines created from then on.`);
-    } catch (err) {
-      return fail(err);
-    }
+    const { c, cache } = await cacheAt(specFile);
+    return text(`${await cache.applyCache(c, planId)}\nNext, in the spec of each cluster: cache: ${path.basename(specFile)}, then plan. It is used by the machines created from then on.`);
   },
 );
 
@@ -1052,16 +897,12 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, clusterFile }) => {
-    try {
-      const { c, cache } = await cacheAt(specFile);
-      const t = await targetAt(clusterFile);
-      const dir = engine.workdir(t.spec);
-      if (!(await engine.loadApplied(dir))) throw new Error(`Cluster '${t.spec.name}' is not deployed from here. Deploy it first with plan and apply.`);
-      const { fillCache } = await import("./cache/fill.js");
-      return text((await fillCache(await cache.mirrorOf(c), (args, stdin) => engine.kubectl(dir, args, stdin))).join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { c, cache } = await cacheAt(specFile);
+    const t = await targetAt(clusterFile);
+    const dir = engine.workdir(t.spec);
+    if (!(await engine.loadApplied(dir))) throw new Error(`Cluster '${t.spec.name}' is not deployed from here. Deploy it first with plan and apply.`);
+    const { fillCache } = await import("./cache/fill.js");
+    return text((await fillCache(await cache.mirrorOf(c), (args, stdin) => engine.kubectl(dir, args, stdin))).join("\n"));
   },
 );
 
@@ -1074,14 +915,10 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ specFile }) => {
-    try {
-      const { c, cache } = await cacheAt(specFile);
-      const { saveReview } = await import("./reviewed.js");
-      const id = await saveReview(cache.cacheDir(c), "cache_remove", c.name);
-      return text([`Would delete cache '${c.name}': the Talos images it keeps in ${c.provider}.`, ...(await cache.removalWarnings(c)), `To do it, call cache_remove with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { c, cache } = await cacheAt(specFile);
+    const { saveReview } = await import("./reviewed.js");
+    const id = await saveReview(cache.cacheDir(c), "cache_remove", c.name);
+    return text([`Would delete cache '${c.name}': the Talos images it keeps in ${c.provider}.`, ...(await cache.removalWarnings(c)), `To do it, call cache_remove with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n"));
   },
 );
 
@@ -1094,14 +931,10 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { c, cache } = await cacheAt(specFile);
-      const { takeReview } = await import("./reviewed.js");
-      await takeReview(cache.cacheDir(c), "cache_remove", planId, c.name);
-      return text(await cache.destroyCache(c));
-    } catch (err) {
-      return fail(err);
-    }
+    const { c, cache } = await cacheAt(specFile);
+    const { takeReview } = await import("./reviewed.js");
+    await takeReview(cache.cacheDir(c), "cache_remove", planId, c.name);
+    return text(await cache.destroyCache(c));
   },
 );
 
@@ -1119,19 +952,15 @@ server.registerTool(
   "witness_plan",
   {
     title: "Witness plan",
-    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. With telemetry it also alerts on the metrics (a cluster that stops sending, disks, memory, nodes, databases, restarts, missing replicas), with the thresholds of telemetry.alerts; changing disk or alerts replaces its machine (about 3 minutes without watching the clusters). Show the plan to the user before witness_apply.",
+    description: "For a witness spec (a small machine on a third provider that the clusters report to, docs/witness.md: hetzner, vultr, digitalocean or gcp, best one none of its clusters uses): plans creating or changing it and returns a plan id and what it would cost. Changes nothing. Its token is kept like a cluster's: requirements, credentials and check take the witness spec too. Telemetry can be kept on digitalocean, vultr and gcp, not hetzner. With telemetry it also alerts on the metrics (a cluster that stops sending, disks, memory, nodes, databases, restarts, missing replicas), with the thresholds of telemetry.alerts; changing disk or alerts replaces its machine (about 3 minutes without watching the clusters). Show the plan to the user before witness_apply.",
     inputSchema: { specFile: witnessFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { w, witness } = await witnessAt(specFile);
-      const plan = await witness.planWitness(w);
-      const changes = (["create", "update", "replace", "delete"] as const).filter((k) => plan[k].length).map((k) => `${k}: ${plan[k].join(", ")}`);
-      return text([`Witness '${w.name}' on ${w.provider}, ${w.region}:`, ...(changes.length ? changes : ["no changes"]), ...plan.notes, `To do it, call witness_apply with the plan id ${plan.planId} after the user approves.`].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { w, witness } = await witnessAt(specFile);
+    const plan = await witness.planWitness(w);
+    const changes = (["create", "update", "replace", "delete"] as const).filter((k) => plan[k].length).map((k) => `${k}: ${plan[k].join(", ")}`);
+    return text([`Witness '${w.name}' on ${w.provider}, ${w.region}:`, ...(changes.length ? changes : ["no changes"]), ...plan.notes, `To do it, call witness_apply with the plan id ${plan.planId} after the user approves.`].join("\n"));
   },
 );
 
@@ -1148,12 +977,8 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId, deleteMetrics }) => {
-    try {
-      const { w, witness } = await witnessAt(specFile);
-      return text(`${await witness.applyWitness(w, planId, { deleteMetrics })}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
-    } catch (err) {
-      return fail(err);
-    }
+    const { w, witness } = await witnessAt(specFile);
+    return text(`${await witness.applyWitness(w, planId, { deleteMetrics })}\nNext, in the spec of each cluster: monitor: { witness: ${path.basename(specFile)} }, then monitor_plan and monitor_apply.${w.telemetry ? ` For its metrics, platform: { telemetry: { witness: ${path.basename(specFile)} } }, then platform_plan and platform_apply.` : ""}`);
   },
 );
 
@@ -1166,14 +991,10 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { w, witness } = await witnessAt(specFile);
-      const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
-      if (!password) throw new Error("The test needs STARDUST_BACKUP_PASSWORD, the witness's key: save it with credentials for the witness spec.");
-      return text(await witness.testWitness(w, password));
-    } catch (err) {
-      return fail(err);
-    }
+    const { w, witness } = await witnessAt(specFile);
+    const password = process.env.STARDUST_BACKUP_PASSWORD?.trim();
+    if (!password) throw new Error("The test needs STARDUST_BACKUP_PASSWORD, the witness's key: save it with credentials for the witness spec.");
+    return text(await witness.testWitness(w, password));
   },
 );
 
@@ -1186,14 +1007,10 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ specFile }) => {
-    try {
-      const { w, witness } = await witnessAt(specFile);
-      const { saveReview } = await import("./reviewed.js");
-      const id = await saveReview(witness.witnessDir(w), "witness_remove", w.name);
-      return text(`Would delete witness '${w.name}': ${witness.removalNote(w)}; remove monitor and platform.telemetry from their specs too.\nTo do it, call witness_remove with the id ${id}, valid for 15 minutes, after the user approves.`);
-    } catch (err) {
-      return fail(err);
-    }
+    const { w, witness } = await witnessAt(specFile);
+    const { saveReview } = await import("./reviewed.js");
+    const id = await saveReview(witness.witnessDir(w), "witness_remove", w.name);
+    return text(`Would delete witness '${w.name}': ${witness.removalNote(w)}; remove monitor and platform.telemetry from their specs too.\nTo do it, call witness_remove with the id ${id}, valid for 15 minutes, after the user approves.`);
   },
 );
 
@@ -1206,14 +1023,10 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { w, witness } = await witnessAt(specFile);
-      const { takeReview } = await import("./reviewed.js");
-      await takeReview(witness.witnessDir(w), "witness_remove", planId, w.name);
-      return text(await witness.destroyWitness(w));
-    } catch (err) {
-      return fail(err);
-    }
+    const { w, witness } = await witnessAt(specFile);
+    const { takeReview } = await import("./reviewed.js");
+    await takeReview(witness.witnessDir(w), "witness_remove", planId, w.name);
+    return text(await witness.destroyWitness(w));
   },
 );
 
@@ -1235,13 +1048,9 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile, query }) => {
-    try {
-      const { w } = await witnessAt(specFile);
-      const { queryTelemetry } = await import("./witness/telemetry-client.js");
-      return text(await queryTelemetry(w, telemetryPassword(), query));
-    } catch (err) {
-      return fail(err);
-    }
+    const { w } = await witnessAt(specFile);
+    const { queryTelemetry } = await import("./witness/telemetry-client.js");
+    return text(await queryTelemetry(w, telemetryPassword(), query));
   },
 );
 
@@ -1254,17 +1063,13 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { w } = await witnessAt(specFile);
-      const { openTelemetry } = await import("./witness/telemetry-client.js");
-      telemetryPages.get(w.name)?.close();
-      const page = await openTelemetry(w, telemetryPassword());
-      telemetryPages.set(w.name, page);
-      return text(`Grafana of witness '${w.name}': ${page.url}
+    const { w } = await witnessAt(specFile);
+    const { openTelemetry } = await import("./witness/telemetry-client.js");
+    telemetryPages.get(w.name)?.close();
+    const page = await openTelemetry(w, telemetryPassword());
+    telemetryPages.set(w.name, page);
+    return text(`Grafana of witness '${w.name}': ${page.url}
 Give the user this address to open in their browser; it works only on this computer, for 2 hours.`);
-    } catch (err) {
-      return fail(err);
-    }
   },
 );
 
@@ -1277,16 +1082,12 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { describeStateRestore } = await import("./operations.js");
-      const t = await targetAt(specFile);
-      const lines = await describeStateRestore(t.spec);
-      const { saveReview } = await import("./reviewed.js");
-      const id = await saveReview(engine.workdir(t.spec), "restore_state", t.spec.name);
-      return text([...lines, `To do it, call restore_state with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { describeStateRestore } = await import("./operations.js");
+    const t = await targetAt(specFile);
+    const lines = await describeStateRestore(t.spec);
+    const { saveReview } = await import("./reviewed.js");
+    const id = await saveReview(engine.workdir(t.spec), "restore_state", t.spec.name);
+    return text([...lines, `To do it, call restore_state with the id ${id}, valid for 15 minutes, after the user approves.`].join("\n"));
   },
 );
 
@@ -1299,15 +1100,11 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   },
   async ({ specFile, planId }) => {
-    try {
-      const { runStateRestore } = await import("./operations.js");
-      const t = await targetAt(specFile);
-      const { takeReview } = await import("./reviewed.js");
-      await takeReview(engine.workdir(t.spec), "restore_state", planId, t.spec.name);
-      return text(await runStateRestore(t.spec));
-    } catch (err) {
-      return fail(err);
-    }
+    const { runStateRestore } = await import("./operations.js");
+    const t = await targetAt(specFile);
+    const { takeReview } = await import("./reviewed.js");
+    await takeReview(engine.workdir(t.spec), "restore_state", planId, t.spec.name);
+    return text(await runStateRestore(t.spec));
   },
 );
 
@@ -1320,13 +1117,9 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { spec } = await specAt(specFile);
-      const { clusterStatus } = await import("./status.js");
-      return text(await clusterStatus(spec));
-    } catch (err) {
-      return fail(err);
-    }
+    const { spec } = await specAt(specFile);
+    const { clusterStatus } = await import("./status.js");
+    return text(await clusterStatus(spec));
   },
 );
 
@@ -1339,13 +1132,9 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { spec } = await targetAt(specFile);
-      const { previewPowerOn } = await import("./power-on.js");
-      return text(await previewPowerOn(spec, engine.workdir(spec)));
-    } catch (err) {
-      return fail(err);
-    }
+    const { spec } = await targetAt(specFile);
+    const { previewPowerOn } = await import("./power-on.js");
+    return text(await previewPowerOn(spec, engine.workdir(spec)));
   },
 );
 
@@ -1358,13 +1147,9 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   async ({ specFile, powerOnId }) => {
-    try {
-      const { spec } = await targetAt(specFile);
-      const { powerOn } = await import("./power-on.js");
-      return text(await powerOn(spec, engine.workdir(spec), powerOnId));
-    } catch (err) {
-      return fail(err);
-    }
+    const { spec } = await targetAt(specFile);
+    const { powerOn } = await import("./power-on.js");
+    return text(await powerOn(spec, engine.workdir(spec), powerOnId));
   },
 );
 
@@ -1377,13 +1162,9 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ specFile }) => {
-    try {
-      const { spec } = await targetAt(specFile);
-      const { previewBackupsRemove } = await import("./spaces-remove.js");
-      return text(await previewBackupsRemove(spec, engine.workdir(spec)));
-    } catch (err) {
-      return fail(err);
-    }
+    const { spec } = await targetAt(specFile);
+    const { previewBackupsRemove } = await import("./spaces-remove.js");
+    return text(await previewBackupsRemove(spec, engine.workdir(spec)));
   },
 );
 
@@ -1396,13 +1177,9 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ specFile, removalId }) => {
-    try {
-      const { spec } = await targetAt(specFile);
-      const { removeBackups } = await import("./spaces-remove.js");
-      return text(await removeBackups(spec, engine.workdir(spec), removalId));
-    } catch (err) {
-      return fail(err);
-    }
+    const { spec } = await targetAt(specFile);
+    const { removeBackups } = await import("./spaces-remove.js");
+    return text(await removeBackups(spec, engine.workdir(spec), removalId));
   },
 );
 
@@ -1415,15 +1192,11 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ cluster }) => {
-    try {
-      const { previewDestroy } = await import("./destroy-plan.js");
-      const dir = engine.workdir({ name: cluster } as Spec);
-      const applied = await engine.loadApplied(dir);
-      if (applied) await loadCredentials(applied);
-      return text((await previewDestroy(dir)).text);
-    } catch (err) {
-      return fail(err);
-    }
+    const { previewDestroy } = await import("./destroy-plan.js");
+    const dir = engine.workdir({ name: cluster } as Spec);
+    const applied = await engine.loadApplied(dir);
+    if (applied) await loadCredentials(applied);
+    return text((await previewDestroy(dir)).text);
   },
 );
 
@@ -1440,15 +1213,11 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ cluster, destroyId, volumes }) => {
-    try {
-      const { destroyReviewed } = await import("./destroy-plan.js");
-      const dir = engine.workdir({ name: cluster } as Spec);
-      const applied = await engine.loadApplied(dir);
-      if (applied) await loadCredentials(applied);
-      return text(await destroyReviewed(dir, destroyId, volumes));
-    } catch (err) {
-      return fail(err);
-    }
+    const { destroyReviewed } = await import("./destroy-plan.js");
+    const dir = engine.workdir({ name: cluster } as Spec);
+    const applied = await engine.loadApplied(dir);
+    if (applied) await loadCredentials(applied);
+    return text(await destroyReviewed(dir, destroyId, volumes));
   },
 );
 
@@ -1462,12 +1231,9 @@ async function rolloutFor(specText: string, opts: { surge: boolean; allowControl
   const f = findings(given);
   if (f.hasErrors) throw new Error(f.report);
   await loadCredentials(given);
-  // Of a pair: with the port of its databases open to the nodes of the other cluster (pair.ts). The spec comes as
-  // text: the other's, and the cache it names, are read from the server's folder, where its clusters are deployed from.
-  const target = await (await import("./pair.js")).openToPeer(given, process.cwd());
-  const dir = engine.workdir(target);
-  const cache = await (await import("./cache/index.js")).useCache(target, process.cwd(), dir);
-  return { target, dir, cache, rollout: (await previewRollout(target, dir, opts)).plan };
+  // The spec comes as text: the other of its pair, and the cache it names, are read from the server's folder, where
+  // its clusters are deployed from.
+  return prepareRollout(given, process.cwd(), opts);
 }
 
 server.registerTool(
@@ -1479,14 +1245,10 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ spec, surge, allowControlPlaneOutage }) => {
-    try {
-      const { rollout, cache } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
-      // What the cache changes for the nodes is not a step of the rollout: said with it.
-      const shown = [formatRollout(rollout), ...(cache ? [cache] : [])].join("\n");
-      return rollout.blockers.length ? fail(new Error(shown)) : text(shown);
-    } catch (err) {
-      return fail(err);
-    }
+    const { rollout, cache } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
+    // What the cache changes for the nodes is not a step of the rollout: said with it.
+    const shown = [formatRollout(rollout), ...(cache ? [cache] : [])].join("\n");
+    return rollout.blockers.length ? fail(new Error(shown)) : text(shown);
   },
 );
 
@@ -1504,16 +1266,12 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   async ({ spec, rolloutId, surge, allowControlPlaneOutage, allowDisruption }) => {
-    try {
-      const { target, dir, rollout } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
-      if (rollout.blockers.length) return fail(new Error(formatRollout(rollout)));
-      if (rollout.id !== rolloutId) return fail(new Error(`Rollout id mismatch: the current rollout is ${rollout.id}. Show it to the user again with rollout_plan.`));
-      const log: string[] = [];
-      await executeRollout(target, dir, rolloutId, (m) => log.push(m), { surge, allowControlPlaneOutage, allowDisruption });
-      return text([...log, "Rollout complete."].join("\n"));
-    } catch (err) {
-      return fail(err);
-    }
+    const { target, dir, rollout } = await rolloutFor(spec, { surge, allowControlPlaneOutage });
+    if (rollout.blockers.length) return fail(new Error(formatRollout(rollout)));
+    if (rollout.id !== rolloutId) return fail(new Error(`Rollout id mismatch: the current rollout is ${rollout.id}. Show it to the user again with rollout_plan.`));
+    const log: string[] = [];
+    await executeRollout(target, dir, rolloutId, (m) => log.push(m), { surge, allowControlPlaneOutage, allowDisruption });
+    return text([...log, "Rollout complete."].join("\n"));
   },
 );
 
@@ -1529,12 +1287,8 @@ server.registerTool(
     annotations: readOnly,
   },
   async ({ accessFile }) => {
-    try {
-      const { ACCESS_FILE, listAccess } = await import("./access.js");
-      return text(await listAccess(accessFile ?? ACCESS_FILE));
-    } catch (err) {
-      return fail(err);
-    }
+    const { ACCESS_FILE, listAccess } = await import("./access.js");
+    return text(await listAccess(accessFile ?? ACCESS_FILE));
   },
 );
 
@@ -1553,19 +1307,15 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ accessFile, name, roles, days, gateway }) => {
-    try {
-      const { ACCESS_FILE, grantAccess, revokeAccess, describeGrant } = await import("./access.js");
-      const { startTokenPage } = await import("./access-page.js");
-      const file = accessFile ?? ACCESS_FILE;
-      const { token, grant } = await grantAccess(file, { name, roles, ...(days ? { days } : {}) });
-      const after = `Granted in ${file}: ${describeGrant(grant)}. The page works only on this computer, for 10 minutes. Tell the user to commit and push ${file}: the token works once the gateway reads it from its branch.`;
-      return text(await offerPage(await startTokenPage(name, token, gateway ?? "https://<gateway>/mcp"), `see the token of '${name}'`, after, {
-        why: "It is shown there once and never passes through the chat.",
-        declined: async () => `The user did not open the page, so the token was never seen: ${await revokeAccess(file, name)}`,
-      }));
-    } catch (err) {
-      return fail(err);
-    }
+    const { ACCESS_FILE, grantAccess, revokeAccess, describeGrant } = await import("./access.js");
+    const { startTokenPage } = await import("./access-page.js");
+    const file = accessFile ?? ACCESS_FILE;
+    const { token, grant } = await grantAccess(file, { name, roles, ...(days ? { days } : {}) });
+    const after = `Granted in ${file}: ${describeGrant(grant)}. The page works only on this computer, for 10 minutes. Tell the user to commit and push ${file}: the token works once the gateway reads it from its branch.`;
+    return text(await offerPage(await startTokenPage(name, token, gateway ?? "https://<gateway>/mcp"), `see the token of '${name}'`, after, {
+      why: "It is shown there once and never passes through the chat.",
+      declined: async () => `The user did not open the page, so the token was never seen: ${await revokeAccess(file, name)}`,
+    }));
   },
 );
 
@@ -1578,12 +1328,8 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   },
   async ({ accessFile, name }) => {
-    try {
-      const { ACCESS_FILE, revokeAccess } = await import("./access.js");
-      return text(await revokeAccess(accessFile ?? ACCESS_FILE, name));
-    } catch (err) {
-      return fail(err);
-    }
+    const { ACCESS_FILE, revokeAccess } = await import("./access.js");
+    return text(await revokeAccess(accessFile ?? ACCESS_FILE, name));
   },
 );
 
@@ -1600,11 +1346,7 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   async ({ accessFile, cluster, on }) => {
-    try {
-      const { ACCESS_FILE, setSecondPerson } = await import("./access.js");
-      return text(await setSecondPerson(accessFile ?? ACCESS_FILE, cluster, on !== false));
-    } catch (err) {
-      return fail(err);
-    }
+    const { ACCESS_FILE, setSecondPerson } = await import("./access.js");
+    return text(await setSecondPerson(accessFile ?? ACCESS_FILE, cluster, on !== false));
   },
 );

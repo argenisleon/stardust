@@ -1,6 +1,6 @@
 # Testigo
 
-> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr y el correo por SMTP (probado solo con pruebas automáticas). Los avisos de réplica sin sincronía se probaron el 7 de diciembre con MySQL entre DigitalOcean y Vultr ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
+> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr, Google Cloud (nuevo, solo con pruebas automáticas y `tofu validate`) y el correo por SMTP (probado solo con pruebas automáticas). Los avisos de réplica sin sincronía se probaron el 7 de diciembre con MySQL entre DigitalOcean y Vultr ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
 
 El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máquina pequeña en un proveedor distinto al de los clústeres, que también es software abierto de punta a punta. Los clústeres le informan cada minuto y él envía los avisos. Las reglas son las mismas que en Cloudflare (un aviso por incidente, otro cuando termina, «no responde» a los 3 minutos sin señal).
 
@@ -19,6 +19,19 @@ El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máq
 | Hetzner | cx23 | IPv4 primaria, 0,50 € | 6,49 € |
 | Vultr | vc2-1c-1gb, 5 USD | IP reservada, 3 USD | 8 USD |
 | DigitalOcean | s-1vcpu-1gb, 6 USD | IP reservada, gratis mientras está asignada | 6 USD |
+| Google Cloud | e2-small, 12,23 USD en us-central1 (más un disco de arranque de 10 GiB, 1 USD) | IPv4 estática en uso, 3,65 USD | 16,88 USD |
+
+Con [telemetría](telemetria.md) la máquina es más grande y lleva un volumen: ver los precios allí. La telemetría está en DigitalOcean, Vultr y Google Cloud; en Hetzner no, porque sus máquinas aceptan como mucho 32 KiB de datos de arranque y el testigo con telemetría necesita unos 54 KiB.
+
+**Dónde ponerlo:** en un proveedor que no use ninguno de los clústeres que vigila, y eso vale también para el testigo de métricas. Si comparte nube con el clúster principal, una caída de esa nube se lleva a la vez el clúster, sus métricas y los avisos.
+
+### En Google Cloud
+
+El testigo de Google Cloud (`provider: gcp`) tiene su propia red y subred (`stardust-witness-<nombre>`), así que no comparte nada con los clústeres del proyecto ni le llegan las reglas de la red `default` (que abren SSH a todo el mundo). La red deja entrar solo lo que permiten sus reglas (443, y 53 con `dns`) y salir todo. La máquina no lleva cuenta de servicio: no llama a ninguna API de Google.
+
+Las imágenes de Debian de Google Cloud no traen cloud-init: el agente de Google corre el script de arranque de los metadatos (`startup-script`). Por eso, en Google Cloud, stardust da el mismo arranque como script: escribe los mismos archivos, instala los mismos paquetes y corre los mismos comandos que el cloud-config de los otros proveedores, en una unidad de systemd propia (para que una actualización del agente no lo corte), y deja una marca al terminar para no repetirlo en cada reinicio. Cambiar el script reemplaza la máquina, como cambiar el user data en los otros proveedores. Los ajustes y la llave del certificado van en ese script, así que cualquiera con permiso para ver la máquina en el proyecto puede leerlos: un proyecto solo para el testigo lo evita.
+
+Región: una de las del catálogo (`us-central1`, `us-east1`, `europe-west1`, `europe-west3`, `southamerica-east1`); la zona es la primera de la región, como en los clústeres. Credenciales: `GOOGLE_CREDENTIALS` (la llave JSON de una cuenta de servicio con los roles que da `requirements`) y `GOOGLE_PROJECT`. `gcp_setup` todavía no toma el spec de un testigo: la cuenta se crea a mano ([tokens.md](tokens.md#testigo)), y la API de Compute Engine debe estar activada en el proyecto.
 
 ## Avisos
 
@@ -41,7 +54,7 @@ Un archivo para el testigo, junto a los specs de los clústeres:
 # testigo.yaml
 witness:
   name: testigo
-  provider: hetzner     # hetzner, vultr o digitalocean; distinto al de los clústeres
+  provider: hetzner     # hetzner, vultr, digitalocean o gcp; distinto al de los clústeres
   region: fsn1
 ```
 

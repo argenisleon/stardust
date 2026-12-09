@@ -19,7 +19,7 @@ Un correo por incidente, no uno por minuto.
 - **Fuera de los clústeres**: un Worker de Cloudflare (`stardust-monitor`) con una base D1. Cada minuto revisa el último informe de cada clúster y envía los correos con Email Routing. Si vigilara desde uno de los clústeres, no avisaría cuando se cae ese.
 - **En cada clúster**: una tarea cada minuto en el espacio `databases` que busca sola qué mirar y lo informa al Worker:
   - PostgreSQL principal con una réplica de otro clúster: `sync_state = 'sync'`.
-  - Réplica de PostgreSQL: que reciba (`streaming`) y que el certificado copiado no venza en menos de 15 días. La fecha la anota `postgres-replica --sync` en el secreto (`stardust.dev/expires`); las copias hechas antes de esta versión no se revisan hasta repetir la orden.
+  - Réplica de PostgreSQL: que reciba (`streaming`) y que el certificado copiado no venza en menos de 15 días. La fecha la anota `apply` del suplente en el secreto (`stardust.dev/expires`); las copias hechas antes de esta versión no se revisan hasta repetirlo.
   - MySQL principal con commits semisíncronos: al menos una réplica conectada.
   - Réplica de MySQL sin promover: que reciba de la principal.
 - **Permisos de la tarea**: leer las bases y entrar en sus pods, como las órdenes de stardust. Nada fuera de `databases`.
@@ -59,7 +59,7 @@ curl -H "authorization: Bearer <clave>" https://stardust-monitor.<subdominio>.wo
 ## Límites
 
 - El Worker revisa cada minuto y un clúster se da por perdido a los 3 minutos sin informar: el aviso llega en unos **4 minutos**.
-- El monitor avisa, **no promueve**: decidir si la otra nube está perdida sigue siendo de una persona (`postgres-promote`, `mysql-promote`).
+- El monitor avisa, **no promueve**: decidir si la otra nube está perdida sigue siendo de una persona (`failover`).
 - Si cae Cloudflare, no hay avisos.
 - Un incidente da un solo correo aunque cambie lo que se informa; el detalle actual está en `/status`.
 

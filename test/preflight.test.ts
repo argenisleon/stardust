@@ -148,7 +148,7 @@ test("a check that cannot be made says so, as those of the credentials do, and l
 
 test("check gives the credentials first and then the rest; a witness only needs OpenTofu", async () => {
   const all = await checkEverything(spec("hetzner"), { HCLOUD_TOKEN: "t" }, web(() => ({ status: 200, body: { servers: [], images: [{ id: 1 }] } })).fetchFn, installed);
-  assert.deepEqual(all.map((r) => r.name), ["HCLOUD_TOKEN", "OpenTofu", "kubectl", "Talos image in Hetzner"]);
+  assert.deepEqual(all.map((r) => r.name), ["HCLOUD_TOKEN", "OpenTofu", "kubectl", "Talos image in Hetzner", "machine sizes"]);
 
   const witness = parseWitness("witness: { name: eye, provider: hetzner, region: nbg1 }\n");
   const results = await checkEverything(witness, {}, web(() => undefined).fetchFn, notInstalled("tofu", "kubectl"));

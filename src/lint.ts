@@ -42,9 +42,20 @@ export function lint(spec: Spec): Finding[] {
     findings.push({ level: "warning", message: "No worker nodes: workloads will be scheduled on the control plane." });
   }
   for (const message of appWarnings(spec)) findings.push({ level: "warning", message });
-  const cacheHint = noCacheHint(spec);
-  if (cacheHint) findings.push({ level: "warning", message: cacheHint });
+  for (const message of [noCacheHint(spec), ...unhealthyTraffic(spec)]) if (message) findings.push({ level: "warning", message });
   return findings;
+}
+
+/**
+ * With traffic between two clusters, each is asked over HTTPS whether it works, at the app's
+ * healthcheck or at "/". A "/" that redirects (to a login, say) or is slow can send every visitor
+ * to the other cluster, or keep them on one that is down.
+ */
+function unhealthyTraffic(spec: Spec): string[] {
+  if (!(spec.pair ?? spec.standby)?.traffic) return [];
+  return (spec.apps ?? [])
+    .filter((a) => (a.domain || a.domains?.length) && !a.healthcheck)
+    .map((a) => `App '${a.name}' has no healthcheck: the traffic between the two clusters asks for "/" to tell whether this cluster works, and a "/" that redirects or is slow can move every visitor. Give it a path that answers 200 quickly, such as healthcheck: /up in Laravel.`);
 }
 
 /**

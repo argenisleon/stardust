@@ -108,10 +108,11 @@ adminCidrs: ["203.0.113.7/32"]
 controlPlane: { count: 3 }
 pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   const { witnessRequirements } = await import("../src/requirements.js");
-  const witness = [
-    ...(["digitalocean", "vultr"] as const).map((provider) => witnessRequirements({ name: "t", provider, region: "x" })[0]!),
-    witnessRequirements({ name: "t", provider: "digitalocean", region: "x", telemetry: { disk: 20, retention: 30, alerts: { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 } } })[0]!,
-  ];
+  const telemetry = { disk: 40, retention: 30, alerts: { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 } };
+  const witness = (["digitalocean", "vultr", "gcp"] as const).flatMap((provider) => [
+    witnessRequirements({ name: "t", provider, region: "x" })[0]!,
+    witnessRequirements({ name: "t", provider, region: "x", telemetry })[0]!,
+  ]);
   const vultrDisks = requirements(spec("platform: { storage: true }", "vultr"));
   assert.equal(vultrDisks.find((r) => r.name === "STARDUST_CSI_TOKEN")!.create, "https://my.vultr.com/settings/#settingsapi");
   for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...vultrDisks, ...witness]) {
@@ -145,6 +146,20 @@ test("a witness asks for its provider's token with the reserved address, and the
   assert.match(list[0]!.permissions.join(";"), /reserved_ip: create, read, update, delete/);
   assert.deepEqual(list.filter((r) => !r.optional).map((r) => r.name), ["DIGITALOCEAN_TOKEN", "STARDUST_BACKUP_PASSWORD"]);
   assert.equal(witnessRequirements({ name: "t", provider: "vultr", region: "ewr" })[0]!.name, "VULTR_API_KEY");
+});
+
+test("a witness with telemetry on Vultr asks for block storage; on Google Cloud, three roles and the project", async () => {
+  const { witnessRequirements } = await import("../src/requirements.js");
+  const { actionsFor } = await import("../src/vultr-setup.js");
+  const telemetry = { disk: 40, retention: 30, alerts: { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 } };
+  assert.ok(!witnessRequirements({ name: "t", provider: "vultr", region: "ewr" })[0]!.permissions.includes("block storage"));
+  const vultr = witnessRequirements({ name: "t", provider: "vultr", region: "ewr", telemetry })[0]!;
+  assert.ok(vultr.permissions.includes("block storage"));
+  // vultr_setup can make that user: every permission has its IAM actions.
+  assert.ok(actionsFor(vultr.permissions).includes("storage.block.Create"));
+  const gcp = witnessRequirements({ name: "t", provider: "gcp", region: "us-central1", telemetry });
+  assert.deepEqual(gcp[0]!.permissions, ["roles/compute.instanceAdmin.v1", "roles/compute.networkAdmin", "roles/compute.securityAdmin"]);
+  assert.deepEqual(gcp.filter((r) => !r.optional).map((r) => r.name), ["GOOGLE_CREDENTIALS", "GOOGLE_PROJECT", "STARDUST_BACKUP_PASSWORD"]);
 });
 
 test("a standby asks for the main cluster's backup keys, which make its copies, and not for a bucket of its own", () => {

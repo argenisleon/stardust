@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EngineError, errorReason, retryUnreachable } from "../src/engine.js";
+import { EngineError, errorReason, retryUnreachable, tofuDestroy } from "../src/engine.js";
 
 const flaky = (failures: number, message: string) => {
   let calls = 0;
@@ -52,4 +52,28 @@ test("a warning shows the line of a tofu error that says why, not only its heade
   assert.equal(errorReason(tofuError), "tofu init failed: Error: Failed to get existing workspaces: connection refused");
   assert.equal(errorReason(new Error("kubectl not found")), "kubectl not found");
   assert.equal(errorReason(new Error("tofu init failed:\nsomething odd")), "tofu init failed: something odd");
+});
+
+test("a destroy that fails because Vultr has not freed the reserved address yet is run again until it finishes", async () => {
+  const waited: number[] = [];
+  const asked: string[][] = [];
+  const fakeTofu = async (_dir: string, args: string[]) => {
+    asked.push(args);
+    if (asked.length <= 2) throw new EngineError("tofu destroy failed:\nError: error destroying Reserved IP (abc): {\"error\":\"The server must be closed to detach this IP because it is being used as the main IP.\",\"status\":400}");
+    return "Destroy complete! Resources: 1 destroyed.";
+  };
+  assert.equal(await tofuDestroy("dir", fakeTofu, [15, 15, 15], async (ms) => void waited.push(ms)), "Destroy complete! Resources: 1 destroyed.");
+  assert.equal(asked.length, 3);
+  assert.deepEqual(waited, [15, 15]);
+  assert.equal(asked[0]![0], "destroy");
+});
+
+test("a destroy that fails for anything else fails at once, and one that keeps failing stops after the waits", async () => {
+  const other = flaky(5, "tofu destroy failed:\nError: 403 Forbidden");
+  await assert.rejects(tofuDestroy("dir", other.attempt, [1, 1], async () => {}), /403 Forbidden/);
+  assert.equal(other.calls(), 1);
+
+  const stuck = flaky(5, "The server must be closed to detach this IP because it is being used as the main IP.");
+  await assert.rejects(tofuDestroy("dir", stuck.attempt, [1, 1], async () => {}), /main IP/);
+  assert.equal(stuck.calls(), 3);
 });

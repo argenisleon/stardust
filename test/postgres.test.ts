@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
 import { baseManifests as mysqlManifests } from "../src/mysql.js";
-import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, ensurePostgres, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, replicateDatabase, restoreDatabase, sourcePatch, storeManifest, SYNC } from "../src/postgres.js";
+import { archiveName, backupDatabase, baseManifests, checkDatabase, checkMoment, createDatabase, databaseManifests, encryptionKey, ensurePostgres, installPostgres, listArchives, pinRelease, POSTGRES, promoteDatabase, RELEASES, restoreDatabase, sourcePatch, storeManifest, SYNC } from "../src/postgres.js";
 import { listFolders, signedHeaders } from "../src/s3.js";
 import { parseSpec } from "../src/spec.js";
 
@@ -165,7 +165,7 @@ test("manifests that are not the reviewed ones are refused, and images are pinne
 
 test("installing needs disks and the same password, and changes nothing otherwise", async () => {
   const changed = cluster({ storage: false });
-  await assert.rejects(installPostgres(spec, config, changed.run, { sleep }), /Run storage first/);
+  await assert.rejects(installPostgres(spec, config, changed.run, { sleep }), /add storage to the platform section/);
   const other = cluster({ sse: encryptionKey("another-long-password") });
   await assert.rejects(installPostgres(spec, config, other.run, { sleep }), /not the one the databases/);
   const tampered = cluster();
@@ -190,7 +190,7 @@ test("a database is only reported once its first full copy is saved", async () =
   const there = cluster({ databases: ["shop"] });
   await assert.rejects(createDatabase(spec, db, there.run, { sleep, now }), /already a database/);
   assert.equal(there.applied.length, 0);
-  await assert.rejects(createDatabase(spec, db, cluster({ installed: false }).run, { sleep, now }), /Run postgres first/);
+  await assert.rejects(createDatabase(spec, db, cluster({ installed: false }).run, { sleep, now }), /PostgreSQL is not installed/);
 });
 
 const archives = ["shop-20261101t000000z", "shop-20261202t000000z", "shop-eu-20261203t000000z", "other"].map((a) => `postgres/apps-do/${a}/`);
@@ -247,8 +247,8 @@ test("a replica follows the backups of another cluster, and saves its own elsewh
     return c.run(args, stdin);
   };
   const request = bucket(["postgres/old/shop-20261101t000000z/", "postgres/old/shop-20261202t000000z/"]).request;
-  const out = await replicateDatabase(spec, config, { ...db, from: "shop", fromCluster: "old" }, run, { sleep, now, request });
-  assert.match(out, /replica of 'shop-20261202t000000z'.*\n.*\n.*postgres-promote --name shop --yes/);
+  const out = await restoreDatabase(spec, config, { ...db, from: "shop", fromCluster: "old" }, run, { sleep, now, request }, true);
+  assert.match(out, /replica of 'shop-20261202t000000z'.*\n.*\n.*failover, which promotes/);
   // Waiting for a copy could take forever with the other database idle.
   assert.deepEqual(c.applied.map((i) => i.kind), ["ObjectStore", "Cluster", "ScheduledBackup"]);
   const [store, made, scheduled] = c.applied;
@@ -260,12 +260,7 @@ test("a replica follows the backups of another cluster, and saves its own elsewh
   assert.equal(store.spec.retentionPolicy, undefined, "the other cluster's backups are never deleted");
   assert.equal(scheduled.spec.immediate, true);
   assert.equal((databaseManifests(db, "x") as any[])[1].spec.immediate, undefined);
-  for (const fromCluster of [undefined, spec.name]) {
-    const same = cluster();
-    await assert.rejects(replicateDatabase(spec, config, { ...db, from: "shop", fromCluster }, same.run, { sleep, now, request }), /--from-cluster/);
-    assert.equal(same.calls.length, 0);
-  }
-  await assert.rejects(replicateDatabase(spec, config, { ...db, from: "nope", fromCluster: "old" }, cluster().run, { sleep, now, request }), /no backups of 'nope'/);
+  await assert.rejects(restoreDatabase(spec, config, { ...db, from: "nope", fromCluster: "old" }, cluster().run, { sleep, now, request }, true), /no backups of 'nope'/);
 });
 
 /** A stand-in replica that stops following some questions after it is told to. */
@@ -322,7 +317,7 @@ test("promoting refuses what is not a replica, and says so when it does not end"
   const main = replica({ replica: false });
   await assert.rejects(promoteDatabase("shop", main.run, { sleep, now }), /not a replica/);
   await assert.rejects(promoteDatabase("nope", cluster().run, { sleep, now }), /no database 'nope'/);
-  await assert.rejects(promoteDatabase("shop", cluster({ installed: false }).run, { sleep, now }), /Run postgres first/);
+  await assert.rejects(promoteDatabase("shop", cluster({ installed: false }).run, { sleep, now }), /PostgreSQL is not installed/);
   for (const c of [main]) assert.ok(!c.calls.some((x) => x.startsWith("patch") || x.startsWith("apply")));
   const stuck = replica({ answersAfter: Infinity });
   await assert.rejects(promoteDatabase("shop", stuck.run, { sleep, now }), /did not start accepting writes in time/);
@@ -372,6 +367,6 @@ test("an install of PostgreSQL cut short after its backups plugin is finished, n
   };
   await ensurePostgres(spec, config, answers("secret/stardust-backups"), (m) => logs.push(m));
   assert.deepEqual(logs, [], "plugin and secret: installed");
-  await assert.rejects(ensurePostgres(spec, config, answers(""), (m) => logs.push(m)), /Run storage first/);
+  await assert.rejects(ensurePostgres(spec, config, answers(""), (m) => logs.push(m)), /add storage to the platform section/);
   assert.deepEqual(logs, ["Installing PostgreSQL"], "plugin without the secret: installs again");
 });

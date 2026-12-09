@@ -3,6 +3,7 @@
  * two steps like destroy: power_on_plan says which are off and saves an id; power_on turns on only those, with
  * that id. Machines are found by the cluster's tag or label, so the ones the autoscaler made count too.
  */
+import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { saveReview, takeReview } from "./reviewed.js";
 import { SpecError, type Spec } from "./spec.js";
@@ -31,8 +32,7 @@ function need(env: Env, name: string): string {
 
 function digitalocean(env: Env, request: Fetch): Cloud {
   const token = need(env, "DIGITALOCEAN_TOKEN");
-  const call = (method: string, p: string, body?: { type: "power_on" }) =>
-    request(`https://api.digitalocean.com/v2${p}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const call = digitalOcean(token, request);
   return {
     list: async (spec) => {
       const { droplets } = await json<{ droplets: { id: number; name: string; status: string }[] }>(await call("GET", `/droplets?tag_name=stardust-${spec.name}&per_page=200`), "DigitalOcean did not list the machines");

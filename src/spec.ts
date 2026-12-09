@@ -186,7 +186,7 @@ const SpecObject = z
     /**
      * More ports open on every node, each only to the addresses given: for
      * example the nodes of another cluster that follows a database of this one
-     * (postgres-replica --sync). What answers on the port is up to the cluster.
+     * (a standby). What answers on the port is up to the cluster.
      */
     inbound: z.array(z.strictObject({
       port: Port,

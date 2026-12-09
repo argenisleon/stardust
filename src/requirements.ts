@@ -486,6 +486,9 @@ export function cacheRequirements(c: Cache): Requirement[] {
   }];
 }
 
+/** The roles of the service account of a witness on Google Cloud (witness/machines.ts). */
+const GCP_WITNESS_ROLES = ["roles/compute.instanceAdmin.v1", "roles/compute.networkAdmin", "roles/compute.securityAdmin"];
+
 /** What a witness spec needs (witness/): its provider's token, the clusters' key and the channels of the alerts. */
 export function witnessRequirements(w: Witness): Requirement[] {
   const token: Record<Witness["provider"], Requirement> = {
@@ -503,14 +506,24 @@ export function witnessRequirements(w: Witness): Requirement[] {
       permissions: ["Read & Write"], create: "https://console.hetzner.com/projects", note: "Hetzner tokens reach a whole project: create a project only for the witness.",
     },
     vultr: {
-      name: "VULTR_API_KEY", purpose: `Creates the witness '${w.name}': an instance, its reserved address and firewall group.`, kept: "local", secret: true,
-      permissions: ["instances", "reserved IPs", "firewall groups"], create: "https://my.vultr.com/settings/#settingsapi",
+      name: "VULTR_API_KEY", purpose: `Creates the witness '${w.name}': an instance, its reserved address and firewall group${w.telemetry ? ", and the volume of the metrics" : ""}.`, kept: "local", secret: true,
+      // The volume that keeps the metrics (witness/machines.ts). Not measured in a real test yet.
+      permissions: ["instances", "reserved IPs", "firewall groups", ...(w.telemetry ? ["block storage"] : [])], create: "https://my.vultr.com/settings/#settingsapi",
       note: "Or let vultr_setup make its user and key with STARDUST_VULTR_SETUP_KEY: set adminCidrs in the witness spec first, the addresses this computer calls Vultr from.",
+    },
+    gcp: {
+      name: "GOOGLE_CREDENTIALS", purpose: `Key (JSON) of a service account that creates the witness '${w.name}': a network of its own with its firewall rules, a static address, the machine${w.telemetry ? " and the disk of the metrics" : ""}.`, kept: "local", secret: true,
+      // Not measured in a real test yet. instanceAdmin.v1: the machine and its disks; networkAdmin: the network,
+      // subnetwork and address; securityAdmin: the firewall rules, which networkAdmin cannot create.
+      permissions: [...GCP_WITNESS_ROLES],
+      create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+      note: "Create a project only for the witness (these roles reach every network and machine of the project), a service account in it with these roles, and a JSON key. gcp_setup does not take a witness spec yet.",
     },
   };
   const smtpOnly = "unless the alerts go only by ntfy";
   return [
     token[w.provider],
+    ...(w.provider === "gcp" ? [{ name: "GOOGLE_PROJECT", purpose: "Id of the Google Cloud project the witness goes in.", kept: "local", secret: false, permissions: [] } satisfies Requirement] : []),
     { name: WITNESS_ENV.password, purpose: "The clusters report to the witness with a key made from it: the same as theirs.", kept: "local", secret: true, permissions: [] },
     { name: WITNESS_ENV.smtp, purpose: "Email of the alerts: smtps://user:password@host:465, such as the SMTP credentials of Amazon SES.", kept: "local", secret: true, optional: smtpOnly, permissions: ["sending from STARDUST_MONITOR_FROM only"] },
     { name: WITNESS_ENV.from, purpose: "Sender of the alert emails.", kept: "local", secret: false, optional: smtpOnly, permissions: [] },

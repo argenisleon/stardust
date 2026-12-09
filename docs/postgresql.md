@@ -2,6 +2,8 @@
 
 **[Probado en DigitalOcean](#prueba-en-digitalocean)** el 2026-12-03. Es la fase 4 de [volumenes.md](volumenes.md).
 
+> Las órdenes sueltas `postgres`, `postgres-create`, `postgres-replica` y `postgres-promote` se quitaron el 8 de diciembre de 2026: hacían lo que ya hace el spec, sin dejarlo escrito en él. Las pruebas de este documento las nombran porque se hicieron con ellas.
+
 ## Qué se usa
 
 Son piezas ya hechas; stardust solo las instala y las configura.
@@ -10,7 +12,7 @@ Son piezas ya hechas; stardust solo las instala y las configura.
 |---|---|---|
 | [CloudNativePG](https://cloudnative-pg.io) | 1.30.2 | Crea PostgreSQL, sus réplicas y el cambio automático de principal |
 | [Complemento Barman Cloud](https://cloudnative-pg.io/plugin-barman-cloud/) | 0.16.0 | Copias continuas a Spaces y recuperación |
-| cert-manager | el de las [apps](apps.md) | Lo necesita el complemento. Si falta, `postgres` lo instala |
+| cert-manager | el de las [apps](apps.md) | Lo necesita el complemento. Si falta, la plataforma lo instala |
 
 Los manifiestos de ambos se aceptan en una API de Kubernetes 1.37 real, sin nodos. **CloudNativePG 1.30 dice «probado, pero no soportado» para Kubernetes 1.37**; la 1.31, prevista para diciembre de 2026, sí lo soporta.
 
@@ -42,24 +44,22 @@ Las copias actuales se cifran **antes de salir** del clúster. El complemento of
 
 Se usa **Barman Cloud + SSE-C**. Una copia que no se sabe recuperar no sirve, y es la opción con la recuperación más probada. El nombre y el tamaño de los archivos no se cifran. La clave se deriva de `STARDUST_BACKUP_PASSWORD`, para no tener otro secreto que guardar; **sin ella no se recupera nada**. Para cambiarla hay que usar otra ruta.
 
-## Cómo se usaría
+## Cómo se usa
 
 | Orden | Qué hace |
 |---|---|
-| `postgres --yes` | Instala CloudNativePG, el complemento y la configuración de copias |
-| `postgres-create --name X --size 10` | Crea una base de datos: 2 instancias en nodos distintos, disco `stardust`, copia diaria completa y registro continuo |
+| `platform --yes` o `apply`, con la base en `platform.postgres` del spec ([plataforma.md](plataforma.md)) | Instala CloudNativePG, el complemento y la configuración de copias, y crea cada base: 2 instancias en nodos distintos, disco `stardust`, copia diaria completa y registro continuo |
 | `postgres-backup --name X` | Copia completa ahora |
 | `postgres-backups` | Lista lo que se puede recuperar |
 | `postgres-restore --name X --from Y [--at fecha] [--from-cluster C]` | Crea **otra** base de datos con los datos de `Y` en ese momento. Nunca escribe sobre la original |
-| `postgres-replica --name X --from Y --from-cluster C` | Crea una base de solo lectura que sigue a `Y` del clúster `C`; ver [Réplica en otro clúster](#réplica-en-otro-clúster) |
-| `postgres-replica ... --sync --from-spec a.yaml` | Igual, pero recibe cada cambio en el momento y la principal no confirma sin ella; ver [Réplica síncrona](#réplica-síncrona-en-otro-clúster) |
-| `postgres-promote --name X --yes` | Convierte esa réplica en la base principal. No se puede deshacer |
+| `apply` del clúster suplente, con `pair` o `standby` en el spec ([standby.md](standby.md)) | Crea en él una réplica de cada base, que recibe cada cambio en el momento; ver [Réplica síncrona](#réplica-síncrona-en-otro-clúster) |
+| `failover --yes` | Convierte las réplicas del suplente en las bases principales. No se puede deshacer |
 
 Conexión desde una [app](apps.md): la dirección y la contraseña quedan en un secreto del espacio `databases`; se copian como `DATABASE_URL` al secreto `<app>-env` de la app.
 
 ## Réplica en otro clúster
 
-**[Probado en DigitalOcean](#prueba-de-la-réplica-entre-clústeres)** el 2026-12-04, entre dos regiones. Sirve para tener la base de datos lista en un segundo clúster, por ejemplo en otra nube, y pasar a él si se pierde el primero.
+**[Probado en DigitalOcean](#prueba-de-la-réplica-entre-clústeres)** el 2026-12-04, entre dos regiones. Es la réplica que solo lee del bucket, sin conexión entre los clústeres. La creaba la orden `postgres-replica` sin `--sync`, que ya no existe: hoy la réplica de un suplente es siempre la [síncrona](#réplica-síncrona-en-otro-clúster), que lee del bucket de esta misma forma cuando su conexión directa se corta. Lo de abajo describe esa parte.
 
 La réplica no se conecta al otro clúster. Lee del bucket el registro de cambios que la base principal ya guarda como copia continua, y lo va aplicando. Por eso sigue funcionando cuando el otro clúster no responde, y no hay que abrir ningún puerto entre ellos.
 
@@ -72,25 +72,19 @@ flowchart LR
 
 Los dos clústeres usan las mismas variables `STARDUST_BACKUP_`: el mismo bucket y la misma contraseña.
 
-| Paso | Orden, en el clúster B |
-|---|---|
-| Ver qué se puede seguir | `postgres-backups --from-cluster A` |
-| Crear la réplica | `postgres-replica --name tienda --from tienda --from-cluster A --yes` |
-| Pasar a ella cuando A se pierde | `postgres-promote --name tienda --yes` |
-
 - **Retraso de hasta 1 minuto.** La principal guarda un trozo del registro cuando se llena (16 MB) o al minuto (`archive_timeout`, `POSTGRES.archiveSeconds`). Lo que no llegó al bucket se pierde al promover. **Promover no espera a nada**: aplica lo que ya está en el bucket; 12 s hasta aceptar escrituras en la prueba.
 - **Las bases creadas antes de este cambio siguen con 5 minutos** hasta que se cambie su `archive_timeout` (`kubectl -n databases patch clusters.postgresql.cnpg.io <base> --type merge -p '{"spec":{"postgresql":{"parameters":{"archive_timeout":"60s"}}}}'`); PostgreSQL lo aplica sin reiniciar.
 - **La promoción es manual y no tiene vuelta atrás.** Desde ese momento son dos bases distintas. Si la antigua principal vuelve y alguien escribe en ella, esos datos no están en la nueva.
-- **Para volver al clúster A**, se borra allí la base antigua y se crea de nuevo con `postgres-replica`, siguiendo a la de B. No hay cambio ordenado sin pérdida: CloudNativePG lo permite con su «topología distribuida», que aquí no se usa.
+- **Para volver al clúster A**, se borra allí la base antigua y se copia de nuevo de la de B: lo hace `apply` de A cuando se le acepta reemplazar sus bases ([standby.md](standby.md)). No hay cambio ordenado sin pérdida: CloudNativePG lo permite con su «topología distribuida», que aquí no se usa.
 - **La réplica guarda sus propias copias desde el principio**, en su carpeta. Así, al promoverla no hay que cambiarle nada más. Ocupa en el bucket lo mismo que la principal.
-- **La primera copia completa de la réplica no se espera**: termina con el siguiente cambio de la principal, y con la base sin uso puede tardar. `postgres-promote` guarda una completa antes de terminar.
+- **La primera copia completa de la réplica no se espera**: termina con el siguiente cambio de la principal, y con la base sin uso puede tardar. Al promover se guarda una completa antes de terminar.
 - **La contraseña cambia al promover.** Mientras es réplica valen los usuarios de la principal. Al promover, CloudNativePG pone la del secreto `<nombre>-app` del clúster B, que es la que deben usar las apps de ese clúster.
 - **El bucket debe estar fuera de la nube del clúster A.** Si están en la misma y cae, la réplica deja de recibir cambios, aunque se puede promover con lo que ya tenía.
 - **El disco** (`--size`) debe ser al menos como el de la principal.
 
 ## Réplica síncrona en otro clúster
 
-**[Probado en DigitalOcean](#prueba-de-la-réplica-síncrona)** el 2026-12-04, entre Nueva York y Toronto: al destruir A mientras se escribía, no se perdió ninguna fila confirmada. Con `--sync`, la réplica del clúster B recibe cada cambio de A en el momento, por una conexión directa, y A **no confirma un commit hasta que B lo tiene en disco**. Si A se pierde mientras B estaba conectada, no se pierde nada de lo confirmado.
+**[Probado en DigitalOcean](#prueba-de-la-réplica-síncrona)** el 2026-12-04, entre Nueva York y Toronto: al destruir A mientras se escribía, no se perdió ninguna fila confirmada. La réplica del clúster B recibe cada cambio de A en el momento, por una conexión directa, y A **no confirma un commit hasta que B lo tiene en disco**. Si A se pierde mientras B estaba conectada, no se pierde nada de lo confirmado.
 
 ```mermaid
 flowchart LR
@@ -102,12 +96,12 @@ flowchart LR
 
 | Paso | Dónde | Qué |
 |---|---|---|
-| 1 | Spec de A | `inbound` con el puerto `30432` abierto **solo** a las IP de los nodos de B (la orden del paso 2 dice exactamente qué poner si falta); luego `plan` y `apply` de A |
-| 2 | Clúster B | `postgres-replica b.yaml --name tienda --from tienda --from-spec a.yaml --sync --yes` |
-| Cada mes | Clúster B | La misma orden: renueva el certificado copiado y las direcciones |
-| Si A se pierde | Clúster B | `postgres-promote --name tienda --yes` |
+| 1 | Specs de A y B | La sección `pair` en los dos, o `standby` en B, con las bases ([standby.md](standby.md)). El puerto `30432` de A queda abierto **solo** a las IP de los nodos de B |
+| 2 | Clúster B | `plan` y `apply`: crea la réplica de cada base |
+| Cada mes | Clúster B | `apply` otra vez: renueva el certificado copiado y las direcciones |
+| Si A se pierde | Clúster B | `failover b.yaml --yes` |
 
-Qué hace la orden:
+Qué hace `apply` de B con cada base:
 
 - **En A**: añade a la base un servicio `NodePort` en el puerto `30432` que apunta siempre a la instancia principal, y la lista síncrona `FIRST 1 ("<B>-tienda", tienda-1, tienda-2)`.
 - **En B**: copia la autoridad de certificados de A (`ca.crt`, nunca su llave), el certificado de replicación y el secreto `tienda-app` con el usuario y la contraseña de A (con las direcciones de B). Luego crea la réplica con la conexión directa además del bucket. **Al promover, la contraseña no cambia**: las apps de B usan el mismo secreto antes y después.
@@ -123,10 +117,10 @@ Cómo se comporta:
 
 - **Latencia**: cada `INSERT`, `UPDATE` o `COMMIT` suma la ida y vuelta entre las nubes: 1 a 5 ms en la misma zona, unos 65 ms entre Nueva York y San Francisco. Las lecturas no cambian.
 - **Lo garantizado es el disco de B, no lo que se lee en B**: una lectura en B puede ir milisegundos atrás.
-- **A necesita 2 instancias**; con una sola la orden se niega, porque cada corte de B detendría sus escrituras.
+- **A necesita 2 instancias**; con una sola `apply` se niega, porque cada corte de B detendría sus escrituras.
 - **La conexión va cifrada y con certificado**: CloudNativePG solo deja entrar al usuario de replicación con un certificado firmado por la autoridad de A. El cortafuegos es una segunda barrera.
-- **Hay que repetir la orden cada mes**: CloudNativePG renueva sus certificados (duran unos 3 meses) y el copiado en B caduca. Si caduca, B sigue desde el bucket y A escribe con su réplica local; no se para nada, pero se pierde la sincronía. También hay que repetirla si cambian las IP de los nodos de cualquiera de los dos clústeres (autoescalado, reemplazo de una máquina), y antes actualizar `inbound` en A.
-- **Volver a A tras promover B** es lo mismo de antes: borrar la base en A y crearla como réplica de B, ahora con `--sync` en sentido contrario.
+- **Hay que repetir `apply` de B cada mes**: CloudNativePG renueva sus certificados (duran unos 3 meses) y el copiado en B caduca. Si caduca, B sigue desde el bucket y A escribe con su réplica local; no se para nada, pero se pierde la sincronía. También hay que repetirlo si cambian las IP de los nodos de cualquiera de los dos clústeres (autoescalado, reemplazo de una máquina), y antes actualizar `inbound` en A.
+- **Volver a A tras promover B** es lo mismo de antes: borrar la base en A y copiarla de B, ahora en sentido contrario. Lo hace `apply` de A.
 - **Por qué no `dataDurability: preferred`**: CloudNativePG no lo admite con réplicas de fuera del clúster. La prioridad `FIRST` con la réplica local detrás da el mismo efecto.
 
 ## Cambiar las instancias
@@ -155,7 +149,7 @@ Sin probar: con un suplente siguiéndola (la negativa a bajar de 2 solo está en
 - **Con 1 instancia no se crea presupuesto de interrupción**: impediría vaciar su nodo. Con 2, CloudNativePG cambia de principal antes de vaciarlo.
 - **Imágenes fijadas por huella**, como el resto. Los manifiestos se descargan al instalar y se rechazan si no son los revisados.
 - **Cada base de datos guarda en su propia carpeta**, con la fecha de creación (`postgres/<clúster>/app-20261203t221500z`). Así, crear otra con el mismo nombre nunca pisa las copias de la anterior.
-- **Con otra contraseña, `postgres` se niega a cambiar nada**: las bases existentes no podrían leer sus copias.
+- **Con otra contraseña, la plataforma se niega a cambiar nada**: las bases existentes no podrían leer sus copias.
 - **Con 2 o más instancias, el autoescalado puede quitar el nodo de una**, y mover el principal corta unos segundos. Con 1 no lo quita, porque sería un corte.
 - **Al vaciar un nodo con todos los demás ocupados por la base, el autoescalado añade uno**: la instancia desalojada no cabe junto a la otra. Luego se quita solo.
 - **`--at` espera a que se guarde ese momento**, hasta 1 minuto.

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { losesMetrics, metricsRefusal } from "../apply-guards.js";
-import { EngineError, plannedChanges, tofu } from "../engine.js";
+import { EngineError, plannedChanges, tofu, tofuDestroy } from "../engine.js";
 import { pingKey, type Endpoint } from "../monitor/check.js";
 import { SpecError } from "../spec.js";
 import { compileWitness, witnessCost } from "./compile.js";
@@ -46,7 +46,7 @@ export async function planWitness(w: Witness, env: Record<string, string | undef
   plan.notes.push(`Cost: about ${cost.monthly.toFixed(2)} ${cost.currency} per month (${cost.lines.join("; ")}).`);
   plan.notes.push(`Alerts by ${settings.channels.join(", and by ")}.`);
   plan.notes.push(...telemetryNotes(w, plan));
-  if (plan.replace.some((a) => /^(hcloud_server|vultr_instance|digitalocean_droplet)\./.test(a))) {
+  if (plan.replace.some((a) => /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\./.test(a))) {
     plan.notes.push("The machine is replaced: for about 3 minutes nobody watches the clusters. Its address and certificate stay, so the clusters need no change.");
   }
   return plan;
@@ -119,5 +119,5 @@ export async function testWitness(w: Witness, password: string, dir = witnessDir
 
 /** Deletes the witness: its machine, address and certificate. */
 export async function destroyWitness(w: Witness, dir = witnessDir(w)): Promise<string> {
-  return tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+  return tofuDestroy(dir);
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { databaseEnv, envSecret, parseEnvFile, setAppEnv } from "../src/apps.js";
+import { databaseEnv, envSecret, parseEnvFile } from "../src/apps.js";
 import { encryptionKey } from "../src/postgres.js";
 import { backupDatabase, baseManifests, checkDatabase, createDatabase, databaseManifests, installMysql, listDumps, MYSQL, restoreDatabase, restoreJob } from "../src/mysql.js";
 import { listKeys } from "../src/s3.js";
@@ -63,26 +63,26 @@ test("setting up MySQL keeps the bucket key and refuses another password", async
   assert.deepEqual([secret.stringData.cluster, secret.stringData.region, secret.stringData["crypt-key"]], ["shop", "us-east-1", encryptionKey(config.password)]);
   assert.ok(!JSON.stringify(items).includes(config.password), "only a key made from the password");
 
-  await assert.rejects(installMysql(spec, config, cluster().run), /Run storage first/);
+  await assert.rejects(installMysql(spec, config, cluster().run), /add storage to the platform section/);
   const other = Buffer.from(encryptionKey("another long password")).toString("base64");
   const changed = cluster({ "get storageclass": "storageclass/stardust", "get secret": other });
   await assert.rejects(installMysql(spec, config, changed.run), /not the one/);
   assert.equal(changed.applied().length, 0);
   const fresh = cluster({ "get storageclass": "storageclass/stardust" });
-  assert.match(await installMysql(spec, config, fresh.run), /mysql-create/);
+  assert.match(await installMysql(spec, config, fresh.run), /platform section/);
   assert.equal(fresh.applied().length, 2);
 });
 
 test("a database is created once, and waits until it runs", async () => {
   assert.throws(() => checkDatabase({ name: "Shop", size: 1 }), /--name/);
   assert.throws(() => checkDatabase({ name: "shop", size: 0 }), /--size/);
-  await assert.rejects(createDatabase({ name: "shop", size: 5 }, cluster().run), /Run mysql first/);
+  await assert.rejects(createDatabase({ name: "shop", size: 5 }, cluster().run), /MySQL is not set up/);
   const exists = cluster({ "get secret stardust-mysql-backups": "secret/x", "get statefulset/shop": "secret/shop-app" });
   await assert.rejects(createDatabase({ name: "shop", size: 5 }, exists.run), /already a database/);
   assert.equal(exists.applied().length, 0);
   const c = cluster({ "get secret stardust-mysql-backups": "secret/x" });
   const out = await createDatabase({ name: "shop", size: 5 }, c.run, { password: () => "pw" });
-  assert.match(out, /apps-env --name <app> --env-file <file> --database shop/);
+  assert.match(out, /set database: shop on the app in the spec/);
   assert.ok(c.calls.some((x) => x.args.join(" ") === "rollout status statefulset/shop -n databases --timeout=15m"));
 });
 
@@ -133,16 +133,7 @@ test("a database of the cluster reaches the apps as DATABASE_URL and DB_ variabl
   assert.equal(pg.DATABASE_URL, "postgresql://app:pw@blog-rw.databases.svc.cluster.local:5432/app");
 });
 
-test("apps-env replaces each secret without a copy in annotations, and restarts the running apps", async () => {
+test("the secret of an app's variables keeps no copy in annotations", () => {
   const secret = envSecret("web", { A: "1" }) as any;
   assert.deepEqual([secret.metadata.name, secret.metadata.namespace, secret.data.A], ["web-env", "stardust-apps", "MQ=="]);
-  const c = cluster({ "get deployment web": "deployment/web" });
-  const out = await setAppEnv(["web", "jobs"], { A: "1" }, c.run);
-  // The namespace first: the apps may not have been deployed yet.
-  assert.equal(JSON.parse(c.calls[0]!.stdin!).kind, "Namespace");
-  assert.equal(c.calls[1]!.args.slice(0, 2).join(" "), "apply --server-side");
-  assert.deepEqual(JSON.parse(c.calls[1]!.stdin!).items.map((i: any) => i.metadata.name), ["web-env", "jobs-env"]);
-  assert.ok(c.calls.some((x) => x.args.join(" ") === "rollout restart deployment/web -n stardust-apps"));
-  assert.ok(!c.calls.some((x) => x.args.join(" ").includes("deployment/jobs")));
-  assert.match(out, /Restarted web\./);
 });

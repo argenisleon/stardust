@@ -3,8 +3,10 @@ import { registryAuthFor } from "./apps.js";
 import { CATALOG } from "./catalog.js";
 import type { Cache } from "./cache/spec.js";
 import { checkHolder, type CheckResult, type Fetch } from "./check.js";
+import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { parseImage, resolveDigest } from "./registry.js";
+import { checkMachineSizes } from "./size-check.js";
 import type { Spec } from "./spec.js";
 import type { Witness } from "./witness/spec.js";
 
@@ -87,7 +89,7 @@ async function checkSshKeys(spec: Spec, env: Env, request: Fetch): Promise<Check
   const name = "providers.digitalocean.sshKeys";
   const unknown: string[] = [];
   for (const key of keys) {
-    const res = await request(`https://api.digitalocean.com/v2/account/keys/${encodeURIComponent(key)}`, { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
+    const res = await digitalOcean(token, request, 20_000)("GET", `/account/keys/${encodeURIComponent(key)}`);
     if (res.status === 404) unknown.push(key);
     // Without ssh_key: read, or with a token that is not valid, the token's own line says so.
     else if (!res.ok) return [];
@@ -140,6 +142,7 @@ export async function checkPrerequisites(spec: Spec, env: Env = process.env, req
     attempt("providers.digitalocean.sshKeys", () => checkSshKeys(spec, env, request)),
     attempt("Talos image in Hetzner", () => checkHetznerImage(spec, env, request)),
     attempt("Talos image in Google Cloud", () => checkGoogleImage(spec, env, request)),
+    checkMachineSizes(spec, env, request),
   ]);
   return groups.flat();
 }
@@ -148,6 +151,8 @@ export async function checkPrerequisites(spec: Spec, env: Env = process.env, req
 export async function checkEverything(holder: Spec | Witness | Cache, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool): Promise<CheckResult[]> {
   const credentials = await checkHolder(holder, env, request);
   // A witness and a cache are only machines: OpenTofu creates them and nothing is installed with kubectl.
-  const rest = "pools" in holder ? await checkPrerequisites(holder, env, request, probe) : await checkTools(["tofu"], env, probe);
-  return [...credentials, ...rest];
+  if ("pools" in holder) return [...credentials, ...(await checkPrerequisites(holder, env, request, probe))];
+  // A witness's machine is offered in its region; a cache's registry machine is left to apply.
+  const sizes = "kind" in holder ? [] : await checkMachineSizes(holder, env, request);
+  return [...credentials, ...(await checkTools(["tofu"], env, probe)), ...sizes];
 }

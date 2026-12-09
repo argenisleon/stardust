@@ -1,11 +1,13 @@
 import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
 import { compile } from "./compile.js";
+import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { resolveDigest } from "./registry.js";
 import type { Cache } from "./cache/spec.js";
 import { cacheRequirements, requirements, witnessRequirements, type Requirement } from "./requirements.js";
 import { listFolders } from "./s3.js";
 import type { Spec } from "./spec.js";
+import { compileWitness } from "./witness/compile.js";
 import type { Witness } from "./witness/spec.js";
 
 /**
@@ -24,7 +26,8 @@ export interface CheckResult {
   detail: string;
 }
 
-const timeout = () => AbortSignal.timeout(20_000);
+const CHECK_MS = 20_000;
+const timeout = () => AbortSignal.timeout(CHECK_MS);
 const result = (name: string, status: CheckResult["status"], detail: string): CheckResult => ({ name, status, detail });
 
 /** DigitalOcean endpoints that answer 403 without the read permission of their scope. */
@@ -59,8 +62,7 @@ const IMPLIED_BY_DROPLET = ["image", "regions", "sizes"];
 const scopesOf = (permissions: string[]) => permissions.map((p) => p.split(":")[0]!.trim());
 
 async function doStatus(token: string, path: string, request: Fetch): Promise<number> {
-  const res = await request(`https://api.digitalocean.com/v2/${path}`, { headers: { authorization: `Bearer ${token}` }, signal: timeout() });
-  return res.status;
+  return (await digitalOcean(token, request, CHECK_MS)("GET", `/${path}`)).status;
 }
 
 /** The read permissions the spec uses that the token lacks. 403 on account is only a lack when the spec uses it. */
@@ -211,7 +213,15 @@ const GCP_PERMISSIONS: Record<string, string[]> = {
   google_compute_security_policy: ["compute.securityPolicies.create", "compute.securityPolicies.get", "compute.securityPolicies.delete", "compute.securityPolicies.update", "compute.securityPolicies.use", "compute.backendServices.setSecurityPolicy"],
   google_compute_health_check: ["compute.healthChecks.create", "compute.healthChecks.get", "compute.healthChecks.delete", "compute.healthChecks.useReadOnly"],
   google_compute_target_tcp_proxy: ["compute.targetTcpProxies.create", "compute.targetTcpProxies.get", "compute.targetTcpProxies.delete", "compute.targetTcpProxies.use"],
+  // A witness's own network and the disk of its metrics (witness/machines.ts).
+  google_compute_network: ["compute.networks.create", "compute.networks.get", "compute.networks.delete"],
+  google_compute_subnetwork: ["compute.subnetworks.create", "compute.subnetworks.get", "compute.subnetworks.delete", "compute.subnetworks.use", "compute.subnetworks.useExternalIp"],
+  google_compute_disk: ["compute.disks.create", "compute.disks.get", "compute.disks.delete", "compute.disks.resize", "compute.disks.use", "compute.instances.attachDisk"],
 };
+
+/** What the witness's resources on Google Cloud use: tried on its project like a cluster's. */
+const witnessGooglePermissions = (w: Witness): string[] =>
+  [...new Set(Object.keys((compileWitness(w).resource ?? {}) as object).flatMap((r) => GCP_PERMISSIONS[r] ?? []))];
 
 /** `asks`: whether the token needs a permission of a resource (the autoscaler only reads most of them). */
 function checkGoogle(name: string, keyText: string, spec: Spec, env: Env, request: Fetch, asks: (resource: string, permission: string) => boolean = () => true): Promise<CheckResult> {
@@ -243,7 +253,7 @@ async function checkGooglePermissions(name: string, keyText: string, wanted: str
   const granted = new Set(((await res.json()) as { permissions?: string[] }).permissions ?? []);
   const missing = wanted.filter((p) => !granted.has(p));
   if (missing.length) return result(name, "failed", `${key.client_email} lacks ${missing.join(", ")} on project '${project}'. Grant it the roles requirements lists.`);
-  return result(name, "ok", `${key.client_email} has every permission this cluster uses on project '${project}', including creating and deleting.`);
+  return result(name, "ok", `${key.client_email} has every permission this spec uses on project '${project}', including creating and deleting.`);
 }
 
 async function checkBackups(env: Env, request: Fetch): Promise<CheckResult> {
@@ -327,23 +337,36 @@ export async function checkCredentials(spec: Spec, env: Env = process.env, reque
 /** The credentials of any spec: a cluster's, a witness's or a cache's. */
 export function checkHolder(h: Spec | Witness | Cache, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
   if ("pools" in h) return checkCredentials(h, env, request);
-  return checkToken("kind" in h ? cacheRequirements(h) : witnessRequirements(h), h.provider, env, request);
+  return "kind" in h ? checkToken(cacheRequirements(h), h.provider, env, request) : checkWitnessCredentials(h, env, request);
 }
 
 /** The witness's token (witness/), with the permissions witnessRequirements lists, and what is missing. */
 export function checkWitnessCredentials(w: Witness, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
-  return checkToken(witnessRequirements(w), w.provider, env, request);
+  return checkToken(witnessRequirements(w), w.provider, env, request, w.provider === "gcp" ? witnessGooglePermissions(w) : []);
+}
+
+/** The provider's token, tried: with its scopes on DigitalOcean, with the permissions `google` lists on Google Cloud. */
+function tryToken(provider: Witness["provider"], token: Requirement, value: string, env: Env, request: Fetch, google: string[]): Promise<CheckResult> {
+  switch (provider) {
+    case "digitalocean":
+      return checkDigitalOcean(token.name, value, token.permissions, request);
+    case "hetzner":
+      return checkHetzner(token.name, value, request);
+    case "gcp":
+      return checkGooglePermissions(token.name, value, google, env, request);
+    default:
+      return checkVultr(token.name, value, request);
+  }
 }
 
 /** The first of the list is the provider's token: tried with its permissions. The rest are only looked for. */
-async function checkToken(list: Requirement[], provider: Witness["provider"], env: Env, request: Fetch): Promise<CheckResult[]> {
+async function checkToken(list: Requirement[], provider: Witness["provider"], env: Env, request: Fetch, google: string[] = []): Promise<CheckResult[]> {
   const token = list[0]!;
   const results: CheckResult[] = [];
   if (set(env, token.name)) {
     const value = env[token.name]!.trim();
     try {
-      results.push(provider === "digitalocean" ? await checkDigitalOcean(token.name, value, token.permissions, request)
-        : provider === "hetzner" ? await checkHetzner(token.name, value, request) : await checkVultr(token.name, value, request));
+      results.push(await tryToken(provider, token, value, env, request, google));
     } catch (err) {
       results.push(result(token.name, "failed", `Could not check it: ${(err as Error).message}`));
     }

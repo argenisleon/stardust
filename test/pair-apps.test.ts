@@ -138,3 +138,13 @@ test("lint: a pair or standby on DigitalOcean without a cache is told to keep th
   assert.equal(hint(parseSpec(text("a", "b").replace("name: a\n", "name: a\ncache: cache.yaml\n"))), undefined);
   assert.equal(hint(parseSpec(text("a", "b").replace(/pair: .*\n/, ""))), undefined);
 });
+
+test("lint: an app with a domain and traffic between two clusters is told to give a healthcheck", async () => {
+  const { lint } = await import("../src/lint.js");
+  const said = (s: Spec) => lint(s).map((f) => f.message).filter((m) => m.includes("has no healthcheck"));
+  // The web of the pair above has a domain, traffic and no healthcheck.
+  assert.match(said(a).join("\n"), /App 'web' has no healthcheck[\s\S]*healthcheck: \/up/);
+  assert.deepEqual(said(parseSpec(text("a", "b").replace("domain: shop.example.com,", "domain: shop.example.com, healthcheck: /up,"))), []);
+  // Without traffic, nobody asks.
+  assert.deepEqual(said(parseSpec(text("a", "b").replace(", traffic: { witness: [testigo.yaml] }", ""))), []);
+});

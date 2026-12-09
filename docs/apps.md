@@ -211,14 +211,6 @@ apps:
 - Un valor cambiado en Infisical llega al clúster con el siguiente `apps --yes` o `apply`, que reinicia solo las apps afectadas. `app_secrets` lista los nombres que tiene cada app en Infisical, nunca los valores.
 - **Cuidado al probar con las variables de otro entorno:** traen sus credenciales reales (colas, pagos, bases). Lo que el clúster no da, como un `DB_HOST_WRITE`, póngalo en `env` para que no apunte afuera, y no despliegue procesos de cola contra una cola real.
 
-### Sin archivo cifrado
-
-`apps-env` carga un `.env` en el secreto de apps que no tienen `secrets` ni `database`. No queda en el repositorio: en otro clúster hay que volver a ejecutarlo.
-
-```bash
-bun run cli -- apps-env stardust.yaml --name tienda --env-file produccion.env --yes
-```
-
 ## Escalar
 
 | Qué | Cómo |

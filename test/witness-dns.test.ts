@@ -5,7 +5,8 @@ import { parseSpec } from "../src/spec.js";
 import { copyCertificates } from "../src/standby.js";
 import type { Routes } from "../src/traffic/routes.js";
 import { delegation, failoverZone, fixedZone, witnessTraffic, type WitnessTarget } from "../src/traffic/witness.js";
-import { cloudInit, compileWitness, dnsSetup } from "../src/witness/compile.js";
+import { cloudInit, dnsSetup } from "../src/witness/boot.js";
+import { compileWitness } from "../src/witness/compile.js";
 import { zoneChanges } from "../src/witness/dns.js";
 import { adminKey, parseWitness, witnessSettings } from "../src/witness/spec.js";
 

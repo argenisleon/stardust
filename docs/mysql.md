@@ -2,12 +2,14 @@
 
 > **Probado en DigitalOcean el 4 de diciembre de 2026** con una copia de prueba de una app Laravel (web, cola y tareas programadas). `mysql`, `mysql-create`, `mysql-backup`, `mysql-backups` y `mysql-restore` funcionaron a la primera: una tabla de 400 filas con texto UTF-8 volvió con la misma suma de comprobación. `apps-env` cargó 31 variables en 3 apps y las reinició. Perder el nodo de la base se probó el 7 de diciembre: volvió en otro nodo en 6 min 48 s sin perder nada ([abajo](#perder-el-nodo-de-la-base-2026-12-07)). Sin probar: recuperar desde otro clúster.
 
+> Las órdenes sueltas `mysql`, `mysql-create`, `mysql-replica`, `mysql-promote` y `apps-env` se quitaron el 8 de diciembre de 2026: hacían lo que ya hace el spec, sin dejarlo escrito en él. Las pruebas de este documento las nombran porque se hicieron con ellas.
+
 Una app que necesita MySQL tiene dos caminos, y en los dos recibe las mismas variables:
 
 | | Cómo | Cuándo |
 |---|---|---|
-| **MySQL en el clúster** | `mysql-create`, y `apps-env --database <nombre>` | Sin depender de un servicio gestionado |
-| **MySQL externo** | Sus credenciales en el archivo de `apps-env` | Ya existe uno (por ejemplo, el de la plataforma anterior) o se quiere uno gestionado |
+| **MySQL en el clúster** | La base en `platform.mysql` del spec, y `database: <nombre>` en la app | Sin depender de un servicio gestionado |
+| **MySQL externo** | Sus credenciales en el archivo de secretos de la app (`secrets-set`, vea [Contraseñas](apps.md#contraseñas)) | Ya existe uno (por ejemplo, el de la plataforma anterior) o se quiere uno gestionado |
 
 ## MySQL en el clúster
 
@@ -22,12 +24,11 @@ Una instancia de MySQL 8.4 con su disco (`storage`), y un volcado diario a Space
 
 Para no perder datos si se pierde el clúster, añada una [réplica en otro clúster](#réplica-en-otro-clúster). Para no cortar al caer un nodo, use un MySQL gestionado como servicio externo.
 
-Necesita las variables `STARDUST_BACKUP_*` de [postgresql.md](postgresql.md) y los discos (`storage --yes`).
+Necesita las variables `STARDUST_BACKUP_*` de [postgresql.md](postgresql.md) y los discos (`storage: true` en la sección `platform`).
 
 | Orden | Qué hace |
 |---|---|
-| `mysql --yes` | Guarda en el clúster la clave del bucket y la de cifrado |
-| `mysql-create --name X --size 20 --yes` | Crea la base `app`, el usuario `app` y su volcado diario a las 03:45 UTC |
+| `platform --yes` o `apply`, con la base en `platform.mysql` del spec ([plataforma.md](plataforma.md)) | Guarda en el clúster la clave del bucket y la de cifrado, y crea la base `app`, el usuario `app` y su volcado diario a las 03:45 UTC |
 | `mysql-backup --name X` | Volcado ahora |
 | `mysql-backups [--from-cluster C]` | Lista los volcados, como `X/20261204t034500z` |
 | `mysql-restore --name Y --from X [--at fecha] [--from-cluster C] --yes` | Crea **otra** base con el último volcado de `X` anterior a esa fecha. Nunca escribe sobre la original |
@@ -47,11 +48,11 @@ kubectl -n databases exec -i X-0 -- sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD
 
 | Paso | Dónde | Qué |
 |---|---|---|
-| 1 | Spec de A | `inbound` con el puerto `30306` abierto **solo** a las IP de los nodos de B (la orden del paso 2 dice qué poner); luego `plan` y `apply` de A |
-| 2 | Clúster B | `mysql-replica b.yaml --name tienda --from tienda --from-spec a.yaml --yes` |
-| Si A se pierde | Clúster B | `mysql-promote b.yaml --name tienda --yes` |
+| 1 | Specs de A y B | La sección `pair` en los dos, o `standby` en B, con las bases ([standby.md](standby.md)). El puerto `30306` de A queda abierto **solo** a las IP de los nodos de B |
+| 2 | Clúster B | `plan` y `apply`: crea la réplica de cada base |
+| Si A se pierde | Clúster B | `failover b.yaml --yes` |
 
-Qué hace la orden:
+Qué hace `apply` de B con cada base:
 
 - **En A, sin reiniciarla**: activa los identificadores de cambio (GTID, por los pasos que MySQL permite en marcha), los complementos `clone` y semisíncrono, y un usuario `stardust_repl` que solo entra por TLS. Todo con `SET PERSIST`. También abre el puerto `30306` en sus nodos.
 - **En B**: crea la base con las contraseñas de A y **la clona** por TLS, verificando la autoridad de certificados de A. Luego la deja en solo lectura y la conecta a A. Conoce las IP de todos los nodos de A y pasa a otro si uno falla.
@@ -67,8 +68,7 @@ Qué hace la orden:
 - **El primer commit tras perder a B tarda 5 s**: es lo que A espera antes de seguir sola.
 - **GTID con `enforce_gtid_consistency`**: MySQL rechaza unas pocas sentencias que no se pueden replicar con seguridad, como `CREATE TABLE ... SELECT` dentro de una transacción. Laravel no las usa en sus migraciones normales.
 - **Sin copia continua al bucket**: si A y B se pierden a la vez, queda el volcado diario.
-- **Otro nombre en B** (`--name` distinto de `--from`) también funciona; el secreto `X-app` de B tiene su propia dirección.
-- **Si la orden se corta a medias**, se repite igual: la base de B queda marcada con lo que sigue (`stardust.dev/replica-of`) y si ya se clonó (`stardust.dev/cloned`), y sigue desde ahí. `mysql-promote` la marca como promovida, y entonces la orden se niega a tocarla.
+- **Si `apply` se corta a medias**, se repite igual: la base de B queda marcada con lo que sigue (`stardust.dev/replica-of`) y si ya se clonó (`stardust.dev/cloned`), y sigue desde ahí. `failover` la marca como promovida, y entonces `apply` se niega a tocarla.
 
 ### Prueba de la réplica en otro clúster
 
@@ -91,19 +91,10 @@ En la misma prueba, una réplica de PostgreSQL con `--sync`: **0 de 291 filas co
 
 ## Dar la base a las apps
 
-Lo más sencillo es `database: <nombre>` en la app del spec, que la conecta en cada `apps --yes` o `apply` (vea [Contraseñas](apps.md#contraseñas)). Para apps sin archivo cifrado sigue existiendo `apps-env`:
+Ponga `database: <nombre>` en la app del spec: la conecta en cada `apps --yes` o `apply` (vea [Contraseñas](apps.md#contraseñas)).
 
-`apps-env` sustituye las variables secretas de una o varias apps por las de un archivo `.env`, y reinicia las que están corriendo:
-
-```bash
-bun run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file produccion.env --database X        # muestra los nombres
-bun run cli -- apps-env stardust.yaml --name web,cola,tareas --env-file produccion.env --database X --yes
-```
-
-- Con `--database X` añade `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo. Funciona con bases MySQL y PostgreSQL del clúster.
-- **Para un servicio externo**, no pase `--database`: ponga sus credenciales en el archivo.
-- Las variables que la app tenía y el archivo no tiene se quitan.
-- Los valores no quedan en ninguna anotación del clúster ni se muestran sin `--yes`. El archivo sí los tiene: no lo suba al repositorio.
+- Añade `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo de secretos. Funciona con bases MySQL y PostgreSQL del clúster.
+- **Para un servicio externo**, no ponga `database`: guarde sus credenciales en el archivo de secretos de la app con `secrets-set` (con el agente, `app_secrets_edit`).
 
 ## Desde Claude Code, con las herramientas MCP (2026-12-06)
 

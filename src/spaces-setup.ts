@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { digitalOceanJson } from "./digitalocean-api.js";
 import { requirements, SPACES_SETUP } from "./requirements.js";
 import { signedHeaders, waitForKey, type BucketConfig } from "./s3.js";
 import { BACKUP_VARS as BACKUP } from "./backup.js";
@@ -17,7 +18,6 @@ import { SpecError, type Spec } from "./spec.js";
 type Env = Record<string, string | undefined>;
 type Request = typeof fetch;
 
-const API = "https://api.digitalocean.com/v2";
 /** Regions with Spaces (2026-12-07). */
 const SPACES_REGIONS = ["nyc3", "sfo2", "sfo3", "ams3", "sgp1", "fra1", "syd1", "blr1", "lon1", "tor1", "atl1"];
 const DEFAULT_REGION = "nyc3";
@@ -62,12 +62,7 @@ interface SpacesKey { name: string; access_key: string; secret_key?: string }
 function api(env: Env, request: Request) {
   const token = env[SPACES_SETUP.env]?.trim();
   if (!token) throw new SpecError(`Creating the Spaces key needs ${SPACES_SETUP.env}: a DigitalOcean token with only ${SPACES_SETUP.permissions.join(" and ")}. Enter it with credentials.`);
-  return async <T>(method: string, route: string, body?: unknown): Promise<T> => {
-    const res = await request(`${API}${route}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(30_000) });
-    const text = await res.text();
-    if (!res.ok) throw new SpecError(`DigitalOcean answered HTTP ${res.status} to ${method} ${route}: ${text.slice(0, 200)}${res.status === 403 ? `. The token needs ${SPACES_SETUP.permissions.join(" and ")}.` : ""}`);
-    return (text ? JSON.parse(text) : null) as T;
-  };
+  return digitalOceanJson(token, request, (status) => (status === 403 ? `. The token needs ${SPACES_SETUP.permissions.join(" and ")}.` : ""));
 }
 
 /** Says what spaces_setup would create. Reads only, except the local file with the chosen bucket name. */

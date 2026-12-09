@@ -10,6 +10,7 @@ Al terminar una tarea, se quita de aquí y se anota donde corresponda (la secci�
 |---|---|---|
 | Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. Y que `destroy` de cada uno deje bien Cloudflare (solo al otro, o sin balanceador y sin pools), que el renombrado de los pools viejos y la consulta de salud de los pools funcionen con la API real, y que el token no necesite más permisos para borrar. |
 | Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
+| Un solo llamador de la API de Vultr, con sus dos reintentos (límite de peticiones y dirección no autorizada) en todas las llamadas | Aprobar una imagen nueva del agente y, mejor, una prueba real en Vultr: `vultr-setup.ts`, `vultr-iso.ts` y `storage.ts` también corren dentro del clúster. Lo mismo para pasar `firewalls.ts` y `storage.ts` a `digitalocean-api.ts`, que ya usan las llamadas a DigitalOcean hechas desde el computador | Hoy cada reintento existe en un solo archivo, y las demás llamadas a Vultr fallan donde ese reintenta |
 
 ## Resiliencia entre nubes: del failover manual al automático
 
@@ -36,7 +37,7 @@ Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-
 
 - **Quitar el bucket de R2 de los backups y su token** (`cloudflare_setup` los crea): `backups_remove` hoy solo borra el de Spaces.
 - **Disco para las apps** (WordPress, cualquier app que guarde archivos): hoy no tienen, y lo que escriben se pierde al reiniciar. Decidir entre un disco por app (una sola réplica, o un disco compartido que DigitalOcean y Vultr no dan), o documentar el bucket de objetos como la forma de stardust.
-- **La telemetría por defecto** necesita una cuenta de DigitalOcean aunque el clúster esté en otra nube: el skill la pone sin preguntar. Decidir si en ese caso se pregunta primero, o si el testigo puede ir en la nube del clúster.
+- **La telemetría por defecto** ya no exige DigitalOcean: el testigo de métricas puede ir en DigitalOcean, Vultr o Google Cloud, y el skill lo pone por omisión en uno que no usa ningún clúster. Sigue pidiendo una cuenta en una tercera nube: decidir si el skill pregunta primero cuando la persona no la tiene, o si acepta la nube del clúster avisando que una caída de esa nube se lleva a la vez las métricas y los avisos.
 - **Repetir la prueba en Vultr** cuando la cuenta vuelva a dejar crear usuarios, hasta el despliegue.
 
 ## Decisiones abiertas
@@ -73,6 +74,8 @@ Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#prob
 Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
 
 ## Google Cloud, tras la primera prueba (2026-12-07)
+
+- **`gcp_setup` para el testigo:** hoy solo toma el spec de un clúster, así que el proyecto, la API de Compute Engine y la cuenta de servicio del testigo en Google Cloud (`provider: gcp`, con los tres roles de `requirements`) se hacen a mano. Que tome también el spec de un testigo, como `vultr_setup`.
 
 - **`gcp_setup` en un proyecto nuevo:** crear el proyecto y enlazar la facturación no se probó en real: la cuenta de `gcloud` de las pruebas no tiene *Billing Account User* en ninguna cuenta de facturación (el plan lo detecta y lo explica). Para probarlo, quien administra la facturación de `stardust-pruebas` le da ese rol, y se repite con un proyecto nuevo, que se borra al terminar.
 

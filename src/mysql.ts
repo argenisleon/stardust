@@ -11,7 +11,7 @@ import { SpecError, type Spec } from "./spec.js";
  *
  * Simple on purpose. If its node goes away, the database waits for its disk on
  * another node (minutes), and a recovery loses what changed since the last dump.
- * For an external MySQL, give its credentials to the apps instead (apps-env).
+ * For an external MySQL, give its credentials to the apps instead (their secrets file).
  *
  * The dumps are encrypted with rclone before they leave the cluster, with a key
  * made from the backup password: the key to the bucket alone does not read them.
@@ -244,16 +244,16 @@ const apply = (run: Kubectl, items: Obj[]) => run(["apply", "-f", "-"], JSON.str
 const newPassword = () => randomBytes(24).toString("hex");
 
 export async function installMysql(spec: Spec, config: BackupConfig, run: Kubectl): Promise<string> {
-  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks. Run storage first.");
+  if (!(await run(["get", "storageclass", "stardust", "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("The databases need disks: add storage to the platform section of the spec and run platform.");
   // With another password, the dumps already saved could not be read.
   const old = (await run(["get", "secret", MYSQL.secret, ...inDb, "--ignore-not-found", "-o", "jsonpath={.data.crypt-key}"])).trim();
   if (old && Buffer.from(old, "base64").toString() !== encryptionKey(config.password)) throw new SpecError("STARDUST_BACKUP_PASSWORD is not the one the MySQL databases of this cluster are backed up with. Nothing was changed.");
   await apply(run, baseManifests(config, spec.name));
-  return "MySQL can be used. Create a database with mysql-create --name <name>.";
+  return "MySQL can be used. Its databases are the ones of the platform section of the spec.";
 }
 
 async function requireInstalled(run: Kubectl): Promise<void> {
-  if (!(await run(["get", "secret", MYSQL.secret, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("MySQL is not set up in this cluster. Run mysql first.");
+  if (!(await run(["get", "secret", MYSQL.secret, ...inDb, "--ignore-not-found", "-o", "name"])).trim()) throw new SpecError("MySQL is not set up in this cluster: add the database to the platform section of the spec and run platform.");
 }
 
 /** Its secret has the name of the secret of a PostgreSQL database too: neither may take the name of the other. */
@@ -292,7 +292,7 @@ async function create(db: Database, run: Kubectl, opts: Options): Promise<void> 
 
 const howToConnect = (name: string) => [
   `Its address and password are in the secret ${name}-app of namespace ${namespace}; it only works inside the cluster.`,
-  `Give them to apps with: apps-env --name <app> --env-file <file> --database ${name}`,
+  `To use it from an app, set database: ${name} on the app in the spec and deploy the apps again.`,
 ].join("\n");
 
 export async function createDatabase(db: Database, run: Kubectl, opts: Options = {}): Promise<string> {

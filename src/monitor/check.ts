@@ -65,10 +65,10 @@ EOF
     if [ -n "$host" ]; then
       s=$(psql_on "$primary" "select status from pg_stat_wal_receiver")
       [ "$s" = streaming ] || add "PostgreSQL $name: no recibe del otro clúster (\${s:-sin conexión})"
-      # postgres-replica --sync writes down when the copy expires; copies made before it did are not checked.
+      # The copy in sync writes down when it expires; copies made before it did are not checked.
       expires=$(kubectl get secret -n "$ns" "$name-source-replication" -o jsonpath='{.metadata.annotations.${CERT_EXPIRES.replaceAll(".", "\\.")}}' 2>/dev/null)
       if [ -n "$expires" ] && [ "$expires" -lt $(( $(date +%s) + ${MONITOR.certificateDays * 86400} )) ]; then
-        add "PostgreSQL $name: su certificado copiado vence en menos de ${MONITOR.certificateDays} días; repita apply de este clúster (o postgres-replica --sync)"
+        add "PostgreSQL $name: su certificado copiado vence en menos de ${MONITOR.certificateDays} días; repita apply de este clúster"
       fi
     fi
   elif [ -n "$standby" ]; then

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CATALOG } from "../catalog.js";
-import { EngineError, plannedChanges, tofu } from "../engine.js";
+import { requiredProviders, TOFU_VERSION } from "../tofu-providers.js";
+import { EngineError, plannedChanges, tofu, tofuDestroy } from "../engine.js";
 import { parseSpec, SpecError, type Spec } from "../spec.js";
 import { SCHEMATIC } from "../talos-image.js";
 import { MIRRORS, mirrorPatch, REGISTRY_MACHINE, registryResources, type Mirror } from "./registry.js";
@@ -36,12 +37,8 @@ export function compileCache(c: Cache): Obj {
   const registry = c.registry ? registryResources(c) : undefined;
   return {
     terraform: {
-      required_version: ">= 1.8.0",
-      required_providers: {
-        talos: { source: "siderolabs/talos", version: "~> 0.12" },
-        digitalocean: { source: "digitalocean/digitalocean", version: "~> 2.109" },
-        ...registry?.providers,
-      },
+      required_version: TOFU_VERSION,
+      required_providers: { ...requiredProviders("talos", "digitalocean"), ...registry?.providers },
     },
     resource: { talos_image_factory_schematic: { this: { schematic: SCHEMATIC } }, digitalocean_custom_image: images, ...registry?.resource },
     data: { talos_image_factory_urls: urls },
@@ -211,7 +208,7 @@ async function writeMirrorVars(c: Cache | undefined, clusterDir: string, request
 
 /** Deletes the cache: its images. */
 export async function destroyCache(c: Cache, dir = cacheDir(c)): Promise<string> {
-  return tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+  return tofuDestroy(dir);
 }
 
 /** The clusters deployed from this folder whose spec names a cache. */

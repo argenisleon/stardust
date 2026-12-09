@@ -1,3 +1,4 @@
+import { requiredProviders } from "../tofu-providers.js";
 import type { Cache } from "./spec.js";
 
 /**
@@ -191,7 +192,7 @@ export function registryResources(c: Cache): { resource: Record<string, Record<s
   const region = c.regions[0]!;
   const ports = `${MIRRORS[0]!.port}-${MIRRORS.at(-1)!.port}`;
   return {
-    providers: { tls: { source: "hashicorp/tls", version: "~> 4.0" }, random: { source: "hashicorp/random", version: "~> 3.6" } },
+    providers: requiredProviders("tls", "random"),
     resource: {
       tls_private_key: { registry: { algorithm: "ECDSA", ecdsa_curve: "P256" } },
       tls_self_signed_cert: {
