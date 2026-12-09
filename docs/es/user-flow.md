@@ -44,7 +44,7 @@ Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es 
 | 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan de las máquinas, la lista numerada de los pasos que `apply` hará dentro del clúster (discos, cada base, apps) y el costo. |
 | 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. Crea las máquinas y luego hace esos pasos, uno tras otro. | El resultado y cuánto tardó cada paso. Si un paso falla: cuál, por qué y cuáles no se hicieron. |
 
-En diseño, todo clúster de producción lleva `platform.telemetry` por omisión (el skill escribe el spec del testigo si falta, por omisión en DigitalOcean, Vultr o Google Cloud, en uno que no use ningún clúster, y muestra su costo; quitar la línea la apaga). Si el spec pide `platform.telemetry`, el testigo que nombra se crea antes (`witness_plan` / `witness_apply`, con `telemetry` en su spec) y `apply` lo lee desde la carpeta del spec. Después, `telemetry_query` responde preguntas sobre la carga y `telemetry_open` da la dirección de Grafana ([telemetria.md](telemetria.md)). Las bases que aparezcan después tienen su exporter sin aplicar de nuevo, y las métricas propias de una app se piden con `metrics` en su entrada de `apps`.
+En diseño, todo clúster de producción lleva `platform.telemetry` por omisión (el skill escribe el spec del testigo si falta, por omisión en DigitalOcean, Vultr o Google Cloud, en uno que no use ningún clúster, y muestra su costo; quitar la línea la apaga). Si el spec pide `platform.telemetry`, el testigo que nombra se crea antes (`witness_plan` / `witness_apply`, con `telemetry` en su spec) y `apply` lo lee desde la carpeta del spec. Después, `telemetry_query` responde preguntas sobre la carga y `telemetry_open` da la dirección de Grafana ([telemetria.md](telemetry.md)). Las bases que aparezcan después tienen su exporter sin aplicar de nuevo, y las métricas propias de una app se piden con `metrics` en su entrada de `apps`.
 
 `plan` y `apply` leen las credenciales guardadas. Las variables de entorno siguen funcionando y tienen prioridad, para CI y para quien ya las usa.
 
@@ -97,7 +97,7 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 
 ### Lo que permite cada proveedor
 
-`requirements` calcula la lista para cada spec, y `check` la confirma. Los permisos exactos se miden en una prueba real, como se hizo con `STARDUST_CSI_TOKEN` (ver `volumenes.md`). Esta tabla dice qué se puede limitar en cada proveedor, no la lista final:
+`requirements` calcula la lista para cada spec, y `check` la confirma. Los permisos exactos se miden en una prueba real, como se hizo con `STARDUST_CSI_TOKEN` (ver `volumes.md`). Esta tabla dice qué se puede limitar en cada proveedor, no la lista final:
 
 | Proveedor | Se puede limitar por | Consecuencia |
 |---|---|---|
@@ -113,11 +113,11 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 
 Cuando despliega más de una persona, el agente ofrece `deploy_workflow`: los cambios del spec se proponen con un pull request, GitHub comenta el plan y el costo, y alguien con permiso de escritura aplica el plan revisado. Nadie tiene el token de despliegue en su ordenador; las credenciales y el acceso al clúster viven en Infisical. El primer despliegue sigue siendo desde un ordenador. Ver [ci.md](ci.md).
 
-Para que el equipo opere desde su propio agente sin tener las credenciales, el dueño levanta el **gateway** y da a cada persona un token con un rol por clúster (`access_grant`). Cada persona conecta su Claude Code al gateway y ve solo lo que su rol permite: planes, despliegue de apps, copias, telemetría. En producción, `access_second_person` hace que quien aplica un plan no pueda ser quien lo hizo. Ver [acceso-remoto.md](acceso-remoto.md).
+Para que el equipo opere desde su propio agente sin tener las credenciales, el dueño levanta el **gateway** y da a cada persona un token con un rol por clúster (`access_grant`). Cada persona conecta su Claude Code al gateway y ve solo lo que su rol permite: planes, despliegue de apps, copias, telemetría. En producción, `access_second_person` hace que quien aplica un plan no pueda ser quien lo hizo. Ver [acceso-remoto.md](remote-access.md).
 
 ## Con varios ambientes
 
-Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambientes.md)). Cuando el usuario pide otro ambiente de un sistema que ya tiene spec, el agente:
+Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](environments.md)). Cuando el usuario pide otro ambiente de un sistema que ya tiene spec, el agente:
 
 1. Pregunta el nombre, el dominio o los dominios de cada app y, si usa Infisical, el ambiente de sus tokens.
 2. Llama a `environment_new`, que escribe el spec nuevo y dice lo que queda por decidir.
@@ -141,7 +141,7 @@ Los permisos de crear y borrar no se pueden probar sin crear algo, así que `app
 
 Probado el 8 de diciembre de 2026 contra las API reales, solo leyendo: en DigitalOcean, un spec con `s-2vcpu-4gb` en nyc3 dio `failed` y nombró las regiones que sí lo ofrecían (nyc1 entre ellas); en Google Cloud, `ok` para un testigo `e2-medium` y para un clúster con `e2-custom-2-4096` en us-central1-a, con una cuenta que solo tiene `compute.instanceAdmin.v1` y los roles de red (no hizo falta otro permiso); en Vultr, `ok` para `vc2-1c-2gb` en ewr. Sin probar: Hetzner.
 
-La negativa de `plan` solo tiene pruebas automáticas (`test/plan-checks.test.ts`, `test/preflight.test.ts`); con un clúster real está [sin probar](pruebas.md#sin-probar-todavía).
+La negativa de `plan` solo tiene pruebas automáticas (`test/plan-checks.test.ts`, `test/preflight.test.ts`); con un clúster real está [sin probar](tests.md#sin-probar-todavía).
 
 **Probado el 7 de diciembre de 2026 en DigitalOcean**, lo que no son credenciales, con `check` (spec `preflight-do`, por el CLI y por el MCP, solo lecturas, nada creado): con una clave SSH que la cuenta no tiene y una etiqueta de ghcr.io que no existe, `check` falló esas dos líneas y dio por buena la imagen pública de Docker Hub; con la clave y la etiqueta reales no encontró nada. Sin OpenTofu ni kubectl en el `PATH`, `check` falló sus dos líneas y `plan` se detuvo en menos de 1 s nombrando los dos. El 8 de diciembre, ya unidas estas comprobaciones a la negativa única de `plan`, se repitió por el CLI: `check` dio lo mismo y `plan` con la clave y la etiqueta falsas respondió `Not planned: 2 of what check tries would make apply fail` con esas dos líneas, sin planificar nada. Por el MCP, y con `--skip-check`, esa negativa no se repitió. Sin probar: las búsquedas de Hetzner y Google Cloud (solo con respuestas simuladas) y una imagen privada.
 
@@ -170,7 +170,7 @@ Cada caso salió de una prueba real; el siguiente que aparezca se agrega ahí en
 | Volúmenes instalados sin el vigía de nodos (DigitalOcean, Vultr y Google Cloud) | Que una base espera unos 6 minutos en vez de 80 s cuando su máquina se apaga, y que `platform` lo agrega |
 | En Vultr, el controlador de los discos terminando con código 139 | Qué nodo acordonar y qué pod borrar |
 
-Solo tiene pruebas automáticas (`test/status-advice.test.ts`); con un clúster real que tenga alguno de esos casos está [sin probar](pruebas.md#sin-probar-todavía).
+Solo tiene pruebas automáticas (`test/status-advice.test.ts`); con un clúster real que tenga alguno de esos casos está [sin probar](tests.md#sin-probar-todavía).
 
 ## Lo que `apply` se niega a hacer
 
@@ -187,7 +187,7 @@ Desde Claude Code, el skill indica al agente que no pase ninguna de esas opcione
 
 Si el suplente no puede leer el otro clúster antes de las máquinas (no responde), la misma negativa llega en el paso del suplente, con las máquinas ya cambiadas; entonces hay que planificar de nuevo antes de repetir con la opción.
 
-Solo tienen pruebas automáticas (`test/apply-guards.test.ts`); con un clúster real está [sin probar](pruebas.md#sin-probar-todavía).
+Solo tienen pruebas automáticas (`test/apply-guards.test.ts`); con un clúster real está [sin probar](tests.md#sin-probar-todavía).
 
 ## Lo que no cambia
 

@@ -196,7 +196,7 @@ El mismo día, imagen del agente 0.1.3. Una app `web` con 2 réplicas, un servic
 
 ### Quinta prueba: vigía de nodos apagados (2026-12-07)
 
-Clúster `lq2-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.8, MySQL, Redis y la app de [`examples/apps/laravel-queue`](../examples/apps/laravel-queue). Es la misma prueba de [mysql.md](mysql.md#perder-el-nodo-de-la-base-2026-12-07), que sin el vigía tardó 6 min 48 s. Se apagó por la API el nodo de MySQL, con Redis y las apps en el otro.
+Clúster `lq2-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.8, MySQL, Redis y la app de [`examples/apps/laravel-queue`](../../examples/apps/laravel-queue). Es la misma prueba de [mysql.md](mysql.md#perder-el-nodo-de-la-base-2026-12-07), que sin el vigía tardó 6 min 48 s. Se apagó por la API el nodo de MySQL, con Redis y las apps en el otro.
 
 | Qué | Sin el vigía | Con el vigía |
 |---|---|---|

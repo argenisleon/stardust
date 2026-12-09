@@ -13,7 +13,7 @@ controlPlane: { size: small, count: 1 }
 pools:
   - { name: web, size: small, count: 2 }
 platform:
-  storage: true        # discos de Vultr; ver volumenes.md
+  storage: true        # discos de Vultr; ver volumes.md
 ```
 
 ## La llave de API
@@ -40,8 +40,8 @@ Vultr no tiene imágenes de Talos, así que stardust sube la ISO de Talos a la c
 ## Límites
 
 - **Tamaños:** Vultr solo permite subir de tamaño, no bajar. `scale` y `rollout` lo rechazan antes de empezar.
-- **Discos:** NVMe solo en `ewr` y `ams`; en las demás regiones, HDD de 40 GB como mínimo ([volumenes.md](volumenes.md#vultr)).
-- **Vigía de nodos apagados** desde el agente 0.1.12: si un nodo se apaga, sus discos se sueltan en unos 2 minutos en vez de 6 ([volumenes.md](volumenes.md#vigía-de-nodos-apagados)).
+- **Discos:** NVMe solo en `ewr` y `ams`; en las demás regiones, HDD de 40 GB como mínimo ([volumenes.md](volumes.md#vultr)).
+- **Vigía de nodos apagados** desde el agente 0.1.12: si un nodo se apaga, sus discos se sueltan en unos 2 minutos en vez de 6 ([volumenes.md](volumes.md#vigía-de-nodos-apagados)).
 - **Desplegar desde GitHub Actions** ([ci.md](ci.md)) solo existe para DigitalOcean.
 - `sao` no tiene balanceadores.
 
@@ -88,7 +88,7 @@ También probados el 7 de diciembre: **MySQL** como copia en sincronía de uno e
 
 **La ISO de Talos se desconecta** una vez instalado Talos: Vultr arranca el servidor desde la ISO con la que se creó, y si siguiera conectada, cualquier reinicio que pase por el firmware (un cambio de tamaño, un reinicio, el mantenimiento de Vultr) volvería a arrancarla y Talos se detendría sin volver. `apply` y el autoscaler la desconectan (Vultr reinicia cada servidor desde su disco, cerca de un minuto). En un clúster creado antes del 2026-12-07, el siguiente `apply` lo hace. Probado con un `rollout` del plano de control de `medium` a `large` ([tokens.md](tokens.md#con-infisical-balanceador-y-rollout-clúster-vlb-el-mismo-día)).
 
-También el 7 de diciembre, en `ewr`, con los usuarios de `vultr_setup`: **MySQL creado en Vultr** con `platform` (5 filas), una copia con `mysql-backup` en 14 s, y `mysql-restore` a otra base en 50 s con las 5 filas de la copia; y el **vigía de nodos apagados** ([volumenes.md](volumenes.md#vigía-de-nodos-apagados)).
+También el 7 de diciembre, en `ewr`, con los usuarios de `vultr_setup`: **MySQL creado en Vultr** con `platform` (5 filas), una copia con `mysql-backup` en 14 s, y `mysql-restore` a otra base en 50 s con las 5 filas de la copia; y el **vigía de nodos apagados** ([volumenes.md](volumes.md#vigía-de-nodos-apagados)).
 
 Esa prueba encontró que **un clúster nuevo no arrancaba**: `apply` desconectaba la ISO de Talos nada más instalar, Vultr reiniciaba los servidores de golpe y los binarios de etcd y kubelet quedaban corruptos en el disco (`exec format error`). Ya estaba corregido cuando se repitió: la ISO se desconecta solo de un nodo que ya se unió al clúster. En la repetición `apply` avisó de que ningún nodo se había unido todavía y dejó las ISO conectadas, como dice que hará.
 

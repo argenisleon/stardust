@@ -29,7 +29,7 @@ Los tokens y las contraseñas de stardust pueden vivir en [Infisical](https://in
 2. El CLI: `scoop bucket add org https://github.com/Infisical/scoop-infisical.git` y `scoop install infisical` en Windows, `brew install infisical/get-cli/infisical` en macOS. Luego `infisical login`, que abre el navegador; la sesión queda en el llavero del sistema.
 3. En la carpeta de sus specs (o una superior): `infisical init`, que escribe `.infisical.yaml` con el id del proyecto. No contiene secretos y puede ir en el repositorio.
 
-Antes de usar un spec, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o sus superiores y toman con `infisical export` todo lo del proyecto que no esté ya en el entorno (por eso el proyecto debe tener solo lo de stardust). Lo que ya está en el entorno gana. El ambiente de Infisical lo dice el spec, con `credentials: { infisical: staging }`: así prueba y producción tienen cada uno sus tokens en el mismo proyecto, y stardust nunca usa los de uno en el otro ([ambientes.md](ambientes.md)). Sin eso vale `STARDUST_INFISICAL_ENV`, y si no, `prod`. Si el CLI no está, la sesión venció o falta algo, stardust lo dice en su registro y lo pide en la página de `credentials`, como siempre.
+Antes de usar un spec, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o sus superiores y toman con `infisical export` todo lo del proyecto que no esté ya en el entorno (por eso el proyecto debe tener solo lo de stardust). Lo que ya está en el entorno gana. El ambiente de Infisical lo dice el spec, con `credentials: { infisical: staging }`: así prueba y producción tienen cada uno sus tokens en el mismo proyecto, y stardust nunca usa los de uno en el otro ([ambientes.md](environments.md)). Sin eso vale `STARDUST_INFISICAL_ENV`, y si no, `prod`. Si el CLI no está, la sesión venció o falta algo, stardust lo dice en su registro y lo pide en la página de `credentials`, como siempre.
 
 **Navegador con varias cuentas:** `infisical login` abre el perfil por defecto del navegador. Si la cuenta de la empresa está en otro perfil, abra en ese perfil `https://app.infisical.com/login?callback_port=<puerto>` (el puerto en que escucha el CLI) y acepte el aviso de Chrome "acceder a otras apps y servicios de este dispositivo": es el que deja a la página pasar la sesión al CLI. Revise con `infisical login status` que quedó la organización correcta.
 
@@ -87,7 +87,7 @@ No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.
 | `tag: create, read` |
 | `droplet: read`, `actions: read`, `account: read` |
 
-`droplet: read` también lo usa el [vigía de nodos](volumenes.md#vigía-de-nodos-apagados) para saber si la máquina de un nodo que no responde está apagada.
+`droplet: read` también lo usa el [vigía de nodos](volumes.md#vigía-de-nodos-apagados) para saber si la máquina de un nodo que no responde está apagada.
 
 Alcanza los volúmenes de **toda la cuenta**. Para aislarlo de verdad, un equipo de DigitalOcean solo para el clúster.
 
@@ -358,7 +358,7 @@ El testigo tiene su propio spec y su propio token, aparte del de los clústeres.
 | Proveedor | Permisos |
 |---|---|
 | DigitalOcean | `droplet: create, read, update, delete`, `reserved_ip: create, read, update, delete`, `firewall: create, read, update, delete`, `actions: read`, `regions: read`, `sizes: read`, `image: read`, `vpc: read`. El token de los clústeres no tiene `reserved_ip`. Con `telemetry`, además `block_storage: create, read, update, delete` y `block_storage_action: create, read`, para el volumen de las métricas. |
-| Hetzner | `Read & Write`, en un proyecto solo para el testigo. Hetzner no admite telemetría en el testigo (ver [telemetria.md](telemetria.md)). |
+| Hetzner | `Read & Write`, en un proyecto solo para el testigo. Hetzner no admite telemetría en el testigo (ver [telemetria.md](telemetry.md)). |
 | Vultr | `instances`, `reserved IPs`, `firewall groups`. Con `telemetry`, además `block storage`, para el volumen de las métricas (sin medir en una prueba real todavía). |
 | Google Cloud | Una cuenta de servicio con `roles/compute.instanceAdmin.v1` (la máquina y sus discos, el de las métricas incluido), `roles/compute.networkAdmin` (la red propia del testigo, su subred y su dirección fija) y `roles/compute.securityAdmin` (las reglas de firewall, que `networkAdmin` no puede crear); su llave JSON va en `GOOGLE_CREDENTIALS` y el id del proyecto en `GOOGLE_PROJECT`. Esos roles alcanzan todas las redes y máquinas del proyecto: cree un proyecto solo para el testigo. `gcp_setup` todavía no toma el spec de un testigo, así que la cuenta se crea a mano (como en [google-cloud.md](google-cloud.md), con estos roles). Sin medir en una prueba real todavía. |
 
@@ -370,8 +370,8 @@ Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella re
 |---|---|
 | DigitalOcean, despliegue | **Probado** el 2026-12-06 (clúster `tokens-do`: 1 nodo de control, grupo `web` de 1 a 2, `sshKeys`, volúmenes): `apply` y `destroy` funcionaron con exactamente la lista de arriba sin `load_balancer`. Con balanceador, también el 2026-12-06 (clúster `lbtok-do`: grupo `web` de 1 a 2 detrás de un balanceador): `apply` y `destroy` funcionaron con la lista completa, incluido `load_balancer: create, read, update, delete`. |
 | DigitalOcean, autoscaler | **Probado** el 2026-12-06: con la lista de arriba sin `load_balancer`, creó `tokens-do-web-2` cuando hubo un pod pendiente y la borró (también en DigitalOcean) al quitar la carga. La primera versión, sin `tag: create` ni `firewall: update`, no pudo crecer: `You are missing the required permission tag:create`, y el plan del agente cambiaba el firewall `peers`. Con balanceador (clúster `lbtok-do`), la lista completa con `load_balancer: read, update`: creó `lbtok-do-web-2` en 93 s y la agregó al balanceador; al quitar la carga la sacó del balanceador y la borró. |
-| DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
-| Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
+| DigitalOcean, volúmenes | **Probado** (ver `volumes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
+| Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetry.md#por-el-mcp-con-un-token-limitado)). |
 | Testigo en Vultr con telemetría | Sin probar: `block storage` se agregó al usuario del testigo sin crear todavía un testigo con volumen. |
 | Testigo en Google Cloud | Sin probar, con o sin telemetría: los tres roles salen de la documentación de Google, no de una prueba con una cuenta limitada a ellos. |
 | Cloudflare, balanceador | Creado por `cloudflare_setup` el 2026-12-07 y verificado leyendo; sin usar en un balanceador real. |

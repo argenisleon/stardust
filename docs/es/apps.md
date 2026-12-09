@@ -2,7 +2,7 @@
 
 La app se declara en el mismo archivo que el clúster. GitHub Actions construye la imagen en cada `push` y el clúster despliega la nueva en un minuto. Sustituye a Canine, retirado el 4 de diciembre de 2026.
 
-> **Probado en DigitalOcean el 4 de diciembre de 2026** con la app de [`examples/apps/hello`](../examples/apps/hello). Vea [Prueba en DigitalOcean](#prueba-en-digitalocean).
+> **Probado en DigitalOcean el 4 de diciembre de 2026** con la app de [`examples/apps/hello`](../../examples/apps/hello). Vea [Prueba en DigitalOcean](#prueba-en-digitalocean).
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ apps:
 | `domain` | Publica la app en `https://<domain>` con certificado de Let's Encrypt | Solo se alcanza desde dentro del clúster |
 | `domains` | En lugar de `domain`: una lista de dominios, todos con la app y en un mismo certificado ([varios dominios](#varios-dominios)) | Solo se alcanza desde dentro del clúster |
 | `healthcheck` | Ruta que responde 200 cuando la réplica puede atender | Cuenta como lista en cuanto abre el puerto |
-| `metrics` | Sus métricas propias, en formato Prometheus, para la [telemetría](telemetria.md): `{}` las lee en su `port` y `/metrics`; `{ port, path }` en otro puerto o ruta (una app sin `port` lo necesita); `{ enabled: false }` no las lee aunque tenga un puerto llamado `metrics` | Solo se leen si algún puerto del contenedor se llama `metrics` |
+| `metrics` | Sus métricas propias, en formato Prometheus, para la [telemetría](telemetry.md): `{}` las lee en su `port` y `/metrics`; `{ port, path }` en otro puerto o ruta (una app sin `port` lo necesita); `{ enabled: false }` no las lee aunque tenga un puerto llamado `metrics` | Solo se leen si algún puerto del contenedor se llama `metrics` |
 | `cpu`, `memory` | Lo que pide cada réplica. La memoria es también su límite | `100m` y `256Mi` |
 | `replicas` | Número fijo de réplicas | 2 |
 | `autoscale` | Entre `min` y `max` réplicas, para mantener el uso de CPU cerca de `cpuPercent` (70) | Réplicas fijas |
@@ -45,7 +45,7 @@ apps:
 
 Use `replicas` o `autoscale`, no los dos. Se admiten imágenes de `ghcr.io` (públicas o privadas, con el token de [requirements](tokens.md)) e imágenes **públicas** de Docker Hub, escritas completas: `docker.io/library/nginx:1.29`, `docker.io/valkey/valkey:9.2`. El token de ghcr.io nunca se envía a Docker Hub. Los nodos descargan de Docker Hub sin cuenta, con su límite de descargas por dirección; para la imagen propia de una app, mejor ghcr.io.
 
-El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30443, como en [`examples/digitalocean-apps.yaml`](../examples/digitalocean-apps.yaml).
+El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30443, como en [`examples/digitalocean-apps.yaml`](../../examples/digitalocean-apps.yaml).
 
 ### Varios dominios
 
@@ -81,7 +81,7 @@ Como el certificado es uno, **basta con que un dominio no apunte todavía al bal
 - Cada cambio de la lista pide un certificado nuevo con todos los nombres: agrupe los cambios en lugar de añadir los dominios de uno en uno muchas veces a la semana.
 - Si un cliente deja de apuntar su dominio al clúster, quítelo de la lista: en la siguiente renovación haría fallar el certificado de todos.
 
-**Sin probar en una nube todavía** (solo tests): el certificado con varios nombres, un dominio que no apunta al clúster, añadir y quitar dominios, y los de un suplente ([pruebas](pruebas.md#sin-probar-todavía)).
+**Sin probar en una nube todavía** (solo tests): el certificado con varios nombres, un dominio que no apunta al clúster, añadir y quitar dominios, y los de un suplente ([pruebas](tests.md#sin-probar-todavía)).
 
 ## Construir la imagen
 
@@ -91,7 +91,7 @@ bun run cli -- apps-workflow stardust.yaml --name tienda > deploy.yml
 
 Desde Claude Code, la herramienta MCP `apps_workflow` devuelve el mismo archivo y el agente lo guarda. Guarde ese archivo en el repositorio de la app como `.github/workflows/deploy.yml`. El repositorio necesita un `Dockerfile` en la raíz, o el que indique `--dockerfile <archivo>` (ruta desde la raíz del repositorio). En cada `push` a `main` (o a la rama de `--branch`) sube dos etiquetas: la que sigue el clúster y una con el commit, que nunca se mueve.
 
-Si la app vive en una carpeta de un repositorio más grande, añada `--context <carpeta>`: la imagen se construye con el `Dockerfile` de esa carpeta y solo cuando algo cambia dentro de ella. Así se construye la app de ejemplo de este repositorio ([`.github/workflows/hello-app.yml`](../.github/workflows/hello-app.yml)).
+Si la app vive en una carpeta de un repositorio más grande, añada `--context <carpeta>`: la imagen se construye con el `Dockerfile` de esa carpeta y solo cuando algo cambia dentro de ella. Así se construye la app de ejemplo de este repositorio ([`.github/workflows/hello-app.yml`](../../.github/workflows/hello-app.yml)).
 
 ## Procesos de fondo
 
@@ -188,7 +188,7 @@ En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster
 - **Con `database`**, la app recibe `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo. Para una base externa, ponga sus credenciales en el archivo.
 - **Pasar valores en la línea de órdenes los deja en el historial de la terminal**: para contraseñas, mejor `--env-file` con un archivo temporal que luego borra. Nunca suba al repositorio el `.env` sin cifrar.
 - Si en el spec hay variables con el mismo nombre en `env`, ganan las de `env`.
-- **En un clúster nuevo**, declare la base en la sección [`platform`](plataforma.md): `apply` la crea antes de desplegar las apps. Si la base no está ahí ni existe, el despliegue de las apps se detiene con un aviso.
+- **En un clúster nuevo**, declare la base en la sección [`platform`](platform.md): `apply` la crea antes de desplegar las apps. Si la base no está ahí ni existe, el despliegue de las apps se detiene con un aviso.
 
 ### Variables en Infisical
 

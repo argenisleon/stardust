@@ -1,6 +1,6 @@
 # PostgreSQL con copias continuas
 
-**[Probado en DigitalOcean](#prueba-en-digitalocean)** el 2026-12-03. Es la fase 4 de [volumenes.md](volumenes.md).
+**[Probado en DigitalOcean](#prueba-en-digitalocean)** el 2026-12-03. Es la fase 4 de [volumenes.md](volumes.md).
 
 > Las órdenes sueltas `postgres`, `postgres-create`, `postgres-replica` y `postgres-promote` se quitaron el 8 de diciembre de 2026: hacían lo que ya hace el spec, sin dejarlo escrito en él. Las pruebas de este documento las nombran porque se hicieron con ellas.
 
@@ -48,7 +48,7 @@ Se usa **Barman Cloud + SSE-C**. Una copia que no se sabe recuperar no sirve, y 
 
 | Orden | Qué hace |
 |---|---|
-| `platform --yes` o `apply`, con la base en `platform.postgres` del spec ([plataforma.md](plataforma.md)) | Instala CloudNativePG, el complemento y la configuración de copias, y crea cada base: 2 instancias en nodos distintos, disco `stardust`, copia diaria completa y registro continuo |
+| `platform --yes` o `apply`, con la base en `platform.postgres` del spec ([plataforma.md](platform.md)) | Instala CloudNativePG, el complemento y la configuración de copias, y crea cada base: 2 instancias en nodos distintos, disco `stardust`, copia diaria completa y registro continuo |
 | `postgres-backup --name X` | Copia completa ahora |
 | `postgres-backups` | Lista lo que se puede recuperar |
 | `postgres-restore --name X --from Y [--at fecha] [--from-cluster C]` | Crea **otra** base de datos con los datos de `Y` en ese momento. Nunca escribe sobre la original |
@@ -261,7 +261,7 @@ Clúster `mcppg-do` en nyc3 (1 nodo de control y 2 `web`, `small`) con `platform
 
 ## Perder el nodo del principal (2026-12-07)
 
-Clúster `pgg-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.8 y su [vigía de nodos](volumenes.md#vigía-de-nodos-apagados), dos bases y un escritor por base que inserta una fila numerada por segundo y apunta si se confirmó. El principal de `tienda` (2 instancias) y la única instancia de `solo` estaban en el mismo nodo, y los escritores en el otro. Se apagó ese nodo por la API de DigitalOcean.
+Clúster `pgg-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.8 y su [vigía de nodos](volumes.md#vigía-de-nodos-apagados), dos bases y un escritor por base que inserta una fila numerada por segundo y apunta si se confirmó. El principal de `tienda` (2 instancias) y la única instancia de `solo` estaban en el mismo nodo, y los escritores en el otro. Se apagó ese nodo por la API de DigitalOcean.
 
 | | `tienda`, 2 instancias | `solo`, 1 instancia |
 |---|---|---|

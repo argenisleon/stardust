@@ -1,6 +1,6 @@
 # Primer despliegue en DigitalOcean
 
-Esta guía levanta el clúster de [`examples/digitalocean-small.yaml`](../examples/digitalocean-small.yaml): 1 nodo de plano de control y 2 de trabajo, sin balanceador. Cuesta unos 72 USD al mes, que DigitalOcean cobra por hora (unos 0,10 USD por hora), así que una prueba de una tarde sale en céntimos si lo borra al terminar.
+Esta guía levanta el clúster de [`examples/digitalocean-small.yaml`](../../examples/digitalocean-small.yaml): 1 nodo de plano de control y 2 de trabajo, sin balanceador. Cuesta unos 72 USD al mes, que DigitalOcean cobra por hora (unos 0,10 USD por hora), así que una prueba de una tarde sale en céntimos si lo borra al terminar.
 
 Se hace desde su computadora: stardust necesita llegar a los nodos por los puertos 50000 (Talos) y 6443 (Kubernetes).
 
@@ -130,7 +130,7 @@ La prueba se hizo con `adminCidrs: ["0.0.0.0/0"]` porque la red de salida altern
 
 ### Cambio de tamaño de ida y vuelta
 
-El 4 de diciembre de 2026, con [`examples/digitalocean-small.yaml`](../examples/digitalocean-small.yaml) (1 nodo de control y 2 de trabajo, `nyc3`):
+El 4 de diciembre de 2026, con [`examples/digitalocean-small.yaml`](../../examples/digitalocean-small.yaml) (1 nodo de control y 2 de trabajo, `nyc3`):
 
 | Paso | Resultado | Tiempo |
 |---|---|---|
@@ -143,7 +143,7 @@ El 4 de diciembre de 2026, con [`examples/digitalocean-small.yaml`](../examples/
 
 ### Alta disponibilidad
 
-Con [`examples/digitalocean-ha.yaml`](../examples/digitalocean-ha.yaml) (3 nodos de control, 2 de trabajo y 2 balanceadores), una app nginx con 3 réplicas detrás del balanceador y 20 clientes a la vez, cada petición en una conexión nueva:
+Con [`examples/digitalocean-ha.yaml`](../../examples/digitalocean-ha.yaml) (3 nodos de control, 2 de trabajo y 2 balanceadores), una app nginx con 3 réplicas detrás del balanceador y 20 clientes a la vez, cada petición en una conexión nueva:
 
 | Paso | Peticiones a la app | Comprobaciones de la API | Tiempo |
 |---|---|---|---|
@@ -167,7 +167,7 @@ Si un `rollout` se corta, un nodo puede quedar vaciado y fuera del balanceador; 
 
 ### Autoescalado
 
-Con [`examples/digitalocean-autoscale.yaml`](../examples/digitalocean-autoscale.yaml) (1 nodo de control y un grupo de 2 a 4 nodos tras un balanceador), la imagen `stardust-agent:0.1.0` y 20 clientes a la vez:
+Con [`examples/digitalocean-autoscale.yaml`](../../examples/digitalocean-autoscale.yaml) (1 nodo de control y un grupo de 2 a 4 nodos tras un balanceador), la imagen `stardust-agent:0.1.0` y 20 clientes a la vez:
 
 | Paso | Resultado | Tiempo |
 |---|---|---|

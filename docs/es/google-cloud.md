@@ -69,7 +69,7 @@ bun run cli -- plan     stardust.yaml
 bun run cli -- apply    stardust.yaml --plan-id <planId>
 ```
 
-El resto (comprobar, escalar con `rollout`, borrar con `destroy`) es igual que en [la guía de Hetzner](primer-despliegue.md), desde el paso 5.
+El resto (comprobar, escalar con `rollout`, borrar con `destroy`) es igual que en [la guía de Hetzner](first-deployment.md), desde el paso 5.
 
 ## Probado
 

@@ -106,7 +106,7 @@ Las máquinas que ya corren siguen igual: no vuelven a leer la imagen. Pero un c
 
 ## Prueba
 
-El 7 de diciembre de 2026, en `nyc3`, con el mismo spec de la [prueba de los pasos de `apply`](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026): 1 nodo de control y 2 de trabajo, un balanceador, MySQL, PostgreSQL de 2 instancias, Redis y 2 apps.
+El 7 de diciembre de 2026, en `nyc3`, con el mismo spec de la [prueba de los pasos de `apply`](platform.md#probado-en-digitalocean-el-7-de-diciembre-de-2026): 1 nodo de control y 2 de trabajo, un balanceador, MySQL, PostgreSQL de 2 instancias, Redis y 2 apps.
 
 | | Sin cache | Con cache |
 |---|---|---|
@@ -166,7 +166,7 @@ El 8 de diciembre de 2026, con la cache creada por el MCP y un clúster con auto
 Lo que encontró, ya corregido:
 
 - Con el registro caído, cada descarga tardaba minutos: ahora `plan` lo comprueba y avisa.
-- Un `apply` cortado después de crear un PostgreSQL y antes de su primera copia lo dejaba corriendo sin copia, y repetir `platform` solo decía que ya existía. Ahora, al repetir, hace la copia que falta y lo dice ([plataforma.md](plataforma.md)).
+- Un `apply` cortado después de crear un PostgreSQL y antes de su primera copia lo dejaba corriendo sin copia, y repetir `platform` solo decía que ya existía. Ahora, al repetir, hace la copia que falta y lo dice ([plataforma.md](platform.md)).
 
 ### Prueba del disco lleno y de dos clústeres
 
