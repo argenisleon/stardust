@@ -181,3 +181,15 @@ test("losesMetrics: the volume of the metrics on Vultr and Google Cloud too", ()
   assert.ok(losesMetrics({ replace: [], delete: ["google_compute_disk.telemetry"] }));
   assert.ok(!losesMetrics({ replace: ["google_compute_instance.this", "vultr_instance.this"], delete: [] }));
 });
+
+test("the witness opens its ports in UFW when the image has it on, and does nothing when it is off or missing", async () => {
+  const { hostFirewall } = await import("../src/witness/boot.js");
+  const ufw = (status: string) => ({ ufw: `case "$1" in status) echo "${status}";; *) echo "ufw $*" >> "$LOG";; esac` });
+  const on = runWithFakes(hostFirewall(true), ufw("Status: active"));
+  if (!on) return; // No sh here.
+  assert.deepEqual([on.status, on.log], [0, "ufw allow 443/tcp\nufw allow 53/tcp\nufw allow 53/udp\n"]);
+  assert.deepEqual(runWithFakes(hostFirewall(false), ufw("Status: active"))!.log, "ufw allow 443/tcp\n");
+  const off = runWithFakes(hostFirewall(false), ufw("Status: inactive"))!;
+  assert.deepEqual([off.status, off.log], [0, ""]);
+  assert.equal(runWithFakes(hostFirewall(false), {})!.status, 0, "no ufw at all");
+});

@@ -124,12 +124,23 @@ function boot(w?: Witness): Boot {
     files,
     commands: [
       ["sh", "-c", install],
+      ["sh", "-c", hostFirewall(!!dns)],
       ...(dns ? [["sh", "/opt/stardust-witness/dns-setup.sh"]] : []),
       ...(telemetry.length ? [["sh", "/opt/stardust-witness/telemetry-setup.sh"]] : []),
       ["systemctl", "daemon-reload"],
       ["systemctl", "enable", "--now", "stardust-witness"],
     ],
   };
+}
+
+/**
+ * Opens the witness's ports in the machine's own firewall when it has one on: Vultr's Debian
+ * image comes with UFW active and only SSH allowed, so the server answered no one (seen on
+ * 2026-12-08). The provider's firewall still decides who reaches them.
+ */
+export function hostFirewall(dns: boolean): string {
+  const allow = ["ufw allow 443/tcp", ...(dns ? ["ufw allow 53/tcp", "ufw allow 53/udp"] : [])].join(" && ");
+  return `if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then ${allow}; fi`;
 }
 
 /** The boot as cloud-init's cloud-config, which Hetzner, Vultr and DigitalOcean run from the user data. */
