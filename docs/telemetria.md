@@ -311,7 +311,7 @@ Lo que encontró:
 
 - **La imagen de Debian de Vultr trae UFW activo**, con solo SSH abierto: el servidor del testigo no respondía a nadie, aunque el firewall de Vultr dejaba pasar el 443. Se vio en la consola de la máquina (`[UFW BLOCK] … DPT=443`). Arreglado: el arranque abre en UFW los puertos del testigo cuando está activo. Afectaba a todo testigo en Vultr, con o sin telemetría.
 - **Vultr cambia los datos de arranque sin reiniciar desde cero**, y cloud-init no vuelve a correr: un cambio del testigo no se habría aplicado nunca. Arreglado: un cambio de ellos reemplaza la máquina, como en los otros proveedores.
-- **Al borrar el testigo de Vultr, la IP reservada no se suelta enseguida** después de borrar la máquina ("The server must be closed to detach this IP"): `--remove --yes` falla una vez y a la segunda termina.
+- **Al borrar el testigo de Vultr, la IP reservada no se suelta enseguida** después de borrar la máquina ("The server must be closed to detach this IP"): `--remove --yes` falla una vez y a la segunda termina. Desde ese mismo día stardust espera 15 s y vuelve a correr el borrado por su cuenta, hasta unos 2 minutos, cuando aparece ese error (`tofuDestroy` en `src/engine.ts`, el mismo para el clúster, el testigo y la cache); solo con pruebas automáticas, sin repetirlo en Vultr.
 - **Una variable de awk llamada `system`** (una función de awk) hacía fallar la búsqueda del disco en Vultr; lo encontró una prueba automática antes de la nube.
 
 ## Sin probar todavía

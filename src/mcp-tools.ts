@@ -245,7 +245,7 @@ server.registerTool(
   "check",
   {
     title: "Check before deploying",
-    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. plan tries the same itself and refuses while one would make apply fail.",
+    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), that the provider offers every machine size of the spec in its region right now (also for a witness spec), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. plan tries the same itself and refuses while one would make apply fail.",
     inputSchema: { spec: holderArg },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },

@@ -14,7 +14,7 @@ Reply in the user's language.
 ## Workflow
 
 1. **Understand the need.** Ask only what you cannot infer: what runs on the cluster, expected load, where the users are, whether downtime is acceptable (decides 1 or 3 control plane nodes), monthly budget, and the public IP that will administer the cluster (`adminCidrs`). Ask whether that address changes (mobile data, some home providers alternate two): list every address they use, or the cluster's API will answer only some of the time.
-2. **Read the catalog.** Call `catalog` for sizes, regions and prices. Do not quote prices from memory.
+2. **Read the catalog.** Call `catalog` for sizes, regions and prices. Do not quote prices from memory. A provider can stop offering a size in a region; `check` (in the deploy skill) asks the provider before deploying and says which regions offer it, so a region from the catalog is not a promise.
 3. **Write the spec** (format below). A cluster lives in one provider and one region. To be on several providers, write one spec per provider (one cluster each) and suggest spreading traffic between them with DNS.
 4. **Validate.** Call `validate`. Fix every error; explain every warning to the user in plain words.
 5. **Show the design.** Call `diagram` and `estimate`, and show the user the Mermaid diagram as a `mermaid` code block together with the cost table. When there is a real choice (provider, region, 1 or 3 control plane nodes), show two options side by side with their cost and say which you recommend.

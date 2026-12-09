@@ -65,6 +65,35 @@ export async function tofu(dir: string, args: string[]): Promise<string> {
   return REPEATABLE.has(args[0]!) ? retryUnreachable(once) : once();
 }
 
+/**
+ * Errors of a destroy that pass by themselves: what failed is let go by the provider a little later, and a
+ * destroy run again finishes. Vultr frees a reserved address only some seconds after the machine that used it
+ * is deleted (seen removing a witness on 2026-12-08).
+ */
+const DESTROY_SETTLES = [/must be closed to detach this IP because it is being used as the main IP/i];
+/** About two minutes of waiting, in steps of 15 seconds. */
+const DESTROY_RETRY_MS: readonly number[] = Array.from({ length: 8 }, () => 15_000);
+
+/**
+ * `tofu destroy`, run again while it fails with an error that passes by itself (DESTROY_SETTLES); any other
+ * error fails at once. The one place every destroy goes through. `run` and `sleep` are replaced in tests.
+ */
+export async function tofuDestroy(
+  dir: string,
+  run: (dir: string, args: string[]) => Promise<string> = tofu,
+  delays: readonly number[] = DESTROY_RETRY_MS,
+  sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+): Promise<string> {
+  for (let i = 0; ; i++) {
+    try {
+      return await run(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+    } catch (err) {
+      if (i >= delays.length || !(err instanceof EngineError) || !DESTROY_SETTLES.some((re) => re.test(err.message))) throw err;
+      await sleep(delays[i]!);
+    }
+  }
+}
+
 const KUBECTL = process.env.STARDUST_KUBECTL ?? "kubectl";
 
 /**
@@ -308,7 +337,7 @@ export async function destroy(dir: string, volumes?: VolumeChoice): Promise<stri
       throw new EngineError(`Could not read the state from the cluster (${(err as Error).message.split("\n")[0]}). If the cluster is gone, run restore-state and then destroy again.`);
     }
   }
-  const out = await tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+  const out = await tofuDestroy(dir);
   for (const f of ["applied.yaml", "kubeconfig", "state-backup.json"]) await rm(path.join(dir, f), { force: true });
   return [out, await finishVolumes()].filter(Boolean).join("\n");
 }

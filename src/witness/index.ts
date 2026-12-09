@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { losesMetrics, metricsRefusal } from "../apply-guards.js";
-import { EngineError, plannedChanges, tofu } from "../engine.js";
+import { EngineError, plannedChanges, tofu, tofuDestroy } from "../engine.js";
 import { pingKey, type Endpoint } from "../monitor/check.js";
 import { SpecError } from "../spec.js";
 import { compileWitness, witnessCost } from "./compile.js";
@@ -119,5 +119,5 @@ export async function testWitness(w: Witness, password: string, dir = witnessDir
 
 /** Deletes the witness: its machine, address and certificate. */
 export async function destroyWitness(w: Witness, dir = witnessDir(w)): Promise<string> {
-  return tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+  return tofuDestroy(dir);
 }

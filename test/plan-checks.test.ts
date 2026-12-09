@@ -14,7 +14,8 @@ controlPlane: {}
 pools: [{ name: web, count: 2 }]`);
 
 const r = (name: string, status: CheckResult["status"], detail = "d"): CheckResult => ({ name, status, detail });
-const answers = (status: number): Fetch => async () => new Response(JSON.stringify({ servers: [], images: [{ id: 1 }] }), { status });
+// With the server type of the spec offered in its location.
+const answers = (status: number): Fetch => async () => new Response(JSON.stringify({ servers: [], images: [{ id: 1 }], server_types: [{ id: 1, name: "cx23" }], datacenters: [{ location: { name: "fsn1" }, server_types: { available: [1] } }] }), { status });
 // The programs plan runs are taken as installed: these tests are about the credentials.
 const installed: Probe = async () => {};
 
@@ -29,7 +30,7 @@ test("what stops a plan: a credential not set, refused or without a permission; 
 });
 
 test("plan tries the credentials itself: a refused token stops it, a missing one too, and skipping says so", async () => {
-  assert.deepEqual(await checkBeforePlan(spec, false, { HCLOUD_TOKEN: "t" }, answers(200), installed), ["Checked: 4 tried, none would make apply fail."]);
+  assert.deepEqual(await checkBeforePlan(spec, false, { HCLOUD_TOKEN: "t" }, answers(200), installed), ["Checked: 5 tried, none would make apply fail."]);
   await assert.rejects(checkBeforePlan(spec, false, { HCLOUD_TOKEN: "t" }, answers(401), installed), /Not planned: 1 of what check tries would make apply fail[\s\S]*HCLOUD_TOKEN: failed\. Hetzner does not accept this token/);
   await assert.rejects(checkBeforePlan(spec, false, {}, answers(200), installed), /HCLOUD_TOKEN: missing/);
   // Skipped: nothing is asked of the provider.

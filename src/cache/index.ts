@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CATALOG } from "../catalog.js";
 import { requiredProviders, TOFU_VERSION } from "../tofu-providers.js";
-import { EngineError, plannedChanges, tofu } from "../engine.js";
+import { EngineError, plannedChanges, tofu, tofuDestroy } from "../engine.js";
 import { parseSpec, SpecError, type Spec } from "../spec.js";
 import { SCHEMATIC } from "../talos-image.js";
 import { MIRRORS, mirrorPatch, REGISTRY_MACHINE, registryResources, type Mirror } from "./registry.js";
@@ -208,7 +208,7 @@ async function writeMirrorVars(c: Cache | undefined, clusterDir: string, request
 
 /** Deletes the cache: its images. */
 export async function destroyCache(c: Cache, dir = cacheDir(c)): Promise<string> {
-  return tofu(dir, ["destroy", "-auto-approve", "-input=false", "-no-color"]);
+  return tofuDestroy(dir);
 }
 
 /** The clusters deployed from this folder whose spec names a cache. */

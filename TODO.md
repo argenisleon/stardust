@@ -95,8 +95,3 @@ Lo que hace falta para llevar a stardust una app de producción como las de Seva
 
 - **El tráfico de un dominio raíz entre dos clústeres.** El DNS de los testigos solo sirve una subzona delegada, así que un dominio raíz solo puede ir con `traffic: cloudflare`, que no se ha probado (necesita Load Balancing de pago).
 - **IP de salida fija.** Las apps salen a internet por la IP de su nodo, que cambia con el autoscaler; una base de afuera (AWS RDS) solo se puede cerrar a los clústeres con una IP de salida que no cambie.
-
-## Lo que encontraron las pruebas del 8 de diciembre
-
-- **`check` no ve si el tamaño de máquina existe en la región.** DigitalOcean dejó de ofrecer `s-2vcpu-4gb` en nyc3 y `apply` falló con "Size is not available in this region" después de crear 5 recursos, aunque `check` dijo que nada fallaría. Leer `/v2/sizes` (y lo mismo en los otros proveedores) antes de planear.
-- **Borrar un testigo de Vultr falla una vez** al soltar la IP reservada, que Vultr libera unos segundos después de borrar la máquina. Reintentar ese paso solo, en vez de pedir que se repita `--remove`.
