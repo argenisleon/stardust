@@ -333,7 +333,7 @@ async function main(): Promise<void> {
       console.log(formatRequirements(requirementsOf(w), process.env, await savedNames(w)));
       return;
     }
-    return credentialsCommand(command, w, positionals.slice(2), values["env-file"]);
+    return credentialsCommand(command, w, positionals.slice(2), values["env-file"], path.dirname(path.resolve(file)));
   }
   const spec = parseSpec(text);
   // What is kept in Infisical for this cluster, in the environment its spec names: tokens, and the password of the secrets.
@@ -367,7 +367,7 @@ async function main(): Promise<void> {
     case "credentials":
     case "credentials-set":
     case "credentials-unset":
-      await credentialsCommand(command, spec, positionals.slice(2), values["env-file"]);
+      await credentialsCommand(command, spec, positionals.slice(2), values["env-file"], baseDir);
       break;
     case "compile":
       check(spec);
@@ -622,10 +622,10 @@ async function vultrSetupCommand(spec: Holder, file: string, yes: boolean): Prom
   await setupCommand(spec, file, yes, { describe: async () => v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes)), run: () => v.runVultrSetup(spec, process.env, fetch, nodes) });
 }
 
-async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined): Promise<void> {
+async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined, baseDir: string): Promise<void> {
   const creds = await import("./credentials.js");
   if (command === "credentials") return openCredentialsPage(spec);
-  if (command === "check") return checkCommand(spec);
+  if (command === "check") return checkCommand(spec, baseDir);
   if (command === "credentials-unset") {
     if (!pairs.length) throw new SpecError("credentials-unset needs the NAMEs to forget after the spec.");
     console.log(await creds.changeCredentials(spec, { unset: pairs }));
@@ -656,11 +656,11 @@ ${page.url}`);
 }
 
 /** Tries each credential against its provider; fails the command if any would make the deployment fail. */
-async function checkCommand(spec: Holder): Promise<void> {
+async function checkCommand(spec: Holder, baseDir: string): Promise<void> {
   const { formatChecks } = await import("./check.js");
   const { checkEverything } = await import("./preflight.js");
   await (await import("./credentials.js")).loadCredentials(spec);
-  const results = await checkEverything(spec);
+  const results = await checkEverything(spec, process.env, fetch, undefined, baseDir);
   console.log(formatChecks(results));
   if (results.some((r) => r.status === "failed" || r.status === "missing")) process.exitCode = 1;
 }

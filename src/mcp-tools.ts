@@ -81,6 +81,7 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const fail = (err: unknown) => ({ ...text((err as Error).message), isError: true });
 const specArg = z.string().describe("The cluster spec as YAML text");
 const holderArg = z.string().describe("The spec as YAML text: a cluster's, a witness's (it starts with witness:) or a cache's (it starts with cache:)");
+const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
 
 /** A cluster spec, or a witness spec (witness/), which keeps credentials of its own. */
 async function holderOf(text: string): Promise<Holder> {
@@ -245,20 +246,19 @@ server.registerTool(
   "check",
   {
     title: "Check before deploying",
-    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), that the provider offers every machine size of the spec in its region right now (also for a witness spec), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. plan tries the same itself and refuses while one would make apply fail.",
-    inputSchema: { spec: holderArg },
+    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, that every secrets file of the apps exists and opens with STARDUST_SECRETS_PASSWORD (line `secrets files`), that every Infisical project, environment and folder of the apps can be read with the infisical session or token apply will use (line `infisical`; an empty one is a warning), what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), that the provider offers every machine size of the spec in its region right now (also for a witness spec), and that OpenTofu and kubectl are installed. It counts variables and never shows a value. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. Pass specFile when the spec is in a file: the secrets files are found from its folder (with the text, from the server's folder). plan tries the same itself and refuses while one would make apply fail.",
+    inputSchema: { spec: holderArg.optional(), specFile: specFileArg.optional() },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
-  async ({ spec }) => {
-    const parsed = await holderOf(spec);
+  async ({ spec, specFile }) => {
+    const full = specFile === undefined ? undefined : path.resolve(specFile);
+    const parsed = await holderOf(full ? await readFile(full, "utf8") : (spec ?? ""));
     await loadCredentials(parsed);
     const { formatChecks } = await import("./check.js");
     const { checkEverything } = await import("./preflight.js");
-    return text(formatChecks(await checkEverything(parsed)));
+    return text(formatChecks(await checkEverything(parsed, process.env, fetch, undefined, full ? path.dirname(full) : process.cwd())));
   },
 );
-
-const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
 
 /** Where plan records the folder of the spec, for apply to read the paths of the spec from it. */
 const PLAN_FOLDER = "plan-folder.json";
@@ -279,7 +279,7 @@ server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. It also tries the credentials first, as check does, and stops without planning when one is missing, refused or lacks a permission (it would make apply fail, some after machines exist): show that to the user and have them fix the token; skipCheck plans anyway, only when the user knows the check is wrong. And it ends with the monthly cost of the cluster: show it with the plan, since it is part of what the user approves. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. It also tries first what check tries, and stops without planning when a credential is missing, refused or lacks a permission, an image is not there, or a secrets file of an app is missing or does not open, or an Infisical project of an app cannot be read (each would make apply fail, some after machines exist): show that to the user and have them fix it (a token with credentials, a secrets file with app_secrets_edit, Infisical with infisical login or access to the project); skipCheck plans anyway, only when the user knows the check is wrong. And it ends with the monthly cost of the cluster: show it with the plan, since it is part of what the user approves. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
     inputSchema: {
       spec: specArg.optional(),
       specFile: specFileArg.optional(),

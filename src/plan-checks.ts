@@ -6,7 +6,7 @@ import { SpecError, type Spec } from "./spec.js";
 /**
  * What `plan` does on its own before planning, so it does not depend on
  * whoever calls it remembering to: it tries what check tries (the credentials,
- * the images of the apps, what the provider wants prepared, the programs),
+ * the images of the apps and their secret variables, what the provider wants prepared, the programs),
  * because a token without a permission or an image that is not there otherwise
  * fails half way through apply, with machines already created; and it says what the cluster costs, so the cost is in what
  * is approved.
@@ -15,7 +15,7 @@ import { SpecError, type Spec } from "./spec.js";
 /** A check that could not be made (the provider did not answer) says nothing about what it looked for. */
 const unknown = (r: CheckResult) => r.status === "failed" && r.detail.startsWith("Could not check it");
 
-/** What would make apply fail: a credential not set, refused or without a permission, an image or a program that is not there. */
+/** What would make apply fail: a credential not set, refused or without a permission, an image, a program or the variables of an app that are not there. */
 export const blocking = (results: CheckResult[]): CheckResult[] => results.filter((r) => r.status === "missing" || (r.status === "failed" && !unknown(r)));
 
 const line = (r: CheckResult) => `${r.name}: ${r.status}. ${r.detail}`;
@@ -38,9 +38,9 @@ export function credentialsVerdict(results: CheckResult[]): { refusal?: string; 
 }
 
 /** Tries everything check tries for the spec, and throws when something would make apply fail. */
-export async function checkBeforePlan(spec: Spec, skip: boolean | undefined, env: Record<string, string | undefined> = process.env, request: Fetch = fetch, probe?: Probe): Promise<string[]> {
-  if (skip) return ["Checked: nothing tried (skip-check). A token without a permission, or an image that is not there, fails during apply."];
-  const verdict = credentialsVerdict(await checkEverything(spec, env, request, probe));
+export async function checkBeforePlan(spec: Spec, skip: boolean | undefined, env: Record<string, string | undefined> = process.env, request: Fetch = fetch, probe?: Probe, baseDir?: string): Promise<string[]> {
+  if (skip) return ["Checked: nothing tried (skip-check). A token without a permission, an image that is not there, or variables of the apps that cannot be read, fail during apply."];
+  const verdict = credentialsVerdict(await checkEverything(spec, env, request, probe, baseDir));
   if (verdict.refusal) throw new SpecError(verdict.refusal);
   return verdict.lines;
 }
@@ -56,7 +56,7 @@ export async function planCluster(spec: Spec, baseDir: string, skipCheck?: boole
   const engine = await import("./engine.js");
   const pair = await import("./pair.js");
   const dir = engine.workdir(spec);
-  const checks = await checkBeforePlan(spec, skipCheck);
+  const checks = await checkBeforePlan(spec, skipCheck, process.env, fetch, undefined, baseDir);
   // Of a pair: whether apply would make it the main cluster or the standby, as both clusters are now.
   const role = await pair.planRole(spec, baseDir);
   (await import("./platform.js")).platformNeeds(role.spec);

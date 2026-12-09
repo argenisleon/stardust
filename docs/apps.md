@@ -81,7 +81,7 @@ Como el certificado es uno, **basta con que un dominio no apunte todavía al bal
 - Cada cambio de la lista pide un certificado nuevo con todos los nombres: agrupe los cambios en lugar de añadir los dominios de uno en uno muchas veces a la semana.
 - Si un cliente deja de apuntar su dominio al clúster, quítelo de la lista: en la siguiente renovación haría fallar el certificado de todos.
 
-**Sin probar en una nube todavía** (solo tests): el certificado con varios nombres, un dominio que no apunta al clúster, añadir y quitar dominios, y los de un suplente ([pruebas](pruebas.md#sin-probar-todavía)).
+**Sin probar en una nube todavía** (solo tests): el certificado con varios nombres, un dominio que no apunta al clúster, añadir y quitar dominios, y los de un suplente ([pruebas](pruebas.md#not-tested-yet)).
 
 ## Construir la imagen
 
