@@ -6,7 +6,7 @@ stardust convierte un archivo YAML en su propio clúster de Kubernetes en Hetzne
 
 Se entrega como un servidor MCP y dos skills, así que usted diseña, despliega y opera todo desde un agente de IA. El mismo motor es una CLI para quien prefiere escribir.
 
-> Las guías detalladas están en [`docs/es/`](docs/es), en español, y en el [sitio de la documentación](https://argenisleon.github.io/stardust/es/). El README en inglés es [README.md](README.md).
+> Las guías detalladas están en [`docs/es/`](docs/es), en español, y en el [sitio de la documentación](https://argenisleon.github.io/stardust/es/). Para agentes sin el servidor MCP, el sitio también tiene [`llms.txt`](https://argenisleon.github.io/stardust/llms.txt) y [`llms-full.txt`](https://argenisleon.github.io/stardust/llms-full.txt) (en inglés). El README en inglés es [README.md](README.md).
 
 ## Por qué stardust
 
@@ -272,6 +272,7 @@ bun run mcp
 | `telemetry_open` | Sirve el Grafana del testigo en este computador y da la dirección para abrirlo, sin contraseña | No |
 | `witness_remove_plan` / `witness_remove` | Borran el testigo, en dos pasos | **Sí** |
 | `restore_state_plan` / `restore_state` | Recuperan el estado desde la copia en disco cuando el clúster no responde, en dos pasos | **Sí** |
+| `drift` | Qué cambió en la cuenta del proveedor fuera de stardust desde el último apply o rollout (una regla del firewall, el tamaño de una máquina, un recurso borrado a mano), con los atributos que difieren. No cambia nada | No |
 | `status` | Cómo está el clúster ahora: nodos (y si el vigilante marcó una máquina como apagada), apps y bases de datos con sus réplicas listas, y los pods que no están bien, con la razón. Termina con qué hacer cuando reconoce el caso: partes con un agente de stardust más viejo, volúmenes sin vigilante, o una falla conocida del proveedor | No |
 | `power_on_plan` / `power_on` | Qué máquinas del clúster están apagadas en el proveedor, y las enciende con ese id | **Sí** (`power_on`) |
 | `backups_remove_plan` / `backups_remove` | Después de `destroy`: qué hay en el bucket de copias de Spaces, y lo borra con su llave, en dos pasos | **Sí** (`backups_remove`) |

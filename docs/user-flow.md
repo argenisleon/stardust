@@ -177,6 +177,12 @@ Each case came from a real test; the next one that appears is added there instea
 
 It only has automated tests (`test/status-advice.test.ts`); with a real cluster that has any of those cases it is [not tested yet](tests.md#not-tested-yet).
 
+## What changed outside stardust (`drift`)
+
+`drift` (MCP `drift`, CLI `drift <spec>`) says what changed in the provider's account since the last `apply` or `rollout`: a firewall rule added in the panel, a resized machine, a resource deleted by hand. OpenTofu reads every resource of the cluster from the provider and compares it with the state (a refresh-only plan, without the lock, so it does not stop the autoscaler), and changes nothing. For each resource it says whether it changed, and which attributes, or was deleted. If the change was on purpose, it goes in the spec; if not, `plan` shows how `apply` would put it back.
+
+Tested only with automated tests, and with OpenTofu on a local file (the shape of its answer for a deleted resource). Not yet against a cluster in a real cloud.
+
 ## What `apply` refuses to do
 
 A warning in the plan can be overlooked: a person in a hurry, or an agent that calls `apply` right after `plan`. That is why what loses something does not depend on the warning: `apply` and `witness_apply` check it themselves, the same from the CLI as from the MCP, and refuse without changing anything. Each case has its own option, which does not work for the others. The same plan id is valid to repeat with the option.

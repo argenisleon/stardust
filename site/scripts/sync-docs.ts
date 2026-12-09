@@ -46,3 +46,52 @@ for (const [dir, out] of [["docs", OUT], ["docs/es", path.join(OUT, "es")]] as c
   for (const f of readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith(".md"))) convert(`${dir}/${f}`, path.join(out, f));
 }
 console.log("docs synced into", path.relative(process.cwd(), OUT));
+
+// llms.txt (https://llmstxt.org): an index of the English docs for agents that read the site without the MCP
+// server, and llms-full.txt with all of them in one file, in the order of the sidebar.
+const SITE = "https://argenisleon.github.io/stardust/";
+const PUBLIC = path.resolve(import.meta.dir, "../public");
+const config = readFileSync(path.resolve(import.meta.dir, "../astro.config.mjs"), "utf8");
+const groups = [...config.matchAll(/group\("([^"]+)", "[^"]+", \[([^\]]*)\]\)/g)].map((m) => ({
+  label: m[1]!,
+  slugs: [...m[2]!.matchAll(/"([a-z0-9-]+)"/g)].map((s) => s[1]!),
+}));
+
+/** The title and the first paragraph of prose of a doc, without Markdown links. */
+function summaryOf(text: string): { title: string; summary: string } {
+  const title = /^# (.+)$/m.exec(text)![1]!.replace(/`/g, "");
+  const paragraphs = text.split(/\n\s*\n/).map((p) => p.trim());
+  const prose = paragraphs.find((p) => /^[A-Za-z*`]/.test(p) && !p.startsWith("# ")) ?? "";
+  const plain = prose.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*/g, "").replace(/\s+/g, " ");
+  return { title, summary: plain.length > 220 ? `${plain.slice(0, 217).replace(/\s+\S*$/, "")}...` : plain };
+}
+
+const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
+const readme = summaryOf(read("README.md"));
+const index = [
+  "# stardust",
+  "",
+  `> ${readme.summary}`,
+  "",
+  "To use it from an agent, run its MCP server and the skills stardust-design and stardust-deploy (see the README); these docs explain what each part does, its limits and what was tested on real clouds.",
+  "",
+  ...groups.flatMap((g) => [
+    `## ${g.label}`,
+    "",
+    ...g.slugs.map((slug) => {
+      const { title, summary } = summaryOf(read(`docs/${slug}.md`));
+      return `- [${title}](${SITE}${slug}/)${summary ? `: ${summary}` : ""}`;
+    }),
+    "",
+  ]),
+  "## Optional",
+  "",
+  `- [All the docs in one file](${SITE}llms-full.txt)`,
+  `- [Source code](https://github.com/argenisleon/stardust)`,
+  "",
+].join("\n");
+const full = ["README.md", ...groups.flatMap((g) => g.slugs.map((s) => `docs/${s}.md`))].map((f) => `<!-- ${f} -->\n\n${read(f).trim()}\n`).join("\n");
+mkdirSync(PUBLIC, { recursive: true });
+writeFileSync(path.join(PUBLIC, "llms.txt"), index);
+writeFileSync(path.join(PUBLIC, "llms-full.txt"), full);
+console.log("llms.txt and llms-full.txt written into", path.relative(process.cwd(), PUBLIC));

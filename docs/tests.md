@@ -124,6 +124,7 @@ When you finish a real test: write its section in the topic's document (steps, t
 
 | What | Where |
 |---|---|
+| `drift` against a real cluster: a firewall rule and a machine size changed in the panel, a resource deleted by hand, and an autoscaled pool (automated tests and a local OpenTofu only) | [user-flow.md](user-flow.md#what-changed-outside-stardust-drift) |
 | Several domains per app (`domains`) on a real cluster: the certificate with all the names, one that does not yet point at the cluster, adding and removing domains, copying the certificate to a standby and the traffic of all of them in a `failover` (tests only) | [apps.md](apps.md#several-domains) |
 | Google Cloud, API access policy: more than 10 addresses, changing `adminCidrs` on a running cluster, and a cluster with an agent older than 0.1.24 | [google-cloud.md](google-cloud.md#api-access-only-from-admincidrs-and-the-nodes) |
 | The remedy paragraphs of the known errors seen on a real cloud (the Google Cloud one and the state one with only rebuilt errors), and the `What to do:` section of `status` on a cluster with an older agent, without a node watcher or with Vultr's disk controller down | [user-flow.md](user-flow.md#errors-that-say-what-to-do) |

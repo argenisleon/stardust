@@ -177,6 +177,12 @@ Cada caso salió de una prueba real; el siguiente que aparezca se agrega ahí en
 
 Solo tiene pruebas automáticas (`test/status-advice.test.ts`); con un clúster real que tenga alguno de esos casos está [sin probar](tests.md#sin-probar-todavía).
 
+## Lo que cambió fuera de stardust (`drift`)
+
+`drift` (MCP `drift`, CLI `drift <spec>`) dice qué cambió en la cuenta del proveedor desde el último `apply` o `rollout`: una regla de firewall añadida en el panel, una máquina con otro tamaño, un recurso borrado a mano. OpenTofu lee del proveedor cada recurso del clúster y lo compara con el estado (un plan solo de lectura, sin el bloqueo, para no frenar al autoscaler), y no cambia nada. De cada recurso dice si cambió, y qué atributos, o si se borró. Si el cambio fue a propósito, va al spec; si no, `plan` muestra cómo lo devolvería `apply`.
+
+Probado solo con pruebas automáticas, y con OpenTofu sobre un archivo local (la forma de su respuesta para un recurso borrado). Todavía no contra un clúster en una nube real.
+
 ## Lo que `apply` se niega a hacer
 
 Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.
