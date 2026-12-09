@@ -4,7 +4,7 @@ import path from "node:path";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ACCESS_FILE, describeGrant, describeSecondPerson, needsSecondPerson, offeredTools, parseAccessFile, readAccessFile, refusal, roleOn, verifyToken, type AccessFile, type Grant } from "./access.js";
-import { clientAddress, FailureLimit, PlanStore } from "./gateway-guards.js";
+import { clientAddress, dropMachineCredentials, FailureLimit, PlanStore } from "./gateway-guards.js";
 import { buildServer } from "./mcp-tools.js";
 import { parseSpec, SpecError, type Spec } from "./spec.js";
 
@@ -29,6 +29,11 @@ export interface GatewayOptions {
   accessFile?: string;
   /** Where the plans made through the gateway are kept. Default: .stardust/gateway-plans.json in the root. */
   plansFile?: string;
+  /**
+   * Minutes the gateway keeps working without reading the branch. After them it refuses every request,
+   * since a token revoked in the branch would still work. Default: 5.
+   */
+  maxStaleMinutes?: number;
   log?: (line: string) => void;
   now?: () => Date;
   git?: (args: string[]) => Promise<string>;
@@ -98,6 +103,7 @@ interface Seen { targets: string[]; plannedBy?: string }
 interface Caller { grant: Grant; policy: AccessFile }
 
 const unauthorized = (why: string) => new Response(JSON.stringify({ error: why }), { status: 401, headers: { "content-type": "application/json", "www-authenticate": 'Bearer realm="stardust"' } });
+const unavailable = (why: string) => new Response(JSON.stringify({ error: why }), { status: 503, headers: { "content-type": "application/json", "retry-after": "30" } });
 const tooMany = (wait: number) =>
   new Response(JSON.stringify({ error: `Too many requests with a token that is not valid. Try again in ${wait} seconds.` }), { status: 429, headers: { "content-type": "application/json", "retry-after": String(wait) } });
 
@@ -110,6 +116,9 @@ function secondPersonRefusal(c: Caller, by: string, id: string, targets: string[
   if (!strict || by !== c.grant.name) return undefined;
   return `On '${strict}' a second person applies: ${by} made this plan, so someone else with the role to apply it does, with the same id ${id}, within 15 minutes of the plan. Send them the plan.`;
 }
+
+/** The branch could not be read for too long: the gateway refuses until it can. */
+class StaleBranch extends Error {}
 
 export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?: string) => Promise<Response> } {
   const accessFile = path.join(o.root, o.accessFile ?? ACCESS_FILE);
@@ -128,7 +137,9 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
     }
   };
   let queue: Promise<unknown> = Promise.resolve();
+  /** When the branch was last read from the remote. */
   let fetched = 0;
+  const maxStaleMs = (o.maxStaleMinutes ?? 5) * 60_000;
   let fetching: Promise<void> | undefined;
   let commit = "";
 
@@ -141,17 +152,27 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
 
   /** The branch as the remote has it, at most every 15 seconds. It never touches the files, so it may run during a call. */
   async function fetchBranch(): Promise<void> {
-    if (!o.branch || Date.now() - fetched < 15_000) return;
+    if (!o.branch || now().getTime() - fetched < 15_000) return;
     fetching ??= git(["fetch", "--quiet", "origin", o.branch])
-      .then(() => void (fetched = Date.now()))
+      .then(() => void (fetched = now().getTime()))
       .finally(() => (fetching = undefined));
     await fetching;
   }
 
-  /** Before a call: the files of the branch as last fetched (if the remote cannot be reached now, as fetched before). */
+  /**
+   * The branch as fetched now or, if the remote cannot be reached, as fetched before; but not when that
+   * was too long ago: then the gateway fails closed, since a revoked token would still work.
+   */
+  async function fresh(): Promise<void> {
+    await fetchBranch().catch((err: unknown) => console.error(`Could not fetch ${o.branch}: ${(err as Error).message}.`));
+    const stale = now().getTime() - fetched;
+    if (stale > maxStaleMs) throw new StaleBranch(`The gateway has not been able to read the branch ${o.branch} ${fetched ? `for ${Math.round(stale / 60_000)} minutes` : "since it started"}, so it cannot know who was revoked: it refuses every request until it can. Try again later, or tell the owner of the gateway.`);
+  }
+
+  /** Before a call: the files of the branch as last fetched. */
   async function sync(): Promise<void> {
     if (o.branch) {
-      await fetchBranch().catch((err: unknown) => console.error(`Could not fetch ${o.branch}: ${(err as Error).message}. Using the commit fetched before.`));
+      await fresh();
       await git(["reset", "--quiet", "--hard", `origin/${o.branch}`]);
     }
     commit = await git(["rev-parse", "--short", "HEAD"]).catch(() => "");
@@ -160,11 +181,11 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
   /**
    * The access file as the branch has it now, so a token revoked there stops working at the next request,
    * even while a long call keeps the files of the checkout from being updated. If the remote cannot be
-   * reached, the last fetched one.
+   * reached, the last fetched one, for a few minutes (fresh).
    */
   async function access(): Promise<AccessFile> {
     if (!o.branch) return readAccessFile(accessFile);
-    await fetchBranch().catch((err: unknown) => console.error(`Could not fetch ${o.branch}: ${(err as Error).message}. Using the grants fetched before.`));
+    await fresh();
     const rel = path.relative(o.root, accessFile).split(path.sep).join("/");
     const text = await git(["show", `origin/${o.branch}:${rel}`]).catch(() => "");
     return parseAccessFile(text, rel);
@@ -174,6 +195,7 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
   async function prepare(spec: Spec): Promise<void> {
     const { credentialsFromInfisical } = await import("./infisical.js");
     once(await credentialsFromInfisical(process.env, process.cwd(), undefined, spec.credentials?.infisical));
+    once(dropMachineCredentials(process.env));
     const { restoreAccess } = await import("./ci.js");
     const { workdir } = await import("./engine.js");
     once(await restoreAccess(spec, workdir(spec)));
@@ -273,7 +295,12 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
     const address = clientAddress(req, peer);
     const wait = failures.waitFor(address);
     if (wait) return tooMany(wait);
-    const policy = await access();
+    const policy = await access().catch((err: unknown) => {
+      if (!(err instanceof StaleBranch)) throw err;
+      log(JSON.stringify({ at: now().toISOString(), address, token: tokenId(token), ok: false, error: "branch not read" }));
+      return err;
+    });
+    if (policy instanceof StaleBranch) return unavailable(policy.message);
     const grant = verifyToken(policy.grants, token, now());
     if (grant) return { grant, policy };
     failures.fail(address);
@@ -304,6 +331,8 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
 /** Serves the gateway from the checkout in `root` until the process ends. */
 export async function startGateway(o: GatewayOptions & { host?: string; port?: number }): Promise<string> {
   process.chdir(o.root);
+  const dropped = dropMachineCredentials(process.env);
+  if (dropped) console.error(dropped);
   const host = o.host ?? "127.0.0.1";
   if (!["127.0.0.1", "::1", "localhost"].includes(host)) console.error(`Warning: listening on ${host}. Tokens travel in each request: serve it behind HTTPS (a proxy such as Caddy), never plain HTTP over the internet.`);
   if (o.branch) await runGit(o.root)(["rev-parse", "--git-dir"]).catch(() => {

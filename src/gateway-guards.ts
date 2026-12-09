@@ -103,3 +103,18 @@ export function clientAddress(req: Request, peer: string | undefined): string {
   if (peer && LOOPBACK.has(peer) && forwarded) return forwarded.split(",").at(-1)!.trim() || peer;
   return peer ?? "unknown";
 }
+
+/**
+ * Credentials that create or delete machines, or make other tokens. No tool the gateway offers needs
+ * them (they only plan and apply what runs inside clusters that exist), so the gateway never holds
+ * them, even when its environment or the Infisical environment it reads has them.
+ */
+const MACHINE_CREDENTIALS = ["DIGITALOCEAN_TOKEN", "HCLOUD_TOKEN", "VULTR_API_KEY", "GOOGLE_CREDENTIALS", "STARDUST_VULTR_SETUP_KEY", "STARDUST_DO_SPACES_SETUP_TOKEN", "STARDUST_CLOUDFLARE_SETUP_TOKEN"];
+
+/** Takes the machine credentials out of the environment, and says which it found so the owner removes them where they came from. */
+export function dropMachineCredentials(env: Record<string, string | undefined>): string | undefined {
+  const found = MACHINE_CREDENTIALS.filter((n) => env[n]);
+  for (const n of found) delete env[n];
+  if (!found.length) return undefined;
+  return `The gateway dropped ${found.join(", ")} from its environment: they create or delete machines, and no tool it offers needs them. Take them out of the gateway's environment file and of the Infisical environment it reads (docs/remote-access.md).`;
+}

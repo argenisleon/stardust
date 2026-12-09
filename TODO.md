@@ -29,7 +29,8 @@ Phase 1 is done ([docs/remote-access.md](docs/remote-access.md)): tokens with a 
 - **Install it inside the cluster** from `platform` (Deployment, Ingress with TLS, ServiceAccount with limited RBAC, a cloud token computed by `requirements`), instead of on a separate machine. It would need an image with `kubectl` and a new `vX.Y.Z` tag.
 - **OAuth 2.1** (the one in the MCP specification) with GitHub or Google, to sign in without pasting tokens and to use it from claude.ai.
 - **`rollout` through the gateway**, reading the spec from the branch instead of the text the agent sends.
-- **Test with a real cluster** what was done after phase 1 (it only has tests): plan ids after a restart, attempt limit behind Caddy, two people on `shop-prod` and `env changes` in `apps_plan`. It fits in the next gateway test.
+- **A limited cluster access for the gateway.** Today its machine holds the cluster's administrator `kubeconfig` and `backend.json` (the OpenTofu state, with the cluster's secrets), so taking that machine is taking everything inside the clusters it serves. Proposal: a command of the owner that creates in the cluster a ServiceAccount for the gateway with Roles limited to the namespace of the apps (and reading the database secrets `apps_apply` uses), saves its kubeconfig in Infisical as `STARDUST_GATEWAY_ACCESS_<NAME>`, and the gateway uses it for `viewer` and `deployer`; the administrator access only on gateways that offer `operator`. First measure which kinds each gateway tool touches, and whether `apps_*` needs `backend.json` at all. Needs a real cluster test.
+- **Test with a real cluster** what was done after phase 1 (it only has tests): plan ids after a restart, attempt limit behind Caddy, two people on `shop-prod`, `env changes` in `apps_plan`, the 503 when the branch cannot be read (remove the deploy key) and the deploy token dropped when Infisical gives it. It fits in the next gateway test.
 
 ## What the new-user test found (2026-12-08)
 

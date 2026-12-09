@@ -44,6 +44,7 @@ Roles go **per cluster** (or witness), by its name: `{ shop-test: deployer, shop
 - **Paths belong to the repository**: `specFile: prod/stardust.yaml`. Any path that leaves the repository or enters `.git` is rejected. `gateway_info` lists the specs that exist and the person's role in each one.
 - **Permissions also live in the repository**, in `stardust-access.yaml`. They are changed with a pull request and git keeps who gave what to whom. The file stores the SHA-256 of each token, never the token. Since the token is a random 256 bits, the hash does not allow recovering it, so the file can be committed.
 - **Revoking** is removing the person from the file and pushing. The gateway reads the permissions from the remote branch on every request, at most every 15 seconds, even if a long call is in progress.
+- **If the branch cannot be read, it fails closed.** When the gateway has not been able to fetch the branch for more than 5 minutes (`--max-stale <minutes>`), or has never read it since it started, it answers every request with HTTP 503: a token revoked in the meantime would otherwise keep working. It works again as soon as it reads the branch.
 - Whoever can merge into that branch can give themselves access: **protect the branch** (pull requests with review).
 
 ## Plan and apply
@@ -84,7 +85,7 @@ Calls go **one at a time**, because each one loads its cluster's credentials int
 
 1. **A machine with the credentials**, like a workflow runner: stardust (Bun), `kubectl` and `tofu`, and access to Infisical with a machine identity, or the tokens in `~/.stardust`. Its IP must be in each cluster's `adminCidrs`: the cluster API only answers those addresses. A 2 GB one (`s-1vcpu-2gb`) is enough.
 
-   Which tokens it needs depends on what it offers. `apps_*` and `database_backup` only need access to the cluster. `platform_apply` needs the tokens of what it installs, such as `STARDUST_CSI_TOKEN` for volumes. No gateway tool uses the deploy token, because they do not create or delete machines. Do not give it more tokens than it needs.
+   Which tokens it needs depends on what it offers. `apps_*` and `database_backup` only need access to the cluster. `platform_apply` needs the tokens of what it installs, such as `STARDUST_CSI_TOKEN` for volumes. No gateway tool uses the deploy token, because they do not create or delete machines, so **the gateway never holds it**: it drops `DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY`, `GOOGLE_CREDENTIALS` and the `*_SETUP_*` tokens from its environment, at start and after each read from Infisical, and says so on its standard error. If it says so, take them out of where they came from: its machine identity could still read them. Give the gateway its own Infisical environment with only what it needs.
 2. **A copy of the specs repository** on that machine, with a read-only deploy key. The access to each cluster comes from Infisical (`STARDUST_ACCESS_<NAME>`, which `deploy_workflow` saves) or from the `.stardust/<name>` folder copied by hand.
 3. **Start it**:
 
@@ -112,6 +113,17 @@ Calls go **one at a time**, because each one loads its cluster's credentials int
 
 `access_list` (or `stardust access <file> list`) shows who has access, with which roles and until when. `access_revoke` (or `… revoke --name ana`) removes the access. To change someone's roles, revoke their token and give them a new one.
 
+## Keeping it safe
+
+The gateway keeps the cloud tokens away from the team, but its machine holds the access to every cluster it serves: the `kubeconfig` (administrator) and `backend.json` (the OpenTofu state, which has the cluster's secrets). Whoever takes that machine can read and change everything inside those clusters, though not create or delete machines. So:
+
+- **Protect the branch**: pull requests with review, no direct pushes, and a `CODEOWNERS` entry for `stardust-access.yaml`, so a grant needs the owner's review.
+- **A machine of its own**: only ports 443 and SSH with a key open, nothing else running on it, and its IP the only one in `adminCidrs` besides the owner's.
+- **Its own Infisical environment and machine identity**, with the access of the clusters it serves and the tokens of what it installs; never the deploy token.
+- **A second person on production** (`access_second_person`).
+- **The log off the machine**: it goes to standard output, so whoever takes the machine can delete it. Send the journal of the service somewhere else (for example `systemd-journal-upload`, or the log agent of the provider).
+- **Short tokens**: `--days 30` for people who come and go, and revoke at once when someone leaves.
+
 ## Errors
 
 | What the person sees | What it means |
@@ -119,6 +131,7 @@ Calls go **one at a time**, because each one loads its cluster's credentials int
 | HTTP 401 | The token does not exist, was revoked or expired (tokens last 90 days by default) |
 | `X on 'shop-prod' needs the role deployer` | Their role is not enough on that cluster |
 | HTTP 429 | Too many invalid tokens from that address: wait the seconds in `Retry-After` |
+| HTTP 503, `cannot know who was revoked` | The gateway has not been able to read its branch for too long (GitHub down, its deploy key removed, no network): its owner checks `git fetch` in the checkout |
 | `was not given by a plan made through this gateway` | The id comes from a plan made elsewhere, was already used, or more than 15 minutes passed: the `_plan` must be repeated |
 | `On 'shop-prod' a second person applies` | On that cluster another person applies: pass them the plan and the id |
 | `not deployed from here … the owner gives it one` | The gateway machine does not have the access to that cluster: `STARDUST_ACCESS_<NAME>` is missing in Infisical or the `.stardust/<name>` folder |
@@ -137,6 +150,8 @@ Locally, on December 8, 2026, without a cluster:
 | `apps_apply` called by name | "Tool apps_apply not found" |
 | `--branch master` on a clone; revoking at the origin and committing | The token stayed valid during the 15 s of the fetch and then answered 401 |
 | `stardust access … grant` from a process without a terminal | It refused to print the token |
+| December 9: `--branch main` on a clone whose origin was moved away | Every request got 503 "cannot know who was revoked", logged as `branch not read`; with the origin back, it answered again (401 to a fake token) at the next fetch |
+| December 9: started with `DIGITALOCEAN_TOKEN` and `HCLOUD_TOKEN` in its environment | It dropped them, and said so on its standard error |
 
 The tests (`test/gateway.test.ts`) also cover:
 
@@ -144,7 +159,9 @@ The tests (`test/gateway.test.ts`) also cover:
 - paths outside the repository;
 - roles per cluster and `*`;
 - plan ids that do not come from the gateway;
-- the log of rejected calls.
+- the log of rejected calls;
+- the 503 when the branch cannot be read, before the first read and after 5 minutes;
+- dropping the credentials that create or delete machines.
 
 ### With a real cluster
 

@@ -44,6 +44,7 @@ Los roles van **por clúster** (o testigo), por su nombre: `{ shop-test: deploye
 - **Las rutas son del repositorio**: `specFile: prod/stardust.yaml`. Se rechaza cualquier ruta que salga del repositorio o entre en `.git`. `gateway_info` lista los specs que hay y el rol de la persona en cada uno.
 - **Los permisos también viven en el repositorio**, en `stardust-access.yaml`. Se cambian con un pull request y git guarda quién dio qué a quién. El archivo guarda el SHA-256 de cada token, nunca el token. Como el token es aleatorio de 256 bits, el hash no permite recuperarlo, así que el archivo se puede commitear.
 - **Revocar** es quitar a la persona del archivo y hacer push. El gateway lee los permisos de la rama remota en cada petición, como mucho cada 15 segundos, aunque haya una llamada larga en curso.
+- **Si no puede leer la rama, se cierra.** Cuando el gateway lleva más de 5 minutos sin poder traer la rama (`--max-stale <minutos>`), o no la ha leído nunca desde que arrancó, responde a todas las peticiones con HTTP 503: si no, un token revocado entretanto seguiría valiendo. Vuelve a funcionar en cuanto lee la rama.
 - Quien puede hacer merge en esa rama puede darse acceso a sí mismo: **proteja la rama** (pull requests con revisión).
 
 ## Plan y apply
@@ -84,7 +85,7 @@ Las llamadas van **de una en una**, porque cada una carga en el proceso las cred
 
 1. **Una máquina con las credenciales**, igual que un runner del workflow: stardust (Bun), `kubectl` y `tofu`, y acceso a Infisical con una identidad de máquina, o los tokens en `~/.stardust`. Su IP tiene que estar en `adminCidrs` de cada clúster: la API del clúster solo responde a esas direcciones. Basta con una de 2 GB (`s-1vcpu-2gb`).
 
-   Qué tokens necesita depende de lo que ofrezca. `apps_*` y `database_backup` solo necesitan el acceso al clúster. `platform_apply` necesita los tokens de lo que instala, como `STARDUST_CSI_TOKEN` para los volúmenes. Ninguna herramienta del gateway usa el token de despliegue, porque no crea ni borra máquinas. No le dé más tokens de los que necesita.
+   Qué tokens necesita depende de lo que ofrezca. `apps_*` y `database_backup` solo necesitan el acceso al clúster. `platform_apply` necesita los tokens de lo que instala, como `STARDUST_CSI_TOKEN` para los volúmenes. Ninguna herramienta del gateway usa el token de despliegue, porque no crea ni borra máquinas, así que **el gateway nunca lo guarda**: quita `DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY`, `GOOGLE_CREDENTIALS` y los tokens `*_SETUP_*` de su entorno, al arrancar y después de cada lectura de Infisical, y lo dice por su salida de error. Si lo dice, quítelos de donde vinieron: su identidad de máquina aún podría leerlos. Dele al gateway su propio entorno de Infisical con solo lo que necesita.
 2. **Una copia del repositorio de los specs** en esa máquina, con una deploy key de solo lectura. El acceso a cada clúster sale de Infisical (`STARDUST_ACCESS_<NOMBRE>`, que guarda `deploy_workflow`) o de la carpeta `.stardust/<nombre>` copiada a mano.
 3. **Arrancarlo**:
 
@@ -112,6 +113,17 @@ Las llamadas van **de una en una**, porque cada una carga en el proceso las cred
 
 `access_list` (o `stardust access <archivo> list`) muestra quién tiene acceso, con qué roles y hasta cuándo. `access_revoke` (o `… revoke --name ana`) quita el acceso. Para cambiar los roles de alguien, se revoca su token y se le da uno nuevo.
 
+## Cómo mantenerlo seguro
+
+El gateway aleja los tokens de la nube del equipo, pero su máquina tiene el acceso a cada clúster que sirve: el `kubeconfig` (de administrador) y `backend.json` (el estado de OpenTofu, que tiene los secretos del clúster). Quien se haga con esa máquina puede leer y cambiar todo dentro de esos clústeres, aunque no crear ni borrar máquinas. Por eso:
+
+- **Proteja la rama**: pull requests con revisión, sin push directo, y una entrada de `CODEOWNERS` para `stardust-access.yaml`, para que un acceso necesite la revisión del dueño.
+- **Una máquina propia**: solo los puertos 443 y SSH con llave abiertos, nada más corriendo en ella, y su IP la única en `adminCidrs` además de la del dueño.
+- **Su propio entorno de Infisical e identidad de máquina**, con el acceso de los clústeres que sirve y los tokens de lo que instala; nunca el token de despliegue.
+- **Una segunda persona en producción** (`access_second_person`).
+- **El registro fuera de la máquina**: va a la salida estándar, así que quien se haga con la máquina puede borrarlo. Envíe el journal del servicio a otro sitio (por ejemplo `systemd-journal-upload`, o el agente de logs del proveedor).
+- **Tokens cortos**: `--days 30` para quien entra y sale, y revocar en el acto cuando alguien se va.
+
 ## Errores
 
 | Qué ve la persona | Qué significa |
@@ -119,6 +131,7 @@ Las llamadas van **de una en una**, porque cada una carga en el proceso las cred
 | HTTP 401 | El token no existe, se revocó o caducó (los tokens duran 90 días por defecto) |
 | `X on 'shop-prod' needs the role deployer` | Su rol no alcanza en ese clúster |
 | HTTP 429 | Demasiados tokens que no valen desde esa dirección: esperar los segundos de `Retry-After` |
+| HTTP 503, `cannot know who was revoked` | El gateway lleva demasiado tiempo sin poder leer su rama (GitHub caído, su deploy key borrada, sin red): su dueño revisa `git fetch` en la copia |
 | `was not given by a plan made through this gateway` | El id viene de un plan hecho en otro sitio, ya se usó, o pasaron más de 15 minutos: hay que repetir el `_plan` |
 | `On 'shop-prod' a second person applies` | En ese clúster aplica otra persona: hay que pasarle el plan y el id |
 | `not deployed from here … the owner gives it one` | La máquina del gateway no tiene el acceso a ese clúster: falta `STARDUST_ACCESS_<NOMBRE>` en Infisical o la carpeta `.stardust/<nombre>` |
@@ -137,6 +150,8 @@ En local, el 8 de diciembre de 2026, sin clúster:
 | `apps_apply` llamada por su nombre | "Tool apps_apply not found" |
 | `--branch master` sobre un clon; revocar en el origen y hacer commit | El token siguió valiendo durante los 15 s del fetch y luego respondió 401 |
 | `stardust access … grant` desde un proceso sin terminal | Se negó a imprimir el token |
+| 9 de diciembre: `--branch main` sobre un clon cuyo origen se movió | Todas las peticiones recibieron 503 "cannot know who was revoked", registradas como `branch not read`; con el origen de vuelta, respondió de nuevo (401 a un token falso) en el siguiente fetch |
+| 9 de diciembre: arrancado con `DIGITALOCEAN_TOKEN` y `HCLOUD_TOKEN` en su entorno | Los quitó, y lo dijo por su salida de error |
 
 Los tests (`test/gateway.test.ts`) cubren además:
 
@@ -144,7 +159,9 @@ Los tests (`test/gateway.test.ts`) cubren además:
 - rutas fuera del repositorio;
 - roles por clúster y `*`;
 - ids de plan que no vienen del gateway;
-- el registro de las llamadas rechazadas.
+- el registro de las llamadas rechazadas;
+- el 503 cuando no puede leer la rama, antes de la primera lectura y pasados 5 minutos;
+- quitar las credenciales que crean o borran máquinas.
 
 ### Con un clúster real
 

@@ -22,7 +22,9 @@ async function gateway(root: string, values: Values): Promise<void> {
   const { startGateway } = await import("./gateway.js");
   const opt = (name: string, key = name) => (str(values[name]) ? { [key]: str(values[name]) } : {});
   const port = str(values.port);
-  console.error(await startGateway({ root, ...opt("branch"), ...opt("host"), ...opt("access", "accessFile"), ...(port ? { port: Number(port) } : {}) }));
+  const stale = str(values["max-stale"]);
+  if (stale !== undefined && !(Number(stale) > 0)) throw new SpecError("--max-stale is a number of minutes, more than 0.");
+  console.error(await startGateway({ root, ...opt("branch"), ...opt("host"), ...opt("access", "accessFile"), ...(port ? { port: Number(port) } : {}), ...(stale ? { maxStaleMinutes: Number(stale) } : {}) }));
 }
 
 async function revoke(file: string, values: Values): Promise<void> {

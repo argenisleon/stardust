@@ -5,7 +5,9 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { grantAccess, offeredTools, parseAccess, readAccess, refusal, revokeAccess, TOOL_ACCESS, verifyToken } from "../src/access.js";
+import { DEPLOY_CREDENTIAL } from "../src/autoscaler.js";
 import { createGateway, inRepository } from "../src/gateway.js";
+import { dropMachineCredentials } from "../src/gateway-guards.js";
 import { toolNames } from "../src/mcp-tools.js";
 import { tempDir } from "./tmp.js";
 
@@ -228,4 +230,48 @@ test("too many wrong tokens from one address make it wait, and only that address
   const via = (peer: string) => clientAddress(new Request("http://x/", { headers: { "x-forwarded-for": "10.0.0.1, 203.0.113.9" } }), peer);
   assert.equal(via("127.0.0.1"), "203.0.113.9");
   assert.equal(via("198.51.100.4"), "198.51.100.4");
+});
+
+test("the gateway fails closed when it cannot read its branch for too long", async () => {
+  const root = tempDir("stardust-gw-");
+  const { token } = await grantAccess(path.join(root, "stardust-access.yaml"), { name: "ana", roles: { "*": "viewer" } }, NOW);
+  let at = NOW.getTime();
+  let reachable = false;
+  const git = async (args: string[]) => {
+    if (args[0] === "fetch" && !reachable) throw new Error("could not reach origin");
+    if (args[0] === "show") return readFileSync(path.join(root, "stardust-access.yaml"), "utf8");
+    return "abc1234";
+  };
+  const lines: string[] = [];
+  const gw = createGateway({ root, branch: "main", log: (l) => lines.push(l), now: () => new Date(at), git });
+  const initialize = () =>
+    gw.handle(
+      new Request("http://gateway.test/mcp", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream", "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } } }),
+      }),
+    );
+  const first = await initialize();
+  assert.equal(first.status, 503, "never read the branch: no grant is trusted");
+  assert.match(await first.text(), /since it started/);
+  assert.match(lines.at(-1)!, /"branch not read"/);
+  reachable = true;
+  assert.equal((await initialize()).status, 200);
+  reachable = false;
+  at += 4 * 60_000;
+  assert.equal((await initialize()).status, 200, "for a few minutes, the grants read before");
+  at += 2 * 60_000;
+  const late = await initialize();
+  assert.equal(late.status, 503);
+  assert.match(await late.text(), /for 6 minutes/);
+});
+
+test("the gateway never holds the credentials that create or delete machines", () => {
+  const env: Record<string, string | undefined> = { STARDUST_CSI_TOKEN: "volumes", STARDUST_VULTR_SETUP_KEY: "x" };
+  for (const name of Object.values(DEPLOY_CREDENTIAL)) env[name] = "deploy";
+  const said = dropMachineCredentials(env);
+  assert.deepEqual(Object.keys(env), ["STARDUST_CSI_TOKEN"], "only what the clusters need stays");
+  assert.match(said ?? "", /DIGITALOCEAN_TOKEN.*STARDUST_VULTR_SETUP_KEY/);
+  assert.equal(dropMachineCredentials(env), undefined);
 });

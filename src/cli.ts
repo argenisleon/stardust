@@ -142,7 +142,8 @@ repository of the specs, committed like them:
              gateway must be someone else than who made it
   gateway    stardust gateway <checkout of the repository>: serve the MCP tools over HTTP to people with a
              token, only the ones their role allows. [--branch <branch to follow>] [--port 8787]
-             [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
+             [--host 127.0.0.1] [--access <grants file, from the root>] [--max-stale <minutes without
+             reading the branch before refusing every request, 5>]. Serve it behind HTTPS
 `;
 
 type LogValues = { app?: string; lines?: string; since?: string; errors?: boolean; grep?: string; previous?: boolean; source?: string };
@@ -377,6 +378,7 @@ async function main(): Promise<void> {
       host: { type: "string" },
       port: { type: "string" },
       access: { type: "string" },
+      "max-stale": { type: "string" },
       cluster: { type: "string" },
       off: { type: "boolean", default: false },
       detail: { type: "string" },
