@@ -164,3 +164,9 @@ test("bad options and an app without pods are said plainly", async () => {
   const none = await readLogs(async (args) => (args[1] === "pods" ? JSON.stringify({ items: [] }) : ""), spec, { app: "scheduler" });
   assert.match(none, /app 'scheduler' has no pods/);
 });
+
+test("parseLogLines drops the terminal colours some apps print", () => {
+  const esc = String.fromCharCode(27);
+  const raw = `2026-12-09T03:06:19.890Z ${esc}[32m[Nest] 1  - ${esc}[39m12/09/2026 ${esc}[32m    LOG${esc}[39m ${esc}[38;5;3m[NestApplication] ${esc}[39mstarted\n`;
+  assert.equal(parseLogLines(raw, "p")[0]!.text, "[Nest] 1  - 12/09/2026     LOG [NestApplication] started");
+});
