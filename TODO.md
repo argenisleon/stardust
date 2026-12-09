@@ -95,3 +95,7 @@ Lo que hace falta para llevar a stardust una app de producción como las de Seva
 
 - **El tráfico de un dominio raíz entre dos clústeres.** El DNS de los testigos solo sirve una subzona delegada, así que un dominio raíz solo puede ir con `traffic: cloudflare`, que no se ha probado (necesita Load Balancing de pago).
 - **IP de salida fija.** Las apps salen a internet por la IP de su nodo, que cambia con el autoscaler; una base de afuera (AWS RDS) solo se puede cerrar a los clústeres con una IP de salida que no cambie.
+
+## Lo que no ve `check` (2026-12-08)
+
+- **Un archivo de variables (`secrets:`) que no existe, o una app con `infisical:` cuyo proyecto no se puede leer.** `plan` dijo que nada fallaría y `apply` habría creado las máquinas para fallar en el paso que revisa las variables. Probar que cada archivo exista y se descifre, y que cada proyecto y entorno de Infisical se lea con las credenciales que usará el clúster, antes de planear.
