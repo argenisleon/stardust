@@ -500,16 +500,18 @@ export async function restoreDatabase(spec: Spec, config: BackupConfig, req: Res
 /**
  * Closes the database's current WAL file and waits until the bucket has it,
  * so that everything written until now can be recovered from there. Needed
- * after a backup of a database nobody writes to: the record that ends the
- * backup stays in a file PostgreSQL does not close on its own (archive_timeout
- * does not count it as activity), and a restore then never ends ("WAL ends
- * before end of online backup", seen on 2026-12-08).
+ * after a backup of a database nobody writes to: the backup is taken from a
+ * replica, and the WAL that ends it stays in a file of the primary that
+ * PostgreSQL does not close on its own (archive_timeout does not count it as
+ * activity), so a restore never ends ("WAL ends before end of online backup",
+ * seen on 2026-12-08).
  */
 export async function archiveNow(name: string, run: Kubectl, opts: Options = {}): Promise<string> {
   const { sleep = realSleep } = opts;
   const primary = (await run(["get", CLUSTERS, name, ...inDb, "-o", "jsonpath={.status.currentPrimary}"])).trim();
   const sql = (query: string) => run(["exec", primary, ...inDb, "-c", "postgres", "--", "psql", "-U", "postgres", "-tAc", query]).then((out) => out.trim());
-  const file = await sql("select pg_walfile_name(pg_switch_wal())");
+  // The file that ends right before where it stands now: the one just closed, or, with nothing written since the last switch, the one before.
+  const file = await sql("select pg_walfile_name(pg_switch_wal() - 1)");
   for (let i = 0; i < 60; i++) {
     // Names of the same timeline sort as their order.
     if ((await sql("select coalesce(last_archived_wal, '') from pg_stat_archiver")) >= file) return file;
