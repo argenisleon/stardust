@@ -350,12 +350,7 @@ server.registerTool(
   async ({ specFile, setDns }) => {
     const t = await targetAt(specFile);
     await loadCredentials(t.spec);
-    const { backupConfig } = await import("./backup.js");
-    const config = backupConfig();
-    if (!config) return fail(new Error("Reading the backups needs the STARDUST_BACKUP_ variables of the main cluster (the same bucket, keys and password): save them with credentials for this spec."));
-    const { pointDnsAtMain, readiness } = await import("./cold.js");
-    const dns = setDns ? ["", "DNS:", ...(await pointDnsAtMain(t.spec, t.baseDir))] : [];
-    return text([...(await readiness(t.spec, config, t.baseDir)).lines, ...dns].join("\n"));
+    return text((await (await import("./cold.js")).readinessReport(t.spec, t.baseDir, setDns)).text);
   },
 );
 

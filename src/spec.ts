@@ -385,7 +385,10 @@ function checkStandby(spec: Raw, ctx: Ctx): void {
   });
   if (standby.databases.length && !platform?.storage) issue(ctx, ["standby"], "the copies of the databases need platform.storage: true for their disks");
   if (standby.traffic && !hasDomain(spec)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
-  if (standby.cold && standby.traffic === "cloudflare") issue(ctx, ["standby", "traffic"], "a cold standby sends the visitors with the DNS of witnesses ({ witness: [...] }): Cloudflare's load balancer needs both clusters to exist");
+}
+
+function checkCold(spec: Raw, ctx: Ctx): void {
+  if (spec.standby?.cold && spec.standby.traffic === "cloudflare") issue(ctx, ["standby", "traffic"], "a cold standby sends the visitors with the DNS of witnesses ({ witness: [...] }): Cloudflare's load balancer needs both clusters to exist");
 }
 
 /** The PostgreSQL and MySQL databases of the platform: the ones a pair can share. */
@@ -417,7 +420,7 @@ function checkPools(spec: Raw, ctx: Ctx): void {
 }
 
 export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
-  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkPair, checkPools, checkCache]) check(spec, ctx);
+  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkCold, checkPair, checkPools, checkCache]) check(spec, ctx);
 });
 
 export type Spec = z.infer<typeof SpecSchema>;

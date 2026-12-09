@@ -444,13 +444,8 @@ async function main(): Promise<void> {
       break;
     }
     case "standby-ready": {
-      const { backupConfig } = await import("./backup.js");
-      const config = backupConfig();
-      if (!config) throw new SpecError("Reading the backups needs the STARDUST_BACKUP_ variables of the main cluster: the same bucket, keys and password.");
-      const { pointDnsAtMain, readiness } = await import("./cold.js");
-      const result = await readiness(spec, config, baseDir);
-      console.log(result.lines.join("\n"));
-      if (values["set-dns"]) console.log(["DNS:", ...(await pointDnsAtMain(spec, baseDir))].join("\n"));
+      const result = await (await import("./cold.js")).readinessReport(spec, baseDir, values["set-dns"]);
+      console.log(result.text);
       if (!result.ready) process.exitCode = 1;
       break;
     }

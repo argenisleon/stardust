@@ -497,7 +497,12 @@ async function rollOut(spec: Spec, run: Kubectl, opts: DeployOptions, { auth, im
     log(`Deleting ${withCertificates(stale).join(", ")}`);
     await run(["delete", ...withCertificates(stale), "-n", APPS.namespace, "--ignore-not-found"]);
   }
-  const following = await settle(spec, run);
+  return rolledOut(spec, await settle(spec, run));
+}
+
+/** What runs after a rollout, and what a standby keeps stopped. */
+function rolledOut(spec: Spec, following: string): string {
+  const apps = spec.apps ?? [];
   const stopped = standingBy(spec) ? apps.filter((a) => a.port === undefined) : [];
   // Seen on 2026-12-08: a standby listed its stopped worker as running, one line above saying it was stopped.
   const running = apps.filter((a) => !stopped.includes(a));

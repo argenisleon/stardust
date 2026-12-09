@@ -105,17 +105,8 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
     }]);
   }
   if (spec.platform) add("platform", of("access"), platformSteps(spec, run, { dir, log: opts.log, baseDir: opts.baseDir }));
-  if (spec.standby?.cold) add("activate", of("platform"), activateSteps(spec, { dir, run, opts }));
-  else if (spec.standby?.databases.length) {
-    // After the platform: it installs PostgreSQL too, on the same disks.
-    add("standby", of("platform"), [{
-      id: "standby", title: standbyTitle(spec.standby), needs: [],
-      run: async () => {
-        log("Following the databases of the main cluster");
-        return (await import("./standby.js")).standbyStep(spec, dir, run, opts);
-      },
-    }]);
-  }
+  // After the platform: it installs PostgreSQL too, on the same disks.
+  if (spec.standby) add(spec.standby.cold ? "activate" : "standby", of("platform"), standbySteps(spec, { dir, run, opts }));
   if (appsToApply(spec, previous)) {
     // What publishes them installs cert-manager again: never at once with the step that does.
     const certManager = of("platform").filter((id) => id === "cert-manager");
@@ -125,32 +116,51 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
     const needs = (s: Step) => (s.id === "ingress" ? [] : s.id === "apps-check" ? databases : s.needs.concat(databases));
     add("apps", certManager, appSteps(spec, run, opts).map((s) => ({ ...s, needs: needs(s) })));
   }
+  // Of a standby, once the apps answer here, the traffic may be sent to them.
+  add("traffic", spec.standby ? of("standby", "activate", "apps") : [], trafficSteps(spec, { dir, run, opts }));
+  return steps;
+}
+
+/** What a standby does after its platform: follow the main cluster's databases, or, cold, be activated. */
+function standbySteps(spec: Spec, ctx: ClusterContext): Step[] {
+  if (spec.standby!.cold) return activateSteps(spec, ctx);
+  if (!spec.standby!.databases.length) return [];
+  const { dir, run, opts } = ctx;
+  return [{
+    id: "standby", title: standbyTitle(spec.standby!), needs: [],
+    run: async () => {
+      opts.log?.("Following the databases of the main cluster");
+      return (await import("./standby.js")).standbyStep(spec, dir, run, opts);
+    },
+  }];
+}
+
+/** Who sends the visitors: to this activated cold standby only, to both clusters, or Cloudflare following the main one of a pair. */
+function trafficSteps(spec: Spec, { dir, opts }: ClusterContext): Step[] {
+  const baseDir = { baseDir: opts.baseDir };
   if (spec.standby?.cold) {
-    // Once the apps answer here: every visitor to this cluster, and none to the main one.
-    add("traffic", of("activate", "apps"), [{
+    return [{
       id: "traffic", title: spec.standby.traffic ? "Send every visitor of the domains here, on the DNS of the witnesses, and none to the main cluster" : "Say where to point the domains", needs: [],
       run: async () => {
-        log("Sending the visitors here");
-        return (await import("./cold.js")).sendTrafficStep(spec, dir, { baseDir: opts.baseDir });
+        opts.log?.("Sending the visitors here");
+        return (await import("./cold.js")).sendTrafficStep(spec, dir, baseDir);
       },
-    }]);
-  } else if (spec.standby?.traffic) {
-    // Once the apps answer here, the traffic may be sent to them.
-    add("traffic", of("standby", "apps"), [{
+    }];
+  }
+  if (spec.standby?.traffic) {
+    return [{
       id: "traffic", title: trafficTitle(spec.standby), needs: [],
       run: async () => {
-        log("Putting the traffic in front of both clusters");
-        return (await import("./standby.js")).trafficStep(spec, dir, { baseDir: opts.baseDir });
+        opts.log?.("Putting the traffic in front of both clusters");
+        return (await import("./standby.js")).trafficStep(spec, dir, baseDir);
       },
-    }]);
+    }];
   }
-  if (spec.pair?.traffic === "cloudflare" && !spec.standby) {
-    add("traffic", [], [{
-      id: "traffic", title: "Keep this cluster's address in Cloudflare's load balancer", needs: [],
-      run: async () => (await import("./standby.js")).followTrafficStep(spec, dir, { baseDir: opts.baseDir }),
-    }]);
-  }
-  return steps;
+  if (spec.pair?.traffic !== "cloudflare" || spec.standby) return [];
+  return [{
+    id: "traffic", title: "Keep this cluster's address in Cloudflare's load balancer", needs: [],
+    run: async () => (await import("./standby.js")).followTrafficStep(spec, dir, baseDir),
+  }];
 }
 
 /** Activating a cold standby (cold.ts): the main cluster stopped if it answers, then its databases restored here. */

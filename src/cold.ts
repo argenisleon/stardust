@@ -233,15 +233,31 @@ export async function readiness(spec: Spec, config: BackupConfig, baseDir: strin
   return { lines, ready };
 }
 
-async function newestBackup(db: Database, main: Spec, config: BackupConfig, now: Date, request?: typeof fetch): Promise<{ line: string; ok: boolean }> {
-  if (db.engine === "mysql") {
-    const { folder } = await import("./mysql.js");
-    const found = await age(config, `${folder(main.name)}/${db.name}/`, now, request);
-    const hourly = main.platform?.mysql.find((m) => m.name === db.name)?.backups === "hourly";
-    const stale = !found.at || now.getTime() - found.at.getTime() > (hourly ? 2 : 26) * 3_600_000;
-    const advice = hourly ? "" : " It is dumped once a day: an activation without the main cluster loses up to a day. With backups: hourly on it in the main cluster's spec, up to an hour.";
-    return { line: `MySQL '${db.name}': newest dump ${found.text}.${stale && found.at ? " Older than its schedule: check its backup job in the main cluster." : ""}${advice}`, ok: !!found.at && !stale };
-  }
+/** What standby_ready and standby-ready say: the backups, and with setDns the zone sent to the witnesses. */
+export async function readinessReport(spec: Spec, baseDir: string, setDns?: boolean): Promise<{ text: string; ready: boolean }> {
+  const { backupConfig } = await import("./backup.js");
+  const config = backupConfig();
+  if (!config) throw new SpecError("Reading the backups needs the STARDUST_BACKUP_ variables of the main cluster (the same bucket, keys and password): save them with credentials for this spec.");
+  const { lines, ready } = await readiness(spec, config, baseDir);
+  const dns = setDns ? ["", "DNS:", ...(await pointDnsAtMain(spec, baseDir))] : [];
+  return { text: [...lines, ...dns].join("\n"), ready };
+}
+
+const newestBackup = (db: Database, main: Spec, config: BackupConfig, now: Date, request?: typeof fetch) =>
+  (db.engine === "mysql" ? newestDump : newestChange)(db, main, config, now, request);
+
+/** MySQL: its newest dump, which is late when older than its schedule. */
+async function newestDump(db: Database, main: Spec, config: BackupConfig, now: Date, request?: typeof fetch): Promise<{ line: string; ok: boolean }> {
+  const { folder } = await import("./mysql.js");
+  const found = await age(config, `${folder(main.name)}/${db.name}/`, now, request);
+  const hourly = main.platform?.mysql.find((m) => m.name === db.name)?.backups === "hourly";
+  const stale = !found.at || now.getTime() - found.at.getTime() > (hourly ? 2 : 26) * 3_600_000;
+  const advice = hourly ? "" : " It is dumped once a day: an activation without the main cluster loses up to a day. With backups: hourly on it in the main cluster's spec, up to an hour.";
+  return { line: `MySQL '${db.name}': newest dump ${found.text}.${stale && found.at ? " Older than its schedule: check its backup job in the main cluster." : ""}${advice}`, ok: !!found.at && !stale };
+}
+
+/** PostgreSQL: the newest change its archive saved. */
+async function newestChange(db: Database, main: Spec, config: BackupConfig, now: Date, request?: typeof fetch): Promise<{ line: string; ok: boolean }> {
   const { listArchives } = await import("./postgres.js");
   const archive = (await listArchives(config, main.name, request ? { request } : {}).catch(() => [] as string[])).filter((a) => a.replace(/-\d{8}t\d{6}z$/, "") === db.name).at(-1);
   if (!archive) return { line: `PostgreSQL '${db.name}': no backups of it in the folder of '${main.name}'.`, ok: false };
