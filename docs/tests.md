@@ -124,6 +124,7 @@ When you finish a real test: write its section in the topic's document (steps, t
 
 | What | Where |
 |---|---|
+| `app_logs` / `stardust logs` against a real cluster: an app with several pods, one in CrashLoopBackOff read with `previous`, a MySQL, PostgreSQL and Redis, the deployer, the redaction on real Laravel and Node logs, and through the gateway with a `deployer` token (unit tests with a fake kubectl only) | [apps.md](apps.md#logs) |
 | `drift` against a real cluster: a firewall rule and a machine size changed in the panel, a resource deleted by hand, and an autoscaled pool (automated tests and a local OpenTofu only) | [user-flow.md](user-flow.md#what-changed-outside-stardust-drift) |
 | Several domains per app (`domains`) on a real cluster: the certificate with all the names, one that does not yet point at the cluster, adding and removing domains, copying the certificate to a standby and the traffic of all of them in a `failover` (tests only) | [apps.md](apps.md#several-domains) |
 | Google Cloud, API access policy: more than 10 addresses, changing `adminCidrs` on a running cluster, and a cluster with an agent older than 0.1.24 | [google-cloud.md](google-cloud.md#api-access-only-from-admincidrs-and-the-nodes) |

@@ -1139,6 +1139,29 @@ server.registerTool(
 );
 
 server.registerTool(
+  "app_logs",
+  {
+    title: "Logs of an app",
+    description: "Reads the recent logs of an app of a running cluster, live from its pods: every pod's lines merged in time order and labelled by pod, with values that look like secrets hidden as … (passwords, tokens, keys, Authorization headers, passwords in URLs, and the app's own secret values). It also says which pods restarted, how many times and their last exit reason (OOMKilled, Error with its code). app can also be a MySQL, PostgreSQL or Redis of the platform, or deployer (the stardust deployer that follows the images). Call it when an app fails (500s, CrashLoopBackOff, a deploy that does not become ready, a scheduled command that fails), after status, before guessing at the cause; after restarts, with previous: true for the logs before the crash. Only what the pods still have: a deleted pod, or a cluster that does not answer, has none. Changes nothing. Never paste secrets to the user even if one slipped through.",
+    inputSchema: {
+      specFile: specFileArg,
+      app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
+      lines: z.number().int().min(1).max(5000).optional().describe("Lines per container, from the newest. Default 200 (1000 with since)"),
+      since: z.string().optional().describe("Only this recent, such as 30s, 15m or 2h"),
+      errors: z.boolean().optional().describe("Only the lines that look like errors (ERROR, Exception, FATAL, panic, Traceback, level=error...) and the stack traces under them; heuristic, so read without it when it finds nothing"),
+      grep: z.string().optional().describe("Only the lines with this text, case-insensitive"),
+      previous: z.boolean().optional().describe("The logs of each container before its last restart, for an app that crashed"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, ...options }) => {
+    const { spec } = await specAt(specFile);
+    const { appLogs } = await import("./app-logs.js");
+    return text(await appLogs(spec, options));
+  },
+);
+
+server.registerTool(
   "power_on_plan",
   {
     title: "Power-on plan",
@@ -1311,7 +1334,7 @@ server.registerTool(
   "access_grant",
   {
     title: "Give someone a gateway token",
-    description: "Gives a person a token for the stardust gateway, with a role per cluster: viewer (plans, backups list, telemetry, reads only), deployer (also apps_apply and database_backup) or operator (also platform_apply, database_restore and monitor_apply). Creating or deleting machines, failover, credentials and the witness never go through the gateway. Writes the grant (a hash, never the token) to stardust-access.yaml and opens a page on this computer that shows the token once, for the user to hand over privately; the token never passes through the chat. Ask the user the person's name, the roles and how many days it should last before calling. Then tell them to commit and push stardust-access.yaml: the gateway reads it from its branch. To change someone's roles, access_revoke and grant again.",
+    description: "Gives a person a token for the stardust gateway, with a role per cluster: viewer (plans, backups list, telemetry, reads only), deployer (also app_logs, apps_apply and database_backup) or operator (also platform_apply, database_restore and monitor_apply). Creating or deleting machines, failover, credentials and the witness never go through the gateway. Writes the grant (a hash, never the token) to stardust-access.yaml and opens a page on this computer that shows the token once, for the user to hand over privately; the token never passes through the chat. Ask the user the person's name, the roles and how many days it should last before calling. Then tell them to commit and push stardust-access.yaml: the gateway reads it from its branch. To change someone's roles, access_revoke and grant again.",
     inputSchema: {
       accessFile: accessFileArg,
       name: z.string().describe("Who the token is for, such as ana or ana@example.com"),

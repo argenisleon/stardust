@@ -276,6 +276,7 @@ bun run mcp
 | `restore_state_plan` / `restore_state` | Recover the state from the copy on disk when the cluster does not answer, in two steps | **Yes** |
 | `drift` | What changed in the provider's account outside stardust since the last apply or rollout (a firewall rule, a machine size, a resource deleted by hand), with the attributes that differ. Changes nothing | No |
 | `status` | How the cluster is now: nodes (and whether the watcher marked a machine as off), apps and databases with their ready replicas, and the pods that are not well, with the reason. Ends with what to do when it recognizes the case: parts with an older stardust agent, volumes without a watcher, or a known provider failure | No |
+| `app_logs` | The recent logs of an app (or a database, Redis, or the deployer) live from its pods, merged in time order and labelled by pod, with secrets hidden; says which pods restarted and why; filters `since`, `errors`, `grep`, `previous` ([docs/apps.md](docs/apps.md#logs)). Changes nothing; `deployer` role through the gateway | No |
 | `power_on_plan` / `power_on` | Which cluster machines are off at the provider, and turn them on with that id | **Yes** (`power_on`) |
 | `backups_remove_plan` / `backups_remove` | After `destroy`: what is in the Spaces backups bucket, and delete it with its key, in two steps | **Yes** (`backups_remove`) |
 | `destroy_plan` | What destroying the cluster would delete, disks included, and what changes first in the Cloudflare load balancers if it has them in front, with an id valid for 15 minutes | No |

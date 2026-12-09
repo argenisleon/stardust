@@ -49,6 +49,8 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   monitor_plan: "viewer",
   telemetry_query: "viewer",
   status: "viewer",
+  // Logs carry what the app writes (users' data, and secrets its redaction may not recognize): whoever deploys the app, not every viewer.
+  app_logs: "deployer",
   power_on_plan: "local",
   drift: "local",
   power_on: "local",

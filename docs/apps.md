@@ -235,9 +235,31 @@ Put the commit tag in `image` (`ghcr.io/su-usuario/tienda:<commit>`) and run `ap
 
 The deployer is a pod with the stardust agent image. It can only read and change the deployments in `stardust-apps`; it cannot read secrets or touch the machines.
 
+## Logs
+
+`app_logs` (MCP) and `stardust logs <spec> --app <name>` (CLI) read the recent logs of an app live from its pods, through the same access to the cluster as `status`. They change nothing.
+
+```bash
+stardust logs stardust.yaml --app tienda --errors --since 15m
+stardust logs stardust.yaml --app tienda --previous     # before the last restart
+```
+
+What it shows:
+
+- **Every pod of the app**, each container's last 200 lines (1000 with `since`; `lines` changes it), merged in time order (UTC) and labelled by pod.
+- **Restarts:** which pods restarted, how many times, and the last exit (code, reason such as `OOMKilled`, and when). With restarts, `previous` (`--previous`) reads each container before its last restart, where the reason of a crash usually is.
+- **Filters:** `since` (`15m`, `2h`), `grep` (a text, case-insensitive), and `errors`, which keeps the lines that look like errors (`ERROR`, `FATAL`, `CRITICAL`, `Exception`, `…Error`, `panic:`, `Traceback`, `level=error`, `"level":"error"`, `[error]`, `PHP Fatal error`) and the stack traces under them. `errors` is a heuristic: an app that logs its errors with none of those words needs a read without it.
+- **Not only apps:** `app` can also be a MySQL, PostgreSQL or Redis of the [platform](platform.md) (namespace `databases`), or `deployer`, the piece that follows the images (why a new image is not deployed).
+
+**Secrets are hidden** before the lines leave: the values of the app's own secrets that look like secrets (names with `PASSWORD`, `SECRET`, `TOKEN`, `KEY`, `URL`…), and by their shape `password=`, `token=`, `secret=`, `…key=` in query strings, JSON, PHP arrays and env lines, `Authorization` and `Bearer`, cookies, URLs with `user:password@`, AWS keys, GitHub and Stripe tokens, JWTs and private keys. They become `…`. Filters apply after hiding, so `grep` cannot probe a hidden value. It is still a guess from the text: a secret in a shape none of these know passes. That is why, through the [gateway](remote-access.md), `app_logs` needs the `deployer` role, not `viewer`.
+
+**The answer is capped** at about 48,000 characters: it keeps the newest lines and says how many older ones were left out.
+
+**Limits:** only what the pods still have. Kubernetes keeps the current container's log and the one before its last restart; a pod that was deleted or replaced (a new version, a node that died), or a cluster whose API does not answer, has no logs here. Keeping logs outside the cluster, on the [witness](witness.md), is separate work. Only the containers of each pod, not its init containers.
+
 ## Limits
 
-- **No web panel:** logs are viewed with `kubectl -n stardust-apps logs deployment/tienda`.
+- **No web panel:** logs are read with [`app_logs` or `stardust logs`](#logs), only while the pods keep them.
 - **No disks or databases.** These are stateless apps; data goes elsewhere ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) or an external service).
 - **With 1 replica**, changing its node cuts the app off; `validate` warns about it.
 - **One port and one container per app.** Scheduled tasks go in a [background process](#background-processes) that launches them, not as a CronJob.

@@ -235,9 +235,31 @@ Ponga en `image` la etiqueta del commit (`ghcr.io/su-usuario/tienda:<commit>`) y
 
 El desplegador es un pod con la imagen del agente de stardust. Solo puede leer y cambiar los despliegues de `stardust-apps`; no puede leer secretos ni tocar las máquinas.
 
+## Logs
+
+`app_logs` (MCP) y `stardust logs <spec> --app <nombre>` (CLI) leen los logs recientes de una app en vivo desde sus pods, con el mismo acceso al clúster que `status`. No cambian nada.
+
+```bash
+stardust logs stardust.yaml --app tienda --errors --since 15m
+stardust logs stardust.yaml --app tienda --previous     # antes del último reinicio
+```
+
+Qué muestra:
+
+- **Todos los pods de la app**, las últimas 200 líneas de cada contenedor (1000 con `since`; `lines` lo cambia), mezcladas en orden de tiempo (UTC) y marcadas con su pod.
+- **Reinicios:** qué pods se reiniciaron, cuántas veces y la última salida (código, motivo como `OOMKilled`, y cuándo). Con reinicios, `previous` (`--previous`) lee cada contenedor antes de su último reinicio, que es donde suele estar el motivo de una caída.
+- **Filtros:** `since` (`15m`, `2h`), `grep` (un texto, sin distinguir mayúsculas) y `errors`, que deja las líneas que parecen errores (`ERROR`, `FATAL`, `CRITICAL`, `Exception`, `…Error`, `panic:`, `Traceback`, `level=error`, `"level":"error"`, `[error]`, `PHP Fatal error`) y las trazas que les siguen. `errors` es una heurística: una app que escribe sus errores sin ninguna de esas palabras necesita leerse sin él.
+- **No solo apps:** `app` puede ser también un MySQL, PostgreSQL o Redis de la [plataforma](platform.md) (espacio `databases`), o `deployer`, la pieza que sigue las imágenes (por qué no se despliega una imagen nueva).
+
+**Los secretos se ocultan** antes de que salgan las líneas: los valores de los secretos de la app que parecen secretos (nombres con `PASSWORD`, `SECRET`, `TOKEN`, `KEY`, `URL`…), y por su forma `password=`, `token=`, `secret=`, `…key=` en query strings, JSON, arrays de PHP y líneas de entorno, `Authorization` y `Bearer`, cookies, URLs con `usuario:contraseña@`, llaves de AWS, tokens de GitHub y Stripe, JWT y llaves privadas. Quedan como `…`. Los filtros se aplican después de ocultar, así que `grep` no sirve para adivinar un valor oculto. Sigue siendo una suposición a partir del texto: un secreto con una forma que ninguna de estas conoce pasa. Por eso, a través del [gateway](remote-access.md), `app_logs` pide el rol `deployer`, no `viewer`.
+
+**La respuesta tiene un tope** de unos 48.000 caracteres: guarda las líneas más nuevas y dice cuántas más viejas se dejaron fuera.
+
+**Límites:** solo lo que los pods aún tienen. Kubernetes guarda el log del contenedor actual y el del anterior a su último reinicio; un pod borrado o reemplazado (una versión nueva, un nodo que murió), o un clúster cuya API no responde, no tiene logs aquí. Guardar los logs fuera del clúster, en el [testigo](witness.md), es otro trabajo. Solo los contenedores de cada pod, no sus contenedores de inicio.
+
 ## Límites
 
-- **Sin panel web:** los logs se ven con `kubectl -n stardust-apps logs deployment/tienda`.
+- **Sin panel web:** los logs se leen con [`app_logs` o `stardust logs`](#logs), solo mientras los pods los guardan.
 - **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) o un servicio externo).
 - **Con 1 réplica**, cambiar su nodo corta la app; `validate` lo avisa.
 - **Un puerto y un contenedor por app.** Las tareas programadas van en un [proceso de fondo](#procesos-de-fondo) que las lanza, no como CronJob.

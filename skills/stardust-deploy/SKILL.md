@@ -164,10 +164,22 @@ When the user says a page does not load, an app errors or something is down, cal
 
 - **A node NOT READY and marked out of service by the node guard:** its machine is off (powered off in the panel, or the provider stopped it). With one node in its pool, the apps and databases on it wait in `Pending` until it is back; their disks keep the data. Call `power_on_plan`: it says which machines are off in the provider and returns an id. Show it, and with the user's yes call `power_on`; each machine boots from its disk as it was, its node rejoins in a minute or two and the guard takes the mark off. Call `status` two minutes later to confirm. Ask the user whether they powered it off on purpose before turning it on. Then suggest a second node in that pool if the outage matters.
 - **Pods in `Pending` with no node down:** the pools are full; offer `scale` or a bigger size (a rollout).
-- **CrashLoopBackOff of an app:** the app itself fails; its exit code is in the line. An image that does not pull says so (a wrong tag, or a private image without `STARDUST_REGISTRY_TOKEN`).
+- **CrashLoopBackOff of an app:** the app itself fails; its exit code is in the line. Read why with `app_logs` (below), with `previous: true`. An image that does not pull says so (a wrong tag, or a private image without `STARDUST_REGISTRY_TOKEN`).
 - **The Kubernetes API does not answer:** the control plane machines are off, or the address the user goes out with is no longer in `adminCidrs` (a new network): check the panel, then the address.
 
 - **`What to do:` at the end of `status`:** stardust recognised something it has seen before (pieces of the cluster running the agent of an older stardust, volumes without the node guard, a known fault of a provider). Tell the user each line and follow it before looking elsewhere; the commands it gives by hand need the user's yes.
+
+### Reading the logs of an app
+
+When an app fails (pages answering 500, CrashLoopBackOff, a deploy or `apps_apply` whose app does not become ready, a scheduled command or a queue worker that fails, an app that never says it started), call `app_logs` with the spec file and the app's name after `status`, and read the errors before guessing at the cause or changing anything. It reads the recent lines of every pod of the app live from the cluster, merged in time order and labelled by pod, and says which pods restarted, how many times and their last exit reason.
+
+- Start with `errors: true` to see only the lines that look like errors with their stack traces. It is a guess from the text: when it finds nothing, read again without it (some apps log errors without any of those words).
+- When it lists restarts, call it again with `previous: true`: the logs of the container before it crashed are where the reason is (an exception at boot, a missing variable, `OOMKilled` means it ran out of memory: offer more `memory` for the app).
+- Narrow with `since` (`"15m"`, `"2h"`) to when the user saw the failure, `grep` for a word (a route, a job name), or `lines` for more lines per pod.
+- `app` can also be a MySQL, PostgreSQL or Redis of the platform, or `deployer` (the piece that follows the images): use them when a database does not become ready or a new image is not deployed.
+- Tell the user in plain words what failed and where ("the home page fails because the `users` table does not exist: the migrations did not run"), quoting at most the line or two that show it. Values that look like secrets come back as `…`; if one still slipped through, never repeat it to the user.
+- It only has what the pods still keep: a pod that was deleted or replaced, or a cluster whose API does not answer, has no logs here. Then say so. `app_logs` is only for live logs: if a `telemetry_logs` tool is offered (logs kept on a witness), use that one for the past or when the cluster is down.
+- Through the gateway it needs the `deployer` role on that cluster.
 
 After a fix, call `status` again and tell the user what came back.
 

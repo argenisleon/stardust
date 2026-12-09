@@ -124,6 +124,7 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 
 | Qué | Dónde |
 |---|---|
+| `app_logs` / `stardust logs` contra un clúster real: una app con varios pods, uno en CrashLoopBackOff leído con `previous`, un MySQL, PostgreSQL y Redis, el desplegador, el ocultado de secretos en logs reales de Laravel y Node, y a través del gateway con un token `deployer` (solo pruebas unitarias con un kubectl falso) | [apps.md](apps.md#logs) |
 | `drift` contra un clúster real: una regla de firewall y un tamaño de máquina cambiados en el panel, un recurso borrado a mano, y un pool con autoescalado (solo pruebas automáticas y un OpenTofu local) | [user-flow.md](user-flow.md#lo-que-cambió-fuera-de-stardust-drift) |
 | Varios dominios por app (`domains`) en un clúster real: el certificado con todos los nombres, uno que aún no apunta al clúster, añadir y quitar dominios, la copia del certificado a un suplente y el tráfico de todos en un `failover` (solo tests) | [apps.md](apps.md#varios-dominios) |
 | Google Cloud, política de acceso de la API: más de 10 direcciones, cambiar `adminCidrs` en marcha, y un clúster con un agente anterior al 0.1.24 | [google-cloud.md](google-cloud.md#acceso-a-la-api-solo-desde-admincidrs-y-los-nodos) |

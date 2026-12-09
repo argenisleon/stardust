@@ -14,7 +14,7 @@ import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from
 
 /** Commands that only read the spec or local files: they never need the credentials. */
 const CREDENTIALS = new Set(["check", "credentials", "credentials-set", "credentials-unset"]);
-const READ_ONLY = new Set(["status", "deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
+const READ_ONLY = new Set(["status", "logs", "deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
@@ -68,6 +68,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
   status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
   drift      What changed in the provider's account outside stardust since the last apply (only reads)
+  logs       The recent logs of an app, live from its pods, merged in time order with secrets hidden, and
+             which pods restarted: --app <app, database, Redis or deployer> [--lines N] [--since 15m]
+             [--errors] [--grep <text>] [--previous] (only reads; docs/apps.md)
   power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
@@ -121,6 +124,15 @@ repository of the specs, committed like them:
              token, only the ones their role allows. [--branch <branch to follow>] [--port 8787]
              [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
 `;
+
+type LogValues = { app?: string; lines?: string; since?: string; errors?: boolean; grep?: string; previous?: boolean };
+
+async function logsCommand(spec: Spec, values: LogValues): Promise<string> {
+  if (!values.app) throw new SpecError("logs needs --app <name>: an app of the spec, a database or Redis of its platform, or deployer.");
+  const { appLogs } = await import("./app-logs.js");
+  const { app, since, grep } = values;
+  return appLogs(spec, { app, since, grep, errors: values.errors, previous: values.previous, lines: values.lines === undefined ? undefined : Number(values.lines) });
+}
 
 function check(spec: Spec): void {
   const findings = lint(spec);
@@ -267,6 +279,11 @@ async function main(): Promise<void> {
       remove: { type: "boolean", default: false },
       test: { type: "boolean", default: false },
       query: { type: "string" },
+      lines: { type: "string" },
+      since: { type: "string" },
+      errors: { type: "boolean", default: false },
+      grep: { type: "string" },
+      previous: { type: "boolean", default: false },
       open: { type: "boolean", default: false },
       fill: { type: "string" },
       at: { type: "string" },
@@ -424,6 +441,9 @@ async function main(): Promise<void> {
       break;
     case "drift":
       console.log(await (await import("./drift.js")).checkDrift(engine.workdir(spec)));
+      break;
+    case "logs":
+      console.log(await logsCommand(spec, values));
       break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);

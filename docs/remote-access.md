@@ -22,8 +22,10 @@ flowchart LR
 | Role | Tools |
 |---|---|
 | `viewer` | `gateway_info`, `catalog`, `validate`, `diagram`, `estimate`, `scale` (only calculates), `environment_diff`, `app_secrets` (names, never values), `apps_plan`, `platform_plan`, `database_backups`, `database_restore_plan`, `monitor_plan`, `telemetry_query` |
-| `deployer` | what `viewer` has, plus `apps_apply` and `database_backup` |
+| `deployer` | what `viewer` has, plus `app_logs`, `apps_apply` and `database_backup` |
 | `operator` | what `deployer` has, plus `platform_apply`, `database_restore` and `monitor_apply` |
+
+`app_logs` is not a `viewer`'s: logs carry what the app writes (its users' data, and secrets the redaction may not recognize), so they are for whoever deploys the app.
 
 These never go through the gateway, and are done only from the owner's computer:
 
