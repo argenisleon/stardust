@@ -22,7 +22,7 @@ Commands that only read the spec:
   validate   Check the spec and report risks
   env-new    Write the spec of another environment (test, production) from this one, in a folder of its own:
              --name <new cluster> --folder <its folder> [--infisical-env <environment of its tokens>]
-             [--domain <app>=<domain>[,<domain>...] ...]. Creates nothing in any provider (docs/ambientes.md)
+             [--domain <app>=<domain>[,<domain>...] ...]. Creates nothing in any provider (docs/environments.md)
   env-diff   Say how two environments differ: stardust env-diff <spec.yaml> <other spec.yaml>
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost
@@ -97,7 +97,7 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              clusters report to. Without options, save a plan and print its cost; --plan-id <id>
              creates or changes it (a plan that deletes the volume of the metrics, only with
              --delete-metrics); --test sends a test alert; --remove --yes deletes it.
-             With telemetry (docs/telemetria.md): --query <PromQL> reads the metrics; --open
+             With telemetry (docs/telemetry.md): --query <PromQL> reads the metrics; --open
              serves its Grafana on this computer
   cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
              the clusters that name it (cache: <file>) do not upload one each. Without options,
@@ -110,7 +110,7 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              add --run --rollout-id <id> to execute them (also needs kubectl).
              Options: --no-surge, --allow-control-plane-outage, --allow-disruption
 
-Team access through the gateway (docs/acceso-remoto.md); <file> is stardust-access.yaml at the root of the
+Team access through the gateway (docs/remote-access.md); <file> is stardust-access.yaml at the root of the
 repository of the specs, committed like them:
   access     list (default) | grant --name <who> --role <cluster>=<viewer|deployer|operator> ... [--days N]
              (* for every cluster; the token is printed once, only in a terminal) | revoke --name <who>

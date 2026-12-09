@@ -7,7 +7,7 @@ import { SpecError, type Spec } from "./spec.js";
 
 /**
  * Creates for a spec the Cloudflare credentials it needs, from one token that
- * may create tokens (docs/tokens.md, "Crear los de Cloudflare"): the token of
+ * may create tokens (docs/tokens.md, "Let stardust create the Cloudflare ones"): the token of
  * the monitor and the load balancer, and the R2 bucket of the backups with a
  * key limited to it. Only what is not set yet; never deletes a token.
  */

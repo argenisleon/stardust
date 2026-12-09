@@ -9,8 +9,8 @@ import { SpecError, type Spec } from "./spec.js";
 
 /**
  * Creates the Spaces bucket of the backups and a key limited to it, from one
- * DigitalOcean token with the Spaces scopes (docs/tokens.md, "Que stardust cree
- * la llave de Spaces"). The API cannot create a bucket, and a key limited to a
+ * DigitalOcean token with the Spaces scopes (docs/tokens.md, "Let stardust
+ * create the Spaces key"). The API cannot create a bucket, and a key limited to a
  * bucket cannot be made before the bucket exists ("invalid grant"), so a
  * temporary key with full access creates it through S3 and is always deleted.
  */

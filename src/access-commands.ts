@@ -1,7 +1,7 @@
 import { grantAccess, listAccess, parseRoles, revokeAccess, setSecondPerson } from "./access.js";
 import { SpecError } from "./spec.js";
 
-/** `stardust access` and `stardust gateway` (docs/acceso-remoto.md). */
+/** `stardust access` and `stardust gateway` (docs/remote-access.md). */
 
 type Values = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);

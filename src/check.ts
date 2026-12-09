@@ -12,7 +12,7 @@ import type { Witness } from "./witness/spec.js";
 
 /**
  * Tries each credential a spec needs against its provider, only reading, so
- * nothing is created and nothing costs money (docs/flujo-usuario.md). Says
+ * nothing is created and nothing costs money (docs/user-flow.md). Says
  * whether each is valid, which permissions it lacks and, where the provider
  * lets it be seen, which ones it has beyond what the spec needs.
  */

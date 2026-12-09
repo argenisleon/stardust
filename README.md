@@ -6,20 +6,20 @@ stardust turns a YAML file into your own Kubernetes cluster on Hetzner, Vultr, D
 
 It ships as an MCP server and two skills, so you design, deploy and operate all of it from an AI agent. The same engine is a CLI for people who prefer to type.
 
-> Detailed guides in [`docs/`](docs) are in Spanish for now; they are being translated.
+> Detailed guides are in [`docs/`](docs), and on the [documentation site](https://argenisleon.github.io/stardust/) in English and Spanish.
 
 ## Why stardust
 
 Setting up the infrastructure a large company has (autoscaling, databases replicated to another cloud, failover, monitoring from the outside, least-privilege credentials) usually takes weeks of an SRE's time, or locks you into one provider's managed services. stardust gives a small team that setup from a spec file:
 
 - **It survives losing a cloud.** A standby cluster in another provider keeps a synchronous copy of your PostgreSQL or MySQL databases and the same apps. `failover` promotes it in 1 to 3 minutes, with no confirmed write lost in the tests. With `pair`, neither spec says which cluster is the primary, so nothing has to be edited after a failover, and the old primary comes back as the new standby. ([standby](docs/standby.md))
-- **Something outside your clusters watches them.** A *witness*, a small machine in a third provider (about 6 USD a month), receives a heartbeat from every cluster, alerts you when one stops answering or a replica falls out of sync, serves the DNS that sends visitors to whichever cluster is alive, and stores your metrics. A cluster that dies does not take with it the metrics that explain why. ([witness](docs/witness.md), [telemetry](docs/telemetria.md))
+- **Something outside your clusters watches them.** A *witness*, a small machine in a third provider (about 6 USD a month), receives a heartbeat from every cluster, alerts you when one stops answering or a replica falls out of sync, serves the DNS that sends visitors to whichever cluster is alive, and stores your metrics. A cluster that dies does not take with it the metrics that explain why. ([witness](docs/witness.md), [telemetry](docs/telemetry.md))
 - **No managed services, no lock-in.** stardust only uses virtual machines, firewalls and load balancers. Kubernetes runs on [Talos Linux](https://www.talos.dev/), which you own. Databases, Redis and volumes run inside the cluster. The same spec works on any of the four providers, and the state lives in the cluster itself, not in a cloud bucket.
 - **It scales on its own without going offline.** Pods scale with HPA from the first deploy. Nodes scale between a `min` and a `max` with the official Cluster Autoscaler, without any provider autoscaling group, and the `max` is your spending cap. Bigger or smaller machines roll out one node at a time, without lowering capacity.
 - **Secure by default.** Each token gets only the permissions its job needs, measured in real tests and not guessed. Tokens are typed on a local page, never in the chat, and kept encrypted. App secrets are encrypted in the repository or read from Infisical. Database backups are encrypted, with point-in-time recovery for PostgreSQL. Talos has no SSH and no shell. The Kubernetes and Talos APIs only answer the addresses in `adminCidrs`.
 - **Your agent runs it, with guardrails.** Nothing touches the cloud without a reviewed plan and its monthly cost. Destructive actions take two steps with an id, plans expire, and `apply` refuses to restart running machines unless you say so. For a team, the gateway gives each person a role per cluster and can require that a different person applies a plan.
 - **Apps and environments included.** Declare your apps in the same file: GitHub Actions builds the image and the cluster deploys it (42 s from `git push` in the test). Staging and production are separate clusters, and `env-diff` tells you how they differ.
-- **Tested on real clouds, with numbers.** More than 100 tests on real accounts are written down with their results, and so is what has not been tested yet ([`docs/pruebas.md`](docs/pruebas.md)).
+- **Tested on real clouds, with numbers.** More than 100 tests on real accounts are written down with their results, and so is what has not been tested yet ([`docs/tests.md`](docs/tests.md)).
 
 ### Works with any agent that speaks MCP
 
@@ -27,7 +27,7 @@ The engine is a standard [MCP](https://modelcontextprotocol.io) server, so any M
 
 ## What has been tested
 
-On real cloud accounts ([full list](docs/pruebas.md)):
+On real cloud accounts ([full list](docs/tests.md)):
 
 | What | Result |
 |---|---|
@@ -54,7 +54,7 @@ stardust.yaml ──▶ validate ──▶ diagram + cost ──▶ plan ──�
 2. stardust maps them to each provider's machine types and generates the OpenTofu configuration.
 3. Scaling is a change to the YAML: `count` to scale out, `size` to scale up.
 4. Nothing changes in the cloud until `apply` or `rollout --run`, which only accept a plan that was already reviewed.
-5. A running cluster changes with `rollout`, which keeps it online. `apply` refuses a plan that changes running machines all at once, unless you pass `--allow-offline` ([what else it refuses](docs/flujo-usuario.md#lo-que-apply-se-niega-a-hacer)).
+5. A running cluster changes with `rollout`, which keeps it online. `apply` refuses a plan that changes running machines all at once, unless you pass `--allow-offline` ([what else it refuses](docs/user-flow.md#what-apply-refuses-to-do)).
 
 **One cluster per provider.** Each cluster lives in one provider and one region. To be on several providers you create one cluster in each (one spec file per cluster) and send traffic to them with DNS or a load balancer in front. Each cluster stays simpler, there is no cross-cloud latency inside a cluster, and the design stays compatible with Cluster API if stardust adopts it later.
 
@@ -86,7 +86,7 @@ The [witness](docs/witness.md) lives in a third provider because two clusters wa
 
 With `telemetry` in the witness spec, every cluster sends its metrics to the witness: CPU, memory, disk and network of each node, CPU, memory and restarts of each pod, volume usage, and PostgreSQL, MySQL and Redis. Apps that expose a `metrics` port are scraped too. It is all open source: `vmagent` collects in each cluster, [VictoriaMetrics](https://victoriametrics.com) stores in the witness, and [Grafana](https://grafana.com) shows it. The witness alerts when a node, volume, database or pod has problems.
 
-From the agent, `telemetry_query` runs PromQL and `telemetry_open` opens Grafana on your computer. See [`docs/telemetria.md`](docs/telemetria.md). The witness with telemetry runs on DigitalOcean for now.
+From the agent, `telemetry_query` runs PromQL and `telemetry_open` opens Grafana on your computer. See [`docs/telemetry.md`](docs/telemetry.md). The witness with telemetry runs on DigitalOcean for now.
 
 ## Scaling
 
@@ -148,7 +148,7 @@ No provider changes the CPU or RAM of a running machine, so each node restarts w
 | Vultr | CPU, RAM and disk | No: it only goes up. `scale` and `rollout` reject it before starting |
 | Google Cloud | CPU and RAM; the disk is separate (50 GB) | Yes, to any size |
 
-On Hetzner and DigitalOcean the disk does not grow when the size goes up, because a grown disk cannot shrink and you could not go back. App data goes on provider disks ([volumes](docs/volumenes.md)), not on the machine's. To go smaller on Vultr, or below the creation size, create a new pool of the smaller size, move the workloads and retire the old pool.
+On Hetzner and DigitalOcean the disk does not grow when the size goes up, because a grown disk cannot shrink and you could not go back. App data goes on provider disks ([volumes](docs/volumes.md)), not on the machine's. To go smaller on Vultr, or below the creation size, create a new pool of the smaller size, move the workloads and retire the old pool.
 
 ## Spec
 
@@ -175,14 +175,14 @@ Optional sections:
 
 | Section | What it does | Guide |
 |---|---|---|
-| `platform` | Volumes, PostgreSQL, MySQL and Redis inside the cluster, with encrypted backups, installed by the same `apply` | [plataforma.md](docs/plataforma.md) |
+| `platform` | Volumes, PostgreSQL, MySQL and Redis inside the cluster, with encrypted backups, installed by the same `apply` | [platform.md](docs/platform.md) |
 | `apps` | Your apps, with their domains (one or several), resources, replicas and secrets; the cluster deploys every new image GitHub Actions pushes | [apps.md](docs/apps.md) |
 | `standby` / `pair` | A standby cluster in another provider, and failover | [standby.md](docs/standby.md) |
-| `inbound` | More ports open on every node, each only to the addresses you list (used by cross-cluster replicas) | [postgresql.md](docs/postgresql.md#réplica-síncrona-en-otro-clúster) |
-| `credentials` | Which Infisical environment the cluster takes its tokens from | [ambientes.md](docs/ambientes.md) |
+| `inbound` | More ports open on every node, each only to the addresses you list (used by cross-cluster replicas) | [postgresql.md](docs/postgresql.md#synchronous-replica-in-another-cluster) |
+| `credentials` | Which Infisical environment the cluster takes its tokens from | [environments.md](docs/environments.md) |
 | `cache` | Boot from a Talos image kept in the account, and optionally a registry that caches container images | [cache.md](docs/cache.md) |
 
-**Staging and production:** each environment is a cluster with its spec in its own folder. `env-new` creates one from another and `env-diff` says how they differ. See [`docs/ambientes.md`](docs/ambientes.md).
+**Staging and production:** each environment is a cluster with its spec in its own folder. `env-new` creates one from another and `env-diff` says how they differ. See [`docs/environments.md`](docs/environments.md).
 
 | Size | Hetzner | Vultr | DigitalOcean | Google Cloud |
 |---|---|---|---|---|
@@ -238,12 +238,12 @@ bun run mcp
 | `requirements` | Tokens the spec needs, with only their permissions and where to create them | No |
 | `credentials` | Local page where the tokens are pasted; kept encrypted on your computer. With `showLink`, returns the link to show instead of asking the client to open the page (for a client that refuses to, like `claude -p`) | No |
 | `check` | Tests, read-only, everything the deploy needs: each token against its provider, that each app image exists, a `sshKeys` key (DigitalOcean) or the Talos image (Hetzner, Google Cloud), that the provider offers today in the region every machine size of the spec (the witness's too), and that OpenTofu and kubectl are installed | No |
-| `cloudflare_setup_plan` / `cloudflare_setup_apply` | With a Cloudflare token that creates tokens, creates the Cloudflare token and the R2 bucket with its key for backups, in two steps ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-de-cloudflare)) | **Yes** |
-| `spaces_setup_plan` / `spaces_setup_apply` | With a DigitalOcean Spaces token, creates the backups bucket in Spaces and a key limited to it, in two steps ([docs/tokens.md](docs/tokens.md#que-stardust-cree-la-llave-de-spaces)) | **Yes** |
-| `gcp_setup_plan` / `gcp_setup_apply` | With the person's `gcloud` session, prepares the Google Cloud project: creates it if missing, links billing, enables the APIs, uploads the Talos image, creates the autoscaler's custom role and the service accounts with only their roles and their keys, in two steps ([docs/tokens.md](docs/tokens.md#que-stardust-prepare-el-proyecto-de-google)) | **Yes** |
-| `vultr_setup_plan` / `vultr_setup_apply` | With a Vultr key that manages users, creates the deploy, autoscaling and disk users with only their permissions and their keys, keeps their *Access Control* (the node addresses after each `apply`) and adds to their policy what the spec asks for later, in two steps. With a witness spec on Vultr, creates its user and key ([docs/tokens.md](docs/tokens.md#que-stardust-cree-los-usuarios-de-vultr)) | **Yes** |
+| `cloudflare_setup_plan` / `cloudflare_setup_apply` | With a Cloudflare token that creates tokens, creates the Cloudflare token and the R2 bucket with its key for backups, in two steps ([docs/tokens.md](docs/tokens.md#let-stardust-create-the-cloudflare-ones)) | **Yes** |
+| `spaces_setup_plan` / `spaces_setup_apply` | With a DigitalOcean Spaces token, creates the backups bucket in Spaces and a key limited to it, in two steps ([docs/tokens.md](docs/tokens.md#let-stardust-create-the-spaces-key)) | **Yes** |
+| `gcp_setup_plan` / `gcp_setup_apply` | With the person's `gcloud` session, prepares the Google Cloud project: creates it if missing, links billing, enables the APIs, uploads the Talos image, creates the autoscaler's custom role and the service accounts with only their roles and their keys, in two steps ([docs/tokens.md](docs/tokens.md#let-stardust-prepare-the-google-project)) | **Yes** |
+| `vultr_setup_plan` / `vultr_setup_apply` | With a Vultr key that manages users, creates the deploy, autoscaling and disk users with only their permissions and their keys, keeps their *Access Control* (the node addresses after each `apply`) and adds to their policy what the spec asks for later, in two steps. With a witness spec on Vultr, creates its user and key ([docs/tokens.md](docs/tokens.md#let-stardust-create-the-vultr-users)) | **Yes** |
 | `app_secrets` | Names of each app's secret variables (never the values), from the encrypted file or from Infisical, and the ones missing according to a `.env.example` or another environment (`like`) | No |
-| `environment_new` | Writes the spec of another environment (production from staging) in its own folder, with its own domains (one or several per app), and says what is left to decide ([docs/ambientes.md](docs/ambientes.md)) | No |
+| `environment_new` | Writes the spec of another environment (production from staging) in its own folder, with its own domains (one or several per app), and says what is left to decide ([docs/environments.md](docs/environments.md)) | No |
 | `environment_diff` | How two environments differ: the spec, the names of their secret variables and what they share by mistake | No |
 | `apps_workflow` | The GitHub Actions workflow that builds an app's image and pushes it to ghcr.io, and where to save it | No |
 | `deploy_workflow` | The GitHub Actions workflow that plans every PR to the spec (plan and cost in a comment) and applies the reviewed plan; keeps the cluster access in Infisical ([docs/ci.md](docs/ci.md)) | Yes: writes to Infisical |
@@ -268,7 +268,7 @@ bun run mcp
 | `cache_remove_plan` / `cache_remove` | Delete the cache, in two steps; says which deployed clusters use it | **Yes** |
 | `witness_plan` / `witness_apply` | Create or change the witness in a third provider (Hetzner, Vultr, DigitalOcean or Google Cloud; with telemetry, all but Hetzner), with plan and cost. `witness_apply` refuses a plan that deletes the metrics volume, unless `deleteMetrics` | **Yes** |
 | `witness_test` | The witness sends a test alert | No |
-| `telemetry_query` | PromQL query over the metrics a witness with `telemetry` keeps ([docs/telemetria.md](docs/telemetria.md)); warns if the witness volume is almost full | No |
+| `telemetry_query` | PromQL query over the metrics a witness with `telemetry` keeps ([docs/telemetry.md](docs/telemetry.md)); warns if the witness volume is almost full | No |
 | `telemetry_open` | Serves the witness's Grafana on this computer and gives the address to open it, without a password | No |
 | `witness_remove_plan` / `witness_remove` | Delete the witness, in two steps | **Yes** |
 | `restore_state_plan` / `restore_state` | Recover the state from the copy on disk when the cluster does not answer, in two steps | **Yes** |
@@ -277,23 +277,23 @@ bun run mcp
 | `backups_remove_plan` / `backups_remove` | After `destroy`: what is in the Spaces backups bucket, and delete it with its key, in two steps | **Yes** (`backups_remove`) |
 | `destroy_plan` | What destroying the cluster would delete, disks included, and what changes first in the Cloudflare load balancers if it has them in front, with an id valid for 15 minutes | No |
 | `destroy` | Deletes the cluster with that id; with disks, you must say whether they stay or go. With `traffic: cloudflare`, first takes it out of the Cloudflare load balancers | **Yes** |
-| `access_list` | Who has a gateway token, with their role on each cluster and until when ([docs/acceso-remoto.md](docs/acceso-remoto.md)) | No |
+| `access_list` | Who has a gateway token, with their role on each cluster and until when ([docs/remote-access.md](docs/remote-access.md)) | No |
 | `access_grant` | Gives a person a gateway token with a role per cluster (`viewer`, `deployer`, `operator`): saves its hash in `stardust-access.yaml` and shows the token once on a local page | No (writes that file) |
 | `access_revoke` | Removes a person's token from `stardust-access.yaml`; it stops working when the gateway reads the branch | No (writes that file) |
 | `access_second_person` | Turns on (or off) for a cluster that whoever applies a plan through the gateway cannot be who made it | No (writes that file) |
 
-**Gateway for the team.** `stardust gateway <repository checkout> --branch main` serves these same tools over HTTP to whoever has a token, only those their role allows, plus `gateway_info` (who they are, their roles and the repository's specs). It keeps plan ids on disk, limits attempts with invalid tokens and can require that a different person applies the plan (`access_second_person`). Paths are the repository's, it deploys what is on the branch and never writes to it; creating or deleting machines, `failover`, credentials and the witness stay on the owner's computer only. See [docs/acceso-remoto.md](docs/acceso-remoto.md).
+**Gateway for the team.** `stardust gateway <repository checkout> --branch main` serves these same tools over HTTP to whoever has a token, only those their role allows, plus `gateway_info` (who they are, their roles and the repository's specs). It keeps plan ids on disk, limits attempts with invalid tokens and can require that a different person applies the plan (`access_second_person`). Paths are the repository's, it deploys what is on the branch and never writes to it; creating or deleting machines, `failover`, credentials and the witness stay on the owner's computer only. See [docs/remote-access.md](docs/remote-access.md).
 
-The two skills drive these tools. [`stardust-design`](skills/stardust-design/SKILL.md) guides the design (requirements, spec, diagram and cost), without credentials. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guides the deploy: it asks for tokens with only the permissions the spec needs, on a local page and never in the chat, checks them, plans, shows the cost and applies only with the user's approval (see [docs/flujo-usuario.md](docs/flujo-usuario.md); each token's permissions in [docs/tokens.md](docs/tokens.md)).
+The two skills drive these tools. [`stardust-design`](skills/stardust-design/SKILL.md) guides the design (requirements, spec, diagram and cost), without credentials. [`stardust-deploy`](skills/stardust-deploy/SKILL.md) guides the deploy: it asks for tokens with only the permissions the spec needs, on a local page and never in the chat, checks them, plans, shows the cost and applies only with the user's approval (see [docs/user-flow.md](docs/user-flow.md); each token's permissions in [docs/tokens.md](docs/tokens.md)).
 
 ## Before the first deploy
 
-There are step-by-step guides for a first test deploy, with scaling without going offline and deletion: [`docs/digitalocean.md`](docs/digitalocean.md) and [`docs/primer-despliegue.md`](docs/primer-despliegue.md) (Hetzner, not yet run on a real account).
+There are step-by-step guides for a first test deploy, with scaling without going offline and deletion: [`docs/digitalocean.md`](docs/digitalocean.md) and [`docs/first-deployment.md`](docs/first-deployment.md) (Hetzner, not yet run on a real account).
 
 - **OpenTofu** installed (or `STARDUST_TOFU` with the path to the binary).
 - **kubectl** installed for `rollout` and the in-cluster steps (or `STARDUST_KUBECTL`).
 - **Credentials:** `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, or `GOOGLE_CREDENTIALS` and `GOOGLE_PROJECT`, depending on the provider. `requirements` lists them with their permissions, and `credentials` keeps them encrypted.
-- **Passwords** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): typed on the `credentials` page, or taken from Infisical with the tokens if the folder is linked with `infisical init`; see [`docs/tokens.md`](docs/tokens.md#credenciales-en-infisical).
+- **Passwords** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): typed on the `credentials` page, or taken from Infisical with the tokens if the folder is linked with `infisical init`; see [`docs/tokens.md`](docs/tokens.md#credentials-in-infisical).
 - **Hetzner:** a Talos image uploaded as a snapshot labeled `os=talos`. Hetzner cannot import images from a URL; it can be uploaded with `hcloud-upload-image`.
 - **Google Cloud:** the Talos image uploaded once to the project (`gcp_setup` does it); see [`docs/google-cloud.md`](docs/google-cloud.md).
 - **DigitalOcean:** nothing but the token. DigitalOcean asks for an SSH key on custom images even though Talos does not use SSH: without `providers.digitalocean.sshKeys`, the cluster creates one nobody uses and `destroy` deletes it.

@@ -2,7 +2,7 @@ import type { Witness } from "./spec.js";
 import { alertRules } from "./alerts.js";
 
 /**
- * Telemetry on the witness (docs/telemetria.md): VictoriaMetrics keeps the
+ * Telemetry on the witness (docs/telemetry.md): VictoriaMetrics keeps the
  * metrics the clusters send, Grafana shows them. Both listen on the machine
  * alone; the witness's server (server.ts) is the only way in, on port 443,
  * with one key to send metrics and another to read them. Their data lives on

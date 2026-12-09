@@ -1,5 +1,5 @@
 /**
- * Alerts from the metrics the witness keeps (docs/telemetria.md): every
+ * Alerts from the metrics the witness keeps (docs/telemetry.md): every
  * minute its server asks its own VictoriaMetrics each rule, and tells by the
  * witness's channels (ntfy, email) what started and what is over. A rule must
  * hold some minutes in a row before it is told (two for most), so a spike says nothing.

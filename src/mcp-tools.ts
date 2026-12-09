@@ -1043,7 +1043,7 @@ server.registerTool(
   "telemetry_query",
   {
     title: "Telemetry query",
-    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetria.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Changes nothing. When the answer starts with a Warning that the witness's volume of metrics is nearly full, tell the user before the answer: recent data may be missing; a bigger disk in the witness spec fixes it.",
+    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetry.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Changes nothing. When the answer starts with a Warning that the witness's volume of metrics is nearly full, tell the user before the answer: recent data may be missing; a bigger disk in the witness spec fixes it.",
     inputSchema: { specFile: witnessFileArg, query: z.string().min(1).describe("A PromQL (MetricsQL) expression") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -1282,7 +1282,7 @@ server.registerTool(
   "access_list",
   {
     title: "Who may use the gateway",
-    description: "Lists the people who have a token for the stardust gateway (docs/acceso-remoto.md): their role on each cluster and until when the token works; never the tokens. It also says on which clusters a second person must apply. Reads only stardust-access.yaml. Call it before access_grant or access_revoke, or when the user asks who has access.",
+    description: "Lists the people who have a token for the stardust gateway (docs/remote-access.md): their role on each cluster and until when the token works; never the tokens. It also says on which clusters a second person must apply. Reads only stardust-access.yaml. Call it before access_grant or access_revoke, or when the user asks who has access.",
     inputSchema: { accessFile: accessFileArg },
     annotations: readOnly,
   },

@@ -10,7 +10,7 @@ import { SpecError, type Spec } from "./spec.js";
 import { telemetryKeys, type Witness } from "./witness/spec.js";
 
 /**
- * Telemetry of a cluster (docs/telemetria.md): what it runs to send its
+ * Telemetry of a cluster (docs/telemetry.md): what it runs to send its
  * metrics to a witness that keeps them (witness/telemetry.ts). vmagent
  * scrapes every 30 seconds node-exporter (CPU, memory, disk and network of
  * each node), the kubelets (CPU and memory of each container, use of each

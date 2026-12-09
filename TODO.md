@@ -1,105 +1,105 @@
-# Pendientes
+# To do
 
-Lo que falta hacer en stardust, fuera de las pruebas. Lo que todavía no se probó en una nube está en [docs/pruebas.md](docs/pruebas.md#sin-probar-todavía); cuando una prueba lo cubra, se quita de allí.
+What is left to do in stardust, apart from tests. What has not been tested on a cloud yet is in [docs/tests.md](docs/tests.md#not-tested-yet); when a test covers it, it is removed from there.
 
-Al terminar una tarea, se quita de aquí y se anota donde corresponda (la sección "Probado" del documento del tema, `docs/pruebas.md`).
+When a task is finished, it is removed from here and written down where it belongs (the "Tested" section of the topic's document, `docs/tests.md`).
 
-## Translate the docs to English
+## Needs something from a person
 
-The README is in English since 2026-12-08 and the rule in `AGENTS.md` says everything is. Still in Spanish: every file in `docs/` and this file. Each one gets translated when it is next changed; translating them all at once is pending, updating the links between them (their anchors are Spanish headings).
-
-## Necesitan algo de una persona
-
-| Tarea | Qué hace falta | Para qué |
+| Task | What is needed | What for |
 |---|---|---|
-| Probar `traffic: cloudflare` | Activar Load Balancing en la cuenta de Cloudflare (5 USD al mes) y un token con **Load Balancing: Monitors and Pools: Edit** y **Load Balancers: Edit** | Que los visitantes pasen solos a B, y que A vuelva a recibirlos tras la vuelta. Y que `destroy` de cada uno deje bien Cloudflare (solo al otro, o sin balanceador y sin pools), que el renombrado de los pools viejos y la consulta de salud de los pools funcionen con la API real, y que el token no necesite más permisos para borrar. |
-| Borrar los tokens de prueba de DigitalOcean | Hacerlo en el panel | Ya no se usan: el autoscaler viejo, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, y `stardust-pruebas-v3` si ya no hace falta. |
-| Un solo llamador de la API de Vultr, con sus dos reintentos (límite de peticiones y dirección no autorizada) en todas las llamadas | Aprobar una imagen nueva del agente y, mejor, una prueba real en Vultr: `vultr-setup.ts`, `vultr-iso.ts` y `storage.ts` también corren dentro del clúster. Lo mismo para pasar `firewalls.ts` y `storage.ts` a `digitalocean-api.ts`, que ya usan las llamadas a DigitalOcean hechas desde el computador | Hoy cada reintento existe en un solo archivo, y las demás llamadas a Vultr fallan donde ese reintenta |
+| Test `traffic: cloudflare` | Turn on Load Balancing in the Cloudflare account (5 USD per month) and a token with **Load Balancing: Monitors and Pools: Edit** and **Load Balancers: Edit** | So visitors move to B by themselves, and A gets them again after the return. And so that `destroy` of each one leaves Cloudflare in good shape (only the other one, or no load balancer and no pools), that renaming the old pools and querying the pools' health work with the real API, and that the token needs no more permissions to delete. |
+| Delete the DigitalOcean test tokens | Do it in the panel | They are no longer used: the old autoscaler, `autoscaler-2`, `autoscaler-3`, `despliegue`, `volumenes`, `despliegue-lb`, `autoscaler-lb`, `testigo-telemetria`, and `stardust-pruebas-v3` if it is no longer needed. |
+| A single Vultr API caller, with its two retries (rate limit and unauthorized address) on all calls | Approve a new agent image and, better, a real test on Vultr: `vultr-setup.ts`, `vultr-iso.ts` and `storage.ts` also run inside the cluster. The same to move `firewalls.ts` and `storage.ts` to `digitalocean-api.ts`, which the DigitalOcean calls made from the computer already use | Today each retry exists in a single file, and the other calls to Vultr fail where that one retries |
 
-## Resiliencia entre nubes: del failover manual al automático
+## Resilience across clouds: from manual to automatic failover
 
-Plan acordado el 2026-12-08, en este orden; cada paso se apoya en el anterior y lleva su prueba real en dos nubes antes de darse por probado.
+Plan agreed on 2026-12-08, in this order; each step builds on the previous one and has its real test on two clouds before it is considered tested.
 
-1. **El papel fuera del archivo (`pair`).** Hecho y [probado en DigitalOcean](docs/standby.md#prueba-de-la-pareja) el 2026-12-08: los dos specs llevan `pair`, el papel se lee de los clústeres y cada uno abre solo el puerto de sus bases al otro. Falta: probarlo entre dos nubes y con `traffic` (en [docs/pruebas.md](docs/pruebas.md#sin-probar-todavía)); y bajar de cuatro a tres las rondas de `plan` y `apply` para crear la pareja, haciendo que el `apply` del segundo espere a que el primero abra su firewall.
-2. **Aprobar el failover desde el aviso.** Que el mensaje de ntfy traiga el plan resumido y un enlace para aprobar, y el agente dentro del suplente lo ejecute. Hoy `failover` solo se puede desde la computadora del dueño (`local` en `src/access.ts`). Necesita imagen nueva del agente.
-3. **Que el principal se detenga solo** cuando no puede renovar su permiso con el testigo (un permiso con vencimiento): para sus apps y deja las bases en solo lectura. Una sola autoridad da el permiso (un testigo); el segundo testigo solo sirve DNS. Antes hay que medir qué hace hoy cada base cuando el suplente no responde: MySQL sigue sola a los 5 s (`src/mysql-sync.ts`); PostgreSQL, sin comprobar.
-4. **Failover automático, opcional** y apagado por defecto: lo mismo que el paso 2, pero aprueba el testigo. Decidirlo con la experiencia de uso de los pasos 1 a 3. Cuatro pruebas: el principal apagado, aislado solo del suplente, aislado solo del testigo, y el testigo caído.
-5. **Suplente más barato.** Mínimo: el suplente solo con las réplicas y sus grupos de apps en el mínimo, que crecen con el autoscaler (casi solo probar y documentar). En frío: una orden que despliega en otra nube, restaura la última copia y mueve el DNS, con un simulacro mensual automático.
+1. **The role outside the file (`pair`).** Done and [tested on DigitalOcean](docs/standby.md#test-of-the-pair) on 2026-12-08: both specs carry `pair`, the role is read from the clusters and each one opens its databases' port to the other by itself. Missing: testing it between two clouds and with `traffic` (in [docs/tests.md](docs/tests.md#not-tested-yet)); and going from four to three rounds of `plan` and `apply` to create the pair, by making the second one's `apply` wait for the first to open its firewall.
+2. **Approve the failover from the alert.** That the ntfy message brings the summarized plan and a link to approve, and the agent inside the standby runs it. Today `failover` can only be done from the owner's computer (`local` in `src/access.ts`). Needs a new agent image.
+3. **That the primary stops by itself** when it cannot renew its permission with the witness (a permission with an expiry): it stops its apps and leaves the databases read-only. A single authority gives the permission (one witness); the second witness only serves DNS. First we need to measure what each database does today when the standby does not respond: MySQL carries on alone after 5 s (`src/mysql-sync.ts`); PostgreSQL, unchecked.
+4. **Automatic failover, optional** and off by default: the same as step 2, but the witness approves. Decide it with the experience of using steps 1 to 3. Four tests: the primary powered off, isolated only from the standby, isolated only from the witness, and the witness down.
+5. **A cheaper standby.** Minimum: the standby with only the replicas and their app groups at the minimum, which grow with the autoscaler (almost only testing and documenting). Cold: a command that deploys on another cloud, restores the last backup and moves the DNS, with an automatic monthly drill.
 
-## Gateway del equipo (fase 2 y siguientes)
+## Team gateway (phase 2 and later)
 
-La fase 1 está hecha ([docs/acceso-remoto.md](docs/acceso-remoto.md)): tokens con rol por clúster, herramientas filtradas, registro y la rama como fuente de verdad. También: ids de plan guardados en disco, límite de intentos, apply con dos personas y `env changes` en `apps_plan`. Falta:
+Phase 1 is done ([docs/remote-access.md](docs/remote-access.md)): tokens with a role per cluster, filtered tools, a log and the branch as the source of truth. Also: plan ids stored on disk, an attempt limit, apply with two people and `env changes` in `apps_plan`. Missing:
 
-- **Instalarlo dentro del clúster** desde `platform` (Deployment, Ingress con TLS, ServiceAccount con RBAC limitado, token de nube calculado por `requirements`), en vez de en una máquina aparte. Haría falta una imagen con `kubectl` y una etiqueta `vX.Y.Z` nueva.
-- **OAuth 2.1** (el de la especificación de MCP) con GitHub o Google, para entrar sin pegar tokens y para usarlo desde claude.ai.
-- **`rollout` por el gateway**, leyendo el spec de la rama en vez del texto que manda el agente.
-- **Probar con un clúster real** lo hecho después de la fase 1 (solo tiene tests): ids de plan tras un reinicio, límite de intentos detrás de Caddy, dos personas en `shop-prod` y `env changes` en `apps_plan`. Cabe en la próxima prueba del gateway.
+- **Install it inside the cluster** from `platform` (Deployment, Ingress with TLS, ServiceAccount with limited RBAC, a cloud token calculated by `requirements`), instead of on a separate machine. It would need an image with `kubectl` and a new `vX.Y.Z` tag.
+- **OAuth 2.1** (the one from the MCP specification) with GitHub or Google, to sign in without pasting tokens and to use it from claude.ai.
+- **`rollout` through the gateway**, reading the spec from the branch instead of the text the agent sends.
+- **Test with a real cluster** what was done after phase 1 (it only has tests): plan ids after a restart, attempt limit behind Caddy, two people on `shop-prod` and `env changes` in `apps_plan`. It fits in the next gateway test.
 
-## Lo que encontró la prueba con un usuario nuevo (2026-12-08)
+## What the new-user test found (2026-12-08)
 
-Ver [docs/flujo-usuario.md](docs/flujo-usuario.md#prueba-con-un-usuario-nuevo-8-de-diciembre-de-2026).
+See [docs/user-flow.md](docs/user-flow.md#test-with-a-new-user-december-8-2026).
 
-- **Quitar el bucket de R2 de los backups y su token** (`cloudflare_setup` los crea): `backups_remove` hoy solo borra el de Spaces.
-- **Disco para las apps** (WordPress, cualquier app que guarde archivos): hoy no tienen, y lo que escriben se pierde al reiniciar. Decidir entre un disco por app (una sola réplica, o un disco compartido que DigitalOcean y Vultr no dan), o documentar el bucket de objetos como la forma de stardust.
-- **La telemetría por defecto** ya no exige DigitalOcean: el testigo de métricas puede ir en DigitalOcean, Vultr o Google Cloud, y el skill lo pone por omisión en uno que no usa ningún clúster. Sigue pidiendo una cuenta en una tercera nube: decidir si el skill pregunta primero cuando la persona no la tiene, o si acepta la nube del clúster avisando que una caída de esa nube se lleva a la vez las métricas y los avisos.
-- **Repetir la prueba en Vultr** cuando la cuenta vuelva a dejar crear usuarios, hasta el despliegue.
+- **Remove the R2 bucket of the backups and its token** (`cloudflare_setup` creates them): `backups_remove` today only deletes the Spaces one.
+- **A disk for apps** (WordPress, any app that stores files): today they have none, and what they write is lost on restart. Decide between a disk per app (a single replica, or a shared disk, which DigitalOcean and Vultr do not offer), or documenting the object bucket as stardust's way.
+- **Telemetry by default** no longer requires DigitalOcean: the metrics witness can go on DigitalOcean, Vultr or Google Cloud, and the skill puts it by default on one that no cluster uses. It still asks for an account on a third cloud: decide whether the skill asks first when the person does not have one, or whether it accepts the cluster's cloud while warning that an outage of that cloud takes down the metrics and the alerts at the same time.
+- **Repeat the test on Vultr** when the account lets users be created again, up to the deployment.
 
-## Decisiones abiertas
+## Open decisions
 
-Hoy funcionan con un valor por defecto; cambiar si hace falta.
-
-
-Decidido el 2026-12-07: los tokens y las contraseñas viven en Infisical Cloud y stardust los toma al arrancar (`docs/tokens.md`, "Credenciales en Infisical"), en vez del llavero del sistema.
-
-## Tiempo de despliegue
-
-`apply` hace lo de dentro del clúster como pasos con dependencias, varios a la vez desde el 2026-12-08 (`src/steps.ts`, `src/cluster-steps.ts`; [plataforma.md](docs/plataforma.md#los-pasos-de-apply)): de 8 min 20 s a 3 min 52 s.
-
-Medido en DigitalOcean el 2026-12-07 ([tiempos por paso](docs/plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026)): 16 min 31 s, de los que 8 min 11 s son las máquinas y 8 min 20 s lo de dentro. Por lo que ahorra cada cosa:
-
-- **Hecho en DigitalOcean: la cache** ([cache.md](docs/cache.md)) guarda la imagen de Talos en la cuenta; con ella el mismo `apply` tardó 7 min 45 s. Falta de la cache:
-  - **Hecho: el registro** de las imágenes de contenedores ([cache.md](docs/cache.md#el-registro)), con autoescalado, llenado (`cache --fill`) y la comprobación de que responde antes de cada plan. El disco lleno lo vigila la propia máquina, que para el registro al 90 %.
-  - **Nada borra imágenes viejas del registro:** cuando el disco se llena hay que ampliarlo. Ver si conviene borrar lo que lleva más tiempo sin pedirse.
-  - **Los nodos esperan minutos a un registro caído.** `plan` ya lo avisa; ver si Talos deja acortar esa espera en la configuración de los espejos.
-  - **Llenar el registro antes del primer despliegue:** `cache --fill` lo llena con lo que tienen los nodos de un clúster que ya corre; para uno que aún no existe haría falta la lista de imágenes de un spec, que hoy stardust no tiene en un solo sitio.
-  - **El agente de stardust pesa 157 MB** y se baja en 2 nodos (11 s cada uno): ver si la imagen puede ser más pequeña.
-  - **Los manifiestos** de cert-manager, CloudNativePG y el plugin, guardados en la cache en vez de leerlos de GitHub en cada `apply`.
-  - **Otras nubes:** en Vultr es una ISO y en Google Cloud la imagen ya se sube una vez por fuera.
-- **El balanceador:** medido el 2026-12-08, OpenTofu lo espera 1 min 40 s, y los nodos quedan arrancados (`bootstrap`) unos 35 s después de crearse. No esperarlo ahorraría como mucho 1 minuto, y solo con balanceador, a cambio de partir el `apply` de OpenTofu en dos (`-exclude`) con el estado a medio mover al clúster. Por ahora no compensa; el camino más largo es PostgreSQL (3 min 32 s).
-- **PostgreSQL más corto:** casi todo es crear la base con sus 2 instancias. No esperar su primera copia completa se probó el 2026-12-08 y se descartó: la copia de una base nueva tardó 11 s (el `apply` bajó solo 16 s), no compensa dejarla sin copia restaurable.
-- **Sin decidir:** crear varias bases a la vez (sin probar: varios discos pedidos al proveedor al mismo tiempo en un clúster recién creado).
-- **Vultr:** las máquinas tardan 4 min 41 s contra 1 min 50 s en DigitalOcean; una imagen de Talos ya instalada evitaría arrancar desde la ISO y reiniciar. En Google Cloud, con 3 nodos de control, `apply` ya no espera al balanceador de la API (de 5 min 49 s a 3 min 22 s); queda la creación del servicio *backend* del balanceador (1 min 24 s a 1 min 54 s), que solo empieza tras las máquinas.
-
-## Menos pasos en los paneles
-
-`cloudflare_setup` ya crea el token de Cloudflare y la llave de R2, `spaces_setup` el bucket de Spaces y su llave, y `vultr_setup` los usuarios y llaves de Vultr (también el del testigo), cada uno desde una credencial de instalación (`docs/tokens.md`). Lo siguiente que las APIs permiten:
+Today they work with a default value; change if needed.
 
 
-Los tokens de DigitalOcean y de Hetzner no se pueden crear por API: siguen en el panel.
+Decided on 2026-12-07: tokens and passwords live in Infisical Cloud and stardust takes them at startup (`docs/tokens.md`, "Credentials in Infisical"), instead of the system keychain.
 
-## Google Cloud, tras la primera prueba (2026-12-07)
+## Deployment time
 
-- **`gcp_setup` para el testigo:** hoy solo toma el spec de un clúster, así que el proyecto, la API de Compute Engine y la cuenta de servicio del testigo en Google Cloud (`provider: gcp`, con los tres roles de `requirements`) se hacen a mano. Que tome también el spec de un testigo, como `vultr_setup`.
+`apply` does what is inside the cluster as steps with dependencies, several at a time since 2026-12-08 (`src/steps.ts`, `src/cluster-steps.ts`; [platform.md](docs/platform.md#the-steps-of-apply)): from 8 min 20 s to 3 min 52 s.
 
-- **`gcp_setup` en un proyecto nuevo:** crear el proyecto y enlazar la facturación no se probó en real: la cuenta de `gcloud` de las pruebas no tiene *Billing Account User* en ninguna cuenta de facturación (el plan lo detecta y lo explica). Para probarlo, quien administra la facturación de `stardust-pruebas` le da ese rol, y se repite con un proyecto nuevo, que se borra al terminar.
+Measured on DigitalOcean on 2026-12-07 ([times per step](docs/platform.md#tested-on-digitalocean-on-december-7-2026)): 16 min 31 s, of which 8 min 11 s are the machines and 8 min 20 s what is inside. By how much each thing saves:
 
-- **Borrar lo de la prueba** cuando no haga falta: el proyecto `stardust-pruebas` (con la imagen `talos-v1-14-7`, el rol a medida `stardustFirewallRules` y las cuentas `stardust-deploy`, `stardust-autoscaler` y `stardust-volumes`, sin claves desde el 8 de diciembre). La cuenta personal con la que se enlazó la facturación tiene en él el rol *Billing Project Manager*.
+- **Done on DigitalOcean: the cache** ([cache.md](docs/cache.md)) keeps the Talos image in the account; with it the same `apply` took 7 min 45 s. Missing from the cache:
+  - **Done: the registry** of container images ([cache.md](docs/cache.md#the-registry)), with autoscaling, filling (`cache --fill`) and the check that it responds before each plan. The full disk is watched by the machine itself, which stops the registry at 90 %.
+  - **Nothing deletes old images from the registry:** when the disk fills up it has to be expanded. See whether it is worth deleting what has gone longest without being requested.
+  - **Nodes wait minutes for a down registry.** `plan` already warns about it; see whether Talos lets that wait be shortened in the mirrors configuration.
+  - **Filling the registry before the first deployment:** `cache --fill` fills it with what the nodes of an already running cluster have; for one that does not exist yet, the list of images of a spec would be needed, which today stardust does not have in a single place.
+  - **The stardust agent weighs 157 MB** and is downloaded on 2 nodes (11 s each): see whether the image can be smaller.
+  - **The manifests** of cert-manager, CloudNativePG and the plugin, kept in the cache instead of reading them from GitHub on every `apply`.
+  - **Other clouds:** on Vultr it is an ISO and on Google Cloud the image is already uploaded once from outside.
+- **The load balancer:** measured on 2026-12-08, OpenTofu waits for it 1 min 40 s, and the nodes are started (`bootstrap`) about 35 s after being created. Not waiting for it would save at most 1 minute, and only with a load balancer, in exchange for splitting OpenTofu's `apply` in two (`-exclude`) with the state half moved to the cluster. For now it is not worth it; the longest path is PostgreSQL (3 min 32 s).
+- **Shorter PostgreSQL:** almost all of it is creating the database with its 2 instances. Not waiting for its first full backup was tested on 2026-12-08 and discarded: the backup of a new database took 11 s (the `apply` dropped only 16 s), it is not worth leaving it without a restorable backup.
+- **Undecided:** creating several databases at once (untested: several disks requested from the provider at the same time in a freshly created cluster).
+- **Vultr:** the machines take 4 min 41 s against 1 min 50 s on DigitalOcean; an already installed Talos image would avoid booting from the ISO and rebooting. On Google Cloud, with 3 control plane nodes, `apply` no longer waits for the API load balancer (from 5 min 49 s to 3 min 22 s); what remains is creating the load balancer's *backend* service (1 min 24 s to 1 min 54 s), which only starts after the machines.
+
+## Fewer steps in the panels
+
+`cloudflare_setup` already creates the Cloudflare token and the R2 key, `spaces_setup` the Spaces bucket and its key, and `vultr_setup` the Vultr users and keys (also the witness's), each from an install credential (`docs/tokens.md`). The next thing the APIs allow:
 
 
-## Para equipos
+DigitalOcean and Hetzner tokens cannot be created through the API: they stay in the panel.
 
-- **Suplente entre dos nubes, lo que falta:** solo `traffic: cloudflare` (ver arriba). Con PostgreSQL, MySQL, apps, el DNS y los avisos de un testigo, `failover` y la vuelta ya está probado.
-- **Vultr, apagados bruscos** (`docs/vultr.md`, "Alta disponibilidad, discos HDD y `rollout`"): (1) una imagen queda corrupta en el nodo tras un apagado o reinicio brusco y sus contenedores caen con código 139. Los nodos llevan ya `image_pull_with_sync_fs`, pero **no está demostrado que lo evite**: no se reprodujo en `ewr` ni en `mia`, con `halt`, con la ISO desconectada ni con `reboot` durante la descarga, ni con la opción ni sin ella. Falta reproducirlo (lo no probado: las imágenes de Talos justo tras instalar, un clúster de 3 nodos de control con discos, y el controlador de discos arrancando durante el reinicio), y detectar el caso (un contenedor de stardust que cae con 139 varias veces) para volver a descargar la imagen (`talosctl image remove`) o decir cómo.
-- **Usuarios de `vultr_setup`:** los tres probados en clústeres reales el 2026-12-07: despliegue y discos (`docs/standby.md`), y el autoscaler creciendo y encogiéndose (`docs/tokens.md`). Queda por borrar a mano en Vultr la llave `csi` y el usuario `stardust-pruebas` con su política `stardust-pruebas-k8s`, si ya no se usan.
-- **Ambientes aislados en DigitalOcean:** un token vale para toda la cuenta, así que el de prueba puede tocar producción. Decidir si se recomienda un equipo de DigitalOcean por ambiente y cómo lo comprobaría `check`.
+## Google Cloud, after the first test (2026-12-07)
 
-## Para apps que hoy corren en un PaaS
+- **`gcp_setup` for the witness:** today it only takes a cluster's spec, so the project, the Compute Engine API and the witness's service account on Google Cloud (`provider: gcp`, with the three roles of `requirements`) are done by hand. Make it also take a witness spec, like `vultr_setup`.
 
-Lo que hace falta para llevar a stardust una app de producción como las de Sevalla o Heroku:
+- **`gcp_setup` in a new project:** creating the project and linking billing was not tested for real: the test `gcloud` account does not have *Billing Account User* on any billing account (the plan detects it and explains it). To test it, whoever manages the billing of `stardust-pruebas` gives it that role, and it is repeated with a new project, which is deleted when finished.
 
-- **El tráfico de un dominio raíz entre dos clústeres.** El DNS de los testigos solo sirve una subzona delegada, así que un dominio raíz solo puede ir con `traffic: cloudflare`, que no se ha probado (necesita Load Balancing de pago).
-- **IP de salida fija.** Las apps salen a internet por la IP de su nodo, que cambia con el autoscaler; una base de afuera (AWS RDS) solo se puede cerrar a los clústeres con una IP de salida que no cambie.
+- **Delete what was left from the test** when it is no longer needed: the project `stardust-pruebas` (with the image `talos-v1-14-7`, the custom role `stardustFirewallRules` and the accounts `stardust-deploy`, `stardust-autoscaler` and `stardust-volumes`, without keys since December 8). The personal account billing was linked with has the *Billing Project Manager* role on it.
 
-## Lo que no ve `check` (2026-12-08)
 
-- **Un archivo de variables (`secrets:`) que no existe, o una app con `infisical:` cuyo proyecto no se puede leer.** `plan` dijo que nada fallaría y `apply` habría creado las máquinas para fallar en el paso que revisa las variables. Probar que cada archivo exista y se descifre, y que cada proyecto y entorno de Infisical se lea con las credenciales que usará el clúster, antes de planear.
+## For teams
+
+- **Standby across two clouds, what is missing:** only `traffic: cloudflare` (see above). With PostgreSQL, MySQL, apps, DNS and a witness's alerts, `failover` and the return are already tested.
+- **Vultr, sudden power-offs** (`docs/vultr.md`, "High availability, HDD disks and `rollout`"): (1) an image is left corrupt on the node after a sudden power-off or reboot and its containers crash with code 139. The nodes already carry `image_pull_with_sync_fs`, but **it is not proven to prevent it**: it was not reproduced in `ewr` or `mia`, with `halt`, with the ISO detached or with `reboot` during the download, with the option or without it. It still has to be reproduced (untested: the Talos images right after installing, a cluster of 3 control plane nodes with disks, and the disk controller starting during the reboot), and the case detected (a stardust container that crashes with 139 several times) to download the image again (`talosctl image remove`) or say how.
+- **`vultr_setup` users:** all three tested on real clusters on 2026-12-07: deployment and disks (`docs/standby.md`), and the autoscaler growing and shrinking (`docs/tokens.md`). Still to delete by hand on Vultr: the `csi` key and the user `stardust-pruebas` with its policy `stardust-pruebas-k8s`, if they are no longer used.
+- **Isolated environments on DigitalOcean:** a token is valid for the whole account, so the test one can touch production. Decide whether to recommend a DigitalOcean team per environment and how `check` would verify it.
+
+## For apps that run on a PaaS today
+
+What is needed to bring a production app like those on Sevalla or Heroku to stardust:
+
+- **The traffic of a root domain between two clusters.** The witnesses' DNS only serves a delegated subzone, so a root domain can only go with `traffic: cloudflare`, which has not been tested (it needs paid Load Balancing).
+- **A fixed outbound IP.** Apps go out to the internet through their node's IP, which changes with the autoscaler; an outside database (AWS RDS) can only be closed to the clusters with an outbound IP that does not change.
+
+## What `check` does not see (2026-12-08)
+
+- **A variables file (`secrets:`) that does not exist, or an app with `infisical:` whose project cannot be read.** `plan` said nothing would fail and `apply` would have created the machines to fail at the step that checks the variables. Test that each file exists and decrypts, and that each Infisical project and environment is read with the credentials the cluster will use, before planning.
+
+## The alerts are still in Spanish (2026-12-08)
+
+- **The texts the monitor and the witness send are in Spanish** (`src/monitor/decide.ts`, `src/monitor/check.ts`, `src/witness/alerts.ts`, `src/witness/server.ts`): "no responde", "sin sincronía", "resuelto" and the titles of the telemetry rules. `docs/monitor.md` quotes them in Spanish, as they arrive; `docs/telemetry.md` gives the rule titles in English. Translating them changes code that runs in the clusters and the witness, so it needs a new agent image and a witness `apply`; then update the quotes in `docs/monitor.md`, `docs/telemetry.md` and `docs/standby.md` and their Spanish translations.
