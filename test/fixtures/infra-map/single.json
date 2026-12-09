@@ -1,0 +1,332 @@
+{
+  "detail": "full",
+  "nodes": [
+    {
+      "id": "n_cloud_digitalocean",
+      "kind": "cloud",
+      "lines": [
+        "DigitalOcean"
+      ],
+      "attributes": {
+        "provider": "digitalocean"
+      }
+    },
+    {
+      "id": "n_cluster_shop",
+      "kind": "cluster",
+      "parent": "n_cloud_digitalocean",
+      "lines": [
+        "shop · fra1"
+      ],
+      "attributes": {
+        "name": "shop",
+        "provider": "digitalocean",
+        "region": "fra1",
+        "file": "shop.yaml"
+      }
+    },
+    {
+      "id": "n_cluster_shop_machines",
+      "kind": "machines",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "control plane: 1× small",
+        "web: 2× medium (2–4)"
+      ],
+      "attributes": {
+        "controlPlane": {
+          "count": 1,
+          "size": "small",
+          "type": "s-2vcpu-4gb"
+        },
+        "pools": [
+          {
+            "name": "web",
+            "count": 2,
+            "size": "medium",
+            "type": "s-4vcpu-8gb",
+            "autoscale": {
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_shop_lb_web",
+      "kind": "lb",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "LB web",
+        ":80→30080, 443→30443"
+      ],
+      "attributes": {
+        "pool": "web",
+        "ports": [
+          {
+            "listen": 80,
+            "target": 30080
+          },
+          {
+            "listen": 443,
+            "target": 30443
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_shop_data_legacy",
+      "kind": "database",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "MySQL legacy",
+        "10 GiB · hourly dumps"
+      ],
+      "attributes": {
+        "name": "legacy",
+        "engine": "MySQL",
+        "detail": "10 GiB · hourly dumps"
+      }
+    },
+    {
+      "id": "n_cluster_shop_data_orders",
+      "kind": "database",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "PostgreSQL orders",
+        "2× · 20 GiB"
+      ],
+      "attributes": {
+        "name": "orders",
+        "engine": "PostgreSQL",
+        "detail": "2× · 20 GiB"
+      }
+    },
+    {
+      "id": "n_cluster_shop_data_sessions",
+      "kind": "redis",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "Redis sessions",
+        "512Mi · 2 GiB"
+      ],
+      "attributes": {
+        "name": "sessions",
+        "engine": "Redis",
+        "detail": "512Mi · 2 GiB"
+      }
+    },
+    {
+      "id": "n_cluster_shop_volumes",
+      "kind": "volumes",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "Volumes",
+        "4 disks · 52 GiB"
+      ],
+      "attributes": {
+        "provider": "digitalocean",
+        "disks": 4,
+        "gib": 52
+      }
+    },
+    {
+      "id": "n_cluster_shop_app_shop",
+      "kind": "app",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "shop",
+        "2–6 replicas · :v1.2.0",
+        "shop.example.com +1"
+      ],
+      "attributes": {
+        "name": "shop",
+        "image": "ghcr.io/acme/shop:v1.2.0",
+        "port": 8080,
+        "autoscale": {
+          "min": 2,
+          "max": 6
+        },
+        "domains": [
+          "shop.example.com",
+          "www.shop.example.com"
+        ],
+        "database": "orders",
+        "redis": "sessions"
+      }
+    },
+    {
+      "id": "n_cluster_shop_app_payments",
+      "kind": "app",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "payments",
+        "1 replica · @aaaaaaa"
+      ],
+      "attributes": {
+        "name": "payments",
+        "image": "ghcr.io/acme/payments@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "port": 3000,
+        "replicas": 1,
+        "domains": []
+      }
+    },
+    {
+      "id": "n_cluster_shop_app_search",
+      "kind": "app",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "search",
+        "2 replicas"
+      ],
+      "attributes": {
+        "name": "search",
+        "image": "ghcr.io/acme/search",
+        "port": 9200,
+        "replicas": 2,
+        "domains": []
+      }
+    },
+    {
+      "id": "n_cluster_shop_app_worker",
+      "kind": "app",
+      "parent": "n_cluster_shop",
+      "lines": [
+        "worker",
+        "1 replica · :v1.2.0"
+      ],
+      "attributes": {
+        "name": "worker",
+        "image": "ghcr.io/acme/shop:v1.2.0",
+        "replicas": 1,
+        "domains": [],
+        "database": "orders"
+      }
+    },
+    {
+      "id": "n_cloud_outside",
+      "kind": "cloud",
+      "lines": [
+        "Outside stardust"
+      ],
+      "attributes": {
+        "provider": "outside"
+      }
+    },
+    {
+      "id": "n_external_warehouse_example_net",
+      "kind": "external",
+      "parent": "n_cloud_outside",
+      "lines": [
+        "Database",
+        "warehouse.example.net"
+      ],
+      "attributes": {
+        "host": "warehouse.example.net",
+        "what": "Database",
+        "inferredFrom": "env"
+      }
+    },
+    {
+      "id": "n_external_cache_example_org",
+      "kind": "external",
+      "parent": "n_cloud_outside",
+      "lines": [
+        "Redis",
+        "cache.example.org"
+      ],
+      "attributes": {
+        "host": "cache.example.org",
+        "what": "Redis",
+        "inferredFrom": "env"
+      }
+    },
+    {
+      "id": "n_visitors",
+      "kind": "visitors",
+      "lines": [
+        "Visitors"
+      ],
+      "attributes": {}
+    },
+    {
+      "id": "n_external_Stripe_live",
+      "kind": "external",
+      "parent": "n_cloud_outside",
+      "lines": [
+        "Stripe \"live\"",
+        "payments API"
+      ],
+      "attributes": {
+        "name": "Stripe \"live\"",
+        "note": "payments API",
+        "apps": [
+          "payments"
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_cluster_shop_app_shop",
+      "to": "n_cluster_shop_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_shop_app_shop",
+      "to": "n_cluster_shop_data_sessions",
+      "kind": "uses",
+      "label": "redis"
+    },
+    {
+      "from": "n_cluster_shop_app_shop",
+      "to": "n_cluster_shop_app_payments",
+      "kind": "calls",
+      "label": "PAYMENTS_URL"
+    },
+    {
+      "from": "n_cluster_shop_app_shop",
+      "to": "n_cluster_shop_app_search",
+      "kind": "calls",
+      "label": "SEARCH_HOST"
+    },
+    {
+      "from": "n_cluster_shop_app_shop",
+      "to": "n_external_warehouse_example_net",
+      "kind": "uses",
+      "label": "ANALYTICS_DB_HOST"
+    },
+    {
+      "from": "n_cluster_shop_app_shop",
+      "to": "n_external_cache_example_org",
+      "kind": "uses",
+      "label": "CACHE_URL"
+    },
+    {
+      "from": "n_cluster_shop_lb_web",
+      "to": "n_cluster_shop_app_shop",
+      "kind": "serves",
+      "label": "shop.example.com +1"
+    },
+    {
+      "from": "n_cluster_shop_app_worker",
+      "to": "n_cluster_shop_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_visitors",
+      "to": "n_cluster_shop_lb_web",
+      "kind": "visit",
+      "label": "shop.example.com +1"
+    },
+    {
+      "from": "n_cluster_shop_app_payments",
+      "to": "n_external_Stripe_live",
+      "kind": "uses"
+    }
+  ],
+  "warnings": []
+}

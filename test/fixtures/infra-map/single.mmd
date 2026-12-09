@@ -1,0 +1,35 @@
+flowchart TB
+  n_visitors(["Visitors"])
+  subgraph n_cloud_digitalocean["DigitalOcean"]
+    subgraph n_cluster_shop["shop · fra1"]
+      n_cluster_shop_machines["control plane: 1× small<br/>web: 2× medium (2–4)"]:::cp
+      n_cluster_shop_lb_web{{"LB web<br/>:80→30080, 443→30443"}}:::lb
+      n_cluster_shop_data_legacy[("MySQL legacy<br/>10 GiB · hourly dumps")]:::cp
+      n_cluster_shop_data_orders[("PostgreSQL orders<br/>2× · 20 GiB")]:::cp
+      n_cluster_shop_data_sessions[("Redis sessions<br/>512Mi · 2 GiB")]:::cp
+      n_cluster_shop_volumes[("Volumes<br/>4 disks · 52 GiB")]:::cp
+      n_cluster_shop_app_shop["shop<br/>2–6 replicas · :v1.2.0<br/>shop.example.com +1"]:::worker
+      n_cluster_shop_app_payments["payments<br/>1 replica · @aaaaaaa"]:::worker
+      n_cluster_shop_app_search["search<br/>2 replicas"]:::worker
+      n_cluster_shop_app_worker["worker<br/>1 replica · :v1.2.0"]:::worker
+    end
+  end
+  subgraph n_cloud_outside["Outside stardust"]
+    n_external_warehouse_example_net[("Database<br/>warehouse.example.net")]:::ext
+    n_external_cache_example_org[("Redis<br/>cache.example.org")]:::ext
+    n_external_Stripe_live[("Stripe #quot;live#quot;<br/>payments API")]:::ext
+  end
+  n_cluster_shop_app_shop -->|"database"| n_cluster_shop_data_orders
+  n_cluster_shop_app_shop -->|"redis"| n_cluster_shop_data_sessions
+  n_cluster_shop_app_shop -->|"PAYMENTS_URL"| n_cluster_shop_app_payments
+  n_cluster_shop_app_shop -->|"SEARCH_HOST"| n_cluster_shop_app_search
+  n_cluster_shop_app_shop -->|"ANALYTICS_DB_HOST"| n_external_warehouse_example_net
+  n_cluster_shop_app_shop -->|"CACHE_URL"| n_external_cache_example_org
+  n_cluster_shop_lb_web -->|"shop.example.com +1"| n_cluster_shop_app_shop
+  n_cluster_shop_app_worker -->|"database"| n_cluster_shop_data_orders
+  n_visitors -->|"shop.example.com +1"| n_cluster_shop_lb_web
+  n_cluster_shop_app_payments --> n_external_Stripe_live
+  classDef cp fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+  classDef worker fill:#dcfce7,stroke:#15803d,color:#0f172a
+  classDef lb fill:#fef3c7,stroke:#b45309,color:#0f172a
+  classDef ext fill:#f1f5f9,stroke:#475569,color:#0f172a

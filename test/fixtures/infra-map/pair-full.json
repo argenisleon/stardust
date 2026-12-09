@@ -1,0 +1,465 @@
+{
+  "detail": "full",
+  "nodes": [
+    {
+      "id": "n_cloud_digitalocean",
+      "kind": "cloud",
+      "lines": [
+        "DigitalOcean"
+      ],
+      "attributes": {
+        "provider": "digitalocean"
+      }
+    },
+    {
+      "id": "n_cluster_east",
+      "kind": "cluster",
+      "parent": "n_cloud_digitalocean",
+      "lines": [
+        "east · nyc3 · pair with west"
+      ],
+      "attributes": {
+        "name": "east",
+        "provider": "digitalocean",
+        "region": "nyc3",
+        "file": "east.yaml",
+        "role": "pair"
+      }
+    },
+    {
+      "id": "n_cluster_east_machines",
+      "kind": "machines",
+      "parent": "n_cluster_east",
+      "lines": [
+        "control plane: 1× small",
+        "web: 2× medium (2–4)"
+      ],
+      "attributes": {
+        "controlPlane": {
+          "count": 1,
+          "size": "small",
+          "type": "s-2vcpu-4gb"
+        },
+        "pools": [
+          {
+            "name": "web",
+            "count": 2,
+            "size": "medium",
+            "type": "s-4vcpu-8gb",
+            "autoscale": {
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_east_lb_web",
+      "kind": "lb",
+      "parent": "n_cluster_east",
+      "lines": [
+        "LB web",
+        ":80→30080, 443→30443"
+      ],
+      "attributes": {
+        "pool": "web",
+        "ports": [
+          {
+            "listen": 80,
+            "target": 30080
+          },
+          {
+            "listen": 443,
+            "target": 30443
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_east_data_orders",
+      "kind": "database",
+      "parent": "n_cluster_east",
+      "lines": [
+        "PostgreSQL orders",
+        "2× · 20 GiB",
+        "in the pair"
+      ],
+      "attributes": {
+        "name": "orders",
+        "engine": "PostgreSQL",
+        "detail": "2× · 20 GiB",
+        "copy": "in the pair"
+      }
+    },
+    {
+      "id": "n_cluster_east_volumes",
+      "kind": "volumes",
+      "parent": "n_cluster_east",
+      "lines": [
+        "Volumes",
+        "2 disks · 40 GiB"
+      ],
+      "attributes": {
+        "provider": "digitalocean",
+        "disks": 2,
+        "gib": 40
+      }
+    },
+    {
+      "id": "n_cluster_east_app_shop",
+      "kind": "app",
+      "parent": "n_cluster_east",
+      "lines": [
+        "shop",
+        "2 replicas · :main",
+        "shop.apps.example.com"
+      ],
+      "attributes": {
+        "name": "shop",
+        "image": "ghcr.io/acme/shop:main",
+        "port": 8080,
+        "replicas": 2,
+        "domains": [
+          "shop.apps.example.com"
+        ],
+        "database": "orders"
+      }
+    },
+    {
+      "id": "n_cluster_east_app_mailer",
+      "kind": "app",
+      "parent": "n_cluster_east",
+      "lines": [
+        "mailer",
+        "2 replicas · :main",
+        "stops on the standby"
+      ],
+      "attributes": {
+        "name": "mailer",
+        "image": "ghcr.io/acme/mailer:main",
+        "replicas": 2,
+        "domains": [],
+        "stopped": "when standby"
+      }
+    },
+    {
+      "id": "n_cloud_vultr",
+      "kind": "cloud",
+      "lines": [
+        "Vultr"
+      ],
+      "attributes": {
+        "provider": "vultr"
+      }
+    },
+    {
+      "id": "n_cluster_west",
+      "kind": "cluster",
+      "parent": "n_cloud_vultr",
+      "lines": [
+        "west · ewr · pair with east"
+      ],
+      "attributes": {
+        "name": "west",
+        "provider": "vultr",
+        "region": "ewr",
+        "file": "west.yaml",
+        "role": "pair"
+      }
+    },
+    {
+      "id": "n_cluster_west_machines",
+      "kind": "machines",
+      "parent": "n_cluster_west",
+      "lines": [
+        "control plane: 1× small",
+        "web: 2× medium (2–4)"
+      ],
+      "attributes": {
+        "controlPlane": {
+          "count": 1,
+          "size": "small",
+          "type": "vc2-2c-4gb"
+        },
+        "pools": [
+          {
+            "name": "web",
+            "count": 2,
+            "size": "medium",
+            "type": "vc2-4c-8gb",
+            "autoscale": {
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_west_lb_web",
+      "kind": "lb",
+      "parent": "n_cluster_west",
+      "lines": [
+        "LB web",
+        ":80→30080, 443→30443"
+      ],
+      "attributes": {
+        "pool": "web",
+        "ports": [
+          {
+            "listen": 80,
+            "target": 30080
+          },
+          {
+            "listen": 443,
+            "target": 30443
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_west_data_orders",
+      "kind": "database",
+      "parent": "n_cluster_west",
+      "lines": [
+        "PostgreSQL orders",
+        "2× · 40 GiB",
+        "in the pair"
+      ],
+      "attributes": {
+        "name": "orders",
+        "engine": "PostgreSQL",
+        "detail": "2× · 40 GiB",
+        "copy": "in the pair"
+      }
+    },
+    {
+      "id": "n_cluster_west_volumes",
+      "kind": "volumes",
+      "parent": "n_cluster_west",
+      "lines": [
+        "Volumes",
+        "2 disks · 80 GiB"
+      ],
+      "attributes": {
+        "provider": "vultr",
+        "disks": 2,
+        "gib": 80
+      }
+    },
+    {
+      "id": "n_cluster_west_app_shop",
+      "kind": "app",
+      "parent": "n_cluster_west",
+      "lines": [
+        "shop",
+        "2 replicas · :main",
+        "shop.apps.example.com"
+      ],
+      "attributes": {
+        "name": "shop",
+        "image": "ghcr.io/acme/shop:main",
+        "port": 8080,
+        "replicas": 2,
+        "domains": [
+          "shop.apps.example.com"
+        ],
+        "database": "orders"
+      }
+    },
+    {
+      "id": "n_cluster_west_app_mailer",
+      "kind": "app",
+      "parent": "n_cluster_west",
+      "lines": [
+        "mailer",
+        "2 replicas · :main",
+        "stops on the standby"
+      ],
+      "attributes": {
+        "name": "mailer",
+        "image": "ghcr.io/acme/mailer:main",
+        "replicas": 2,
+        "domains": [],
+        "stopped": "when standby"
+      }
+    },
+    {
+      "id": "n_cloud_gcp",
+      "kind": "cloud",
+      "lines": [
+        "Google Cloud"
+      ],
+      "attributes": {
+        "provider": "gcp"
+      }
+    },
+    {
+      "id": "n_witness_watch",
+      "kind": "witness",
+      "parent": "n_cloud_gcp",
+      "lines": [
+        "Witness watch",
+        "us-central1",
+        "metrics · logs · DNS apps.example.com"
+      ],
+      "attributes": {
+        "name": "watch",
+        "provider": "gcp",
+        "region": "us-central1",
+        "file": "watch.yaml",
+        "telemetry": {
+          "disk": 20,
+          "retention": 30,
+          "logs": true
+        },
+        "dns": {
+          "zone": "apps.example.com",
+          "nameserver": "ns.example.com"
+        }
+      }
+    },
+    {
+      "id": "n_cache_images",
+      "kind": "cache",
+      "parent": "n_cloud_digitalocean",
+      "lines": [
+        "Cache images",
+        "nyc3",
+        "Talos v1.14.7 · registry 30 GiB"
+      ],
+      "attributes": {
+        "name": "images",
+        "provider": "digitalocean",
+        "regions": [
+          "nyc3"
+        ],
+        "talosVersions": [
+          "v1.14.7"
+        ],
+        "registry": {
+          "disk": 30
+        },
+        "file": "cache.yaml"
+      }
+    },
+    {
+      "id": "n_traffic_east_west",
+      "kind": "traffic",
+      "lines": [
+        "DNS of the witnesses",
+        "shop.apps.example.com"
+      ],
+      "attributes": {
+        "by": "witness",
+        "clusters": [
+          "east",
+          "west"
+        ],
+        "domains": [
+          "shop.apps.example.com"
+        ]
+      }
+    },
+    {
+      "id": "n_visitors",
+      "kind": "visitors",
+      "lines": [
+        "Visitors"
+      ],
+      "attributes": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_cluster_east_app_shop",
+      "to": "n_cluster_east_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_east_lb_web",
+      "to": "n_cluster_east_app_shop",
+      "kind": "serves",
+      "label": "shop.apps.example.com"
+    },
+    {
+      "from": "n_cluster_west_app_shop",
+      "to": "n_cluster_west_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_west_lb_web",
+      "to": "n_cluster_west_app_shop",
+      "kind": "serves",
+      "label": "shop.apps.example.com"
+    },
+    {
+      "from": "n_visitors",
+      "to": "n_traffic_east_west",
+      "kind": "visit",
+      "label": "shop.apps.example.com"
+    },
+    {
+      "from": "n_traffic_east_west",
+      "to": "n_cluster_east_lb_web",
+      "kind": "traffic"
+    },
+    {
+      "from": "n_traffic_east_west",
+      "to": "n_cluster_west_lb_web",
+      "kind": "traffic"
+    },
+    {
+      "from": "n_witness_watch",
+      "to": "n_traffic_east_west",
+      "kind": "dns",
+      "label": "answers DNS",
+      "dashed": true
+    },
+    {
+      "from": "n_cluster_east_machines",
+      "to": "n_cluster_west_machines",
+      "kind": "replication",
+      "label": "pair · copies orders",
+      "dashed": true,
+      "both": true
+    },
+    {
+      "from": "n_cluster_east_machines",
+      "to": "n_witness_watch",
+      "kind": "telemetry",
+      "label": "metrics · logs",
+      "dashed": true
+    },
+    {
+      "from": "n_cluster_east_machines",
+      "to": "n_witness_watch",
+      "kind": "monitor",
+      "label": "replica reports"
+    },
+    {
+      "from": "n_cache_images",
+      "to": "n_cluster_east_machines",
+      "kind": "image",
+      "label": "Talos image · app images",
+      "dashed": true
+    },
+    {
+      "from": "n_cluster_west_machines",
+      "to": "n_witness_watch",
+      "kind": "telemetry",
+      "label": "metrics",
+      "dashed": true
+    },
+    {
+      "from": "n_cluster_west_machines",
+      "to": "n_witness_watch",
+      "kind": "monitor",
+      "label": "replica reports"
+    }
+  ],
+  "warnings": []
+}

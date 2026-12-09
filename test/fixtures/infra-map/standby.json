@@ -1,0 +1,633 @@
+{
+  "detail": "full",
+  "nodes": [
+    {
+      "id": "n_cloud_vultr",
+      "kind": "cloud",
+      "lines": [
+        "Vultr"
+      ],
+      "attributes": {
+        "provider": "vultr"
+      }
+    },
+    {
+      "id": "n_cluster_standby",
+      "kind": "cluster",
+      "parent": "n_cloud_vultr",
+      "lines": [
+        "standby · ewr · standby of main"
+      ],
+      "attributes": {
+        "name": "standby",
+        "provider": "vultr",
+        "region": "ewr",
+        "file": "standby.yaml",
+        "role": "standby"
+      }
+    },
+    {
+      "id": "n_cluster_standby_machines",
+      "kind": "machines",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "control plane: 1× small",
+        "web: 2× medium (2–4)"
+      ],
+      "attributes": {
+        "controlPlane": {
+          "count": 1,
+          "size": "small",
+          "type": "vc2-2c-4gb"
+        },
+        "pools": [
+          {
+            "name": "web",
+            "count": 2,
+            "size": "medium",
+            "type": "vc2-4c-8gb",
+            "autoscale": {
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_standby_lb_web",
+      "kind": "lb",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "LB web",
+        ":80→30080, 443→30443"
+      ],
+      "attributes": {
+        "pool": "web",
+        "ports": [
+          {
+            "listen": 80,
+            "target": 30080
+          },
+          {
+            "listen": 443,
+            "target": 30443
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_standby_data_orders",
+      "kind": "database",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "PostgreSQL orders",
+        "20 GiB",
+        "copy, in sync"
+      ],
+      "attributes": {
+        "name": "orders",
+        "engine": "PostgreSQL",
+        "detail": "20 GiB",
+        "copy": "copy, in sync"
+      }
+    },
+    {
+      "id": "n_cluster_standby_data_legacy",
+      "kind": "database",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "MySQL legacy",
+        "10 GiB",
+        "copy, in sync"
+      ],
+      "attributes": {
+        "name": "legacy",
+        "engine": "MySQL",
+        "detail": "10 GiB",
+        "copy": "copy, in sync"
+      }
+    },
+    {
+      "id": "n_cluster_standby_volumes",
+      "kind": "volumes",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "Volumes",
+        "2 disks"
+      ],
+      "attributes": {
+        "provider": "vultr",
+        "disks": 2,
+        "gib": 0
+      }
+    },
+    {
+      "id": "n_cluster_standby_app_shop",
+      "kind": "app",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "shop",
+        "2 replicas · :main",
+        "shop.example.com"
+      ],
+      "attributes": {
+        "name": "shop",
+        "image": "ghcr.io/acme/shop:main",
+        "port": 8080,
+        "replicas": 2,
+        "domains": [
+          "shop.example.com"
+        ],
+        "database": "orders"
+      }
+    },
+    {
+      "id": "n_cluster_standby_app_worker",
+      "kind": "app",
+      "parent": "n_cluster_standby",
+      "lines": [
+        "worker",
+        "2 replicas · :main",
+        "stopped while standby"
+      ],
+      "attributes": {
+        "name": "worker",
+        "image": "ghcr.io/acme/shop:main",
+        "replicas": 2,
+        "domains": [],
+        "database": "legacy",
+        "stopped": true
+      }
+    },
+    {
+      "id": "n_cloud_gcp",
+      "kind": "cloud",
+      "lines": [
+        "Google Cloud"
+      ],
+      "attributes": {
+        "provider": "gcp"
+      }
+    },
+    {
+      "id": "n_cluster_cold",
+      "kind": "cluster",
+      "parent": "n_cloud_gcp",
+      "lines": [
+        "cold · us-east4 · cold standby of main"
+      ],
+      "attributes": {
+        "name": "cold",
+        "provider": "gcp",
+        "region": "us-east4",
+        "file": "cold.yaml",
+        "role": "cold-standby"
+      }
+    },
+    {
+      "id": "n_cluster_cold_machines",
+      "kind": "machines",
+      "parent": "n_cluster_cold",
+      "lines": [
+        "control plane: 1× small",
+        "web: 2× medium (2–4)",
+        "not created until activated"
+      ],
+      "attributes": {
+        "controlPlane": {
+          "count": 1,
+          "size": "small",
+          "type": "e2-custom-2-4096"
+        },
+        "pools": [
+          {
+            "name": "web",
+            "count": 2,
+            "size": "medium",
+            "type": "e2-custom-4-8192",
+            "autoscale": {
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_cold_lb_web",
+      "kind": "lb",
+      "parent": "n_cluster_cold",
+      "lines": [
+        "LB web",
+        ":80→30080, 443→30443"
+      ],
+      "attributes": {
+        "pool": "web",
+        "ports": [
+          {
+            "listen": 80,
+            "target": 30080
+          },
+          {
+            "listen": 443,
+            "target": 30443
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_cold_data_orders",
+      "kind": "database",
+      "parent": "n_cluster_cold",
+      "lines": [
+        "PostgreSQL orders",
+        "20 GiB",
+        "restored on activation"
+      ],
+      "attributes": {
+        "name": "orders",
+        "engine": "PostgreSQL",
+        "detail": "20 GiB",
+        "copy": "restored on activation"
+      }
+    },
+    {
+      "id": "n_cluster_cold_volumes",
+      "kind": "volumes",
+      "parent": "n_cluster_cold",
+      "lines": [
+        "Volumes",
+        "1 disk"
+      ],
+      "attributes": {
+        "provider": "gcp",
+        "disks": 1,
+        "gib": 0
+      }
+    },
+    {
+      "id": "n_cluster_cold_app_shop",
+      "kind": "app",
+      "parent": "n_cluster_cold",
+      "lines": [
+        "shop",
+        "2 replicas · :main",
+        "shop.example.com"
+      ],
+      "attributes": {
+        "name": "shop",
+        "image": "ghcr.io/acme/shop:main",
+        "port": 8080,
+        "replicas": 2,
+        "domains": [
+          "shop.example.com"
+        ],
+        "database": "orders"
+      }
+    },
+    {
+      "id": "n_cloud_digitalocean",
+      "kind": "cloud",
+      "lines": [
+        "DigitalOcean"
+      ],
+      "attributes": {
+        "provider": "digitalocean"
+      }
+    },
+    {
+      "id": "n_cluster_main",
+      "kind": "cluster",
+      "parent": "n_cloud_digitalocean",
+      "lines": [
+        "main · nyc3 · main of standby, cold"
+      ],
+      "attributes": {
+        "name": "main",
+        "provider": "digitalocean",
+        "region": "nyc3",
+        "file": "main.yaml",
+        "role": "main"
+      }
+    },
+    {
+      "id": "n_cluster_main_machines",
+      "kind": "machines",
+      "parent": "n_cluster_main",
+      "lines": [
+        "control plane: 1× small",
+        "web: 2× medium (2–4)"
+      ],
+      "attributes": {
+        "controlPlane": {
+          "count": 1,
+          "size": "small",
+          "type": "s-2vcpu-4gb"
+        },
+        "pools": [
+          {
+            "name": "web",
+            "count": 2,
+            "size": "medium",
+            "type": "s-4vcpu-8gb",
+            "autoscale": {
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_main_lb_web",
+      "kind": "lb",
+      "parent": "n_cluster_main",
+      "lines": [
+        "LB web",
+        ":80→30080, 443→30443"
+      ],
+      "attributes": {
+        "pool": "web",
+        "ports": [
+          {
+            "listen": 80,
+            "target": 30080
+          },
+          {
+            "listen": 443,
+            "target": 30443
+          }
+        ]
+      }
+    },
+    {
+      "id": "n_cluster_main_data_legacy",
+      "kind": "database",
+      "parent": "n_cluster_main",
+      "lines": [
+        "MySQL legacy",
+        "10 GiB"
+      ],
+      "attributes": {
+        "name": "legacy",
+        "engine": "MySQL",
+        "detail": "10 GiB"
+      }
+    },
+    {
+      "id": "n_cluster_main_data_orders",
+      "kind": "database",
+      "parent": "n_cluster_main",
+      "lines": [
+        "PostgreSQL orders",
+        "2× · 20 GiB"
+      ],
+      "attributes": {
+        "name": "orders",
+        "engine": "PostgreSQL",
+        "detail": "2× · 20 GiB"
+      }
+    },
+    {
+      "id": "n_cluster_main_volumes",
+      "kind": "volumes",
+      "parent": "n_cluster_main",
+      "lines": [
+        "Volumes",
+        "3 disks · 50 GiB"
+      ],
+      "attributes": {
+        "provider": "digitalocean",
+        "disks": 3,
+        "gib": 50
+      }
+    },
+    {
+      "id": "n_cluster_main_app_shop",
+      "kind": "app",
+      "parent": "n_cluster_main",
+      "lines": [
+        "shop",
+        "2 replicas · :main",
+        "shop.example.com"
+      ],
+      "attributes": {
+        "name": "shop",
+        "image": "ghcr.io/acme/shop:main",
+        "port": 8080,
+        "replicas": 2,
+        "domains": [
+          "shop.example.com"
+        ],
+        "database": "orders"
+      }
+    },
+    {
+      "id": "n_cluster_main_app_worker",
+      "kind": "app",
+      "parent": "n_cluster_main",
+      "lines": [
+        "worker",
+        "2 replicas · :main"
+      ],
+      "attributes": {
+        "name": "worker",
+        "image": "ghcr.io/acme/shop:main",
+        "replicas": 2,
+        "domains": [],
+        "database": "legacy"
+      }
+    },
+    {
+      "id": "n_missing_gone_yaml",
+      "kind": "missing",
+      "lines": [
+        "gone.yaml",
+        "could not be read"
+      ],
+      "attributes": {
+        "file": "gone.yaml",
+        "reason": "file not found"
+      }
+    },
+    {
+      "id": "n_cloud_cloudflare",
+      "kind": "cloud",
+      "lines": [
+        "Cloudflare"
+      ],
+      "attributes": {
+        "provider": "cloudflare"
+      }
+    },
+    {
+      "id": "n_traffic_main_standby",
+      "kind": "traffic",
+      "parent": "n_cloud_cloudflare",
+      "lines": [
+        "Cloudflare load balancer",
+        "shop.example.com"
+      ],
+      "attributes": {
+        "by": "cloudflare",
+        "clusters": [
+          "main",
+          "standby"
+        ],
+        "domains": [
+          "shop.example.com"
+        ]
+      }
+    },
+    {
+      "id": "n_visitors",
+      "kind": "visitors",
+      "lines": [
+        "Visitors"
+      ],
+      "attributes": {}
+    },
+    {
+      "id": "n_traffic_cold_main",
+      "kind": "traffic",
+      "lines": [
+        "DNS of the witnesses",
+        "shop.example.com"
+      ],
+      "attributes": {
+        "by": "witness",
+        "clusters": [
+          "cold",
+          "main"
+        ],
+        "domains": [
+          "shop.example.com"
+        ]
+      }
+    },
+    {
+      "id": "n_monitor_cloudflare",
+      "kind": "monitor",
+      "parent": "n_cloud_cloudflare",
+      "lines": [
+        "Cloudflare monitor"
+      ],
+      "attributes": {
+        "by": "cloudflare"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "n_cluster_standby_app_shop",
+      "to": "n_cluster_standby_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_standby_lb_web",
+      "to": "n_cluster_standby_app_shop",
+      "kind": "serves",
+      "label": "shop.example.com"
+    },
+    {
+      "from": "n_cluster_standby_app_worker",
+      "to": "n_cluster_standby_data_legacy",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_cold_app_shop",
+      "to": "n_cluster_cold_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_cold_lb_web",
+      "to": "n_cluster_cold_app_shop",
+      "kind": "serves",
+      "label": "shop.example.com"
+    },
+    {
+      "from": "n_cluster_main_app_shop",
+      "to": "n_cluster_main_data_orders",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_cluster_main_lb_web",
+      "to": "n_cluster_main_app_shop",
+      "kind": "serves",
+      "label": "shop.example.com"
+    },
+    {
+      "from": "n_cluster_main_app_worker",
+      "to": "n_cluster_main_data_legacy",
+      "kind": "uses",
+      "label": "database"
+    },
+    {
+      "from": "n_visitors",
+      "to": "n_traffic_main_standby",
+      "kind": "visit",
+      "label": "shop.example.com"
+    },
+    {
+      "from": "n_traffic_main_standby",
+      "to": "n_cluster_standby_lb_web",
+      "kind": "traffic"
+    },
+    {
+      "from": "n_traffic_main_standby",
+      "to": "n_cluster_main_lb_web",
+      "kind": "traffic"
+    },
+    {
+      "from": "n_cluster_main_machines",
+      "to": "n_cluster_standby_machines",
+      "kind": "replication",
+      "label": "copies orders, legacy",
+      "dashed": true
+    },
+    {
+      "from": "n_visitors",
+      "to": "n_traffic_cold_main",
+      "kind": "visit",
+      "label": "shop.example.com"
+    },
+    {
+      "from": "n_traffic_cold_main",
+      "to": "n_cluster_cold_lb_web",
+      "kind": "traffic"
+    },
+    {
+      "from": "n_traffic_cold_main",
+      "to": "n_cluster_main_lb_web",
+      "kind": "traffic"
+    },
+    {
+      "from": "n_missing_gone_yaml",
+      "to": "n_traffic_cold_main",
+      "kind": "dns",
+      "label": "answers DNS",
+      "dashed": true
+    },
+    {
+      "from": "n_cluster_main_machines",
+      "to": "n_cluster_cold_machines",
+      "kind": "replication",
+      "label": "backups of orders, restored on activation",
+      "dashed": true
+    },
+    {
+      "from": "n_cluster_main_machines",
+      "to": "n_monitor_cloudflare",
+      "kind": "monitor",
+      "label": "replica reports"
+    }
+  ],
+  "warnings": [
+    "gone.yaml could not be read: file not found"
+  ]
+}

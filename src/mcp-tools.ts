@@ -139,6 +139,30 @@ server.registerTool(
 );
 
 server.registerTool(
+  "infra_map",
+  {
+    title: "Infrastructure map",
+    description: "Returns the map of a whole deployment: every cluster the specs given lead to (following pair.with, standby.of, the witnesses of telemetry, monitor and traffic, and the cache), and how they connect: visitors, traffic (Cloudflare or the DNS of witnesses) and load balancers; database replication of a pair or standby; metrics and logs to the witness; monitor reports; the Talos image from the cache. With detail full (the default) also the apps (replicas, domains, image tag, stopped on a standby), the databases, Redis and volumes, which app uses which, app-to-app calls read from plain env (http://<other app>) and databases outside stardust read from plain env (DB_HOST, mysql://...). It never reads secrets files nor Infisical: when the apps use something outside stardust that only secrets name (such as AWS RDS), ask the user and pass it in external. Returns a mermaid block to show the user as is, and the same graph as JSON (nodes with kind and attributes, edges with kind and label) for other tools. Call it with detail overview after designing more than one cluster or a pair, when the user asks how the infrastructure fits together, and with live: true before a failover: it reads, only reading, the clusters deployed from this folder (nodes Ready, ready replicas of each app, which cluster of a pair is the main one). Without live it makes no call to any cloud. For one cluster's machines, as a plan or rollout shows them, use diagram instead.",
+    inputSchema: {
+      specFiles: z.array(z.string()).min(1).describe("Paths of spec files on the user's computer: one is enough, the specs it points to are read too. Give several for clusters not linked to each other"),
+      detail: z.enum(["overview", "full"]).optional().describe("overview: clusters, witnesses, caches and the edges between them; full (default): apps and platform too"),
+      live: z.boolean().optional().describe("Also read the clusters deployed from this folder, only reading: nodes Ready, ready replicas, the role in a pair"),
+      external: z.array(z.strictObject({
+        name: z.string().min(1).max(60).describe("Such as AWS RDS"),
+        note: z.string().max(60).optional().describe("A second line, such as MySQL · us-east-1"),
+        apps: z.array(z.string()).optional().describe("The apps that use it; every cluster when not given"),
+      })).optional().describe("What the apps use that stardust does not run and the specs do not show"),
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFiles, detail, live, external }) => {
+    const { formatMap, infraMap } = await import("./infra-map/index.js");
+    const map = await infraMap(specFiles, { detail: detail ?? "full", live, external });
+    return { content: [{ type: "text" as const, text: formatMap(map) }, { type: "text" as const, text: `The same map as a graph (JSON):\n${JSON.stringify(map)}` }] };
+  },
+);
+
+server.registerTool(
   "estimate",
   {
     title: "Estimate cost",

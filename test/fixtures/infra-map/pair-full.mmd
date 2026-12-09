@@ -1,0 +1,45 @@
+flowchart TB
+  n_visitors(["Visitors"])
+  subgraph n_cloud_digitalocean["DigitalOcean"]
+    subgraph n_cluster_east["east · nyc3 · pair with west"]
+      n_cluster_east_machines["control plane: 1× small<br/>web: 2× medium (2–4)"]:::cp
+      n_cluster_east_lb_web{{"LB web<br/>:80→30080, 443→30443"}}:::lb
+      n_cluster_east_data_orders[("PostgreSQL orders<br/>2× · 20 GiB<br/>in the pair")]:::cp
+      n_cluster_east_volumes[("Volumes<br/>2 disks · 40 GiB")]:::cp
+      n_cluster_east_app_shop["shop<br/>2 replicas · :main<br/>shop.apps.example.com"]:::worker
+      n_cluster_east_app_mailer["mailer<br/>2 replicas · :main<br/>stops on the standby"]:::worker
+    end
+    n_cache_images[["Cache images<br/>nyc3<br/>Talos v1.14.7 · registry 30 GiB"]]:::ext
+  end
+  subgraph n_cloud_vultr["Vultr"]
+    subgraph n_cluster_west["west · ewr · pair with east"]
+      n_cluster_west_machines["control plane: 1× small<br/>web: 2× medium (2–4)"]:::cp
+      n_cluster_west_lb_web{{"LB web<br/>:80→30080, 443→30443"}}:::lb
+      n_cluster_west_data_orders[("PostgreSQL orders<br/>2× · 40 GiB<br/>in the pair")]:::cp
+      n_cluster_west_volumes[("Volumes<br/>2 disks · 80 GiB")]:::cp
+      n_cluster_west_app_shop["shop<br/>2 replicas · :main<br/>shop.apps.example.com"]:::worker
+      n_cluster_west_app_mailer["mailer<br/>2 replicas · :main<br/>stops on the standby"]:::worker
+    end
+  end
+  subgraph n_cloud_gcp["Google Cloud"]
+    n_witness_watch[["Witness watch<br/>us-central1<br/>metrics · logs · DNS apps.example.com"]]:::ext
+  end
+  n_traffic_east_west(["DNS of the witnesses<br/>shop.apps.example.com"]):::lb
+  n_cluster_east_app_shop -->|"database"| n_cluster_east_data_orders
+  n_cluster_east_lb_web -->|"shop.apps.example.com"| n_cluster_east_app_shop
+  n_cluster_west_app_shop -->|"database"| n_cluster_west_data_orders
+  n_cluster_west_lb_web -->|"shop.apps.example.com"| n_cluster_west_app_shop
+  n_visitors -->|"shop.apps.example.com"| n_traffic_east_west
+  n_traffic_east_west --> n_cluster_east_lb_web
+  n_traffic_east_west --> n_cluster_west_lb_web
+  n_witness_watch -.->|"answers DNS"| n_traffic_east_west
+  n_cluster_east_machines <-.->|"pair · copies orders"| n_cluster_west_machines
+  n_cluster_east_machines -.->|"metrics · logs"| n_witness_watch
+  n_cluster_east_machines -->|"replica reports"| n_witness_watch
+  n_cache_images -.->|"Talos image · app images"| n_cluster_east_machines
+  n_cluster_west_machines -.->|"metrics"| n_witness_watch
+  n_cluster_west_machines -->|"replica reports"| n_witness_watch
+  classDef cp fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+  classDef worker fill:#dcfce7,stroke:#15803d,color:#0f172a
+  classDef lb fill:#fef3c7,stroke:#b45309,color:#0f172a
+  classDef ext fill:#f1f5f9,stroke:#475569,color:#0f172a

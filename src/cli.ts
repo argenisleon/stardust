@@ -25,6 +25,10 @@ Commands that only read the spec:
              [--domain <app>=<domain>[,<domain>...] ...]. Creates nothing in any provider (docs/environments.md)
   env-diff   Say how two environments differ: stardust env-diff <spec.yaml> <other spec.yaml>
   diagram    Print the cluster as a Mermaid diagram
+  map        Print the map of the whole deployment as a Mermaid diagram: stardust map <spec.yaml> [<spec.yaml>...]
+             follows the specs they point to (pair, standby, witnesses, cache). [--detail overview|full]
+             [--live: what the clusters deployed from here say, only reading] [--json: the graph]
+             [--external "<name>=<app>,<app>" ...: something the apps use that stardust does not run]
   cost       Estimate the monthly cost
   requirements  List the tokens and keys the spec needs, what each must be allowed to do, and which are set
                 or saved
@@ -329,6 +333,10 @@ async function main(): Promise<void> {
       access: { type: "string" },
       cluster: { type: "string" },
       off: { type: "boolean", default: false },
+      detail: { type: "string" },
+      live: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
+      external: { type: "string", multiple: true },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -346,6 +354,7 @@ async function main(): Promise<void> {
     await cacheCommand(file, values);
     return;
   }
+  if (command === "map") return (await import("./infra-map/command.js")).mapCommand(positionals.slice(1), values);
   const access = await import("./access-commands.js");
   if (access.ACCESS_COMMANDS.has(command)) return access.runAccessCommand(command, file, positionals.slice(2), values);
   const environments = await import("./environments.js");

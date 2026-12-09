@@ -1,6 +1,15 @@
 import { CATALOG, instanceFor } from "./catalog.js";
 import { expandLbs, expandNodes, type Node, type Spec } from "./spec.js";
 
+/** The classes of the diagrams: of one cluster here, and of the whole deployment in infra-map/. */
+export const PALETTE = {
+  cp: "fill:#dbeafe,stroke:#1d4ed8,color:#0f172a",
+  worker: "fill:#dcfce7,stroke:#15803d,color:#0f172a",
+  lb: "fill:#fef3c7,stroke:#b45309,color:#0f172a",
+  added: "fill:#bbf7d0,stroke:#15803d,stroke-width:3px,stroke-dasharray:6 3,color:#0f172a",
+  resized: "fill:#fde68a,stroke:#b45309,stroke-width:3px,color:#0f172a",
+} as const;
+
 export interface Highlight {
   added?: string[];
   removed?: string[];
@@ -54,12 +63,6 @@ export function toMermaid(spec: Spec, highlight: Highlight = {}): string {
     for (const n of nodes.filter((x) => x.group === lb.group)) out.push(`  ${lb.key} --> ${n.key}`);
   }
 
-  out.push(
-    "  classDef cp fill:#dbeafe,stroke:#1d4ed8,color:#0f172a",
-    "  classDef worker fill:#dcfce7,stroke:#15803d,color:#0f172a",
-    "  classDef lb fill:#fef3c7,stroke:#b45309,color:#0f172a",
-    "  classDef added fill:#bbf7d0,stroke:#15803d,stroke-width:3px,stroke-dasharray:6 3,color:#0f172a",
-    "  classDef resized fill:#fde68a,stroke:#b45309,stroke-width:3px,color:#0f172a",
-  );
+  out.push(...Object.entries(PALETTE).map(([name, style]) => `  classDef ${name} ${style}`));
   return out.join("\n");
 }

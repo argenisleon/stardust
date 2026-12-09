@@ -203,6 +203,7 @@ bun install
 
 bun run cli -- validate examples/hetzner-small.yaml
 bun run cli -- diagram  examples/vultr-ha.yaml          # Mermaid
+bun run cli -- map      examples/vultr-ha.yaml          # the whole deployment: every cluster, witness and cache it points to
 bun run cli -- cost     examples/vultr-ha.yaml
 bun run cli -- requirements examples/vultr-ha.yaml     # tokens it needs, and with which permissions
 bun run cli -- credentials stardust.yaml       # opens a local page to paste them; kept encrypted in ~/.stardust
@@ -237,6 +238,7 @@ bun run mcp
 | `catalog` | Providers, sizes, regions and prices | No |
 | `validate` | Errors and risks of a spec | No |
 | `diagram` | Mermaid diagram of the cluster | No |
+| `infra_map` | Map of the whole deployment from one spec or more, following `pair`, `standby`, the witnesses and the cache: every cluster with its machines, load balancers, apps, databases and Redis; visitors and traffic, database replication, telemetry, monitor reports, the cache image, and what the apps use outside stardust (from plain `env`, or named in `external`). Mermaid and the same graph as JSON; `detail: overview` or `full`; `live: true` adds nodes `Ready`, ready replicas and which cluster of a pair is the main one, only reading ([docs/infra-map.md](docs/infra-map.md)). Not offered by the gateway | No |
 | `estimate` | Estimated monthly cost | No |
 | `scale` | New spec, cost before and after, diagram with the affected nodes | No |
 | `requirements` | Tokens the spec needs, with only their permissions and where to create them | No |

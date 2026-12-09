@@ -18,7 +18,7 @@ With two conditions:
 
 ```mermaid
 flowchart LR
-  A[The person describes what they want] --> B[Skill stardust-design<br/>MCP: catalog, validate, diagram, estimate]
+  A[The person describes what they want] --> B[Skill stardust-design<br/>MCP: catalog, validate, diagram, estimate,<br/>infra_map for more than one cluster]
   B --> C[stardust.yaml in their repo]
   C --> D[Skill stardust-deploy]
   D --> E[MCP: requirements<br/>which tokens and permissions this spec asks for]
@@ -29,7 +29,7 @@ flowchart LR
 
 ### 1. Design (already exists)
 
-The Claude Code plugin brings the `stardust-design` skill and the MCP server with `catalog`, `validate`, `diagram`, `estimate` and `scale`. It needs no credentials. It ends with a `stardust.yaml` that the person keeps in their repo.
+The Claude Code plugin brings the `stardust-design` skill and the MCP server with `catalog`, `validate`, `diagram`, `estimate` and `scale`. It needs no credentials. It ends with a `stardust.yaml` that the person keeps in their repo. When the design has more than one cluster (a pair, a standby, a witness or a cache), the skill also shows `infra_map` with `detail: overview`: every cluster and how they connect ([infra-map.md](infra-map.md)). The deploy skill calls it again with `live: true` when the person asks how the infrastructure connects, and before a failover.
 
 ### 2. Deploy (new)
 

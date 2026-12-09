@@ -38,6 +38,8 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   catalog: "viewer",
   validate: "viewer",
   diagram: "viewer",
+  // It follows the paths in the specs to other specs, which may be of clusters the caller has no role on, and reads kubeconfigs with live.
+  infra_map: "local",
   estimate: "viewer",
   scale: "viewer",
   environment_diff: "viewer",

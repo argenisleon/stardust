@@ -1,0 +1,63 @@
+flowchart TB
+  n_visitors(["Visitors"])
+  subgraph n_cloud_vultr["Vultr"]
+    subgraph n_cluster_standby["standby · ewr · standby of main"]
+      n_cluster_standby_machines["control plane: 1× small<br/>web: 2× medium (2–4)"]:::cp
+      n_cluster_standby_lb_web{{"LB web<br/>:80→30080, 443→30443"}}:::lb
+      n_cluster_standby_data_orders[("PostgreSQL orders<br/>20 GiB<br/>copy, in sync")]:::cp
+      n_cluster_standby_data_legacy[("MySQL legacy<br/>10 GiB<br/>copy, in sync")]:::cp
+      n_cluster_standby_volumes[("Volumes<br/>2 disks")]:::cp
+      n_cluster_standby_app_shop["shop<br/>2 replicas · :main<br/>shop.example.com"]:::worker
+      n_cluster_standby_app_worker["worker<br/>2 replicas · :main<br/>stopped while standby"]:::stopped
+    end
+  end
+  subgraph n_cloud_gcp["Google Cloud"]
+    subgraph n_cluster_cold["cold · us-east4 · cold standby of main"]
+      n_cluster_cold_machines["control plane: 1× small<br/>web: 2× medium (2–4)<br/>not created until activated"]:::cp
+      n_cluster_cold_lb_web{{"LB web<br/>:80→30080, 443→30443"}}:::lb
+      n_cluster_cold_data_orders[("PostgreSQL orders<br/>20 GiB<br/>restored on activation")]:::cp
+      n_cluster_cold_volumes[("Volumes<br/>1 disk")]:::cp
+      n_cluster_cold_app_shop["shop<br/>2 replicas · :main<br/>shop.example.com"]:::worker
+    end
+  end
+  subgraph n_cloud_digitalocean["DigitalOcean"]
+    subgraph n_cluster_main["main · nyc3 · main of standby, cold"]
+      n_cluster_main_machines["control plane: 1× small<br/>web: 2× medium (2–4)"]:::cp
+      n_cluster_main_lb_web{{"LB web<br/>:80→30080, 443→30443"}}:::lb
+      n_cluster_main_data_legacy[("MySQL legacy<br/>10 GiB")]:::cp
+      n_cluster_main_data_orders[("PostgreSQL orders<br/>2× · 20 GiB")]:::cp
+      n_cluster_main_volumes[("Volumes<br/>3 disks · 50 GiB")]:::cp
+      n_cluster_main_app_shop["shop<br/>2 replicas · :main<br/>shop.example.com"]:::worker
+      n_cluster_main_app_worker["worker<br/>2 replicas · :main"]:::worker
+    end
+  end
+  n_missing_gone_yaml["gone.yaml<br/>could not be read"]:::missing
+  subgraph n_cloud_cloudflare["Cloudflare"]
+    n_traffic_main_standby(["Cloudflare load balancer<br/>shop.example.com"]):::lb
+    n_monitor_cloudflare[["Cloudflare monitor"]]:::ext
+  end
+  n_traffic_cold_main(["DNS of the witnesses<br/>shop.example.com"]):::lb
+  n_cluster_standby_app_shop -->|"database"| n_cluster_standby_data_orders
+  n_cluster_standby_lb_web -->|"shop.example.com"| n_cluster_standby_app_shop
+  n_cluster_standby_app_worker -->|"database"| n_cluster_standby_data_legacy
+  n_cluster_cold_app_shop -->|"database"| n_cluster_cold_data_orders
+  n_cluster_cold_lb_web -->|"shop.example.com"| n_cluster_cold_app_shop
+  n_cluster_main_app_shop -->|"database"| n_cluster_main_data_orders
+  n_cluster_main_lb_web -->|"shop.example.com"| n_cluster_main_app_shop
+  n_cluster_main_app_worker -->|"database"| n_cluster_main_data_legacy
+  n_visitors -->|"shop.example.com"| n_traffic_main_standby
+  n_traffic_main_standby --> n_cluster_standby_lb_web
+  n_traffic_main_standby --> n_cluster_main_lb_web
+  n_cluster_main_machines -.->|"copies orders, legacy"| n_cluster_standby_machines
+  n_visitors -->|"shop.example.com"| n_traffic_cold_main
+  n_traffic_cold_main --> n_cluster_cold_lb_web
+  n_traffic_cold_main --> n_cluster_main_lb_web
+  n_missing_gone_yaml -.->|"answers DNS"| n_traffic_cold_main
+  n_cluster_main_machines -.->|"backups of orders, restored on activation"| n_cluster_cold_machines
+  n_cluster_main_machines -->|"replica reports"| n_monitor_cloudflare
+  classDef cp fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
+  classDef worker fill:#dcfce7,stroke:#15803d,color:#0f172a
+  classDef lb fill:#fef3c7,stroke:#b45309,color:#0f172a
+  classDef stopped fill:#f8fafc,stroke:#15803d,stroke-dasharray:6 3,color:#0f172a
+  classDef ext fill:#f1f5f9,stroke:#475569,color:#0f172a
+  classDef missing fill:#fee2e2,stroke:#b91c1c,color:#0f172a

@@ -46,4 +46,6 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `restore-state` is covered by `restore_state_plan`/`restore_state`.
 
+`map` (the whole deployment, from one spec or more) is covered by `infra_map`; `diagram` stays the machines of one cluster.
+
 A cold standby (`standby: { cold: true }`) is activated with `plan --activate` and `apply` from the CLI, and `activate_plan`/`activate` from the MCP (`plan` refuses it without `--activate`). `standby-ready` (and its `--set-dns`) is `standby_ready` (with `setDns`). Every command a user needs has an MCP tool; keep it so.
