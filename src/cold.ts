@@ -144,13 +144,14 @@ export async function sendTrafficStep(spec: Spec, dir: string, opts: { baseDir?:
   const { trafficFor } = await import("./traffic/index.js");
   const { copyCertificates } = await import("./standby.js");
   const baseDir = needFolder(opts.baseDir);
+  const domains = (spec.apps ?? []).flatMap(domainsOf);
+  if (!domains.length) return ["No app has a domain: there are no visitors to send."];
   const { main, here } = await mainHere(spec, baseDir);
   const run: Kubectl = (args, stdin) => engine.kubectl(dir, args, stdin);
   const certificates = here && (await answers(here)) ? await copyCertificates(spec, here.run, run) : ["The certificates of the domains are asked for again here: HTTPS answers a few minutes after the DNS points here."];
-  const domains = (spec.apps ?? []).flatMap(domainsOf);
   const to = siteOf(spec, await engine.poolAddresses(dir));
   if (!spec.standby?.traffic) {
-    return [`Point ${domains.join(", ") || "the domains of the apps"} to ${to.address}, where '${spec.name}' answers: the spec has no traffic section, so nothing changed the DNS.`];
+    return [...certificates, `Point ${domains.join(", ")} to ${to.address}, where '${spec.name}' answers: the spec has no traffic section, so nothing changed the DNS.`];
   }
   const traffic = await trafficFor(spec.standby.traffic, { baseDir, ...(opts.request ? { request: opts.request } : {}) });
   return [...certificates, ...(await traffic.switch(domains, to, main.name))];

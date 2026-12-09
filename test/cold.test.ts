@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { backupConfig } from "../src/backup.js";
 import { clusterSteps, describeClusterSteps } from "../src/cluster-steps.js";
-import { afterActivating, pointDnsAtMain, readiness, RESTORED, restoreStep } from "../src/cold.js";
+import { afterActivating, pointDnsAtMain, readiness, RESTORED, restoreStep, sendTrafficStep } from "../src/cold.js";
 import { backupJobSpec, databaseManifests, keepSchedule, MYSQL } from "../src/mysql.js";
 import { planCluster } from "../src/plan-checks.js";
 import { listNewest } from "../src/s3.js";
@@ -164,4 +164,9 @@ test("DNS while it waits: refused without traffic, and without the main cluster 
   const without = parseSpec(base("b", "tor1", `platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda], cold: true }\n${apps}`));
   await assert.rejects(pointDnsAtMain(without, dir), /has no standby.traffic/);
   await assert.rejects(pointDnsAtMain(cold, dir), /Cluster 'a' is not deployed from here/);
+});
+
+test("activating without domains sends nobody, and asks for no load balancer", async () => {
+  const quiet = parseSpec(base("b", "tor1", "platform: { storage: true }\nstandby: { of: a.yaml, databases: [tienda], cold: true }\napps:\n  - { name: web, image: ghcr.io/acme/shop:main, port: 8080, database: tienda }"));
+  assert.deepEqual(await sendTrafficStep(quiet, "", { baseDir: folder() }), ["No app has a domain: there are no visitors to send."]);
 });
