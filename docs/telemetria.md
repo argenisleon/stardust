@@ -25,8 +25,8 @@ witness:
 | Proveedor | Telemetría | Volumen de las métricas |
 |---|---|---|
 | DigitalOcean | Sí (probado) | Volumen de DigitalOcean, ya formateado |
-| Vultr | Sí (sin probar en la nube) | Almacenamiento en bloque: NVMe (`high_perf`) en `ewr` y `ams`; en las demás regiones solo HDD (`storage_opt`), de 40 GiB como mínimo |
-| Google Cloud | Sí (sin probar en la nube) | Disco `pd-balanced` en la zona del testigo |
+| Vultr | Sí ([probado](#en-vultr-y-en-google-cloud)) | Almacenamiento en bloque: NVMe (`high_perf`) en `ewr` y `ams`; en las demás regiones solo HDD (`storage_opt`), de 40 GiB como mínimo |
+| Google Cloud | Sí ([probado](#en-vultr-y-en-google-cloud)) | Disco `pd-balanced` en la zona del testigo |
 | Hetzner | No | Hetzner acepta como mucho 32 KiB de datos de arranque (user data), y el testigo con telemetría necesita unos 54 KiB. `witness_plan` lo rechaza con ese mensaje. |
 
 En Vultr y en Google Cloud el volumen llega vacío: la máquina le da un sistema de archivos ext4 solo si no tiene nada (si tiene otro sistema de archivos o particiones, se detiene sin tocarlo) y lo monta por su UUID. En Google Cloud aparece con un nombre fijo (`/dev/disk/by-id/google-stardust-telemetry`). En Vultr el nombre del dispositivo sale del volumen y la máquina no puede saberlo de antemano (el volumen apunta a la máquina, no al revés), así que toma **el único disco aparte del del sistema**; si encuentra dos o ninguno en 10 minutos, no toca nada y falla.
@@ -294,10 +294,30 @@ Lo que encontró, ya corregido:
 - El `plan` del MCP no decía qué instalaría la plataforma ni comprobaba sus credenciales antes de crear las máquinas, como sí hace la CLI. Ahora lo hace.
 - `witness_remove_plan` no decía que se borra el volumen con todas las métricas. Ahora lo dice.
 
+### En Vultr y en Google Cloud
+
+El 8 de diciembre de 2026, con la CLI: testigo `wt-vultr` en Vultr `ewr` (`telemetry: { disk: 20, retention: 7 }`, disco NVMe) y testigo `wt-gcp` en Google Cloud `us-central1` (`disk: 10`, proyecto `stardust-pruebas`), y el clúster `wt-do` en DigitalOcean nyc1 (1 nodo de control y 1 nodo pequeños, Redis `colas`), que mandó sus métricas primero a uno y después al otro.
+
+| Paso | Google Cloud | Vultr |
+|---|---|---|
+| Crear el testigo | 8 recursos; respondió con el script de arranque (sin cloud-init) y el disco montado | 7 recursos; la máquina se creó pero su servidor no respondía (abajo). Arreglado, respondió |
+| Métricas del clúster | Nodos, pods, kubelet, kube-state-metrics y el exporter de Redis | Las mismas, al cambiar `telemetry.witness` con `platform --yes` |
+| Grafana (`--open`) | El panel `stardust` con las series de `wt-do` | — |
+| Aviso de prueba (`--test`) | Llegó por ntfy | Llegó por ntfy |
+| Crecer el disco (reemplaza la máquina) | 10 → 15 GiB en 3 min 51 s; 34 muestras antes y 152 después: no se perdió nada | 25 → 30 GiB en 3 min 53 s; 30 muestras antes y 148 después |
+| Borrar | Todo, a la vez que el clúster | Falló una vez al soltar la IP (abajo); a la segunda, nada quedó |
+
+Lo que encontró:
+
+- **La imagen de Debian de Vultr trae UFW activo**, con solo SSH abierto: el servidor del testigo no respondía a nadie, aunque el firewall de Vultr dejaba pasar el 443. Se vio en la consola de la máquina (`[UFW BLOCK] … DPT=443`). Arreglado: el arranque abre en UFW los puertos del testigo cuando está activo. Afectaba a todo testigo en Vultr, con o sin telemetría.
+- **Vultr cambia los datos de arranque sin reiniciar desde cero**, y cloud-init no vuelve a correr: un cambio del testigo no se habría aplicado nunca. Arreglado: un cambio de ellos reemplaza la máquina, como en los otros proveedores.
+- **Al borrar el testigo de Vultr, la IP reservada no se suelta enseguida** después de borrar la máquina ("The server must be closed to detach this IP"): `--remove --yes` falla una vez y a la segunda termina.
+- **Una variable de awk llamada `system`** (una función de awk) hacía fallar la búsqueda del disco en Vultr; lo encontró una prueba automática antes de la nube.
+
 ## Sin probar todavía
 
-- **El testigo con telemetría en Vultr.** Solo con pruebas automáticas y `tofu validate`. Falta ver en la nube: que el volumen se conecte en vivo después de arrancar la máquina y el script lo encuentre como el único disco aparte del del sistema; que al reemplazar la máquina Vultr suelte el volumen y lo conecte a la nueva sin borrarlo; que el usuario de `vultr_setup` con `block storage` alcance; y que Vultr acepte unos 54 KiB de datos de arranque (el testigo sin telemetría usa unos 31 KiB).
-- **El testigo en Google Cloud, con y sin telemetría.** Solo con pruebas automáticas y `tofu validate`. Falta ver: que la imagen `debian-cloud/debian-13` exista y corra el script de arranque (no trae cloud-init); que la actualización de paquetes no corte el arranque (corre en su propia unidad de systemd); que el disco aparezca como `google-stardust-telemetry`, se formatee solo la primera vez y pase a la máquina nueva al reemplazarla; y que basten los tres roles de `requirements`.
+- **El testigo con telemetría en Vultr**, en las regiones de disco HDD (`storage_opt`, 40 GiB como mínimo), y con el usuario que crea `vultr_setup` (la prueba usó la llave del usuario `stardust-pruebas`).
+- **El testigo en Google Cloud sin telemetría**, y con `dns`. Y que basten exactamente los tres roles de `requirements`: la cuenta de la prueba tenía además `compute.publicIpAdmin`.
 - El disco del testigo durante semanas, con datos reales: cuánto ocupa de verdad cada clúster una vez compactado.
 - Los avisos por correo: solo se probó ntfy.
 - Las reglas de disco y memoria de un nodo con un nodo de verdad lleno.
