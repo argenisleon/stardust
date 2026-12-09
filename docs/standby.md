@@ -41,7 +41,7 @@ pair:                                     pair:
   traffic: { witness: [testigo.yaml] }      traffic: { witness: [testigo.yaml] }
 ```
 
-Las bases de `pair.databases` van en `platform` en los dos specs, con el mismo motor. `traffic` es opcional, igual que en `standby`. Un spec lleva `pair` o `standby`, no los dos.
+Las bases de `pair.databases` van en `platform` en los dos specs, con el mismo motor. `traffic` es opcional, igual que en `standby`. Con `traffic`, cada clúster se revisa por HTTPS en el `healthcheck` de la app, o en `/` si no tiene: dele a cada app con dominio una ruta que responda 200 rápido (en Laravel 11, `/up`); `validate` avisa cuando falta. Un spec lleva `pair` o `standby`, no los dos.
 
 **Cómo se decide el papel.** `plan` y `apply` miran las bases de la pareja en los dos clústeres:
 
