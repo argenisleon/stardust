@@ -1,6 +1,6 @@
 # Cold standby
 
-> **Not tested in a real cloud yet.** The automatic tests cover the spec, the steps of an activation, reading the age of the backups, and the hourly MySQL dumps. What has been tested in real clouds is each piece on its own: restoring PostgreSQL from another cluster's backups ([postgresql.md](postgresql.md)), creating clusters on DigitalOcean and Vultr, and the witness DNS switching after a failover ([standby.md](standby.md)). Restoring MySQL from another cluster's dumps is not tested ([mysql.md](mysql.md)).
+> **[Tested on DigitalOcean](#test) on 8 December 2026**, with PostgreSQL and MySQL and the backups in Cloudflare R2. The standby was activated twice: once with the main cluster powered off, and once with it answering. Not tested yet: the standby in another cloud than the main cluster (both were on DigitalOcean, in nyc1 and tor1), `traffic: { witness }` and `setDns` in an activation (the same DNS switch as a failover, which is tested in [standby.md](standby.md)), and the hourly cleanup of old MySQL dumps.
 
 A cold standby is a cluster in another cloud that **does not exist until you need it**. While the main cluster works, all that exists is the standby's spec file and the main cluster's backups, which are already in a bucket outside its cloud. Nothing extra is paid. When the main cluster is lost, a single command creates the standby, restores the databases from the newest backups, starts the apps and sends the visitors to it.
 
@@ -83,3 +83,23 @@ To be protected again, destroy the old main cluster once it answers, since its d
 - **A Redis is not restored.** It starts empty, so queued jobs are lost ([redis.md](redis.md)).
 - **No automatic drill yet.** `standby_ready` checks the backups, but nothing yet activates a copy on a schedule to prove the whole path works. It is in `TODO.md`.
 - **The time it takes** depends on the provider and the size of the backups. The machines take about 5 to 16 minutes (see [cache.md](cache.md): a cache in the account makes it faster), and each database takes as long as loading its data.
+
+## Test
+
+On DigitalOcean, on 8 December 2026. The main cluster `cs-a` was in nyc1 and the cold standby `cs-b` in tor1. Each had 1 control plane node and 2 worker nodes (`s-2vcpu-4gb`). The main cluster had PostgreSQL `tienda` (2 instances) and MySQL `ventas` with `backups: hourly`, and two apps: a web app and a background worker. The backups went to Cloudflare R2. Everything was run from the command line (`plan --activate`, `apply`, `standby-ready`).
+
+| Step | Result |
+|---|---|
+| `apply` of the main cluster | 6 min 25 s. MySQL's backup job had the schedule `45 * * * *` |
+| `plan` of the cold standby | Refused, and pointed to `--activate` |
+| `standby-ready` before any backup | "Not ready", for both databases |
+| 10 rows (set 1), a MySQL dump, then 5 more rows (set 2), then `standby-ready` | "Ready": the newest PostgreSQL change 1 min old, the newest dump 2 min old |
+| **Main cluster powered off**, then `plan --activate` and `apply` | 12 min 16 s in all: 8 min 18 s inside the cluster, of which 5 min 46 s restoring and 1 min 28 s deciding that the main cluster did not answer (kubectl tries again before giving up, as in `failover`) |
+| Rows in the standby | PostgreSQL: all 15. MySQL: the 10 of set 1, as of its last dump. The background worker ran |
+| Standby destroyed, main cluster powered on, 7 more rows (set 3), **main cluster answering**, activation again | PostgreSQL and MySQL: all 22 rows. The main cluster's apps were stopped and a last backup saved |
+
+What the test found, all fixed:
+
+- **A restore that never ended.** With the main cluster's apps stopped, nothing wrote to its PostgreSQL. CloudNativePG takes backups from the replica, and the WAL that ends the last backup stayed in a file the primary never closed: `archive_timeout` does not count that as activity. The restore in the standby failed with "WAL ends before end of online backup" until CloudNativePG gave up ("Cluster is unrecoverable"). The activation now closes the primary's WAL file after the last backup (`pg_switch_wal()`) and waits until the bucket has it. It names the file ending right before the switch: when nothing was written since the last switch, that file is already in the bucket.
+- **30 minutes of silence.** `apply` waited for that database with `kubectl wait --timeout=30m` and then only said it timed out. It now checks every minute, and stops as soon as CloudNativePG calls the database unrecoverable, with where to read why and how to delete it.
+- The next activation refused the PostgreSQL left half restored, saying how to delete it. After deleting it, the activation restored it from the start.

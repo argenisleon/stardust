@@ -1,6 +1,6 @@
 # MySQL
 
-> **Tested on DigitalOcean on December 4, 2026** with a test copy of a Laravel app (web, queue and scheduled tasks). `mysql`, `mysql-create`, `mysql-backup`, `mysql-backups` and `mysql-restore` worked the first time: a 400-row table with UTF-8 text came back with the same checksum. `apps-env` loaded 31 variables into 3 apps and restarted them. Losing the database node was tested on December 7: it came back on another node in 6 min 48 s without losing anything ([below](#losing-the-database-node-2026-12-07)). Not tested: recovering from another cluster.
+> **Tested on DigitalOcean on December 4, 2026** with a test copy of a Laravel app (web, queue and scheduled tasks). `mysql`, `mysql-create`, `mysql-backup`, `mysql-backups` and `mysql-restore` worked the first time: a 400-row table with UTF-8 text came back with the same checksum. `apps-env` loaded 31 variables into 3 apps and restarted them. Losing the database node was tested on December 7: it came back on another node in 6 min 48 s without losing anything ([below](#losing-the-database-node-2026-12-07)). Recovering from another cluster's dumps was tested on December 8, in the activation of a cold standby ([cold-standby.md](cold-standby.md#test)).
 
 > The standalone commands `mysql`, `mysql-create`, `mysql-replica`, `mysql-promote` and `apps-env` were removed on December 8, 2026: they did what the spec already does, without writing it down in the spec. The tests in this document name them because they were done with them.
 
@@ -37,7 +37,7 @@ The address and passwords are left in the `X-app` secret of the `databases` name
 
 ### Hourly dumps
 
-> **Not tested in a real cloud yet.** The hourly schedule and its cleanup are written and covered by unit tests, but no hourly dump has run on a real cluster.
+> **Partly tested on DigitalOcean on December 8, 2026** ([cold-standby.md](cold-standby.md#test)): a database with `backups: hourly` got the schedule `45 * * * *`, and its dumps were restored in another cluster. Not tested yet: the cleanup of hourly dumps after 2 days, and changing the schedule of an existing database.
 
 By default a database is dumped every day at 03:45 UTC. A MySQL database in `platform` can take `backups: hourly`:
 
