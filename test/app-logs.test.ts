@@ -151,7 +151,7 @@ test("logs with filters: since, errors and grep apply after redaction; previous 
   const calls: string[][] = [];
   const errs = await readLogs(fakeCluster(calls), spec, { app: "web", errors: true, since: "15m" });
   assert.equal(errs.split("\n").filter((l) => l.startsWith("2026-")).length, 1);
-  assert.ok(calls.some((c) => c.includes("--since=15m") && c.includes("--tail=1000")));
+  assert.ok(calls.some((c) => c.includes("--since=15m") && c.includes("--tail=-1")), "with a filter the whole window is read");
   // The hidden value cannot be found by searching for it.
   const probe = await readLogs(fakeCluster([]), spec, { app: "web", grep: "hunter2" });
   assert.match(probe, /\(no lines\)/);
@@ -169,4 +169,19 @@ test("parseLogLines drops the terminal colours some apps print", () => {
   const esc = String.fromCharCode(27);
   const raw = `2026-12-09T03:06:19.890Z ${esc}[32m[Nest] 1  - ${esc}[39m12/09/2026 ${esc}[32m    LOG${esc}[39m ${esc}[38;5;3m[NestApplication] ${esc}[39mstarted\n`;
   assert.equal(parseLogLines(raw, "p")[0]!.text, "[Nest] 1  - 12/09/2026     LOG [NestApplication] started");
+});
+
+test("with errors or grep the filter reads further back and keeps the last matching lines, not the last lines read", async () => {
+  const calls: string[][] = [];
+  const out = await readLogs(fakeCluster(calls), spec, { app: "web", grep: "GET", lines: 1 });
+  const tails = calls.filter((c) => c[0] === "logs").map((c) => c.find((a) => a.startsWith("--tail="))!);
+  assert.deepEqual([...new Set(tails)], ["--tail=20000"]);
+  // One matching line per container: web-a's GET / and web-b's GET /login, not their last lines.
+  const body = out.split("\n").filter((l) => l.startsWith("2026-"));
+  assert.deepEqual(body.map((l) => /GET \S+/.exec(l)?.[0]), ["GET /", "GET /login?token=…"]);
+  assert.match(out, /the last 1 matching lines per container \(of its last 20,000\)/);
+  // With since the whole window is read.
+  const windowed: string[][] = [];
+  await readLogs(fakeCluster(windowed), spec, { app: "web", errors: true, since: "1h" });
+  assert.ok(windowed.filter((c) => c[0] === "logs").every((c) => c.includes("--tail=-1") && c.includes("--since=1h")));
 });

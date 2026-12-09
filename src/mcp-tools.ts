@@ -1242,7 +1242,7 @@ server.registerTool(
     inputSchema: {
       specFile: specFileArg,
       app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
-      lines: z.number().int().min(1).max(5000).optional().describe("Lines per container, from the newest. Default 200 (1000 with since)"),
+      lines: z.number().int().min(1).max(5000).optional().describe("Lines per container, from the newest. Default 200 (1000 with since). With errors or grep it counts the matching lines, searched in the last 20,000 lines of each container (or the whole since window)"),
       since: z.string().optional().describe("Only this recent, such as 30s, 15m or 2h"),
       errors: z.boolean().optional().describe("Only the lines that look like errors (ERROR, Exception, FATAL, panic, Traceback, level=error...) and the stack traces under them; heuristic, so read without it when it finds nothing"),
       grep: z.string().optional().describe("Only the lines with this text, case-insensitive"),
