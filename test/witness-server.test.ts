@@ -79,21 +79,27 @@ const pdns = Bun.serve({
   },
 });
 /** VictoriaMetrics and Grafana of the machine: they answer with what reached them. */
-const upstream: { path: string; auth: string | null; user: string | null }[] = [];
+const upstream: { path: string; auth: string | null; user: string | null; tenant?: string | null }[] = [];
 /** What the alert rule of this test finds, changed by the test. */
 const testRule = { name: "volume", title: "volumen por encima del 85 %", labels: ["persistentvolumeclaim"], unit: " %", query: "stardust_test_rule" };
 let ruleSeries: { metric: Record<string, string>; value: [number, string] }[] = [];
+/** A rule of the logs, which VictoriaLogs answers at its stats path. */
+const logRule = { name: "log-errors", title: "app con más de 100 líneas de error por minuto", labels: ["app"], unit: " líneas", query: "stardust_test_logs", minutes: 1, source: "logs" };
+let logSeries: { metric: Record<string, string>; value: [number, string] }[] = [];
 const local = Bun.serve({
   port: 0,
   fetch: (req) => {
     const url = new URL(req.url);
     if (url.searchParams.get("query") === testRule.query) return Response.json({ status: "success", data: { result: ruleSeries } });
-    upstream.push({ path: url.pathname + url.search, auth: req.headers.get("authorization"), user: req.headers.get("x-stardust-user") });
+    if (url.searchParams.get("query") === logRule.query) {
+      return url.pathname === "/select/logsql/stats_query" ? Response.json({ status: "success", data: { result: logSeries } }) : new Response("wrong path", { status: 400 });
+    }
+    upstream.push({ path: url.pathname + url.search, auth: req.headers.get("authorization"), user: req.headers.get("x-stardust-user"), tenant: req.headers.get("accountid") });
     return new Response("ok", { headers: { "set-cookie": "grafana_session=x" } });
   },
 });
 const dir = tempDir("witness-server-");
-writeFileSync(path.join(dir, "alerts.json"), JSON.stringify([testRule]));
+writeFileSync(path.join(dir, "alerts.json"), JSON.stringify([testRule, logRule]));
 writeFileSync(path.join(dir, "server.js"), serverSource());
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
@@ -107,7 +113,7 @@ const child = Bun.spawn([process.execPath, path.join(dir, "server.js")], {
     NTFY_URL: `http://127.0.0.1:${ntfy.port}/stardust-alerts`,
     PDNS_URL: `http://127.0.0.1:${pdns.port}`, PDNS_API_KEY: "pdns-key", ADMIN_KEY: adminKey("pw"),
     INGEST_KEY: telemetryKeys("pw").ingest, VIEW_KEY: telemetryKeys("pw").view,
-    VM_URL: `http://127.0.0.1:${local.port}`, GRAFANA_URL: `http://127.0.0.1:${local.port}`,
+    VM_URL: `http://127.0.0.1:${local.port}`, GRAFANA_URL: `http://127.0.0.1:${local.port}`, VL_URL: `http://127.0.0.1:${local.port}`, LOGS: "1",
     TELEMETRY_DATA: dir, ALERTS_FILE: path.join(dir, "alerts.json"),
   },
   stdout: "pipe", stderr: "pipe",
@@ -246,6 +252,34 @@ test("witness server: an alert of the metrics after two minutes, and another whe
   ruleSeries = [];
   await until(() => notes.some((n) => n.title === "[stardust] shop: volumen por encima del 85 % (resuelto)"));
   assert.equal(notes.filter((n) => n.title === "[stardust] shop: volumen por encima del 85 %").length, 1, "told once");
+});
+
+test("witness server: the clusters only write logs, and only the key that reads queries them", async () => {
+  const { ingest, view } = telemetryKeys("pw");
+  const from = upstream.length;
+  assert.equal((await call("POST", "/insert/jsonline?_stream_fields=cluster", "x", view)).status, 403);
+  assert.equal((await call("GET", "/insert/jsonline", undefined, ingest)).status, 405);
+  const write = await fetch(`${base}/insert/jsonline?_stream_fields=cluster`, { method: "POST", headers: { authorization: `Bearer ${ingest}`, AccountID: "7" }, body: "{}", tls: { ca: cert } });
+  assert.equal(write.status, 200);
+  assert.equal((await call("GET", "/select/logsql/query?query=*", undefined, ingest)).status, 403);
+  assert.equal((await call("GET", "/select/logsql/query?query=*", undefined, view)).status, 200);
+  // Nothing else of VictoriaLogs: its other inserts, its admin paths.
+  assert.equal((await call("POST", "/insert/elasticsearch/_bulk", "x", ingest)).status, 403);
+  assert.equal((await call("GET", "/select/logsql/tail?query=*", undefined, view)).status, 403);
+  assert.deepEqual(upstream.slice(from).map((u) => [u.path, u.auth, u.tenant]), [
+    ["/insert/jsonline?_stream_fields=cluster", null, null],
+    ["/select/logsql/query?query=*", null, null],
+  ]);
+});
+
+test("witness server: an alert of the logs, asked of VictoriaLogs", async () => {
+  const before = notes.length;
+  logSeries = [{ metric: { __name__: "errors", cluster: "shop", app: "web" }, value: [1, "340"] }];
+  const title = "[stardust] shop: app con más de 100 líneas de error por minuto";
+  await until(() => notes.slice(before).some((n) => n.title === title));
+  assert.match(notes.find((n) => n.title === title)!.message, /web: 340 líneas/);
+  logSeries = [];
+  await until(() => notes.some((n) => n.title === `${title} (resuelto)`));
 });
 
 test("witness server: the key that reads also sees how full the volume of the metrics is", async () => {

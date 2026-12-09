@@ -1,8 +1,8 @@
 # Vultr
 
-> **Probado el 7 de diciembre de 2026** en `ewr` (Nueva Jersey): primer despliegue, discos, un Redis y `destroy`. Lo que falta está en "Probado", al final.
+> **Tested on December 7, 2026** in `ewr` (New Jersey): first deployment, disks, a Redis and `destroy`. What is missing is in "Tested", at the end.
 
-Un clúster en Vultr se describe como cualquier otro, con `provider: vultr`:
+A cluster on Vultr is described like any other, with `provider: vultr`:
 
 ```yaml
 name: shop
@@ -13,151 +13,151 @@ controlPlane: { size: small, count: 1 }
 pools:
   - { name: web, size: small, count: 2 }
 platform:
-  storage: true        # discos de Vultr; ver volumenes.md
+  storage: true        # Vultr disks; see volumes.md
 ```
 
-## La llave de API
+## The API key
 
-En Vultr una llave tiene los permisos de su usuario, y solo funciona desde las direcciones que ese usuario permita.
+On Vultr a key has the permissions of its user, and it only works from the addresses that user allows.
 
-1. Cree un usuario solo para stardust (*Account → Users*), con la API habilitada y **solo** los permisos que lista `requirements`: instancias, ISOs y firewall, más balanceadores si el spec tiene uno.
-2. En *Access Control* de ese usuario, permita su dirección pública con `/32`. No active "Allow all IPv4".
-3. Guarde la llave con `credentials` (o en Infisical), como `VULTR_API_KEY`.
+1. Create a user just for stardust (*Account → Users*), with the API enabled and **only** the permissions that `requirements` lists: instances, ISOs and firewall, plus load balancers if the spec has one.
+2. In that user's *Access Control*, allow your public address with `/32`. Do not turn on "Allow all IPv4".
+3. Save the key with `credentials` (or in Infisical), as `VULTR_API_KEY`.
 
-**Si su conexión sale por varias direcciones** (dos proveedores de internet, o un router que reparte la carga), permita todas. Vultr rechaza cada conexión que llegue por una que no esté en la lista, con `Unauthorized IP address: …`, y `plan` y `apply` fallan a ratos. `check` dice qué dirección fue rechazada.
+**If your connection goes out through several addresses** (two internet providers, or a router that spreads the load), allow all of them. Vultr rejects every connection that arrives from one that is not on the list, with `Unauthorized IP address: …`, and `plan` and `apply` fail from time to time. `check` says which address was rejected.
 
-**Una llave limitada no puede leer la cuenta.** `check` la da por válida si puede leer las instancias, y avisa de que no puede listar qué más permite.
+**A limited key cannot read the account.** `check` accepts it as valid if it can read the instances, and warns that it cannot list what else it allows.
 
-## Cómo arranca un nodo
+## How a node starts
 
-Vultr no tiene imágenes de Talos, así que stardust sube la ISO de Talos a la cuenta (una por clúster) y cada servidor arranca de ella. Talos se instala entonces en el disco, con el instalador de la misma versión.
+Vultr has no Talos images, so stardust uploads the Talos ISO to the account (one per cluster) and each server boots from it. Talos is then installed on the disk, with the installer of the same version.
 
-- La ISO se descarga de la fábrica de imágenes de Talos. La fábrica responde con una redirección a una dirección firmada que **dura una hora**, y Vultr no sigue redirecciones: `plan` resuelve esa dirección y la deja en el plan. **Aplique el plan antes de una hora**; `plan` lo avisa cuando la ISO está por crearse. Pasada la hora, `apply` se niega a ese plan sin cambiar nada (`expired at ...`): vuelva a planificar.
-- Una vez creada, la ISO no cambia aunque cada `plan` resuelva una dirección distinta. Una versión nueva de Talos la reemplaza.
-- Cuando un nodo ya se unió al clúster, `apply` le desconecta la ISO para que un reinicio o un cambio de tamaño arranque desde el disco y no desde el instalador. Lo hace **de un servidor a la vez**: Vultr reinicia cada uno al desconectarla, y `apply` espera a que su nodo vuelva antes de pasar al siguiente. Si uno no vuelve, se detiene ahí, deja los demás con su ISO y dice cuál mirar en el panel de Vultr.
-- Un nodo que se unió hace más de 10 minutos, dejó de responder y sigue con la ISO conectada está detenido en el instalador: `apply` le quita la ISO y vuelve desde su disco.
+- The ISO is downloaded from the Talos image factory. The factory answers with a redirect to a signed address that **lasts one hour**, and Vultr does not follow redirects: `plan` resolves that address and leaves it in the plan. **Apply the plan within an hour**; `plan` warns you when the ISO is about to be created. After the hour, `apply` refuses that plan without changing anything (`expired at ...`): plan again.
+- Once created, the ISO does not change even if each `plan` resolves a different address. A new Talos version replaces it.
+- When a node has already joined the cluster, `apply` detaches the ISO from it so that a reboot or a resize boots from the disk and not from the installer. It does this **one server at a time**: Vultr reboots each one when the ISO is detached, and `apply` waits for its node to come back before moving to the next. If one does not come back, it stops there, leaves the others with their ISO and says which one to look at in the Vultr panel.
+- A node that joined more than 10 minutes ago, stopped responding and still has the ISO attached is stuck in the installer: `apply` removes the ISO and it comes back from its disk.
 
-## Límites
+## Limits
 
-- **Tamaños:** Vultr solo permite subir de tamaño, no bajar. `scale` y `rollout` lo rechazan antes de empezar.
-- **Discos:** NVMe solo en `ewr` y `ams`; en las demás regiones, HDD de 40 GB como mínimo ([volumenes.md](volumenes.md#vultr)).
-- **Vigía de nodos apagados** desde el agente 0.1.12: si un nodo se apaga, sus discos se sueltan en unos 2 minutos en vez de 6 ([volumenes.md](volumenes.md#vigía-de-nodos-apagados)).
-- **Desplegar desde GitHub Actions** ([ci.md](ci.md)) solo existe para DigitalOcean.
-- `sao` no tiene balanceadores.
+- **Sizes:** Vultr only lets you size up, not down. `scale` and `rollout` reject it before starting.
+- **Disks:** NVMe only in `ewr` and `ams`; in the other regions, HDD of 40 GB at least ([volumes.md](volumes.md#vultr)).
+- **Watch for powered-off nodes** since agent 0.1.12: if a node powers off, its disks are released in about 2 minutes instead of 6 ([volumes.md](volumes.md#watcher-for-powered-off-nodes)).
+- **Deploying from GitHub Actions** ([ci.md](ci.md)) only exists for DigitalOcean.
+- `sao` has no load balancers.
 
-## Probado
+## Tested
 
-El 7 de diciembre de 2026, en `ewr`, con una llave limitada a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas, y Talos v1.14.7 con Kubernetes v1.37.0.
+On December 7, 2026, in `ewr`, with a key limited to instances, ISOs, firewall, disks, load balancers and reserved addresses, and Talos v1.14.7 with Kubernetes v1.37.0.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| `plan` y `apply` de 1 nodo de control y 2 de trabajo (27 recursos) | 4 min 41 s, con las llamadas a Vultr en serie; los 3 nodos en `Ready` |
-| Subir la ISO de Talos (366 MB) | Entre 21 s y 3 min 50 s, según el día; con la ISO lenta, el `apply` completo tardó 7 min 32 s |
-| Crear cada servidor | 22 a 23 s |
-| Añadir un tercer nodo de trabajo (`count: 3`) | `apply` en 1 min 35 s; el nodo en `Ready` 2 min después de empezar, con la misma ISO y Talos v1.14.7 |
-| Segundo `plan` sin cambios en el spec | Ningún cambio: la ISO no se reemplaza |
-| Controlador de discos (`vultr-csi` v0.19.1) en Talos | Arrancó en los 3 nodos y se registró; leyó la región del servicio de metadatos |
-| Un disco de 1 GiB (NVMe) para un pod | Creado, conectado y escrito en 15 s |
-| Mover el pod a otro nodo | El disco lo siguió con sus datos; 47 s contando el cierre del pod |
-| Ampliar el disco de 1 a 2 GiB en caliente | 68 s, sin perder los datos |
-| Redis de la plataforma (`redis: [{ name: cache }]`) | Creado en 20 s; al cambiar de nodo volvió en 19 s con la clave escrita |
-| `destroy` con discos, sin decir qué hacer con ellos | Se negó y listó los 3 discos del clúster por su nombre, con su costo |
-| `destroy --delete-volumes` | 27 recursos y 3 discos en 22 s; la cuenta quedó sin servidores, ISOs, firewalls ni discos |
-| `destroy` sin discos | 21 recursos en 37 s, y 32 en 43 s con el cuarto nodo |
-| `check` con la llave limitada | `ok`: puede leer las instancias |
+| `plan` and `apply` of 1 control plane node and 2 worker nodes (27 resources) | 4 min 41 s, with the calls to Vultr in series; the 3 nodes `Ready` |
+| Uploading the Talos ISO (366 MB) | Between 21 s and 3 min 50 s, depending on the day; with the slow ISO, the full `apply` took 7 min 32 s |
+| Creating each server | 22 to 23 s |
+| Adding a third worker node (`count: 3`) | `apply` in 1 min 35 s; the node `Ready` 2 min after starting, with the same ISO and Talos v1.14.7 |
+| Second `plan` with no changes in the spec | No changes: the ISO is not replaced |
+| Disk controller (`vultr-csi` v0.19.1) on Talos | Started on the 3 nodes and registered; read the region from the metadata service |
+| A 1 GiB disk (NVMe) for a pod | Created, attached and written in 15 s |
+| Moving the pod to another node | The disk followed it with its data; 47 s counting the pod shutdown |
+| Growing the disk from 1 to 2 GiB while running | 68 s, without losing the data |
+| Platform Redis (`redis: [{ name: cache }]`) | Created in 20 s; after moving to another node it was back in 19 s with the key written |
+| `destroy` with disks, without saying what to do with them | Refused and listed the cluster's 3 disks by name, with their cost |
+| `destroy --delete-volumes` | 27 resources and 3 disks in 22 s; the account was left with no servers, ISOs, firewalls or disks |
+| `destroy` without disks | 21 resources in 37 s, and 32 in 43 s with the fourth node |
+| `check` with the limited key | `ok`: it can read the instances |
 
-Lo que encontró la prueba, ya arreglado:
+What the test found, already fixed:
 
-- **La ISO desaparecía a los 30 s** y `apply` se quedaba esperándola sin fin (más de 8 minutos): Vultr no sigue la redirección de la fábrica. Ahora `plan` la resuelve.
-- **Los nodos quedaban en Talos v1.14.0** con el catálogo en v1.14.7: al instalar desde la ISO se usaba el instalador por defecto. Ahora se instala el de la versión del spec.
-- **`check` daba por inválida una llave limitada**, porque no puede leer la cuenta.
-- **El balanceador no respondía.** El firewall permitía la dirección pública del balanceador, y Vultr llega a los nodos desde otra: la regla ahora nombra al balanceador como origen, que es como Vultr lo pide. De paso se ignoran dos respuestas de Vultr que hacían cambiar cada `plan`.
-- **Ningún disco se creaba** con una llave que sí podía crear discos: el controlador lista antes los sistemas de archivos (VFS) y Vultr respondía 403. Ahora `requirements` pide `VFS: list, read` y `check` lo comprueba.
+- **The ISO disappeared after 30 s** and `apply` waited for it forever (more than 8 minutes): Vultr does not follow the factory's redirect. Now `plan` resolves it.
+- **Nodes ended up on Talos v1.14.0** with the catalog at v1.14.7: when installing from the ISO, the default installer was used. Now the installer of the spec's version is used.
+- **`check` treated a limited key as invalid**, because it cannot read the account.
+- **The load balancer did not respond.** The firewall allowed the load balancer's public address, and Vultr reaches the nodes from another one: the rule now names the load balancer as the source, which is how Vultr asks for it. Along the way, two Vultr responses that made every `plan` show a change are ignored.
+- **No disk was created** with a key that could create disks: the controller first lists the file systems (VFS) and Vultr answered 403. Now `requirements` asks for `VFS: list, read` and `check` verifies it.
 
-La llave del controlador de discos fue otra llave del mismo usuario del despliegue, no la de un usuario aparte como pide `requirements`; las direcciones de los 3 nodos se añadieron a mano en *Access Control* después del `apply`, que las lista.
+The disk controller's key was another key of the same user as the deployment, not one from a separate user as `requirements` asks; the addresses of the 3 nodes were added by hand in *Access Control* after the `apply`, which lists them.
 
-La primera parte de la prueba se hizo desde una conexión que sale por dos direcciones, con solo una permitida en Vultr: una de cada cuatro conexiones era rechazada. Con las llamadas en paralelo de OpenTofu, casi todo `plan` fallaba; hubo que ejecutarlo en serie (`TF_CLI_ARGS_plan=-parallelism=1`, y lo mismo para `apply` y `destroy`) y repetir los que salían por la dirección rechazada. Con todas las direcciones permitidas no hace falta.
+The first part of the test was done from a connection that goes out through two addresses, with only one allowed in Vultr: one in four connections was rejected. With OpenTofu's parallel calls, almost every `plan` failed; it had to be run in series (`TF_CLI_ARGS_plan=-parallelism=1`, and the same for `apply` and `destroy`) and the ones that went out through the rejected address had to be repeated. With all the addresses allowed it is not needed.
 
-También está probado como **suplente de un clúster de DigitalOcean**, con PostgreSQL en sincronía y `failover` ([standby.md](standby.md#prueba-entre-dos-nubes)).
+It is also tested as the **standby of a DigitalOcean cluster**, with PostgreSQL in sync and `failover` ([standby.md](standby.md#test-between-two-clouds)).
 
-También probados, en esa prueba del suplente: un **balanceador** delante de un grupo (creado en 1 min 20 s), una **app** con su dominio y certificado, Vultr como **principal** tras un `failover` con una base propia de 2 instancias, y un `plan` sin cambios después de todo ello.
+Also tested, in that standby test: a **load balancer** in front of a pool (created in 1 min 20 s), an **app** with its domain and certificate, Vultr as the **primary** after a `failover` with its own database of 2 instances, and a `plan` with no changes after all of that.
 
-También probados el 7 de diciembre: **MySQL** como copia en sincronía de uno en DigitalOcean, su `failover`, los avisos del testigo y un clúster desplegado con los usuarios de `vultr_setup` ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
+Also tested on December 7: **MySQL** as a sync copy of one on DigitalOcean, its `failover`, the witness alerts and a cluster deployed with the users from `vultr_setup` ([standby.md](standby.md#with-mysql-and-the-witnesss-alerts)).
 
-**Autoescalado:** probado el 2026-12-07 de 2 a 3 nodos y de vuelta, con las llaves de `vultr_setup` ([tokens.md](tokens.md#en-un-clúster-real-el-mismo-día)). El autoscaler necesita leer la ISO y el firewall y actualizar el firewall, además de las instancias.
+**Autoscaling:** tested on 2026-12-07 from 2 to 3 nodes and back, with the keys from `vultr_setup` ([tokens.md](tokens.md#on-a-real-cluster-the-same-day)). The autoscaler needs to read the ISO and the firewall and to update the firewall, besides the instances.
 
-**La ISO de Talos se desconecta** una vez instalado Talos: Vultr arranca el servidor desde la ISO con la que se creó, y si siguiera conectada, cualquier reinicio que pase por el firmware (un cambio de tamaño, un reinicio, el mantenimiento de Vultr) volvería a arrancarla y Talos se detendría sin volver. `apply` y el autoscaler la desconectan (Vultr reinicia cada servidor desde su disco, cerca de un minuto). En un clúster creado antes del 2026-12-07, el siguiente `apply` lo hace. Probado con un `rollout` del plano de control de `medium` a `large` ([tokens.md](tokens.md#con-infisical-balanceador-y-rollout-clúster-vlb-el-mismo-día)).
+**The Talos ISO is detached** once Talos is installed: Vultr boots the server from the ISO it was created with, and if it stayed attached, any reboot that goes through the firmware (a resize, a reboot, Vultr maintenance) would boot it again and Talos would stop and not come back. `apply` and the autoscaler detach it (Vultr reboots each server from its disk, about a minute). In a cluster created before 2026-12-07, the next `apply` does it. Tested with a `rollout` of the control plane from `medium` to `large` ([tokens.md](tokens.md#with-infisical-a-load-balancer-and-rollout-cluster-vlb-the-same-day)).
 
-También el 7 de diciembre, en `ewr`, con los usuarios de `vultr_setup`: **MySQL creado en Vultr** con `platform` (5 filas), una copia con `mysql-backup` en 14 s, y `mysql-restore` a otra base en 50 s con las 5 filas de la copia; y el **vigía de nodos apagados** ([volumenes.md](volumenes.md#vigía-de-nodos-apagados)).
+Also on December 7, in `ewr`, with the users from `vultr_setup`: **MySQL created on Vultr** with `platform` (5 rows), a backup with `mysql-backup` in 14 s, and `mysql-restore` to another database in 50 s with the 5 rows from the backup; and the **watch for powered-off nodes** ([volumes.md](volumes.md#watcher-for-powered-off-nodes)).
 
-Esa prueba encontró que **un clúster nuevo no arrancaba**: `apply` desconectaba la ISO de Talos nada más instalar, Vultr reiniciaba los servidores de golpe y los binarios de etcd y kubelet quedaban corruptos en el disco (`exec format error`). Ya estaba corregido cuando se repitió: la ISO se desconecta solo de un nodo que ya se unió al clúster. En la repetición `apply` avisó de que ningún nodo se había unido todavía y dejó las ISO conectadas, como dice que hará.
+That test found that **a new cluster did not start**: `apply` detached the Talos ISO right after installing, Vultr rebooted the servers all at once and the etcd and kubelet binaries ended up corrupt on the disk (`exec format error`). It was already fixed when the test was repeated: the ISO is detached only from a node that has already joined the cluster. In the repeat, `apply` warned that no node had joined yet and left the ISOs attached, as it says it will.
 
-### Alta disponibilidad, discos HDD y `rollout`
+### High availability, HDD disks and `rollout`
 
-El 7 de diciembre de 2026, en `mia` (Miami): 3 nodos de control detrás del balanceador del API, 2 nodos de trabajo `small` y un Redis con un disco de 40 GiB. Con los usuarios de `vultr_setup`.
+On December 7, 2026, in `mia` (Miami): 3 control plane nodes behind the API load balancer, 2 `small` worker nodes and a Redis with a 40 GiB disk. With the users from `vultr_setup`.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| `vultr_setup` con un usuario que ya existía, sin permiso para balanceadores | El plan dijo "its policy gains load balancers" y lo añadió; el `apply` creó el balanceador |
-| `plan` y `apply` | 10 min; los 5 nodos en `Ready`; el kubeconfig apunta al balanceador |
-| Redis con disco en una región sin NVMe | Disco de 40 GiB (HDD) creado y conectado en 19 s; escribió y leyó |
-| Apagar un nodo de control (`halt`) | El API respondió por el balanceador en 18 de 24 comprobaciones durante 163 s |
-| Encender ese nodo | No volvió: arrancó el instalador de la ISO. Con la ISO desconectada a mano, `Ready` a los 8 s |
-| `apply` otra vez, para que desconecte las ISO | Desconectó las 4 restantes **a la vez**; el API falló en 5 de 60 comprobaciones y ese `apply` terminó con error al instalar la plataforma. El clúster se recuperó solo |
-| `rollout` de `small` a `medium` con el Redis de una réplica | Se negó hasta dar `--allow-disruption`, como debe |
-| `rollout --allow-disruption` | 16 min 27 s: nodo temporal, cada nodo vaciado, redimensionado en su sitio y de vuelta, nodo temporal borrado. Redis conservó su dato |
-| `destroy --delete-volumes` | 39 recursos y 1 disco; la cuenta quedó sin servidores, discos, ISO, firewalls ni balanceadores |
+| `vultr_setup` with a user that already existed, without permission for load balancers | The plan said "its policy gains load balancers" and added it; the `apply` created the load balancer |
+| `plan` and `apply` | 10 min; the 5 nodes `Ready`; the kubeconfig points to the load balancer |
+| Redis with a disk in a region without NVMe | 40 GiB disk (HDD) created and attached in 19 s; it wrote and read |
+| Powering off a control plane node (`halt`) | The API answered through the load balancer in 18 of 24 checks over 163 s |
+| Powering that node on | It did not come back: it started the ISO installer. With the ISO detached by hand, `Ready` after 8 s |
+| `apply` again, so it detaches the ISOs | It detached the remaining 4 **at the same time**; the API failed in 5 of 60 checks and that `apply` ended with an error while installing the platform. The cluster recovered by itself |
+| `rollout` from `small` to `medium` with the one-replica Redis | It refused until given `--allow-disruption`, as it should |
+| `rollout --allow-disruption` | 16 min 27 s: temporary node, each node drained, resized in place and back, temporary node deleted. Redis kept its data |
+| `destroy --delete-volumes` | 39 resources and 1 disk; the account was left with no servers, disks, ISOs, firewalls or load balancers |
 
-Lo que encontró, **sin arreglar todavía** (está en `TODO.md`):
+What it found, **not fixed yet** (it is in `TODO.md`):
 
-- **Un apagado brusco puede dejar una imagen corrupta en el disco del nodo**, y Kubernetes la sigue usando. La misma imagen (`csi-attacher`) funcionaba en tres nodos y daba fallo de segmento (código 139) en el nodo de control apagado con `halt` dos minutos después de descargarla; en otro nodo de control falló igual tras el reinicio de la ISO, sin confirmar la causa. Con los ayudantes del controlador de discos caídos, ningún disco se conecta ni se suelta: el primer `rollout` se detuvo antes de tocar una máquina ("these disks are still attached") y el Redis quedó en `ContainerCreating`. Se resolvió a mano: `kubectl cordon` de los dos nodos y borrar el pod `csi-vultr-controller-0` para que arrancara en el tercero.
-- **Un nodo detenido en el instalador no se rescata con `apply`**: la ISO solo se desconecta de un nodo que ya se unió, y ese no se une. Hay que desconectarla en el panel de Vultr (*Settings → Custom ISO → Remove ISO*).
-- **Las ISO se desconectan de todos los nodos a la vez**, con un reinicio de cada uno: en un clúster con datos es un corte breve de todo.
-- **Vultr limita cuántos usuarios se crean en un periodo** ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)): la prueba reutilizó los usuarios de un clúster ya destruido.
-- Después del `rollout`, `plan` propone actualizar la configuración de Talos de los 5 nodos, sin crear ni borrar nada. No era el `rollout`: pasaba en todo clúster con balanceador, ya justo después del primer `apply`. Vultr devuelve los servidores del balanceador ordenados por su id y stardust los daba en el orden de los nodos, así que cada `plan` veía un cambio en el balanceador; y como su dirección queda desconocida durante ese cambio, también en la configuración de Talos de cada nodo. Arreglado el 8 de diciembre de 2026: stardust los da ordenados. Comprobado en `ewr` con 3 nodos de control, 1 de trabajo y el balanceador del API: el `plan` justo tras el `apply` proponía esos 5 cambios; con el arreglo, ninguno, sin aplicar nada. No se repitió el `rollout` con el arreglo.
+- **A sudden power-off can leave a corrupt image on the node's disk**, and Kubernetes keeps using it. The same image (`csi-attacher`) worked on three nodes and crashed with a segmentation fault (code 139) on the control plane node powered off with `halt` two minutes after downloading it; on another control plane node it failed the same way after the ISO reboot, with the cause unconfirmed. With the disk controller's helpers down, no disk is attached or released: the first `rollout` stopped before touching a machine ("these disks are still attached") and the Redis stayed in `ContainerCreating`. It was solved by hand: `kubectl cordon` on the two nodes and deleting the `csi-vultr-controller-0` pod so it started on the third.
+- **A node stuck in the installer is not rescued by `apply`**: the ISO is only detached from a node that has already joined, and this one does not join. You have to detach it in the Vultr panel (*Settings → Custom ISO → Remove ISO*).
+- **The ISOs are detached from all nodes at the same time**, with a reboot of each: in a cluster with data it is a brief outage of everything.
+- **Vultr limits how many users are created in a period** ([tokens.md](tokens.md#let-stardust-create-the-vultr-users)): the test reused the users of a cluster that had already been destroyed.
+- After the `rollout`, `plan` proposes updating the Talos configuration of the 5 nodes, without creating or deleting anything. It was not the `rollout`: it happened in every cluster with a load balancer, right after the first `apply`. Vultr returns the load balancer's servers sorted by their id and stardust gave them in the order of the nodes, so every `plan` saw a change in the load balancer; and since its address is unknown during that change, also in each node's Talos configuration. Fixed on December 8, 2026: stardust gives them sorted. Checked in `ewr` with 3 control plane nodes, 1 worker and the API load balancer: the `plan` right after the `apply` proposed those 5 changes; with the fix, none, without applying anything. The `rollout` was not repeated with the fix.
 
-No se comprobó desde otra dirección que el balanceador del API rechace a quien no está en `adminCidrs`.
+It was not checked from another address that the API load balancer rejects anyone who is not in `adminCidrs`.
 
-### Imágenes tras un apagado brusco: una protección, sin demostrar
+### Images after a sudden power-off: a safeguard, not proven
 
-containerd descomprime una imagen sin forzar su escritura al disco. Para que un corte de energía poco después de una descarga no deje la imagen con archivos vacíos, todos los nodos (en cualquier nube) llevan ahora en su configuración de Talos la opción de containerd `image_pull_with_sync_fs`, que sincroniza el disco al terminar cada descarga. Y un cambio de configuración que pida reinicio queda en espera hasta el siguiente reinicio del nodo (`staged_if_needing_reboot`), en vez de reiniciar los nodos durante un `apply`.
+containerd unpacks an image without forcing it to be written to disk. So that a power cut shortly after a download does not leave the image with empty files, all nodes (on any cloud) now carry in their Talos configuration the containerd option `image_pull_with_sync_fs`, which syncs the disk when each download finishes. And a configuration change that asks for a reboot is held until the node's next reboot (`staged_if_needing_reboot`), instead of rebooting nodes during an `apply`.
 
-Probado el 7 de diciembre de 2026 en `ewr`, con un nodo de control y uno de trabajo:
+Tested on December 7, 2026 in `ewr`, with one control plane node and one worker:
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| `apply` del cambio en un clúster que ya corría | 15 s, sin reiniciar ningún nodo; la opción quedó en la configuración de containerd del nodo (`cri.toml`) |
-| Con la opción: 4 imágenes descargadas y la máquina apagada (`halt`) 35 s después | Las 4 funcionaron al volver |
-| Con la opción: 4 imágenes mayores (Python, Node, Go, PostgreSQL) y `halt` 3 s después de la última | Las 4 funcionaron al volver |
-| **Sin la opción**, mismo nodo: otras 4 imágenes y `halt` 3 s después | **Las 4 también funcionaron** |
+| `apply` of the change in a cluster that was already running | 15 s, without rebooting any node; the option ended up in the node's containerd configuration (`cri.toml`) |
+| With the option: 4 images downloaded and the machine powered off (`halt`) 35 s later | All 4 worked on return |
+| With the option: 4 larger images (Python, Node, Go, PostgreSQL) and `halt` 3 s after the last one | All 4 worked on return |
+| **Without the option**, same node: another 4 images and `halt` 3 s later | **All 4 also worked** |
 
-Repetido el mismo día en `mia`, donde apareció una de las corrupciones, con dos clústeres a la vez: uno con la opción y otro sin ella.
+Repeated the same day in `mia`, where one of the corruptions appeared, with two clusters at once: one with the option and one without it.
 
-| Paso, en los dos clústeres | Con la opción | Sin la opción |
+| Step, in both clusters | With the option | Without the option |
 |---|---|---|
-| 4 imágenes y `halt` entre 16 y 53 s después | 4 de 4 bien | 4 de 4 bien |
-| 4 imágenes mayores y `halt` 2 s después de la última | 4 de 4 bien | 4 de 4 bien |
-| 8 imágenes en el nodo de control y su ISO desconectada 9 s después | 7 de 7 bien | 7 de 7 bien |
-| El servidor reiniciado (`reboot`) a los 5 s de empezar 4 descargas | 3 de 3 bien | 3 de 3 bien |
+| 4 images and `halt` between 16 and 53 s later | 4 of 4 fine | 4 of 4 fine |
+| 4 larger images and `halt` 2 s after the last one | 4 of 4 fine | 4 of 4 fine |
+| 8 images on the control plane node and its ISO detached 9 s later | 7 of 7 fine | 7 of 7 fine |
+| The server rebooted (`reboot`) 5 s after starting 4 downloads | 3 of 3 fine | 3 of 3 fine |
 
-En las dos últimas filas una imagen no cuenta, igual en los dos clústeres: un error de comillas en el comando de Python, y una etiqueta de Java que no existe.
+In the last two rows one image does not count, the same in both clusters: a quotes error in the Python command, and a Java tag that does not exist.
 
-Es decir: **en 4 intentos y 2 regiones la corrupción no se reprodujo, ni con la opción ni sin ella, así que no está demostrado que la opción la evite ni cuál es la causa.** Lo visto en los dos incidentes (`exec format error` en etcd y kubelet tras desconectar la ISO recién instalado un clúster; código 139 en `csi-attacher` en dos nodos de control de `mia`) sigue sin explicación. Tampoco se comprobó si la opción estaba activa en las dos primeras rondas de `ewr`: el archivo suelto no se ve desde un pod, y la configuración combinada, donde sí aparece, se miró después. La opción queda como protección razonable y barata.
+That is: **in 4 attempts and 2 regions the corruption was not reproduced, with the option or without it, so it is not proven that the option prevents it or what the cause is.** What was seen in the two incidents (`exec format error` in etcd and kubelet after detaching the ISO of a freshly installed cluster; code 139 in `csi-attacher` on two control plane nodes in `mia`) is still unexplained. It was also not checked whether the option was active in the first two rounds in `ewr`: the loose file cannot be seen from a pod, and the merged configuration, where it does appear, was looked at afterwards. The option stays as a reasonable, cheap safeguard.
 
-### La ISO, de un servidor a la vez
+### The ISO, one server at a time
 
-Probado el 8 de diciembre de 2026 en `ewr`, con 1 nodo de control y 2 de trabajo, mirando los nodos cada 10 s.
+Tested on December 8, 2026 in `ewr`, with 1 control plane node and 2 workers, watching the nodes every 10 s.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| Primer `apply` de un clúster nuevo | 7 min 37 s (antes, 9 min 9 s); desconectó las 3 ISO de una en una y los 3 nodos volvieron `Ready` desde su disco |
-| Nodos caídos a la vez durante la desconexión | Uno, salvo una lectura en la que se vio el nodo de control y un nodo de trabajo: con un solo nodo de control, mientras este reinicia nadie actualiza el estado de los demás. No se comprobó que el de trabajo estuviera de verdad caído |
-| Un nodo de trabajo devuelto al instalador (ISO conectada de nuevo y reiniciado) | `apply` no lo tocó mientras llevaba menos de 10 minutos en el clúster, y en cuanto los cumplió le quitó la ISO y volvió `Ready`, sin tocar el panel de Vultr |
-| `apply` y `plan` después | `apply` sin nada que hacer en 5 s; `plan` sin cambios |
-| `destroy` | 27 recursos; la cuenta quedó sin servidores, ISOs, firewalls ni discos |
+| First `apply` of a new cluster | 7 min 37 s (before, 9 min 9 s); it detached the 3 ISOs one at a time and the 3 nodes came back `Ready` from their disk |
+| Nodes down at the same time during the detach | One, except for one reading where the control plane node and a worker were seen: with a single control plane node, while it reboots nobody updates the state of the others. It was not checked that the worker was really down |
+| A worker returned to the installer (ISO attached again and rebooted) | `apply` did not touch it while it had been in the cluster for less than 10 minutes, and as soon as it reached them it removed the ISO and it came back `Ready`, without touching the Vultr panel |
+| `apply` and `plan` afterwards | `apply` with nothing to do in 5 s; `plan` with no changes |
+| `destroy` | 27 resources; the account was left with no servers, ISOs, firewalls or disks |
 
-La prueba encontró dos fallos, ya corregidos: el primer `apply` leía los nodos antes de escribir el archivo de acceso al clúster, así que ninguno contaba como unido y dejaba todas las ISO puestas tras esperar 5 minutos; y el último nodo tardaba unos 4 minutos de más en contar como de vuelta.
+The test found two bugs, already fixed: the first `apply` read the nodes before writing the cluster access file, so none counted as joined and it left all the ISOs attached after waiting 5 minutes; and the last node took about 4 minutes too long to count as back.
 
-No probado: un clúster de 3 nodos de control, y la desconexión que hace el autoscaler (el mismo código, desde el agente 0.1.21) con un nodo nuevo.
+Not tested: a cluster of 3 control plane nodes, and the detach done by the autoscaler (the same code, since agent 0.1.21) with a new node.
 
-**Sin probar todavía:** la copia diaria programada de una base creada en Vultr (se probó la copia pedida a mano), el `rollout` de los nodos de control, que el balanceador del API rechace otras direcciones, y las regiones `sao`, `scl`, `mex`, `fra` y `ams`.
+**Not tested yet:** the scheduled daily backup of a database created on Vultr (the backup requested by hand was tested), the `rollout` of the control plane nodes, that the API load balancer rejects other addresses, and the regions `sao`, `scl`, `mex`, `fra` and `ams`.

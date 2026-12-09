@@ -93,7 +93,7 @@ test("startupScript: the boot of cloud-init as a script that runs once, in a uni
   assert.match(s, /^sh \/opt\/stardust-witness\/telemetry-setup\.sh$/m);
   assert.match(s, /^systemctl enable --now stardust-witness$/m);
   // The files are written before the packages, and the mark is left last.
-  assert.ok(s.indexOf("base64 -d > /opt/stardust-witness/server.js") < s.indexOf("apt-get update"));
+  assert.ok(s.includes("base64 -d | gunzip > /opt/stardust-witness/server.js") && s.indexOf("base64 -d | gunzip > /opt/stardust-witness/server.js") < s.indexOf("apt-get update"));
   assert.ok(s.indexOf("touch /var/lib/stardust-witness-boot.done") > s.indexOf("systemctl enable --now stardust-witness"));
   // OpenTofu reads ${...} as its own: only the three secrets it fills may appear.
   assert.deepEqual([...new Set(s.match(/\$\{[^}]*\}/g))].sort(), [

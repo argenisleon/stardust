@@ -9,7 +9,7 @@ import { buildServer } from "./mcp-tools.js";
 import { parseSpec, SpecError, type Spec } from "./spec.js";
 
 /**
- * The MCP server over HTTP, for people who do not have the cluster's credentials (docs/acceso-remoto.md).
+ * The MCP server over HTTP, for people who do not have the cluster's credentials (docs/remote-access.md).
  *
  * It runs in a checkout of the repository of the specs, on a machine that has the credentials (as a
  * deploy workflow does). Each request carries a token of stardust-access.yaml; the person is offered
@@ -203,7 +203,7 @@ export function createGateway(o: GatewayOptions): { handle: (req: Request, peer?
 
   /** What the tool answered; the plan ids it gave are kept for their apply. */
   async function afterCall(grant: Grant, args: Args, result: Result): Promise<Result> {
-    if (result.isError) return /not deployed from here/.test(textOf(result)) ? textResult(`${textOf(result)}\nThrough the gateway this means its machine has no access to the cluster: the owner gives it one (docs/acceso-remoto.md).`, true) : result;
+    if (result.isError) return /not deployed from here/.test(textOf(result)) ? textResult(`${textOf(result)}\nThrough the gateway this means its machine has no access to the cluster: the owner gives it one (docs/remote-access.md).`, true) : result;
     const made = planIds(textOf(result)).map((p) => ({ ...p, by: grant.name }));
     await plans.update(made, typeof args.planId === "string" ? args.planId : undefined);
     return result;

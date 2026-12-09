@@ -101,7 +101,7 @@ function telemetryNote(spec: Spec): string | undefined {
   // DigitalOcean's, as an example: the witness's spec, which says its provider, is not read here.
   const { monthly } = TELEMETRY_MACHINES.digitalocean;
   const volumeGiB = telemetryDisk({ provider: "digitalocean", region: spec.region }).monthlyPerGib;
-  return `Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), on DigitalOcean about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost on its provider. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory.`;
+  return `Not included: the witness that keeps the metrics (${spec.platform.telemetry.witness}), on DigitalOcean about ${monthly.toFixed(2)} USD a month plus ${volumeGiB.toFixed(2)} USD per GiB of its volume (20 GiB: ${(monthly + 20 * volumeGiB).toFixed(2)}), shared by every cluster that sends to it; witness_plan gives its cost on its provider. In the cluster, telemetry takes about 100m of CPU and 300 MiB of memory, and for the logs Vector on each node asks 20m and 64 MiB (up to 256 MiB) and keeps up to 512 MiB of its disk while the witness does not answer.`;
 }
 
 function withNotes(e: Estimate, spec: Spec): Estimate {

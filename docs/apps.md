@@ -1,55 +1,55 @@
-# Apps en `stardust.yaml`
+# Apps in `stardust.yaml`
 
-La app se declara en el mismo archivo que el clúster. GitHub Actions construye la imagen en cada `push` y el clúster despliega la nueva en un minuto. Sustituye a Canine, retirado el 4 de diciembre de 2026.
+The app is declared in the same file as the cluster. GitHub Actions builds the image on every `push` and the cluster deploys the new one within a minute. It replaces Canine, retired on December 4, 2026.
 
-> **Probado en DigitalOcean el 4 de diciembre de 2026** con la app de [`examples/apps/hello`](../examples/apps/hello). Vea [Prueba en DigitalOcean](#prueba-en-digitalocean).
+> **Tested on DigitalOcean on December 4, 2026** with the app in [`examples/apps/hello`](../examples/apps/hello). See [Test on DigitalOcean](#test-on-digitalocean).
 
 ```mermaid
 flowchart LR
-  A[git push] --> B[GitHub Actions<br/>construye la imagen]
+  A[git push] --> B[GitHub Actions<br/>builds the image]
   B --> C[GHCR]
-  C -. consulta cada minuto .-> D[desplegador<br/>en el clúster]
-  D --> E[cambia la imagen<br/>pod por pod]
+  C -. polls every minute .-> D[deployer<br/>in the cluster]
+  D --> E[changes the image<br/>pod by pod]
 ```
 
-## Declarar la app
+## Declare the app
 
 ```yaml
 apps:
   - name: tienda
-    image: ghcr.io/su-usuario/tienda   # en minúsculas; sin etiqueta sigue "latest"
+    image: ghcr.io/su-usuario/tienda   # in lowercase; without a tag it follows "latest"
     port: 3000
-    domain: tienda.com                 # opcional
-    healthcheck: /health               # opcional
-    cpu: 250m                          # escalado vertical
+    domain: tienda.com                 # optional
+    healthcheck: /health               # optional
+    cpu: 250m                          # vertical scaling
     memory: 256Mi
-    autoscale: { min: 2, max: 8 }      # escalado horizontal; o replicas: 2
+    autoscale: { min: 2, max: 8 }      # horizontal scaling; or replicas: 2
     env:
       NODE_ENV: production
 ```
 
-| Campo | Qué hace | Si falta |
+| Field | What it does | If missing |
 |---|---|---|
-| `image` | Imagen de GHCR. Con etiqueta, el clúster la sigue; con `@sha256:…` se queda en esa imagen | Obligatorio |
-| `port` | Puerto donde escucha la app; también lo recibe como `PORT` | Es un [proceso de fondo](#procesos-de-fondo): sin tráfico, `domain` ni `healthcheck` |
-| `command` | Sustituye el `CMD` de la imagen, como en Docker Compose; el `ENTRYPOINT` se sigue ejecutando | El `CMD` de la imagen |
-| `stopSeconds` | Segundos para terminar su trabajo después de recibir la orden de apagarse (SIGTERM) | 30 |
-| `domain` | Publica la app en `https://<domain>` con certificado de Let's Encrypt | Solo se alcanza desde dentro del clúster |
-| `domains` | En lugar de `domain`: una lista de dominios, todos con la app y en un mismo certificado ([varios dominios](#varios-dominios)) | Solo se alcanza desde dentro del clúster |
-| `healthcheck` | Ruta que responde 200 cuando la réplica puede atender | Cuenta como lista en cuanto abre el puerto |
-| `metrics` | Sus métricas propias, en formato Prometheus, para la [telemetría](telemetria.md): `{}` las lee en su `port` y `/metrics`; `{ port, path }` en otro puerto o ruta (una app sin `port` lo necesita); `{ enabled: false }` no las lee aunque tenga un puerto llamado `metrics` | Solo se leen si algún puerto del contenedor se llama `metrics` |
-| `cpu`, `memory` | Lo que pide cada réplica. La memoria es también su límite | `100m` y `256Mi` |
-| `replicas` | Número fijo de réplicas | 2 |
-| `autoscale` | Entre `min` y `max` réplicas, para mantener el uso de CPU cerca de `cpuPercent` (70) | Réplicas fijas |
-| `env` | Variables de entorno. **No ponga contraseñas**: quedan en el archivo. Puede usar las de la base con `$(NOMBRE)`, por ejemplo `WORDPRESS_DB_PASSWORD: "$(DB_PASSWORD)"`: Kubernetes pone el valor, que no queda en el archivo | Ninguna |
+| `image` | GHCR image. With a tag, the cluster follows it; with `@sha256:…` it stays on that image | Required |
+| `port` | Port the app listens on; it also receives it as `PORT` | It is a [background process](#background-processes): no traffic, `domain` or `healthcheck` |
+| `command` | Replaces the image's `CMD`, as in Docker Compose; the `ENTRYPOINT` still runs | The image's `CMD` |
+| `stopSeconds` | Seconds to finish its work after it is told to shut down (SIGTERM) | 30 |
+| `domain` | Publishes the app at `https://<domain>` with a Let's Encrypt certificate | Reachable only from inside the cluster |
+| `domains` | Instead of `domain`: a list of domains, all serving the app under one certificate ([several domains](#several-domains)) | Reachable only from inside the cluster |
+| `healthcheck` | Path that answers 200 when the replica can serve | Counts as ready as soon as it opens the port |
+| `metrics` | Its own metrics, in Prometheus format, for [telemetry](telemetry.md): `{}` reads them on its `port` and `/metrics`; `{ port, path }` on another port or path (an app without `port` needs this); `{ enabled: false }` does not read them even if it has a port named `metrics` | Read only if some container port is named `metrics` |
+| `cpu`, `memory` | What each replica requests. Memory is also its limit | `100m` and `256Mi` |
+| `replicas` | Fixed number of replicas | 2 |
+| `autoscale` | Between `min` and `max` replicas, to keep CPU use near `cpuPercent` (70) | Fixed replicas |
+| `env` | Environment variables. **Do not put passwords here**: they stay in the file. You can use the database's with `$(NAME)`, for example `WORDPRESS_DB_PASSWORD: "$(DB_PASSWORD)"`: Kubernetes fills in the value, which does not stay in the file | None |
 
-Use `replicas` o `autoscale`, no los dos. Se admiten imágenes de `ghcr.io` (públicas o privadas, con el token de [requirements](tokens.md)) e imágenes **públicas** de Docker Hub, escritas completas: `docker.io/library/nginx:1.29`, `docker.io/valkey/valkey:9.2`. El token de ghcr.io nunca se envía a Docker Hub. Los nodos descargan de Docker Hub sin cuenta, con su límite de descargas por dirección; para la imagen propia de una app, mejor ghcr.io.
+Use `replicas` or `autoscale`, not both. Images from `ghcr.io` (public or private, with the token from [requirements](tokens.md)) and **public** Docker Hub images are supported, written in full: `docker.io/library/nginx:1.29`, `docker.io/valkey/valkey:9.2`. The ghcr.io token is never sent to Docker Hub. Nodes pull from Docker Hub without an account, with its pull limit per address; for an app's own image, ghcr.io is better.
 
-El grupo que recibe tráfico necesita un balanceador de 80 a 30080 y de 443 a 30443, como en [`examples/digitalocean-apps.yaml`](../examples/digitalocean-apps.yaml).
+The group that receives traffic needs a load balancer from 80 to 30080 and from 443 to 30443, as in [`examples/digitalocean-apps.yaml`](../examples/digitalocean-apps.yaml).
 
-### Varios dominios
+### Several domains
 
-Una app puede responder en varios dominios, por ejemplo el dominio raíz, `www` y los de sus clientes. En lugar de `domain`, escriba `domains` con la lista:
+An app can answer on several domains, for example the root domain, `www` and its customers' domains. Instead of `domain`, write `domains` with the list:
 
 ```yaml
 apps:
@@ -59,43 +59,43 @@ apps:
     domains: [tienda.com, www.tienda.com, tienda.cliente-a.com, tienda.cliente-b.com]
 ```
 
-- Cada dominio va a la app, y **todos van en un solo certificado** de Let's Encrypt (el secreto `<app>-tls`).
-- El primero es el principal: el balanceador de tráfico de un `standby` o una pareja comprueba el clúster con él. En lo demás, el orden da igual.
-- `domain: x` es lo mismo que `domains: [x]`, y sigue funcionando. No se pueden poner los dos en la misma app.
-- Un dominio no puede repetirse en la lista ni estar en dos apps. Cada uno es un nombre de host en minúsculas, sin `https://`.
-- Con `standby` o `pair` y `traffic`, **todos** los dominios de todas las apps van al clúster principal y cambian juntos en un `failover`; los dos clústeres deben servir los mismos. Con el DNS de los testigos, además, todos deben estar dentro de su zona: un dominio de un cliente en otra zona solo puede ir con `traffic: cloudflare`, que crea un balanceador por dominio.
+- Each domain goes to the app, and **all of them share a single** Let's Encrypt certificate (the `<app>-tls` secret).
+- The first is the main one: the traffic load balancer of a `standby` or a pair checks the cluster with it. For everything else, order does not matter.
+- `domain: x` is the same as `domains: [x]`, and still works. You cannot set both on the same app.
+- A domain cannot be repeated in the list or appear in two apps. Each one is a lowercase host name, without `https://`.
+- With `standby` or `pair` and `traffic`, **all** the domains of all the apps go to the primary cluster and change together in a `failover`; both clusters must serve the same ones. With the witnesses' DNS, they must also all be inside its zone: a customer's domain in another zone can only go with `traffic: cloudflare`, which creates one load balancer per domain.
 
-**Límites de Let's Encrypt** (dígaselos al usuario antes de cambiar la lista):
+**Let's Encrypt limits** (tell the user before changing the list):
 
-| Límite | Valor | Qué significa aquí |
+| Limit | Value | What it means here |
 |---|---|---|
-| Nombres por certificado | 100 | `domains` admite como máximo 100 |
-| Certificados nuevos por dominio registrado | 50 cada 7 días | `tienda.com` y `www.tienda.com` cuentan para `tienda.com` |
-| Certificados con exactamente los mismos nombres | 5 cada 7 días | Volver a crear el clúster muchas veces, o quitar y volver a poner la misma lista, lo agota |
-| Validaciones fallidas por nombre y cuenta | 5 por hora | Un dominio que no apunta al clúster falla en cada intento de cert-manager |
-| Pedidos nuevos por cuenta | 300 cada 3 horas | No se alcanza con unas pocas apps |
+| Names per certificate | 100 | `domains` allows at most 100 |
+| New certificates per registered domain | 50 every 7 days | `tienda.com` and `www.tienda.com` both count for `tienda.com` |
+| Certificates with exactly the same names | 5 every 7 days | Recreating the cluster many times, or removing and re-adding the same list, uses it up |
+| Failed validations per name and account | 5 per hour | A domain that does not point to the cluster fails on every cert-manager attempt |
+| New orders per account | 300 every 3 hours | Not reached with a few apps |
 
-Como el certificado es uno, **basta con que un dominio no apunte todavía al balanceador para que falle el certificado de toda la app**: Let's Encrypt valida cada nombre por HTTP y no emite el certificado si uno falla. Si la app ya tenía uno, se sigue sirviendo el anterior, que no incluye los dominios nuevos. Por eso:
+Because there is one certificate, **a single domain that does not yet point to the load balancer is enough to make the whole app's certificate fail**: Let's Encrypt validates each name over HTTP and does not issue the certificate if one fails. If the app already had one, the previous one keeps being served, and it does not include the new domains. So:
 
-- Apunte el DNS de cada dominio nuevo a la IP del balanceador **antes** de añadirlo a la lista.
-- Cada cambio de la lista pide un certificado nuevo con todos los nombres: agrupe los cambios en lugar de añadir los dominios de uno en uno muchas veces a la semana.
-- Si un cliente deja de apuntar su dominio al clúster, quítelo de la lista: en la siguiente renovación haría fallar el certificado de todos.
+- Point each new domain's DNS to the load balancer's IP **before** adding it to the list.
+- Every change to the list requests a new certificate with all the names: group the changes instead of adding domains one at a time many times a week.
+- If a customer stops pointing their domain at the cluster, remove it from the list: at the next renewal it would make everyone's certificate fail.
 
-**Sin probar en una nube todavía** (solo tests): el certificado con varios nombres, un dominio que no apunta al clúster, añadir y quitar dominios, y los de un suplente ([pruebas](pruebas.md#not-tested-yet)).
+**Not tested in a cloud yet** (tests only): the certificate with several names, a domain that does not point to the cluster, adding and removing domains, and those of a standby ([tests](tests.md#not-tested-yet)).
 
-## Construir la imagen
+## Build the image
 
 ```bash
 bun run cli -- apps-workflow stardust.yaml --name tienda > deploy.yml
 ```
 
-Desde Claude Code, la herramienta MCP `apps_workflow` devuelve el mismo archivo y el agente lo guarda. Guarde ese archivo en el repositorio de la app como `.github/workflows/deploy.yml`. El repositorio necesita un `Dockerfile` en la raíz, o el que indique `--dockerfile <archivo>` (ruta desde la raíz del repositorio). En cada `push` a `main` (o a la rama de `--branch`) sube dos etiquetas: la que sigue el clúster y una con el commit, que nunca se mueve.
+From Claude Code, the `apps_workflow` MCP tool returns the same file and the agent saves it. Save that file in the app's repository as `.github/workflows/deploy.yml`. The repository needs a `Dockerfile` at the root, or the one given by `--dockerfile <file>` (path from the repository root). On every `push` to `main` (or to the branch given by `--branch`) it pushes two tags: the one the cluster follows and one with the commit, which never moves.
 
-Si la app vive en una carpeta de un repositorio más grande, añada `--context <carpeta>`: la imagen se construye con el `Dockerfile` de esa carpeta y solo cuando algo cambia dentro de ella. Así se construye la app de ejemplo de este repositorio ([`.github/workflows/hello-app.yml`](../.github/workflows/hello-app.yml)).
+If the app lives in a folder of a larger repository, add `--context <folder>`: the image is built with that folder's `Dockerfile` and only when something changes inside it. This is how this repository's example app is built ([`.github/workflows/hello-app.yml`](../.github/workflows/hello-app.yml)).
 
-## Procesos de fondo
+## Background processes
 
-Una app sin `port` no recibe tráfico: sirve para colas y tareas programadas. Varias apps pueden usar la misma imagen con otro `command`, y el desplegador las cambia todas cuando llega una imagen nueva:
+An app without `port` receives no traffic: it is for queues and scheduled tasks. Several apps can use the same image with a different `command`, and the deployer changes all of them when a new image arrives:
 
 ```yaml
 apps:
@@ -107,7 +107,7 @@ apps:
   - name: cola
     image: ghcr.io/su-usuario/tienda:produccion
     command: [php, artisan, "queue:work", "--timeout=420"]
-    stopSeconds: 430          # termina el trabajo en curso antes de apagarse
+    stopSeconds: 430          # finishes the job in progress before shutting down
     replicas: 2
   - name: tareas
     image: ghcr.io/su-usuario/tienda:produccion
@@ -115,169 +115,191 @@ apps:
     replicas: 1
 ```
 
-- **Con `replicas: 1` y sin `port`**, la réplica vieja se apaga antes de que arranque la nueva, así que nunca corren dos a la vez. Es lo que necesita un programador de tareas; durante el cambio no hay ninguno.
-- **Con más réplicas** se cambian de una en una, como las demás apps.
-- Cada app tiene su propio secreto `<app>-env`.
-- **Si un proceso se sale** (el `queue:work` de Laravel lo hace al perder la base, y muchos workers igual), Kubernetes lo vuelve a arrancar con esperas cada vez mayores. Sin límite llegan a 5 minutos; stardust las limita a **30 s** en el kubelet de cada nodo, así que el worker vuelve como mucho medio minuto después que la base. Necesita Kubernetes 1.35 o más nuevo (el que trae stardust); con un `kubernetesVersion` anterior queda el límite de 5 minutos. **Probado** el 7 de diciembre de 2026 en DigitalOcean (clúster `crash-do`) con una app que termina en cuanto arranca: el kubelet de los dos nodos tenía `maxContainerRestartPeriod: 30s`, y la app se reinició 9 veces en 5 minutos, cada 32 a 42 s, cuando con las esperas de siempre serían 5. Los clústeres que ya corren lo reciben en su próximo `rollout` o cuando el agente de autoescalado aplica (agente 0.1.9); eso, y la vuelta de un `queue:work` real tras perder la base, están sin probar.
+- **With `replicas: 1` and no `port`**, the old replica is shut down before the new one starts, so two never run at the same time. This is what a task scheduler needs; during the change there is none running.
+- **With more replicas** they are changed one at a time, like the other apps.
+- Each app has its own `<app>-env` secret.
+- **If a process exits** (Laravel's `queue:work` does when it loses the database, and many workers do the same), Kubernetes restarts it with ever longer waits. Without a limit they reach 5 minutes; stardust caps them at **30 s** in each node's kubelet, so the worker comes back at most half a minute after the database. It needs Kubernetes 1.35 or newer (what stardust ships); with an earlier `kubernetesVersion` the 5-minute limit remains. **Tested** on December 7, 2026 on DigitalOcean (cluster `crash-do`) with an app that exits as soon as it starts: the kubelet of both nodes had `maxContainerRestartPeriod: 30s`, and the app restarted 9 times in 5 minutes, every 32 to 42 s, where with the usual waits it would be 5. Clusters that are already running get it on their next `rollout` or when the autoscaling agent applies (agent 0.1.9); that, and a real `queue:work` coming back after losing the database, are not tested.
 
-## Token para imágenes privadas
+## Token for private images
 
-GitHub crea las imágenes como privadas. Para leerlas hace falta un token clásico con el permiso `read:packages` y ningún otro; póngale vencimiento. En `.env`:
+GitHub creates images as private. To read them you need a classic token with the `read:packages` permission and no other; set an expiry. In `.env`:
 
 ```bash
 STARDUST_REGISTRY_USER=su-usuario
 STARDUST_REGISTRY_TOKEN=
 ```
 
-El token se guarda en el clúster, en el namespace `stardust-apps`, y solo hay que darlo la primera vez o para cambiarlo. Si la imagen es pública, no hace falta.
+The token is stored in the cluster, in the `stardust-apps` namespace, and you only need to give it the first time or to change it. If the image is public, it is not needed.
 
-## Desplegar
+## Deploy
 
-`plan` y `apply` crean o cambian las máquinas y después despliegan las apps, con la primera imagen ya subida:
+`plan` and `apply` create or change the machines and then deploy the apps, with the first image already pushed:
 
 ```bash
 bun run cli -- plan stardust.yaml
 bun run cli -- apply stardust.yaml --plan-id <id> --email usted@dominio.com
 ```
 
-Para cambiar solo las apps, sin un plan de las máquinas:
+To change only the apps, without a plan for the machines:
 
 ```bash
-bun run cli -- apps stardust.yaml                                  # muestra lo que haría
+bun run cli -- apps stardust.yaml                                  # shows what it would do
 bun run cli -- apps stardust.yaml --email usted@dominio.com --yes
 ```
 
-- Comprueba que todas las imágenes existen antes de cambiar las apps.
-- Si alguna app tiene `domain` o `domains`, instala Traefik y cert-manager. El correo es opcional y se envía a Let's Encrypt; páselo cada vez, porque sin él se quita.
-- Instala el desplegador y crea las apps en `stardust-apps`.
-- **Borra las apps que ya no están en el archivo**, también al quitar la sección `apps` entera. `apps` sin `--yes` las nombra antes; `apply` no avisa.
-- Si `apply` cambia las máquinas pero las apps fallan (por ejemplo, una imagen que aún no existe), lo dice y termina con error; corríjalo y ejecute `apps --yes`.
-- `rollout` no toca las apps.
+- It checks that all the images exist before changing the apps.
+- If any app has `domain` or `domains`, it installs Traefik and cert-manager. The email is optional and is sent to Let's Encrypt; pass it every time, because without it, it is removed.
+- It installs the deployer and creates the apps in `stardust-apps`.
+- **It deletes the apps that are no longer in the file**, also when you remove the whole `apps` section. `apps` without `--yes` names them first; `apply` does not warn.
+- If `apply` changes the machines but the apps fail (for example, an image that does not exist yet), it says so and ends with an error; fix it and run `apps --yes`.
+- `rollout` does not touch the apps.
 
-Apunte el dominio (o cada uno de `domains`) a la IP del balanceador.
+Point the domain (or each one in `domains`) to the load balancer's IP.
 
-Si la red pierde conexiones con la API del clúster, `kubectl` y las órdenes de OpenTofu que no cambian máquinas lo intentan hasta 5 veces en unos 40 s.
+If the network drops connections to the cluster API, `kubectl` and the OpenTofu commands that do not change machines try up to 5 times over about 40 s.
 
-## Contraseñas
+## Passwords
 
-> **Probado en DigitalOcean el 4 de diciembre de 2026:** `apply` creó el clúster y desplegó dos apps con su archivo cifrado en 207 s. Cambiar un valor con `secrets-set` modificó solo esa línea del archivo, y `apps --yes` reemplazó las réplicas de las dos apps con el valor nuevo en 42 s. Añadir `database:` dio a esa app las 6 variables de la base, que se alcanzó desde la app; la otra app no se reinició.
+> **Tested on DigitalOcean on December 4, 2026:** `apply` created the cluster and deployed two apps with their encrypted file in 207 s. Changing a value with `secrets-set` modified only that line of the file, and `apps --yes` replaced the replicas of both apps with the new value in 42 s. Adding `database:` gave that app the 6 database variables, and the database was reachable from the app; the other app did not restart.
 
-Las variables secretas van **cifradas en el repositorio**, junto al spec. Con el repositorio y una contraseña, cualquier clúster de cualquier nube las recibe igual, y git guarda su historia.
+Secret variables are stored **encrypted in the repository**, next to the spec. With the repository and a password, any cluster in any cloud receives them the same way, and git keeps their history.
 
 ```yaml
 apps:
   - name: web
     image: ghcr.io/su-usuario/tienda
     port: 80
-    secrets: secrets/tienda.env    # desde la carpeta del spec; varias apps pueden compartirlo
-    database: tienda               # opcional: una base del clúster (MySQL o PostgreSQL)
-    redis: cola                    # opcional: un Redis del clúster; da REDIS_URL, REDIS_HOST, REDIS_PORT y REDIS_PASSWORD
+    secrets: secrets/tienda.env    # from the spec's folder; several apps can share it
+    database: tienda               # optional: a cluster database (MySQL or PostgreSQL)
+    redis: cola                    # optional: a cluster Redis; gives REDIS_URL, REDIS_HOST, REDIS_PORT and REDIS_PASSWORD
 ```
 
-| Orden | Qué hace |
+| Command | What it does |
 |---|---|
-| `secrets-set stardust.yaml --app web NOMBRE=valor ...` | Cifra esos valores en el archivo de la app; lo crea si no existe |
-| `secrets-set stardust.yaml --app web --env-file produccion.env` | Cifra todas las variables de un `.env`, por ejemplo las de la plataforma anterior |
-| `secrets-unset stardust.yaml --app web NOMBRE ...` | Las quita |
-| `secrets-list stardust.yaml --app web` | Muestra los nombres, nunca los valores; no necesita la contraseña |
+| `secrets-set stardust.yaml --app web NOMBRE=valor ...` | Encrypts those values in the app's file; creates it if it does not exist |
+| `secrets-set stardust.yaml --app web --env-file produccion.env` | Encrypts all the variables of a `.env`, for example those from the previous platform |
+| `secrets-unset stardust.yaml --app web NOMBRE ...` | Removes them |
+| `secrets-list stardust.yaml --app web` | Shows the names, never the values; does not need the password |
 
-En lugar de `--app` se puede dar `--file <ruta>`. Los cambios llegan al clúster con `apps --yes` o `apply`: guardan las variables en el secreto `<app>-env` y **reinician las apps cuyo archivo o base cambió**, réplica a réplica. Sin `--yes`, `apps` dice qué nombres recibiría cada app, y avisa si no se pueden leer.
+Instead of `--app` you can give `--file <path>`. Changes reach the cluster with `apps --yes` or `apply`: they store the variables in the `<app>-env` secret and **restart the apps whose file or database changed**, replica by replica. Without `--yes`, `apps` says which names each app would receive, and warns if they cannot be read.
 
-- **La contraseña** va en `STARDUST_SECRETS_PASSWORD` (16 caracteres o más) y no se guarda en ningún lado: sin ella no se recupera nada. Guárdela en un gestor de contraseñas.
-- **Cómo se cifra:** cada valor por separado, con AES-256-GCM, una clave derivada de la contraseña (scrypt) y atado a su nombre: un valor copiado a otro nombre se rechaza. Los nombres quedan legibles, así que un diff dice qué variable cambió y no su valor. Cambiar un valor no toca las demás líneas.
-- **Con `database`**, la app recibe `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`, que ganan a los del archivo. Para una base externa, ponga sus credenciales en el archivo.
-- **Pasar valores en la línea de órdenes los deja en el historial de la terminal**: para contraseñas, mejor `--env-file` con un archivo temporal que luego borra. Nunca suba al repositorio el `.env` sin cifrar.
-- Si en el spec hay variables con el mismo nombre en `env`, ganan las de `env`.
-- **En un clúster nuevo**, declare la base en la sección [`platform`](plataforma.md): `apply` la crea antes de desplegar las apps. Si la base no está ahí ni existe, el despliegue de las apps se detiene con un aviso.
+- **The password** goes in `STARDUST_SECRETS_PASSWORD` (16 characters or more) and is not stored anywhere: without it nothing can be recovered. Keep it in a password manager.
+- **How it is encrypted:** each value separately, with AES-256-GCM, a key derived from the password (scrypt) and bound to its name: a value copied to another name is rejected. Names stay readable, so a diff says which variable changed and not its value. Changing one value does not touch the other lines.
+- **With `database`**, the app receives `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`, which win over those in the file. For an external database, put its credentials in the file.
+- **Passing values on the command line leaves them in the terminal history**: for passwords, prefer `--env-file` with a temporary file that you then delete. Never commit the unencrypted `.env` to the repository.
+- If the spec has variables with the same name in `env`, those in `env` win.
+- **On a new cluster**, declare the database in the [`platform`](platform.md) section: `apply` creates it before deploying the apps. If the database is not there and does not exist, the apps' deployment stops with an alert.
 
-### Variables en Infisical
+### Variables in Infisical
 
-> **Probado en DigitalOcean el 7 de diciembre de 2026** con una app Laravel real (clúster `gol-inf`, nyc3), todo por el MCP: la app `web` recibió las 156 variables del entorno `dev` de su proyecto en Infisical más `DATABASE_URL` del clúster (157 en `web-env`), con `DB_HOST` y `DB_HOST_WRITE` apuntando al MySQL del clúster. `app_secrets` listó los nombres. Laravel arrancó y respondió 500 por la base vacía, como el 4 de diciembre. Sin probar en la nube: que cambiar un valor en Infisical reinicie la app (cubierto por una prueba unitaria), y un CI con `INFISICAL_TOKEN`.
+> **Tested on DigitalOcean on December 7, 2026** with a real Laravel app (cluster `gol-inf`, nyc3), all through the MCP: the `web` app received the 156 variables of the `dev` environment of its Infisical project plus the cluster's `DATABASE_URL` (157 in `web-env`), with `DB_HOST` and `DB_HOST_WRITE` pointing to the cluster's MySQL. `app_secrets` listed the names. Laravel started and answered 500 because of the empty database, as on December 4. Not tested in the cloud: that changing a value in Infisical restarts the app (covered by a unit test), and a CI with `INFISICAL_TOKEN`.
 
-Si las variables de la app ya viven en [Infisical](https://infisical.com), no hace falta copiarlas a un archivo: la app nombra el proyecto, el entorno y la carpeta, y `apply` (o `apps --yes`) las lee con el CLI de Infisical y las guarda en el secreto `<app>-env`, igual que las del archivo.
+If the app's variables already live in [Infisical](https://infisical.com), there is no need to copy them to a file: the app names the project, the environment and the folder, and `apply` (or `apps --yes`) reads them with the Infisical CLI and stores them in the `<app>-env` secret, the same as those from the file.
 
 ```yaml
 apps:
   - name: web
     image: ghcr.io/su-usuario/tienda
     port: 80
-    infisical: { project: dfabd144-51fb-44da-ac61-a415c293ffb8, environment: prod, path: / }   # path: / por defecto
+    infisical: { project: dfabd144-51fb-44da-ac61-a415c293ffb8, environment: prod, path: / }   # path: / by default
     database: tienda
 ```
 
-- `project` es el id del proyecto (Project Settings en Infisical); `environment`, el slug del entorno (`dev`, `staging`, `prod`).
-- Quien despliega necesita el CLI con sesión (`infisical login`) y acceso de lectura a ese proyecto; en un CI, `INFISICAL_TOKEN` de una identidad de máquina. Vea [tokens.md](tokens.md#credenciales-en-infisical).
-- Si la app también tiene `secrets`, el archivo gana a Infisical; `database`, `redis` y `env` ganan a ambos.
-- Un valor cambiado en Infisical llega al clúster con el siguiente `apps --yes` o `apply`, que reinicia solo las apps afectadas. `app_secrets` lista los nombres que tiene cada app en Infisical, nunca los valores.
-- **Cuidado al probar con las variables de otro entorno:** traen sus credenciales reales (colas, pagos, bases). Lo que el clúster no da, como un `DB_HOST_WRITE`, póngalo en `env` para que no apunte afuera, y no despliegue procesos de cola contra una cola real.
+- `project` is the project id (Project Settings in Infisical); `environment`, the environment slug (`dev`, `staging`, `prod`).
+- Whoever deploys needs the CLI logged in (`infisical login`) and read access to that project; in a CI, `INFISICAL_TOKEN` from a machine identity. See [tokens.md](tokens.md#credentials-in-infisical).
+- If the app also has `secrets`, the file wins over Infisical; `database`, `redis` and `env` win over both.
+- A value changed in Infisical reaches the cluster with the next `apps --yes` or `apply`, which restarts only the affected apps. `app_secrets` lists the names each app has in Infisical, never the values.
+- **Be careful when testing with another environment's variables:** they carry its real credentials (queues, payments, databases). What the cluster does not provide, such as a `DB_HOST_WRITE`, put in `env` so that it does not point outside, and do not deploy queue processes against a real queue.
 
-## Escalar
+## Scale
 
-| Qué | Cómo |
+| What | How |
 |---|---|
-| Más o menos réplicas | `replicas`, o `autoscale` para que lo haga solo |
-| Réplicas más grandes | `cpu` y `memory` |
-| Más nodos cuando no caben | `autoscale` en el grupo de nodos |
-| Nodos más grandes | `size` del grupo, con `rollout` |
+| More or fewer replicas | `replicas`, or `autoscale` so it does it by itself |
+| Bigger replicas | `cpu` and `memory` |
+| More nodes when they do not fit | `autoscale` on the node group |
+| Bigger nodes | The group's `size`, with `rollout` |
 
-Los dos primeros se aplican con `apps --yes` o con `apply`.
+The first two are applied with `apps --yes` or with `apply`.
 
-## Volver a una versión anterior
+## Go back to an earlier version
 
-Ponga en `image` la etiqueta del commit (`ghcr.io/su-usuario/tienda:<commit>`) y ejecute `apps --yes`. La app se queda ahí hasta que vuelva a poner la etiqueta que se mueve. Cambiar la imagen con `kubectl` no sirve: el desplegador la devuelve a la de la etiqueta en un minuto.
+Put the commit tag in `image` (`ghcr.io/su-usuario/tienda:<commit>`) and run `apps --yes`. The app stays there until you put the moving tag back. Changing the image with `kubectl` does not work: the deployer sets it back to the tag's image within a minute.
 
-## Qué crea por cada app
+## What it creates for each app
 
-- **Deployment:** sustituye las réplicas de una en una sin bajar de las que había y las reparte entre nodos. Con `port`, cada una sigue atendiendo 10 s después de recibir la orden de apagarse, y luego tiene `stopSeconds` para terminar.
-- **Service**, e **Ingress** con un certificado si hay `domain` o `domains` (una regla por dominio y todos en el mismo certificado).
-- **HorizontalPodAutoscaler** si hay `autoscale`.
-- **PodDisruptionBudget** con 2 réplicas o más, para que vaciar un nodo no las quite todas a la vez.
+- **Deployment:** replaces the replicas one at a time without dropping below the ones there were, and spreads them across nodes. With `port`, each one keeps serving for 10 s after it is told to shut down, and then has `stopSeconds` to finish.
+- **Service**, and **Ingress** with a certificate if there is `domain` or `domains` (one rule per domain, all under the same certificate).
+- **HorizontalPodAutoscaler** if there is `autoscale`.
+- **PodDisruptionBudget** with 2 or more replicas, so that draining a node does not remove them all at once.
 
-El desplegador es un pod con la imagen del agente de stardust. Solo puede leer y cambiar los despliegues de `stardust-apps`; no puede leer secretos ni tocar las máquinas.
+The deployer is a pod with the stardust agent image. It can only read and change the deployments in `stardust-apps`; it cannot read secrets or touch the machines.
 
-## Límites
+## Logs
 
-- **Sin panel web:** los logs se ven con `kubectl -n stardust-apps logs deployment/tienda`.
-- **Sin discos ni bases de datos.** Son apps sin estado; los datos van aparte ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) o un servicio externo).
-- **Con 1 réplica**, cambiar su nodo corta la app; `validate` lo avisa.
-- **Un puerto y un contenedor por app.** Las tareas programadas van en un [proceso de fondo](#procesos-de-fondo) que las lanza, no como CronJob.
-- **La imagen de las apps es para `linux/amd64`**, que es lo que construye el archivo generado.
+`app_logs` (MCP) and `stardust logs <spec> --app <name>` (CLI) read the recent logs of an app live from its pods, through the same access to the cluster as `status`. They change nothing.
 
-## Prueba en DigitalOcean
+```bash
+stardust logs stardust.yaml --app tienda --errors --since 15m
+stardust logs stardust.yaml --app tienda --previous     # before the last restart
+```
 
-Clúster de 1 nodo de control y 2 a 4 nodos `medium` en `nyc3`, con la imagen del agente `0.1.4-rc.1`. Tráfico de 8 a 10 clientes HTTPS sin pausa, con conexiones reutilizadas.
+What it shows:
 
-| Qué | Resultado |
+- **Every pod of the app**, each container's last 200 lines (1000 with `since`; `lines` changes it), merged in time order (UTC) and labelled by pod.
+- **Restarts:** which pods restarted, how many times, and the last exit (code, reason such as `OOMKilled`, and when). With restarts, `previous` (`--previous`) reads each container before its last restart, where the reason of a crash usually is.
+- **Filters:** `since` (`15m`, `2h`), `grep` (a text, case-insensitive), and `errors`, which keeps the lines that look like errors (`ERROR`, `FATAL`, `CRITICAL`, `Exception`, `…Error`, `panic:`, `Traceback`, `level=error`, `"level":"error"`, `[error]`, `PHP Fatal error`) and the stack traces under them. `errors` is a heuristic: an app that logs its errors with none of those words needs a read without it.
+- **Not only apps:** `app` can also be a MySQL, PostgreSQL or Redis of the [platform](platform.md) (namespace `databases`), or `deployer`, the piece that follows the images (why a new image is not deployed).
+
+**Secrets are hidden** before the lines leave: the values of the app's own secrets that look like secrets (names with `PASSWORD`, `SECRET`, `TOKEN`, `KEY`, `URL`…), and by their shape `password=`, `token=`, `secret=`, `…key=` in query strings, JSON, PHP arrays and env lines, `Authorization` and `Bearer`, cookies, URLs with `user:password@`, AWS keys, GitHub and Stripe tokens, JWTs and private keys. They become `…`. Filters apply after hiding, so `grep` cannot probe a hidden value. It is still a guess from the text: a secret in a shape none of these know passes. That is why, through the [gateway](remote-access.md), `app_logs` needs the `deployer` role, not `viewer`.
+
+**The answer is capped** at about 48,000 characters: it keeps the newest lines and says how many older ones were left out.
+
+**Limits:** only what the pods still have. Kubernetes keeps the current container's log and the one before its last restart; a pod that was deleted or replaced (a new version, a node that died), or a cluster whose API does not answer, has no logs here. Keeping logs outside the cluster, on the [witness](witness.md), is separate work. Only the containers of each pod, not its init containers.
+
+## Limits
+
+- **No web panel:** logs are read with [`app_logs` or `stardust logs`](#logs), only while the pods keep them.
+- **No disks or databases.** These are stateless apps; data goes elsewhere ([PostgreSQL](postgresql.md), [MySQL](mysql.md), [Redis](redis.md) or an external service).
+- **With 1 replica**, changing its node cuts the app off; `validate` warns about it.
+- **One port and one container per app.** Scheduled tasks go in a [background process](#background-processes) that launches them, not as a CronJob.
+- **The apps' image is for `linux/amd64`**, which is what the generated file builds.
+
+## Test on DigitalOcean
+
+Cluster with 1 control plane node and 2 to 4 `medium` nodes in `nyc3`, with the `0.1.4-rc.1` agent image. Traffic from 8 to 10 HTTPS clients without pause, with reused connections.
+
+| What | Result |
 |---|---|
-| `apps --yes` la primera vez | 39 s; certificado de Let's Encrypt 66 s después, con un dominio de `sslip.io` |
-| `git push` hasta servir la versión nueva | 42 s: 21 s de GitHub Actions, 17 s hasta la consulta del desplegador y 4 s de cambio. 0 fallos |
-| HPA con carga de CPU | De 2 a 8 réplicas en unos 75 s, repartidas 4 y 4. 0 fallos |
-| `cpu` de 250m a 1500m con 8 réplicas | El grupo creció de 2 a 4 nodos por sí solo. 0 fallos |
-| Vaciar un nodo con tráfico | 147 s, réplica a réplica. 11 de unas 82 000 peticiones fallaron, todas al apagarse la réplica de Traefik de ese nodo |
-| Volver a la versión 1 con la etiqueta del commit | 82 s |
-| Pasar de `autoscale` a `replicas: 3`, y quitar la app | Borra el HPA y luego la app; el desplegador queda |
+| `apps --yes` the first time | 39 s; Let's Encrypt certificate 66 s later, with an `sslip.io` domain |
+| `git push` until the new version is served | 42 s: 21 s of GitHub Actions, 17 s until the deployer's poll and 4 s of change. 0 failures |
+| HPA with CPU load | From 2 to 8 replicas in about 75 s, spread 4 and 4. 0 failures |
+| `cpu` from 250m to 1500m with 8 replicas | The group grew from 2 to 4 nodes by itself. 0 failures |
+| Draining a node with traffic | 147 s, replica by replica. 11 of about 82,000 requests failed, all when that node's Traefik replica shut down |
+| Going back to version 1 with the commit tag | 82 s |
+| Going from `autoscale` to `replicas: 3`, and removing the app | Deletes the HPA and then the app; the deployer stays |
 
-- **Los 11 fallos del vaciado** son conexiones reutilizadas que Traefik cierra al apagarse justo cuando llega una petición. La prueba de Traefik anterior, con una conexión nueva por petición, dio 0. Los navegadores reintentan estos casos; un cliente que reutilice conexiones y no reintente los verá.
-- **Si una carga bloquea el proceso de la app**, el healthcheck no responde, las réplicas dejan de estar listas y Traefik devuelve 404. Pasó con una carga mayor que la que la app de ejemplo, de un solo hilo, puede atender.
-- **El HPA no mide nada en los primeros segundos de réplicas nuevas**, así que justo después de un cambio de versión tarda algo más en subir.
+- **The 11 failures from the drain** are reused connections that Traefik closes on shutdown just as a request arrives. The earlier Traefik test, with a new connection per request, gave 0. Browsers retry these cases; a client that reuses connections and does not retry will see them.
+- **If a load blocks the app's process**, the healthcheck does not answer, the replicas stop being ready and Traefik returns 404. It happened with a load larger than what the single-threaded example app can serve.
+- **The HPA measures nothing in the first seconds of new replicas**, so right after a version change it takes a bit longer to scale up.
 
-Sin probar: otros proveedores, renovación del certificado, y una imagen privada: la de la prueba quedó pública porque el repositorio lo es.
+Not tested: other providers, certificate renewal, and a private image: the one in the test was left public because the repository is.
 
-**Imagen pública de Docker Hub (2026-12-07).** Clúster `redis2-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agente 0.1.7 y la app `nginx` con `image: docker.io/library/nginx:1.29` y 2 réplicas. `apply` la desplegó fijada al digest que da Docker Hub para esa etiqueta, el mismo que se obtuvo desde fuera del clúster. El desplegador la siguió más de 8 minutos, junto con una app de ghcr.io, sin un solo error, también tras moverse de nodo dos veces.
+**Public Docker Hub image (2026-12-07).** Cluster `redis2-do` (1 control plane node and 2 `web`, `small`, in `nyc3`) with the 0.1.7 agent and the `nginx` app with `image: docker.io/library/nginx:1.29` and 2 replicas. `apply` deployed it pinned to the digest Docker Hub gives for that tag, the same one obtained from outside the cluster. The deployer followed it for more than 8 minutes, together with a ghcr.io app, without a single error, also after it moved nodes twice.
 
-### Desde Claude Code, con las herramientas MCP (2026-12-06)
+### From Claude Code, with the MCP tools (2026-12-06)
 
-Clúster `mcpapps-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) con la app `hello` y su archivo `secrets/hello.env`, todo por el servidor MCP como lo usa el agente:
+Cluster `mcpapps-do` (1 control plane node and 1 `web`, `small`, in `nyc3`) with the `hello` app and its `secrets/hello.env` file, all through the MCP server as the agent uses it:
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| `app_secrets` y `app_secrets_edit` (cambiar `GREETING`, agregar `COLOR`) | La página guardó los dos, cifrados; `app_secrets` los listó sin valores |
-| `apps_plan` | Listó las 2 variables y dio un identificador |
-| `apps_apply` con el spec cambiado después del plan | Se negó: "The spec or its secrets files changed since that apps_plan" |
-| `apps_apply` con un plan nuevo | Las réplicas se reiniciaron y tenían los valores nuevos |
-| `platform_plan` y `platform_apply` tras agregar `platform: { storage: true }` | Instaló los volúmenes: "Volumes: ready." |
-| `destroy_plan` y `destroy` | Borró los 12 recursos; no quedó ninguna máquina ni disco |
+| `app_secrets` and `app_secrets_edit` (change `GREETING`, add `COLOR`) | The page saved both, encrypted; `app_secrets` listed them without values |
+| `apps_plan` | Listed the 2 variables and gave an id |
+| `apps_apply` with the spec changed after the plan | Refused: "The spec or its secrets files changed since that apps_plan" |
+| `apps_apply` with a new plan | The replicas restarted and had the new values |
+| `platform_plan` and `platform_apply` after adding `platform: { storage: true }` | Installed the volumes: "Volumes: ready." |
+| `destroy_plan` and `destroy` | Deleted the 12 resources; no machine or disk was left |
 
-Con `STARDUST_REGISTRY_TOKEN` en el entorno sin `STARDUST_REGISTRY_USER`, `apply` se negó antes de crear nada; el mensaje ahora dice cómo arreglarlo. La prueba también encontró que `destroy_plan` no buscaba discos cuando los volúmenes se instalaron con `platform_apply`; ya los busca.
+With `STARDUST_REGISTRY_TOKEN` in the environment without `STARDUST_REGISTRY_USER`, `apply` refused before creating anything; the message now says how to fix it. The test also found that `destroy_plan` did not look for disks when the volumes were installed with `platform_apply`; it now does.
 
-**El primer `apply`, con secretos (2026-12-06).** Hasta ese día, el `plan` del MCP solo recibía el texto del spec, y el primer `apply` se negaba a desplegar una app con archivo de secretos porque no sabía de qué carpeta leerlo. Ahora `plan` recibe `specFile`. Probado por el MCP con el clúster `mcpsec-do` (1 nodo de control y 1 `web`, `small`, en `nyc3`) y una app en segundo plano con `secrets/worker.env` (2 variables cifradas) y una variable pública: `plan` con `specFile` y `apply` lo crearon en 4 min 48 s, y las tres variables llegaron al pod con sus valores. `destroy_plan` y `destroy` lo borraron sin dejar nada en DigitalOcean.
+**The first `apply`, with secrets (2026-12-06).** Until that day, the MCP's `plan` only received the spec text, and the first `apply` refused to deploy an app with a secrets file because it did not know which folder to read it from. Now `plan` receives `specFile`. Tested through the MCP with the cluster `mcpsec-do` (1 control plane node and 1 `web`, `small`, in `nyc3`) and a background app with `secrets/worker.env` (2 encrypted variables) and one public variable: `plan` with `specFile` and `apply` created it in 4 min 48 s, and the three variables reached the pod with their values. `destroy_plan` and `destroy` deleted it without leaving anything in DigitalOcean.

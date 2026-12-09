@@ -2,8 +2,9 @@ import type { Witness } from "./spec.js";
 import { alertRules } from "./alerts.js";
 
 /**
- * Telemetry on the witness (docs/telemetria.md): VictoriaMetrics keeps the
- * metrics the clusters send, Grafana shows them. Both listen on the machine
+ * Telemetry on the witness (docs/telemetry.md): VictoriaMetrics keeps the
+ * metrics the clusters send, VictoriaLogs the logs of their pods, Grafana
+ * shows both. Both listen on the machine
  * alone; the witness's server (server.ts) is the only way in, on port 443,
  * with one key to send metrics and another to read them. Their data lives on
  * a volume of its own, so replacing the machine keeps it.
@@ -15,6 +16,17 @@ export const TELEMETRY_RELEASES = {
     version: "1.157.0",
     url: "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.157.0/victoria-metrics-linux-amd64-v1.157.0.tar.gz",
     sha256: "7b31192da6cf805b8b9244a904b022948e8022a067a822c30cb9f94600d0c387",
+  },
+  victoriaLogs: {
+    version: "1.55.0",
+    url: "https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/v1.55.0/victoria-logs-linux-amd64-v1.55.0.tar.gz",
+    sha256: "de97e0adeca3514fb6f71e8cbdd60a81736a2352734d237c7393e160eda68111",
+  },
+  /** VictoriaLogs' data source for Grafana, signed by VictoriaMetrics, so Grafana loads it as it is. */
+  logsPlugin: {
+    version: "0.35.0",
+    url: "https://github.com/VictoriaMetrics/victorialogs-datasource/releases/download/v0.35.0/victoriametrics-logs-datasource-v0.35.0.zip",
+    sha256: "feac5315721788cb7985018c84e2d5ce777d354eac8697cbc76431e467760688",
   },
   grafana: {
     version: "13.3.2",
@@ -34,6 +46,33 @@ export const volumeName = (w: Witness): string => `stardust-telemetry-${w.name}`
 
 /** The data source every panel reads, by a fixed id. */
 const DATASOURCE = { type: "prometheus", uid: "stardust" };
+const LOGS_DATASOURCE = { type: "victoriametrics-logs-datasource", uid: "stardust-logs" };
+
+/**
+ * VictoriaLogs, as VictoriaMetrics: on the machine alone, its own user and folder of the volume. It
+ * never takes more than half of the volume, so the logs, which grow faster, never leave the metrics
+ * without room: past that it drops its oldest days first.
+ */
+const vlUnit = (retention: number, disk: number) => `[Unit]
+Description=VictoriaLogs for stardust telemetry
+After=network-online.target
+RequiresMountsFor=${TELEMETRY_DATA}
+
+[Service]
+ExecStart=/usr/local/bin/victoria-logs-prod -storageDataPath=${TELEMETRY_DATA}/vl -retentionPeriod=${retention}d -retention.maxDiskSpaceUsageBytes=${Math.floor(disk / 2)}GiB -httpListenAddr=127.0.0.1:9428 -memory.allowedPercent=20
+User=victorialogs
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=${TELEMETRY_DATA}/vl
+ProtectHome=yes
+PrivateTmp=yes
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+`;
 
 const vmUnit = (retention: number) => `[Unit]
 Description=VictoriaMetrics for stardust telemetry
@@ -99,6 +138,16 @@ datasources:
       timeInterval: 30s
 `;
 
+const GRAFANA_LOGS_DATASOURCE = `apiVersion: 1
+datasources:
+  - name: stardust-logs
+    uid: ${LOGS_DATASOURCE.uid}
+    type: ${LOGS_DATASOURCE.type}
+    access: proxy
+    url: http://127.0.0.1:9428
+    editable: false
+`;
+
 const GRAFANA_DASHBOARDS = `apiVersion: 1
 providers:
   - name: stardust
@@ -149,8 +198,35 @@ const ROWS: [string, PanelSpec[]][] = [
   ]],
 ];
 
-/** The dashboard of stardust: one per witness, with a choice of cluster. */
-export function dashboard(): Record<string, unknown> {
+/** The clusters of the choice, as LogsQL wants them: a regular expression, .* for all. */
+const LOGS_OF = 'cluster:~"${cluster:regex}"';
+const LOG_ERRORS = "(i(error) OR i(fatal) OR i(panic))";
+
+/** The logs, under the metrics: lines and errors per app, and the lines themselves, filtered by $logs. */
+function logsRow(y: number, first: number): Record<string, unknown>[] {
+  let id = first;
+  const stats = (title: string, filter: string, x: number) => ({
+    id: id++, type: "timeseries", title, datasource: LOGS_DATASOURCE,
+    gridPos: { h: 8, w: 12, x, y: y + 1 },
+    fieldConfig: { defaults: { unit: "short" }, overrides: [] },
+    options: { legend: { displayMode: "list", placement: "bottom" }, tooltip: { mode: "multi" } },
+    targets: [{ refId: "A", datasource: LOGS_DATASOURCE, queryType: "statsRange", step: "1m", legendFormat: "{{cluster}} {{app}}", expr: `${LOGS_OF} ${filter} app:~".+" | stats by (cluster, app) count() as lines` }],
+  });
+  return [
+    { id: id++, type: "row", title: "Logs", collapsed: false, gridPos: { h: 1, w: 24, x: 0, y } },
+    stats("Log lines per minute by app", "", 0),
+    stats("Error lines per minute by app", LOG_ERRORS, 12),
+    {
+      id: id++, type: "logs", title: "Logs (filter with the Logs box, in LogsQL)", datasource: LOGS_DATASOURCE,
+      gridPos: { h: 14, w: 24, x: 0, y: y + 9 },
+      options: { showTime: true, wrapLogMessage: true, sortOrder: "Descending", enableLogDetails: true },
+      targets: [{ refId: "A", datasource: LOGS_DATASOURCE, queryType: "instant", maxLines: 1000, expr: `${LOGS_OF} ($logs)` }],
+    },
+  ];
+}
+
+/** The dashboard of stardust: one per witness, with a choice of cluster, and the logs when it keeps them. */
+export function dashboard(logs = false): Record<string, unknown> {
   const panels: Record<string, unknown>[] = [];
   let y = 0;
   let id = 1;
@@ -167,6 +243,7 @@ export function dashboard(): Record<string, unknown> {
     });
     y += Math.ceil(specs.length / 2) * 8;
   }
+  if (logs) panels.push(...logsRow(y, id));
   return {
     uid: "stardust", title: "stardust", schemaVersion: 39, version: 1, editable: false,
     time: { from: "now-6h", to: "now" }, refresh: "1m",
@@ -175,7 +252,7 @@ export function dashboard(): Record<string, unknown> {
         name: "cluster", label: "Cluster", type: "query", datasource: DATASOURCE,
         query: { query: "label_values(up, cluster)", refId: "cluster" }, definition: "label_values(up, cluster)",
         includeAll: true, multi: true, allValue: ".*", current: { text: "All", value: "$__all" }, refresh: 2,
-      }],
+      }, ...(logs ? [{ name: "logs", label: "Logs", type: "textbox", query: "*", current: { text: "*", value: "*" } }] : [])],
     },
     panels,
   };
@@ -239,6 +316,27 @@ UUID=$(blkid -p -o value -s UUID "$DEVICE")`;
  * when it is blank, mounts it and grows its filesystem to the volume, installs VictoriaMetrics and Grafana
  * checked against their digests, and starts them. It can run again.
  */
+/** VictoriaLogs and its data source for Grafana, when the witness keeps the logs. */
+function logsSetup(): string {
+  const { victoriaLogs: vl, logsPlugin } = TELEMETRY_RELEASES;
+  return `id victorialogs >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin victorialogs
+curl -fsSL --retry 5 -o /tmp/vl.tar.gz ${vl.url}
+echo '${vl.sha256}  /tmp/vl.tar.gz' | sha256sum -c -
+tar -xzf /tmp/vl.tar.gz -C /usr/local/bin victoria-logs-prod
+curl -fsSL --retry 5 -o /tmp/vl-plugin.zip ${logsPlugin.url}
+echo '${logsPlugin.sha256}  /tmp/vl-plugin.zip' | sha256sum -c -
+mkdir -p /var/lib/grafana/plugins
+rm -rf /var/lib/grafana/plugins/victoriametrics-logs-datasource
+unzip -q /tmp/vl-plugin.zip -d /var/lib/grafana/plugins
+chown -R grafana: /var/lib/grafana/plugins
+rm -f /tmp/vl.tar.gz /tmp/vl-plugin.zip
+mkdir -p ${TELEMETRY_DATA}/vl
+chown -R victorialogs: ${TELEMETRY_DATA}/vl
+systemctl daemon-reload
+systemctl enable --now victoria-logs
+`;
+}
+
 function telemetrySetup(w: Witness): string {
   const { victoriaMetrics: vm, grafana } = TELEMETRY_RELEASES;
   return `#!/bin/sh
@@ -263,19 +361,24 @@ chown -R victoriametrics: ${TELEMETRY_DATA}/vm
 chown -R grafana: ${TELEMETRY_DATA}/grafana
 systemctl daemon-reload
 systemctl enable --now victoria-metrics
-systemctl enable grafana-server
+${w.telemetry!.logs ? logsSetup() : ""}systemctl enable grafana-server
 systemctl restart grafana-server
 `;
 }
 
 /** The files telemetry adds to the witness: path, content and mode. */
 export function telemetryFiles(w: Witness): [path: string, content: string, mode: string][] {
+  const t = w.telemetry!;
+  const logs: [string, string, string][] = t.logs
+    ? [["/etc/systemd/system/victoria-logs.service", vlUnit(t.logs.retention, t.disk), "0644"], ["/etc/stardust-witness/grafana/datasources/stardust-logs.yaml", GRAFANA_LOGS_DATASOURCE, "0644"]]
+    : [];
   return [
-    ["/etc/systemd/system/victoria-metrics.service", vmUnit(w.telemetry!.retention), "0644"],
+    ["/etc/systemd/system/victoria-metrics.service", vmUnit(t.retention), "0644"],
+    ...logs,
     ["/etc/systemd/system/grafana-server.service.d/stardust.conf", GRAFANA_DROPIN, "0644"],
     ["/etc/stardust-witness/grafana/datasources/stardust.yaml", GRAFANA_DATASOURCE, "0644"],
     ["/etc/stardust-witness/grafana/dashboards/stardust.yaml", GRAFANA_DASHBOARDS, "0644"],
-    ["/etc/stardust-witness/grafana/dashboards/stardust.json", JSON.stringify(dashboard()), "0644"],
+    ["/etc/stardust-witness/grafana/dashboards/stardust.json", JSON.stringify(dashboard(!!t.logs)), "0644"],
     ["/opt/stardust-witness/telemetry-setup.sh", telemetrySetup(w), "0700"],
     // The server reads its rules from here; without the file it alerts on none.
     ...(w.telemetry!.alerts.enabled ? [[ALERTS_FILE, JSON.stringify(alertRules(w.telemetry!.alerts)), "0644"] as [string, string, string]] : []),

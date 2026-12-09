@@ -14,7 +14,7 @@ import { parseSpec, SIZES, SpecError, stringifySpec, type Size, type Spec } from
 
 /** Commands that only read the spec or local files: they never need the credentials. */
 const CREDENTIALS = new Set(["check", "credentials", "credentials-set", "credentials-unset"]);
-const READ_ONLY = new Set(["status", "deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
+const READ_ONLY = new Set(["status", "logs", "deploy-workflow", "validate", "diagram", "cost", "compile", "scale", "requirements", "apps-workflow", "secrets-set", "secrets-unset", "secrets-list", "credentials", "credentials-set", "credentials-unset"]);
 
 const USAGE = `stardust <command> <spec.yaml> [options]
 
@@ -22,7 +22,7 @@ Commands that only read the spec:
   validate   Check the spec and report risks
   env-new    Write the spec of another environment (test, production) from this one, in a folder of its own:
              --name <new cluster> --folder <its folder> [--infisical-env <environment of its tokens>]
-             [--domain <app>=<domain>[,<domain>...] ...]. Creates nothing in any provider (docs/ambientes.md)
+             [--domain <app>=<domain>[,<domain>...] ...]. Creates nothing in any provider (docs/environments.md)
   env-diff   Say how two environments differ: stardust env-diff <spec.yaml> <other spec.yaml>
   diagram    Print the cluster as a Mermaid diagram
   cost       Estimate the monthly cost
@@ -69,6 +69,10 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
                  [--branch <branch>] [--environment <GitHub environment with reviewers>] (docs/ci.md)
   ci-door    In a workflow: --ip <address> opens the cluster's APIs to it for this run; --close closes them
   status     How the running cluster is now: nodes, apps, databases and the pods that are not well (only reads)
+  drift      What changed in the provider's account outside stardust since the last apply (only reads)
+  logs       The recent logs of an app, live from its pods, merged in time order with secrets hidden, and
+             which pods restarted: --app <app, database, Redis or deployer> [--lines N] [--since 15m]
+             [--errors] [--grep <text>] [--previous] (only reads; docs/apps.md)
   power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
@@ -102,8 +106,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              clusters report to. Without options, save a plan and print its cost; --plan-id <id>
              creates or changes it (a plan that deletes the volume of the metrics, only with
              --delete-metrics); --test sends a test alert; --remove --yes deletes it.
-             With telemetry (docs/telemetria.md): --query <PromQL> reads the metrics; --open
-             serves its Grafana on this computer
+             With telemetry (docs/telemetry.md): --query <PromQL> reads the metrics; --logs
+             <LogsQL> reads the logs (--since 24h, --limit 100); --open serves its Grafana
+             on this computer
   cache      For a cache spec (docs/cache.md): the Talos image kept in the provider's account, so
              the clusters that name it (cache: <file>) do not upload one each. Without options,
              save a plan and print its cost; --plan-id <id> creates or changes it; --remove says
@@ -115,7 +120,7 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
              add --run --rollout-id <id> to execute them (also needs kubectl).
              Options: --no-surge, --allow-control-plane-outage, --allow-disruption
 
-Team access through the gateway (docs/acceso-remoto.md); <file> is stardust-access.yaml at the root of the
+Team access through the gateway (docs/remote-access.md); <file> is stardust-access.yaml at the root of the
 repository of the specs, committed like them:
   access     list (default) | grant --name <who> --role <cluster>=<viewer|deployer|operator> ... [--days N]
              (* for every cluster; the token is printed once, only in a terminal) | revoke --name <who>
@@ -126,6 +131,15 @@ repository of the specs, committed like them:
              [--host 127.0.0.1] [--access <grants file, from the root>]. Serve it behind HTTPS
 `;
 
+type LogValues = { app?: string; lines?: string; since?: string; errors?: boolean; grep?: string; previous?: boolean };
+
+async function logsCommand(spec: Spec, values: LogValues): Promise<string> {
+  if (!values.app) throw new SpecError("logs needs --app <name>: an app of the spec, a database or Redis of its platform, or deployer.");
+  const { appLogs } = await import("./app-logs.js");
+  const { app, since, grep } = values;
+  return appLogs(spec, { app, since, grep, errors: values.errors, previous: values.previous, lines: values.lines === undefined ? undefined : Number(values.lines) });
+}
+
 function check(spec: Spec): void {
   const findings = lint(spec);
   for (const f of findings) console.error(`${f.level}: ${f.message}`);
@@ -133,7 +147,7 @@ function check(spec: Spec): void {
 }
 
 /** The witness has a spec of its own, not a cluster's (witness/). */
-type WitnessValues = { "plan-id"?: string; "delete-metrics"?: boolean; remove?: boolean; yes?: boolean; test?: boolean; query?: string; open?: boolean; fill?: string };
+type WitnessValues = { "plan-id"?: string; "delete-metrics"?: boolean; remove?: boolean; yes?: boolean; test?: boolean; query?: string; logs?: string; since?: string; limit?: string; open?: boolean; fill?: string };
 type WitnessAction = (w: import("./witness/spec.js").Witness, file: string, values: WitnessValues, witness: typeof import("./witness/index.js")) => Promise<void>;
 
 const removeWitness: WitnessAction = async (w, _file, values, witness) => {
@@ -156,6 +170,11 @@ const backupPassword = (): string => {
 const queryWitness: WitnessAction = async (w, _file, values) => {
   const { queryTelemetry } = await import("./witness/telemetry-client.js");
   console.log(await queryTelemetry(w, backupPassword(), values.query!));
+};
+
+const logsWitness: WitnessAction = async (w, _file, values) => {
+  const { queryLogs } = await import("./witness/logs-client.js");
+  console.log(await queryLogs(w, backupPassword(), values.logs!, { since: values.since, limit: values.limit ? Number(values.limit) : undefined }));
 };
 
 const openWitness: WitnessAction = async (w) => {
@@ -186,7 +205,7 @@ const planWitness: WitnessAction = async (w, file, _values, witness) => {
 /** The first option given picks the action; with none, a plan. */
 function witnessAction(values: WitnessValues): WitnessAction {
   const picks: [boolean, WitnessAction][] = [
-    [!!values.remove, removeWitness], [!!values.test, testWitness], [!!values.query, queryWitness],
+    [!!values.remove, removeWitness], [!!values.test, testWitness], [!!values.query, queryWitness], [!!values.logs, logsWitness],
     [!!values.open, openWitness], [!!values["plan-id"], applyWitness],
   ];
   return picks.find(([given]) => given)?.[1] ?? planWitness;
@@ -271,6 +290,13 @@ async function main(): Promise<void> {
       remove: { type: "boolean", default: false },
       test: { type: "boolean", default: false },
       query: { type: "string" },
+      lines: { type: "string" },
+      since: { type: "string" },
+      errors: { type: "boolean", default: false },
+      grep: { type: "string" },
+      previous: { type: "boolean", default: false },
+      logs: { type: "string" },
+      limit: { type: "string" },
       open: { type: "boolean", default: false },
       fill: { type: "string" },
       at: { type: "string" },
@@ -340,7 +366,7 @@ async function main(): Promise<void> {
       console.log(formatRequirements(requirementsOf(w), process.env, await savedNames(w)));
       return;
     }
-    return credentialsCommand(command, w, positionals.slice(2), values["env-file"]);
+    return credentialsCommand(command, w, positionals.slice(2), values["env-file"], path.dirname(path.resolve(file)));
   }
   const spec = parseSpec(text);
   // What is kept in Infisical for this cluster, in the environment its spec names: tokens, and the password of the secrets.
@@ -374,7 +400,7 @@ async function main(): Promise<void> {
     case "credentials":
     case "credentials-set":
     case "credentials-unset":
-      await credentialsCommand(command, spec, positionals.slice(2), values["env-file"]);
+      await credentialsCommand(command, spec, positionals.slice(2), values["env-file"], baseDir);
       break;
     case "compile":
       check(spec);
@@ -427,6 +453,12 @@ async function main(): Promise<void> {
       break;
     case "status":
       console.log(await (await import("./status.js")).clusterStatus(spec));
+      break;
+    case "drift":
+      console.log(await (await import("./drift.js")).checkDrift(engine.workdir(spec)));
+      break;
+    case "logs":
+      console.log(await logsCommand(spec, values));
       break;
     case "destroy":
       if (!values.yes) throw new SpecError(`destroy deletes every machine of cluster '${spec.name}' and its data. Run it again with --yes to confirm.`);
@@ -635,10 +667,10 @@ async function vultrSetupCommand(spec: Holder, file: string, yes: boolean): Prom
   await setupCommand(spec, file, yes, { describe: async () => v.describeVultrSetup(spec, await v.planVultrSetup(spec, process.env, fetch, nodes)), run: () => v.runVultrSetup(spec, process.env, fetch, nodes) });
 }
 
-async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined): Promise<void> {
+async function credentialsCommand(command: string, spec: Holder, pairs: string[], envFile: string | undefined, baseDir: string): Promise<void> {
   const creds = await import("./credentials.js");
   if (command === "credentials") return openCredentialsPage(spec);
-  if (command === "check") return checkCommand(spec);
+  if (command === "check") return checkCommand(spec, baseDir);
   if (command === "credentials-unset") {
     if (!pairs.length) throw new SpecError("credentials-unset needs the NAMEs to forget after the spec.");
     console.log(await creds.changeCredentials(spec, { unset: pairs }));
@@ -669,11 +701,11 @@ ${page.url}`);
 }
 
 /** Tries each credential against its provider; fails the command if any would make the deployment fail. */
-async function checkCommand(spec: Holder): Promise<void> {
+async function checkCommand(spec: Holder, baseDir: string): Promise<void> {
   const { formatChecks } = await import("./check.js");
   const { checkEverything } = await import("./preflight.js");
   await (await import("./credentials.js")).loadCredentials(spec);
-  const results = await checkEverything(spec);
+  const results = await checkEverything(spec, process.env, fetch, undefined, baseDir);
   console.log(formatChecks(results));
   if (results.some((r) => r.status === "failed" || r.status === "missing")) process.exitCode = 1;
 }

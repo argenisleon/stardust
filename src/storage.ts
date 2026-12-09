@@ -150,7 +150,7 @@ export function storageToken(spec: Spec, env: Record<string, string | undefined>
   const token = env[STORAGE.tokenEnv]?.trim();
   const deploy = DEPLOY_TOKEN[flavor.id]!;
   const kind = TOKEN_KIND[flavor.id]!;
-  if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a ${flavor.label} ${kind.what} limited to volumes; see docs/volumenes.md.`);
+  if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a ${flavor.label} ${kind.what} limited to volumes; see docs/volumes.md.`);
   if (token === env[deploy]?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the same as ${deploy}. It is kept in the cluster, so it must be ${kind.limited} limited to volumes.`);
   return token;
 }

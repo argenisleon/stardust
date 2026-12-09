@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { serverSource } from "./server.js";
 import type { Witness } from "./spec.js";
 import { telemetryFiles } from "./telemetry.js";
@@ -16,6 +17,14 @@ export const WITNESS_BUN = {
 };
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
+
+/**
+ * Files this big go gzipped: DigitalOcean and Vultr take at most 64 KiB of user data, and the server
+ * and the dashboard alone came near it (about 60 KiB with the logs).
+ */
+const GZIP_OVER = 4096;
+const literal = (path: string, content: string, mode: string): BootFile =>
+  content.length > GZIP_OVER ? [path, gzipSync(content, { level: 9 }).toString("base64"), mode, true] : [path, b64(content), mode];
 
 /**
  * The service: Bun runs the server as a user made up for it, which can open
@@ -93,7 +102,7 @@ interface Boot {
   files: BootFile[];
   commands: string[][];
 }
-type BootFile = [path: string, content: string, mode: string];
+type BootFile = [path: string, content: string, mode: string, gzipped?: boolean];
 
 /**
  * Security updates on their own, Bun, the server, its settings and certificate, and the service;
@@ -111,14 +120,14 @@ function boot(w?: Witness): Boot {
     `install -m 0755 /tmp/${WITNESS_BUN.folder}/bun /usr/local/bin/bun`,
   ].join(" && ");
   const files: BootFile[] = [
-    ["/opt/stardust-witness/server.js", b64(serverSource()), "0644"],
+    literal("/opt/stardust-witness/server.js", serverSource(), "0644"),
     ["/etc/stardust-witness/env", "${base64encode(var.settings)}", "0600"],
     ["/etc/stardust-witness/tls.crt", "${base64encode(tls_self_signed_cert.this.cert_pem)}", "0600"],
     ["/etc/stardust-witness/tls.key", "${base64encode(tls_private_key.this.private_key_pem)}", "0600"],
-    ["/etc/systemd/system/stardust-witness.service", b64(UNIT), "0644"],
+    literal("/etc/systemd/system/stardust-witness.service", UNIT, "0644"),
   ];
-  if (dns) files.push(["/opt/stardust-witness/dns-setup.sh", b64(dnsSetup(dns)), "0700"]);
-  for (const [p, content, mode] of telemetry) files.push([p, b64(content), mode]);
+  if (dns) files.push(literal("/opt/stardust-witness/dns-setup.sh", dnsSetup(dns), "0700"));
+  for (const [p, content, mode] of telemetry) files.push(literal(p, content, mode));
   return {
     packages: ["curl", "unzip", "unattended-upgrades", ...(dns ? ["pdns-server", "pdns-backend-lmdb"] : [])],
     files,
@@ -146,7 +155,7 @@ export function hostFirewall(dns: boolean): string {
 /** The boot as cloud-init's cloud-config, which Hetzner, Vultr and DigitalOcean run from the user data. */
 export function cloudInit(w?: Witness): string {
   const b = boot(w);
-  const file = ([path, content, mode]: BootFile) => `- path: ${path}\n  permissions: "${mode}"\n  encoding: b64\n  content: ${content}`;
+  const file = ([path, content, mode, gz]: BootFile) => `- path: ${path}\n  permissions: "${mode}"\n  encoding: ${gz ? "gz+b64" : "b64"}\n  content: ${content}`;
   const arg = (a: string) => (/[\s'",]/.test(a) ? JSON.stringify(a) : a);
   return [
     "#cloud-config",
@@ -169,7 +178,7 @@ const BOOT_DONE = "/var/lib/stardust-witness-boot.done";
 /** The boot itself, as a shell script: the files first, as cloud-init writes them, then the packages and the commands. */
 function bootScript(b: Boot): string {
   const dirs = [...new Set(b.files.map(([p]) => p.slice(0, p.lastIndexOf("/"))))];
-  const file = ([path, content, mode]: BootFile) => `base64 -d > ${path} <<'STARDUST_FILE'\n${content}\nSTARDUST_FILE\nchmod ${mode} ${path}`;
+  const file = ([path, content, mode, gz]: BootFile) => `base64 -d ${gz ? "| gunzip " : ""}> ${path} <<'STARDUST_FILE'\n${content}\nSTARDUST_FILE\nchmod ${mode} ${path}`;
   return [
     "#!/bin/sh",
     "set -eu",

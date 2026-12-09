@@ -4,7 +4,7 @@ import YAML from "yaml";
 import { SpecError } from "./spec.js";
 
 /**
- * Who may use the gateway (gateway.ts) and for what (docs/acceso-remoto.md).
+ * Who may use the gateway (gateway.ts) and for what (docs/remote-access.md).
  *
  * The grants live in a file of the repository, stardust-access.yaml, so they are reviewed and changed with
  * a pull request like the specs, and git keeps who was given what. A grant keeps a hash of the token,
@@ -48,8 +48,12 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   database_restore_plan: "viewer",
   monitor_plan: "viewer",
   telemetry_query: "viewer",
+  telemetry_logs: "viewer",
   status: "viewer",
+  // Logs carry what the app writes (users' data, and secrets its redaction may not recognize): whoever deploys the app, not every viewer.
+  app_logs: "deployer",
   power_on_plan: "local",
+  drift: "local",
   power_on: "local",
   backups_remove_plan: "local",
   backups_remove: "local",
@@ -171,7 +175,7 @@ export const parseAccess = (text: string, where = ACCESS_FILE): Grant[] => parse
 /** Whether, on this cluster, the one who applies a plan through the gateway must be someone else than who made it. */
 export const needsSecondPerson = (file: AccessFile, target: string): boolean => file.secondPerson.includes(target) || file.secondPerson.includes("*");
 
-const HEADER = `# Who may use the stardust gateway, and for what (docs/acceso-remoto.md).
+const HEADER = `# Who may use the stardust gateway, and for what (docs/remote-access.md).
 # Change it with 'stardust access' or the access_* tools, then commit it: the gateway reads it from the branch.
 # Each hash is of a random token; the tokens themselves are never kept here.
 `;

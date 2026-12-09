@@ -32,12 +32,12 @@ const endpoint = { url: "https://203.0.113.9", ca: "-----BEGIN CERTIFICATE-----\
 
 test("witness spec: telemetry has a disk and a retention, and not on Hetzner", () => {
   const alerts = { enabled: true, diskPercent: 85, memoryPercent: 90, restarts: 3 };
-  assert.deepEqual(witness().telemetry, { disk: 20, retention: 30, alerts });
-  assert.deepEqual(witness("telemetry: { disk: 50, retention: 90, alerts: { diskPercent: 70 } }").telemetry, { disk: 50, retention: 90, alerts: { ...alerts, diskPercent: 70 } });
+  assert.deepEqual(witness().telemetry, { disk: 20, retention: 30, logs: { retention: 14 }, alerts });
+  assert.deepEqual(witness("telemetry: { disk: 50, retention: 90, alerts: { diskPercent: 70 } }").telemetry, { disk: 50, retention: 90, logs: { retention: 14 }, alerts: { ...alerts, diskPercent: 70 } });
   assert.throws(() => witness("telemetry: { alerts: { diskPercent: 20 } }"));
   assert.throws(() => witness("telemetry: { disk: 5 }"));
   assert.throws(() => witness("telemetry: { retention: 1 }"));
-  assert.throws(() => witness("telemetry: {}", "hetzner"), /not available on Hetzner: .*32 KiB/);
+  assert.throws(() => witness("telemetry: {}", "hetzner"), /not available on a Hetzner witness yet/);
   assert.equal(witness("").telemetry, undefined);
 });
 
@@ -97,7 +97,7 @@ test("compileWitness: with telemetry, a bigger machine and a volume of its own t
 test("witnessCost: the bigger machine and the volume", () => {
   const cost = witnessCost(witness("telemetry: { disk: 40 }"));
   assert.equal(cost.monthly, 12 + 4);
-  assert.match(cost.lines.join("\n"), /volume of 40 GiB for the metrics: 4\.00/);
+  assert.match(cost.lines.join("\n"), /volume of 40 GiB for the metrics and logs: 4\.00/);
   assert.equal(witnessCost(witness("")).monthly, 6);
 });
 

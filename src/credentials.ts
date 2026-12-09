@@ -10,7 +10,7 @@ import { parseWitness, type Witness } from "./witness/spec.js";
 
 /**
  * The tokens and keys of a cluster, kept encrypted on this machine, outside
- * the repository: ~/.stardust/credentials/<cluster>.enc (docs/flujo-usuario.md).
+ * the repository: ~/.stardust/credentials/<cluster>.enc (docs/user-flow.md).
  * Same format and password as the secrets files of the apps (secrets.ts).
  * Variables in the environment always win over the file.
  */

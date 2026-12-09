@@ -6,6 +6,7 @@ import { checkBeforePlan } from "../src/plan-checks.js";
 import { checkEverything, checkPrerequisites, type Probe } from "../src/preflight.js";
 import { parseSpec } from "../src/spec.js";
 import { parseWitness } from "../src/witness/spec.js";
+import { tempDir } from "./tmp.js";
 
 const REGIONS: Record<string, string> = { digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1" };
 
@@ -176,4 +177,15 @@ test("the MCP plan stops before OpenTofu runs when a program apply needs is not 
   } finally {
     await client.close();
   }
+});
+
+test("plan refuses a secrets file of an app that is not in the folder of the spec (seen on 2026-12-08)", async () => {
+  const env = { VULTR_API_KEY: "k", STARDUST_SECRETS_PASSWORD: "a password of sixteen" };
+  const registry = web((url) => (url.includes("/manifests/") ? { status: 200, headers: { "docker-content-digest": DIGEST } } : { status: 200, body: { token: "t" } })).fetchFn;
+  const s = spec("vultr", "apps: [{ name: cupones-core, image: ghcr.io/acme/core:1, port: 80, secrets: secrets/cupones-core.env }]");
+  const empty = tempDir("stardust-no-secrets-");
+  await assert.rejects(checkBeforePlan(s, false, env, registry, installed, empty), /Not planned: 1[\s\S]*secrets files: failed\. App 'cupones-core': secrets\/cupones-core\.env does not exist/);
+  // check shows the same line.
+  const line = (await checkEverything(s, env, registry, installed, empty)).find((r) => r.name === "secrets files");
+  assert.equal(line?.status, "failed");
 });

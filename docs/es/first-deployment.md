@@ -1,6 +1,6 @@
 # Primer despliegue en Hetzner
 
-Esta guía levanta el clúster de [`examples/hetzner-small.yaml`](../examples/hetzner-small.yaml) (1 plano de control y 2 nodos, unos 25 EUR al mes, que Hetzner cobra por hora), lo escala sin salir de línea y lo borra. Se hace desde su computadora: stardust necesita llegar a los nodos por los puertos 50000 (Talos) y 6443 (Kubernetes).
+Esta guía levanta el clúster de [`examples/hetzner-small.yaml`](../../examples/hetzner-small.yaml) (1 plano de control y 2 nodos, unos 25 EUR al mes, que Hetzner cobra por hora), lo escala sin salir de línea y lo borra. Se hace desde su computadora: stardust necesita llegar a los nodos por los puertos 50000 (Talos) y 6443 (Kubernetes).
 
 Es la primera prueba real de stardust. Si algo falla, guarde la salida completa del comando.
 

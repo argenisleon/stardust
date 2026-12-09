@@ -1,57 +1,57 @@
-# Desplegar desde GitHub Actions
+# Deploy from GitHub Actions
 
-> **Probado en DigitalOcean el 7 de diciembre de 2026**; ver "Probado" al final.
+> **Tested on DigitalOcean on December 7, 2026**; see "Tested" at the end.
 
-Para un equipo: nadie necesita el token de despliegue en su ordenador. Cada cambio del spec se propone con un pull request, GitHub muestra en él lo que cambiaría y cuánto costaría, y alguien con permiso de escritura en el repositorio aplica el plan revisado.
+For a team: nobody needs the deploy token on their computer. Every change to the spec is proposed with a pull request, GitHub shows in it what would change and how much it would cost, and someone with write permission on the repository applies the reviewed plan.
 
 ```mermaid
 flowchart LR
-  A[PR que cambia el spec] --> B[plan en GitHub Actions]
-  B --> C[Comentario con el plan y el costo]
+  A[PR that changes the spec] --> B[plan in GitHub Actions]
+  B --> C[Comment with the plan and the cost]
   C --> D[Merge]
-  D --> E[plan de la rama, guardado]
-  E --> F[Run workflow con el id de esa ejecución]
-  F --> G[plan otra vez: si es el mismo, apply]
+  D --> E[plan of the branch, saved]
+  E --> F[Run workflow with the id of that run]
+  F --> G[plan again: if it is the same, apply]
 ```
 
-## Qué hace falta
+## What you need
 
-1. **Un clúster creado desde un ordenador**, con la carpeta del spec enlazada a un proyecto de Infisical (`infisical init`) que guarda las credenciales de stardust ([tokens.md](tokens.md)). El primer despliegue nunca se hace desde GitHub: si se cortara, el estado quedaría en una máquina que desaparece, con servidores cobrando.
-2. **`deploy-workflow`** (o la herramienta `deploy_workflow` del agente) desde esa carpeta. Hace dos cosas:
-   - guarda en Infisical el acceso al clúster, como `STARDUST_ACCESS_<NOMBRE>`: su `kubeconfig` y dónde vive su estado. **Es acceso de administrador**: ese proyecto de Infisical debe darse solo a quien despliega.
-   - imprime el workflow, que va en `.github/workflows/stardust-<nombre>.yml` del repositorio del spec, junto con `.infisical.json`.
+1. **A cluster created from a computer**, with the spec folder linked to an Infisical project (`infisical init`) that keeps the stardust credentials ([tokens.md](tokens.md)). The first deploy is never done from GitHub: if it were cut off, the state would be left on a machine that disappears, with servers still billing.
+2. **`deploy-workflow`** (or the agent's `deploy_workflow` tool) from that folder. It does two things:
+   - saves the access to the cluster in Infisical, as `STARDUST_ACCESS_<NOMBRE>`: its `kubeconfig` and where its state lives. **This is administrator access**: that Infisical project must be given only to whoever deploys.
+   - prints the workflow, which goes in `.github/workflows/stardust-<nombre>.yml` of the spec repository, together with `.infisical.json`.
 
-   Con varios ambientes ([ambientes.md](ambientes.md)) hay un workflow por spec, y cada uno lee de Infisical el ambiente que su spec nombra en `credentials.infisical`. Una sola identidad de máquina sirve a todos; para que la de prueba no pueda leer lo de producción, cree dos identidades con acceso a un ambiente cada una y dé a cada workflow sus secretos.
-3. **Una identidad de máquina de Infisical** con acceso a ese proyecto (rol *Member*: cada `apply` actualiza el acceso), con *Universal Auth*. Su *Client ID* y *Client Secret* van como secretos del repositorio: `INFISICAL_CLIENT_ID` e `INFISICAL_CLIENT_SECRET`.
+   With several environments ([environments.md](environments.md)) there is one workflow per spec, and each one reads from Infisical the environment that its spec names in `credentials.infisical`. A single machine identity serves all of them; so that the test one cannot read what is in production, create two identities with access to one environment each and give each workflow its own secrets.
+3. **An Infisical machine identity** with access to that project (role *Member*: every `apply` updates the access), with *Universal Auth*. Its *Client ID* and *Client Secret* go in as repository secrets: `INFISICAL_CLIENT_ID` and `INFISICAL_CLIENT_SECRET`.
 
-## Cómo funciona
+## How it works
 
-- **En cada pull request** que cambie el spec, sus secretos o el propio workflow, GitHub hace `plan` y deja un comentario con los recursos que se crearían, cambiarían o borrarían, y el costo al mes. Cada push al PR actualiza el mismo comentario.
-- **Cada `plan` prueba antes las credenciales** que la máquina de GitHub recibió de Infisical, y falla si alguna falta o no sirve ([por qué](flujo-usuario.md#what-plan-does-on-its-own)). Sin probar todavía en un workflow real.
-- **En cada push a la rama** (por defecto `main`), hace `plan` y guarda lo revisado.
-- **Para aplicar**, alguien con permiso de escritura lanza el workflow (*Actions → Run workflow*) con el id de esa ejecución. El workflow comprueba que es una ejecución correcta de un push a la rama, toma su commit, vuelve a planificar y aplica **solo si** los cambios y el spec son los revisados. Si el clúster cambió entretanto, se niega y pide revisar el plan nuevo. También se niega a un plan que cambia de golpe máquinas que ya corren o que borra las bases de un clúster que perdió un failover ([por qué](flujo-usuario.md#what-apply-refuses-to-do)): el workflow no pasa `--allow-offline` ni `--replace-databases`, así que esos cambios se hacen desde un ordenador (`rollout`, o `apply` con la opción).
-- **Si el plan de GitHub lo permite** (repositorios públicos, o planes Team y superiores en privados), `--environment <nombre>` hace que cada `apply` espere además la aprobación de los revisores de ese *environment*. En repositorios privados de cuentas gratuitas GitHub no lo permite.
-- **El firewall:** la API del clúster solo acepta las IP de `adminCidrs`, y la máquina de GitHub cambia de IP en cada ejecución. Cada ejecución crea un firewall propio (`<nombre>-ci-<id>`) que abre los puertos 6443 y 50000 solo a su IP, y lo borra al terminar, también si algo falló. OpenTofu no lo ve. El token de despliegue ya puede crear y borrar firewalls.
-- **Versión de stardust:** el workflow fija el commit de stardust con el que se generó, para que un cambio en stardust nunca llegue a un clúster sin revisarse. Para actualizarlo, se vuelve a generar o se cambia `STARDUST_REF` en un PR.
-- Solo DigitalOcean por ahora (la apertura del firewall).
+- **On every pull request** that changes the spec, its secrets or the workflow itself, GitHub runs `plan` and leaves a comment with the resources that would be created, changed or deleted, and the monthly cost. Every push to the PR updates the same comment.
+- **Every `plan` first tests the credentials** that the GitHub machine received from Infisical, and fails if any is missing or does not work ([why](user-flow.md#what-plan-does-on-its-own)). Not tested yet in a real workflow.
+- **On every push to the branch** (`main` by default), it runs `plan` and saves what was reviewed.
+- **To apply**, someone with write permission launches the workflow (*Actions → Run workflow*) with the id of that run. The workflow checks that it is a successful run of a push to the branch, takes its commit, plans again and applies **only if** the changes and the spec are the reviewed ones. If the cluster changed in the meantime, it refuses and asks you to review the new plan. It also refuses a plan that changes machines that are already running all at once, or that deletes the databases of a cluster that lost a failover ([why](user-flow.md#what-apply-refuses-to-do)): the workflow does not pass `--allow-offline` or `--replace-databases`, so those changes are made from a computer (`rollout`, or `apply` with the option).
+- **If the GitHub plan allows it** (public repositories, or Team plans and above on private ones), `--environment <nombre>` makes every `apply` also wait for the approval of the reviewers of that *environment*. On private repositories of free accounts GitHub does not allow it.
+- **The firewall:** the cluster API only accepts the IPs in `adminCidrs`, and the GitHub machine changes IP on every run. Every run creates its own firewall (`<nombre>-ci-<id>`) that opens ports 6443 and 50000 only to its IP, and deletes it when it ends, also if something failed. OpenTofu does not see it. The deploy token can already create and delete firewalls.
+- **stardust version:** the workflow pins the stardust commit it was generated with, so that a change in stardust never reaches a cluster without being reviewed. To update it, generate it again or change `STARDUST_REF` in a PR.
+- Only DigitalOcean for now (the firewall opening).
 
-## Probado
+## Tested
 
-En DigitalOcean (nyc3), el 7 de diciembre de 2026, con el repositorio privado `stardust-deploy-test` y el clúster `ci-do` (1 nodo de control y 1 `web`, `small`). El token de despliegue solo estaba en Infisical, en un proyecto de prueba.
+On DigitalOcean (nyc3), on December 7, 2026, with the private repository `stardust-deploy-test` and the cluster `ci-do` (1 control node and 1 `web`, `small`). The deploy token was only in Infisical, in a test project.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| `apply` desde el ordenador, sin el token en el entorno | Lo tomó de Infisical; clúster creado en 3 min 54 s |
-| `deploy-workflow` | Guardó `STARDUST_ACCESS_CI_DO` en Infisical e imprimió el workflow |
-| Primer `plan` en GitHub | **Falló**: la CLI de Infisical exige `--projectId` con una identidad de máquina. Arreglado: stardust lo pasa siempre |
-| `plan` del push a `main` | Tomó el acceso de Infisical, abrió y cerró su firewall; sin cambios |
-| PR que sube `web` de 1 a 2 | Comentario con el plan (crear `web_2`, cambiar `peers`) y el costo, 72 USD al mes |
-| *Run workflow* con el id de la ejecución del PR | Se negó: "did not plan a push" |
-| *Run workflow* con el id del plan de `main` | "2 added, 1 changed"; `ci-do-web-2` en `Ready`; ningún firewall abierto al terminar |
-| El mismo id otra vez, ya aplicado | Se negó: "the resources to create are not the ones reviewed (the cluster changed since)" |
+| `apply` from the computer, without the token in the environment | It took it from Infisical; cluster created in 3 min 54 s |
+| `deploy-workflow` | Saved `STARDUST_ACCESS_CI_DO` in Infisical and printed the workflow |
+| First `plan` in GitHub | **Failed**: the Infisical CLI requires `--projectId` with a machine identity. Fixed: stardust always passes it |
+| `plan` of the push to `main` | Took the access from Infisical, opened and closed its firewall; no changes |
+| PR that raises `web` from 1 to 2 | Comment with the plan (create `web_2`, change `peers`) and the cost, 72 USD a month |
+| *Run workflow* with the id of the PR run | Refused: "did not plan a push" |
+| *Run workflow* with the id of the `main` plan | "2 added, 1 changed"; `ci-do-web-2` in `Ready`; no firewall left open at the end |
+| The same id again, already applied | Refused: "the resources to create are not the ones reviewed (the cluster changed since)" |
 
-También encontró que un workflow que solo cambiaba de versión de stardust no volvía a planificar (ahora el workflow se vigila a sí mismo), y que el paso que cierra el firewall fallaba cuando la ejecución se paraba antes de instalar stardust (ahora no hace nada en ese caso).
+It also found that a workflow that only changed the stardust version did not plan again (now the workflow watches itself), and that the step that closes the firewall failed when the run was stopped before installing stardust (now it does nothing in that case).
 
-El mismo día, con dos ambientes en el mismo repositorio y un spec con una app y sus variables secretas ([ambientes.md](ambientes.md#un-segundo-ambiente-de-verdad)): dos workflows, uno por carpeta, y una versión de la app promovida con un pull request. Desde entonces el comentario del pull request dice también qué cambia en las apps: cada app con su imagen y, si corre otra, `image changes: it runs …`. Un workflow generado antes no lo hace: regenérelo con `deploy_workflow`.
+The same day, with two environments in the same repository and a spec with an app and its secret variables ([environments.md](environments.md#a-real-second-environment)): two workflows, one per folder, and an app version promoted with a pull request. Since then the pull request comment also says what changes in the apps: each app with its image and, if another one runs, `image changes: it runs …`. A workflow generated before does not do this: regenerate it with `deploy_workflow`.
 
-Sin probar: `--environment` con revisores (el plan de la cuenta no lo permite en repositorios privados) y otros proveedores.
+Not tested: `--environment` with reviewers (the account plan does not allow it on private repositories) and other providers.

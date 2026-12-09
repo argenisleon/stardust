@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import YAML from "yaml";
 import { checkManifests, CHECK_SCRIPT, pingKey } from "../src/monitor/check.js";
 import { monitorFor } from "../src/monitor/index.js";
@@ -45,11 +46,13 @@ test("witnessSettings: the clusters' key, and the channels of the alerts", () =>
 test("cloudInit: Bun checked against its digest, the server, and its secrets from OpenTofu only", () => {
   const text = cloudInit();
   assert.ok(text.startsWith("#cloud-config\n"));
-  const doc = YAML.parse(text) as { write_files: { path: string; permissions: string; content: string }[]; runcmd: unknown[] };
+  const doc = YAML.parse(text) as { write_files: { path: string; permissions: string; encoding: string; content: string }[]; runcmd: unknown[] };
   const files = Object.fromEntries(doc.write_files.map((f) => [f.path, f]));
   assert.equal(files["/etc/stardust-witness/env"]!.content, "${base64encode(var.settings)}");
   assert.equal(files["/etc/stardust-witness/tls.key"]!.permissions, "0600");
-  const server = Buffer.from(files["/opt/stardust-witness/server.js"]!.content, "base64").toString();
+  // The server is big: gzipped, which cloud-init undoes.
+  assert.equal(files["/opt/stardust-witness/server.js"]!.encoding, "gz+b64");
+  const server = gunzipSync(Buffer.from(files["/opt/stardust-witness/server.js"]!.content, "base64")).toString();
   assert.match(server, /function decide\(/);
   const unit = Buffer.from(files["/etc/systemd/system/stardust-witness.service"]!.content, "base64").toString();
   assert.match(unit, /DynamicUser=yes/);

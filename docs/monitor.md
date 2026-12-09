@@ -1,82 +1,82 @@
-# Monitor de sincronía
+# Sync monitor
 
-> **[Probado en DigitalOcean](#prueba) el 5 de diciembre de 2026**, con una réplica síncrona de PostgreSQL entre Nueva York y Toronto: llegaron los avisos de réplica cortada, de vuelta a la normalidad y de clúster perdido. Sin probar con clústeres: las revisiones de MySQL (probadas solo con pruebas automáticas).
+> **[Tested on DigitalOcean](#test) on December 5, 2026**, with a synchronous PostgreSQL replica between New York and Toronto: the alerts for a cut replica, back to normal and lost cluster all arrived. Not tested with clusters: the MySQL checks (tested only with automated tests).
 
-Una réplica en otro clúster ([PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster), [MySQL](mysql.md#replica-in-another-cluster)) solo protege los datos mientras está conectada. Si se corta, la base principal sigue sola sin avisar. El monitor avisa **por correo**:
+A replica in another cluster ([PostgreSQL](postgresql.md#synchronous-replica-in-another-cluster), [MySQL](mysql.md#replica-in-another-cluster)) only protects the data while it is connected. If it is cut, the primary database goes on alone without saying anything. The monitor alerts **by email**:
 
-| Cuándo | Asunto |
+| When | Subject |
 |---|---|
-| Un clúster informa que una réplica no está en sincronía | `[stardust] <clúster>: sin sincronía` |
-| Un clúster deja de informar durante 3 minutos (se cayó su nube, su red o el clúster) | `[stardust] <clúster>: no responde` |
-| Vuelve a estar todo bien | `[stardust] <clúster>: resuelto` |
+| A cluster reports that a replica is not in sync | `[stardust] <cluster>: sin sincronía` |
+| A cluster stops reporting for 3 minutes (its cloud, its network or the cluster went down) | `[stardust] <cluster>: no responde` |
+| Everything is fine again | `[stardust] <cluster>: resuelto` |
 
-Un correo por incidente, no uno por minuto.
+One email per incident, not one per minute.
 
-## Cómo funciona
+## How it works
 
-> El monitor también puede vivir en un **[testigo](witness.md)**: una máquina pequeña en un tercer proveedor, con software abierto, en lugar de Cloudflare. Se elige en el spec del clúster con `monitor: { witness: testigo.yaml }`; sin esa línea es Cloudflare. Lo que corre en los clústeres es lo mismo en los dos casos.
+> The monitor can also live in a **[witness](witness.md)**: a small machine at a third provider, with open software, instead of Cloudflare. You choose it in the cluster spec with `monitor: { witness: testigo.yaml }`; without that line it is Cloudflare. What runs in the clusters is the same in both cases.
 
-- **Fuera de los clústeres**: un Worker de Cloudflare (`stardust-monitor`) con una base D1. Cada minuto revisa el último informe de cada clúster y envía los correos con Email Routing. Si vigilara desde uno de los clústeres, no avisaría cuando se cae ese.
-- **En cada clúster**: una tarea cada minuto en el espacio `databases` que busca sola qué mirar y lo informa al Worker:
-  - PostgreSQL principal con una réplica de otro clúster: `sync_state = 'sync'`.
-  - Réplica de PostgreSQL: que reciba (`streaming`) y que el certificado copiado no venza en menos de 15 días. La fecha la anota `apply` del suplente en el secreto (`stardust.dev/expires`); las copias hechas antes de esta versión no se revisan hasta repetirlo.
-  - MySQL principal con commits semisíncronos: al menos una réplica conectada.
-  - Réplica de MySQL sin promover: que reciba de la principal.
-- **Permisos de la tarea**: leer las bases y entrar en sus pods, como las órdenes de stardust. Nada fuera de `databases`.
-- **Clave**: los clústeres se identifican con una clave derivada de `STARDUST_BACKUP_PASSWORD`, que ya tienen todos. No hay otro secreto que guardar.
-- **Costo**: 0. El Worker, D1 y los correos a una dirección verificada entran en el plan gratuito de Cloudflare (unas 2.900 llamadas por día por clúster, con un límite de 100.000).
+- **Outside the clusters**: a Cloudflare Worker (`stardust-monitor`) with a D1 database. Every minute it checks the last report of each cluster and sends the emails with Email Routing. If it watched from one of the clusters, it would not alert when that one goes down.
+- **In each cluster**: a task every minute in the `databases` namespace that finds what to look at by itself and reports it to the Worker:
+  - PostgreSQL primary with a replica in another cluster: `sync_state = 'sync'`.
+  - PostgreSQL replica: that it is receiving (`streaming`) and that the copied certificate does not expire in less than 15 days. The date is written by the standby's `apply` in the secret (`stardust.dev/expires`); copies made before this version are not checked until it is repeated.
+  - MySQL primary with semi-synchronous commits: at least one replica connected.
+  - MySQL replica not promoted: that it receives from the primary.
+- **Permissions of the task**: read the databases and enter their pods, like the stardust commands. Nothing outside `databases`.
+- **Key**: the clusters identify themselves with a key derived from `STARDUST_BACKUP_PASSWORD`, which they all already have. There is no other secret to keep.
+- **Cost**: 0. The Worker, D1 and the emails to a verified address fit in the Cloudflare free plan (about 2,900 calls per day per cluster, with a limit of 100,000).
 
-## Preparar Cloudflare, una vez
+## Set up Cloudflare, once
 
-1. En la zona del dominio, **Email Routing** en un subdominio (por ejemplo `alertas.ejemplo.com`), para no tocar el correo del dominio principal.
-2. En **Email Routing → Destination addresses**, añadir la dirección que recibe los avisos y abrir el enlace que Cloudflare le envía. Sin verificar, `monitor` se niega.
-3. Un token de API de la cuenta con **Workers Scripts: Edit**, **D1: Edit** y **Email Routing Addresses: Read**.
+1. In the domain's zone, **Email Routing** on a subdomain (for example `alertas.ejemplo.com`), so the main domain's email is not touched.
+2. In **Email Routing → Destination addresses**, add the address that receives the alerts and open the link Cloudflare sends to it. Without verification, `monitor` refuses.
+3. An account API token with **Workers Scripts: Edit**, **D1: Edit** and **Email Routing Addresses: Read**.
 
-| Variable | Qué |
+| Variable | What |
 |---|---|
-| `STARDUST_CLOUDFLARE_TOKEN` | El token |
-| `STARDUST_CLOUDFLARE_ACCOUNT` | El id de la cuenta (32 caracteres) |
-| `STARDUST_MONITOR_FROM` | Remitente, en el subdominio con Email Routing: `stardust@alertas.ejemplo.com` |
-| `STARDUST_MONITOR_TO` | La dirección verificada |
+| `STARDUST_CLOUDFLARE_TOKEN` | The token |
+| `STARDUST_CLOUDFLARE_ACCOUNT` | The account id (32 characters) |
+| `STARDUST_MONITOR_FROM` | Sender, in the subdomain with Email Routing: `stardust@alertas.ejemplo.com` |
+| `STARDUST_MONITOR_TO` | The verified address |
 
-También necesita las variables `STARDUST_BACKUP_*`.
+It also needs the `STARDUST_BACKUP_*` variables.
 
-## Órdenes
+## Commands
 
-| Orden | Qué hace |
+| Command | What it does |
 |---|---|
-| `monitor a.yaml` | Muestra lo que haría |
-| `monitor a.yaml --yes` | Crea o actualiza el Worker y su base, e instala la tarea en el clúster `a`. Se repite sin problema |
-| `monitor b.yaml --yes` | Lo mismo para `b`: el Worker es uno solo para todos los clústeres |
-| `monitor a.yaml --remove --yes` | Deja de vigilar `a` (si se destruye, sin esto se enviaría un "no responde") |
+| `monitor a.yaml` | Shows what it would do |
+| `monitor a.yaml --yes` | Creates or updates the Worker and its database, and installs the task in cluster `a`. Safe to repeat |
+| `monitor b.yaml --yes` | The same for `b`: there is a single Worker for all the clusters |
+| `monitor a.yaml --remove --yes` | Stops watching `a` (if it is destroyed, without this a "no responde" would be sent) |
 
-Para ver el último informe de cada clúster:
+To see the last report of each cluster:
 
 ```bash
 curl -H "authorization: Bearer <clave>" https://stardust-monitor.<subdominio>.workers.dev/status
 ```
 
-## Límites
+## Limits
 
-- El Worker revisa cada minuto y un clúster se da por perdido a los 3 minutos sin informar: el aviso llega en unos **4 minutos**.
-- El monitor avisa, **no promueve**: decidir si la otra nube está perdida sigue siendo de una persona (`failover`).
-- Si cae Cloudflare, no hay avisos.
-- Un incidente da un solo correo aunque cambie lo que se informa; el detalle actual está en `/status`.
+- The Worker checks every minute and a cluster is considered lost after 3 minutes without reporting: the alert arrives in about **4 minutes**.
+- The monitor alerts, it **does not promote**: deciding whether the other cloud is lost is still up to a person (`failover`).
+- If Cloudflare goes down, there are no alerts.
+- An incident gets a single email even if what is reported changes; the current detail is in `/status`.
 
-## Prueba
+## Test
 
-2026-12-05: A (`mon-a`) en `nyc3` y B (`mon-b`) en `tor1`, cada uno con 1 control plane y 2 nodos `web` `medium`. Base `tienda` en A con 2 instancias y su réplica `--sync` en B.
+2026-12-05: A (`mon-a`) in `nyc3` and B (`mon-b`) in `tor1`, each with 1 control plane and 2 `web` `medium` nodes. Database `tienda` in A with 2 instances and its `--sync` replica in B.
 
-| Prueba | Resultado |
+| Test | Result |
 |---|---|
-| Worker solo, con un clúster ficticio | Llegaron "no responde" y "resuelto". El primer aviso tardó unos minutos más: el cron recién creado tarda en arrancar |
-| `monitor a.yaml --yes` y `monitor b.yaml --yes` | Los dos informaron "en sincronía" en su primera ejecución, 21 y 26 s |
-| Réplica de B apagada (hibernada) | Al minuto A informó "la réplica mon-b-tienda no está en sincronía" y B "no recibe del otro clúster"; un correo por clúster |
-| Réplica de B encendida | Al minuto, los dos "resuelto" |
-| Revisión del certificado | **Falló**: la imagen no trae `openssl`, así que nunca se revisaba. Ahora se lee la fecha anotada en el secreto. Con 1 día lo avisó; con 60 días, no |
-| Destruir A (33 s) | B avisó "no recibe" en 40 s; "mon-a: no responde" llegó **3 min 40 s** después del último informe de A |
-| `monitor --remove --yes` en los dos | El monitor quedó sin clústeres; A ya no existía y solo se quitó del Worker |
+| Worker alone, with a fictitious cluster | "no responde" and "resuelto" arrived. The first alert took a few minutes longer: a newly created cron takes a while to start |
+| `monitor a.yaml --yes` and `monitor b.yaml --yes` | Both reported "in sync" on their first run, 21 and 26 s |
+| B's replica turned off (hibernated) | Within a minute A reported "replica mon-b-tienda is not in sync" and B "not receiving from the other cluster"; one email per cluster |
+| B's replica turned on | Within a minute, both "resuelto" |
+| Certificate check | **Failed**: the image does not ship `openssl`, so it was never checked. Now the date written in the secret is read. With 1 day it alerted; with 60 days, it did not |
+| Destroy A (33 s) | B alerted "not receiving" in 40 s; "mon-a: no responde" arrived **3 min 40 s** after A's last report |
+| `monitor --remove --yes` on both | The monitor was left with no clusters; A no longer existed and was only removed from the Worker |
 
-## Desde Claude Code
+## From Claude Code
 
-Con las herramientas MCP `monitor_plan` y `monitor_apply` (con `remove: true` para dejar de vigilar), en dos pasos. Probado por el MCP el 6 de diciembre de 2026 en DigitalOcean, con un clúster y su suplente (`mcpfo-a` en nyc3, `mcpfo-b` en tor1): los dos informaron `ok` al minuto de `monitor_apply` y, con `remove: true`, se borró la tarea de cada clúster y su fila en D1. Una vez, quitar el monitor falló con `ECONNRESET` al hablar con el Worker; con otro `monitor_plan` funcionó. Sin probar por el MCP: el monitor con testigo y las alertas (se probaron desde la línea de comandos, arriba).
+With the MCP tools `monitor_plan` and `monitor_apply` (with `remove: true` to stop watching), in two steps. Tested through the MCP on December 6, 2026 on DigitalOcean, with a cluster and its standby (`mcpfo-a` in nyc3, `mcpfo-b` in tor1): both reported `ok` a minute after `monitor_apply` and, with `remove: true`, each cluster's task and its row in D1 were deleted. Once, removing the monitor failed with `ECONNRESET` when talking to the Worker; with another `monitor_plan` it worked. Not tested through the MCP: the monitor with a witness and the alerts (they were tested from the command line, above).

@@ -1,41 +1,41 @@
 # Google Cloud
 
-Stardust usa Google Cloud como máquinas planas: instancias de Compute Engine, reglas de firewall, direcciones IP y un balanceador. No usa GKE ni grupos de instancias gestionados.
+stardust uses Google Cloud as flat machines: Compute Engine instances, firewall rules, IP addresses and a load balancer. It does not use GKE or managed instance groups.
 
-> **Probado en real el 2026-12-07** (ver [Probado](#probado)): despliegue con 3 nodos de plano de control detrás del balanceador, balanceador de un grupo, autoescalado de ida y vuelta, apps con HTTPS, cambio de tamaño con `rollout`, volúmenes, PostgreSQL y `destroy` con discos.
+> **Tested for real on 2026-12-07** (see [Tested](#tested)): deploy with 3 control plane nodes behind the load balancer, a group load balancer, autoscaling up and down, apps with HTTPS, resizing with `rollout`, volumes, PostgreSQL and `destroy` with disks.
 
-## En qué se diferencia de Hetzner, Vultr y DigitalOcean
+## How it differs from Hetzner, Vultr and DigitalOcean
 
-- **Red privada.** En Google la IP pública no está en la máquina, sino traducida por la nube. Por eso los nodos se hablan por la red privada de Google, sin WireGuard, y la IP pública queda para administrar el clúster.
-- **IP reservadas.** Cada nodo tiene una dirección reservada, para que no cambie cuando un cambio de tamaño apaga y enciende la máquina.
-- **Balanceador en el puerto 443.** El balanceador de Google que funciona con Talos (proxy TCP) no acepta el puerto 6443, así que la API de Kubernetes de un clúster con 3 nodos de plano de control se publica en el 443.
-- **Acceso a la API.** Con 3 nodos de plano de control, una política de Cloud Armor delante del balanceador solo deja llegar a la API a `adminCidrs` y a los nodos. Cuesta 5 USD al mes más 1 USD por regla (una por cada 10 direcciones, más la que rechaza el resto); `cost` y `plan` lo incluyen. Google cobra además 0,75 USD por millón de peticiones, que no se incluye. El autoscaler añade y quita de la política la dirección de cada nodo. [Probado](#acceso-a-la-api-solo-desde-admincidrs-y-los-nodos).
-- **Costo.** Además de la máquina se cobran aparte, por nodo, la IP pública y el disco. `cost` los incluye.
+- **Private network.** On Google the public IP is not on the machine but translated by the cloud. So the nodes talk to each other over Google's private network, without WireGuard, and the public IP is left for managing the cluster.
+- **Reserved IPs.** Each node has a reserved address, so it does not change when a resize powers the machine off and on.
+- **Load balancer on port 443.** The Google load balancer that works with Talos (TCP proxy) does not accept port 6443, so the Kubernetes API of a cluster with 3 control plane nodes is published on 443.
+- **API access.** With 3 control plane nodes, a Cloud Armor policy in front of the load balancer only lets `adminCidrs` and the nodes reach the API. It costs 5 USD per month plus 1 USD per rule (one for every 10 addresses, plus the one that rejects the rest); `cost` and `plan` include it. Google also charges 0.75 USD per million requests, which is not included. The autoscaler adds and removes each node's address from the policy. [Tested](#api-access-only-from-admincidrs-and-the-nodes).
+- **Cost.** Besides the machine, the public IP and the disk are charged separately, per node. `cost` includes them.
 
-| Tamaño | Tipo | USD/mes aprox. (us-central1) |
+| Size | Type | Approx. USD/month (us-central1) |
 |---|---|---|
-| `small` (2 vCPU / 4 GB) | `e2-custom-2-4096` | 42,40 |
-| `medium` (4 vCPU / 8 GB) | `e2-custom-4-8192` | 84,80 |
-| `large` (8 vCPU / 16 GB) | `e2-custom-8-16384` | 169,60 |
+| `small` (2 vCPU / 4 GB) | `e2-custom-2-4096` | 42.40 |
+| `medium` (4 vCPU / 8 GB) | `e2-custom-4-8192` | 84.80 |
+| `large` (8 vCPU / 16 GB) | `e2-custom-8-16384` | 169.60 |
 
-Por nodo se suman unos 3,65 USD de IP pública y 5 USD de disco (50 GB). Cada balanceador cuesta unos 18 USD. En `southamerica-east1` (São Paulo) las máquinas cuestan alrededor de un 59 % más.
+Per node, add about 3.65 USD for the public IP and 5 USD for the disk (50 GB). Each load balancer costs about 18 USD. In `southamerica-east1` (São Paulo) machines cost about 59% more.
 
-## 1. Credenciales
+## 1. Credentials
 
-**Lo más fácil:** `stardust gcp-setup cluster.yaml` (o `gcp_setup_plan` y `gcp_setup_apply` desde el agente) hace este paso y el siguiente con su sesión de `gcloud`: crea el proyecto si falta, enlaza la facturación, activa las APIs, sube la imagen y crea las cuentas de servicio con sus claves ([tokens.md](tokens.md#que-stardust-prepare-el-proyecto-de-google)). A mano:
+**The easy way:** `stardust gcp-setup cluster.yaml` (or `gcp_setup_plan` and `gcp_setup_apply` from the agent) does this step and the next one with your `gcloud` session: it creates the project if it is missing, links billing, enables the APIs, uploads the image and creates the service accounts with their keys ([tokens.md](tokens.md#let-stardust-prepare-the-google-project)). By hand:
 
-Cree una cuenta de servicio con los roles de [`tokens.md`](tokens.md#google-cloud) en el proyecto (o *Compute Admin*, más amplio, para una prueba) y descargue su clave en JSON. Con escalado automático, otra cuenta de servicio para el autoscaler. El proyecto necesita la facturación activada y las APIs de Compute Engine y de Cloud Resource Manager (`gcloud services enable compute.googleapis.com cloudresourcemanager.googleapis.com`); `check` usa la segunda para comprobar los permisos.
+Create a service account with the roles in [`tokens.md`](tokens.md#google-cloud) in the project (or *Compute Admin*, which is broader, for a test) and download its key as JSON. With autoscaling, another service account for the autoscaler. The project needs billing enabled and the Compute Engine and Cloud Resource Manager APIs (`gcloud services enable compute.googleapis.com cloudresourcemanager.googleapis.com`); `check` uses the second one to check permissions.
 
 ```bash
-export GOOGLE_PROJECT=mi-proyecto
-export GOOGLE_CREDENTIALS="$(cat clave.json)"
+export GOOGLE_PROJECT=my-project
+export GOOGLE_CREDENTIALS="$(cat key.json)"
 ```
 
-Si usa escalado automático de nodos, stardust guarda estas dos variables en el clúster (un secreto en `kube-system`) para que el agente pueda crear máquinas.
+If you use node autoscaling, stardust saves these two variables in the cluster (a secret in `kube-system`) so the agent can create machines.
 
-## 2. Subir la imagen de Talos (una sola vez)
+## 2. Upload the Talos image (only once)
 
-No hay imagen pública de Talos en Google Cloud, y Google solo importa imágenes desde su propio almacenamiento. Hay que subirla una vez; el bucket se puede borrar al terminar.
+There is no public Talos image on Google Cloud, and Google only imports images from its own storage. You have to upload it once; the bucket can be deleted when done.
 
 ```bash
 curl -LO https://factory.talos.dev/image/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba/v1.14.7/gcp-amd64.raw.tar.gz
@@ -47,165 +47,165 @@ gcloud compute images create talos-v1-14-7 \
   --source-uri=gs://$GOOGLE_PROJECT-talos/gcp-amd64.raw.tar.gz \
   --guest-os-features=VIRTIO_SCSI_MULTIQUEUE
 
-gcloud storage rm -r gs://$GOOGLE_PROJECT-talos      # ya no hace falta
+gcloud storage rm -r gs://$GOOGLE_PROJECT-talos      # not needed any more
 ```
 
-Stardust busca la imagen `talos-<versión con guiones>` (por ejemplo `talos-v1-14-7`). Para usar otro nombre, indíquelo en la especificación:
+stardust looks for the image `talos-<version with dashes>` (for example `talos-v1-14-7`). To use another name, set it in the spec:
 
 ```yaml
 providers:
   gcp:
-    image: mi-imagen-talos
-    zone: us-central1-b      # por defecto, la primera zona de la región: <región>-a, o -b en us-east1 y europe-west1
+    image: my-talos-image
+    zone: us-central1-b      # default: the first zone of the region: <region>-a, or -b in us-east1 and europe-west1
 ```
 
-## 3. Desplegar
+## 3. Deploy
 
 ```bash
-cp examples/gcp-ha.yaml stardust.yaml      # ponga su IP en adminCidrs
+cp examples/gcp-ha.yaml stardust.yaml      # put your IP in adminCidrs
 bun run cli -- validate stardust.yaml
 bun run cli -- cost     stardust.yaml
 bun run cli -- plan     stardust.yaml
 bun run cli -- apply    stardust.yaml --plan-id <planId>
 ```
 
-El resto (comprobar, escalar con `rollout`, borrar con `destroy`) es igual que en [la guía de Hetzner](primer-despliegue.md), desde el paso 5.
+The rest (checking, scaling with `rollout`, deleting with `destroy`) is the same as in [the Hetzner guide](first-deployment.md), from step 5.
 
-## Probado
+## Tested
 
-**2026-12-07**, proyecto nuevo `stardust-pruebas`, us-central1, spec como `examples/gcp-ha.yaml` (3 nodos de control `small`, grupo `web` de 2 a 4 con balanceador en el 443), con las dos cuentas de servicio limitadas a los roles de `requirements`:
+**2026-12-07**, new project `stardust-pruebas`, us-central1, spec like `examples/gcp-ha.yaml` (3 `small` control nodes, `web` group from 2 to 4 with a load balancer on 443), with the two service accounts limited to the roles from `requirements`:
 
-- **Preparación:** subir la imagen de Talos (237 MB) e importarla tardó unos 3 minutos. `check` dio las dos cuentas por buenas.
-- **`apply`:** 35 recursos en 5 min 32 s; los 5 nodos en `Ready` al terminar. La API respondió `/readyz` a través del balanceador en el 443, con todos los pods en marcha.
-- **Disco de instalación:** `/dev/sda`, como se suponía. La red `default` del proyecto funcionó tal cual.
-- **Balanceador del grupo:** una app en el NodePort 30443 respondió en la IP del balanceador, puerto 443, al segundo intento (unos 15 s); los 2 nodos `HEALTHY`.
-- **Autoescalado hacia arriba:** con un pod pendiente, el autoscaler pidió un tercer nodo. **Falló dos veces por permisos**, que no tenía su cuenta: crear la dirección reservada del nodo (`compute.addresses.create`) y actualizar las reglas de firewall, que listan la IP de cada nodo (`compute.firewalls.update`). `check` no lo vio porque daba esos recursos por solo lectura para el autoscaler. Arreglado en `requirements` y `check` (`roles/compute.publicIpAdmin` y `roles/compute.securityAdmin`). Con ellos, `gt1-web-3` quedó en `Ready` a los 2 min y el pod pendiente arrancó.
-- **Autoescalado hacia abajo:** sin carga, el autoscaler quitó `gt1-web-3` a los 10 minutos; la máquina, su dirección y su nodo de Kubernetes se borraron unos 8 minutos después. El primer intento falló porque Google espera 300 s (`connectionDraining` del backend) antes de sacar la máquina del grupo y OpenTofu se rindió a los 6 minutos; el siguiente intento terminó (arreglado después: ver abajo). El balanceador siguió respondiendo durante todo el proceso.
-- **`destroy`:** 35 de 35 recursos en 2 min 43 s; no quedó ninguna máquina, dirección, disco, firewall ni pieza de balanceador. Queda la imagen de Talos del proyecto (unos centavos al mes), para la próxima prueba.
+- **Preparation:** uploading the Talos image (237 MB) and importing it took about 3 minutes. `check` accepted both accounts.
+- **`apply`:** 35 resources in 5 min 32 s; the 5 nodes were `Ready` at the end. The API answered `/readyz` through the load balancer on 443, with all pods running.
+- **Install disk:** `/dev/sda`, as assumed. The project's `default` network worked as is.
+- **Group load balancer:** an app on NodePort 30443 answered on the load balancer's IP, port 443, on the second attempt (about 15 s); the 2 nodes `HEALTHY`.
+- **Autoscaling up:** with a pending pod, the autoscaler asked for a third node. **It failed twice for permissions** its account did not have: creating the node's reserved address (`compute.addresses.create`) and updating the firewall rules, which list each node's IP (`compute.firewalls.update`). `check` did not see it because it treated those resources as read-only for the autoscaler. Fixed in `requirements` and `check` (`roles/compute.publicIpAdmin` and `roles/compute.securityAdmin`). With them, `gt1-web-3` was `Ready` after 2 min and the pending pod started.
+- **Autoscaling down:** with no load, the autoscaler removed `gt1-web-3` after 10 minutes; the machine, its address and its Kubernetes node were deleted about 8 minutes later. The first attempt failed because Google waits 300 s (the backend's `connectionDraining`) before taking the machine out of the group and OpenTofu gave up after 6 minutes; the next attempt finished (fixed later: see below). The load balancer kept answering during the whole process.
+- **`destroy`:** 35 of 35 resources in 2 min 43 s; no machine, address, disk, firewall or load balancer piece was left. The project's Talos image remains (a few cents a month), for the next test.
 
-Lo que encontró, además de los permisos:
+What it found, besides the permissions:
 
-- Si el autoscaler no puede crear un nodo, Cluster Autoscaler deshace el aumento a los 15 minutos y lo intenta de nuevo pasados 5. Mientras tanto registraba `Nodegroup is nil for node "stardust://..."`: el agente no reconocía por su id de proveedor un nodo que aún no existía. No impidió nada; arreglado en el agente 0.1.16.
-- El agente llega a la API de Talos de los nodos nuevos: el autoscaler funcionó sin cambios.
+- If the autoscaler cannot create a node, Cluster Autoscaler undoes the increase after 15 minutes and tries again after 5. In the meantime it logged `Nodegroup is nil for node "stardust://..."`: the agent did not recognize by its provider id a node that did not exist yet. It prevented nothing; fixed in agent 0.1.16.
+- The agent reaches the Talos API of the new nodes: the autoscaler worked unchanged.
 
-### Apps, cambio de tamaño, volúmenes y PostgreSQL
+### Apps, resizing, volumes and PostgreSQL
 
-**2026-12-07**, clúster `gt2` en us-central1: 1 nodo de control y 2 nodos `web` `small` detrás de un balanceador en los puertos 80 y 443.
+**2026-12-07**, cluster `gt2` in us-central1: 1 control node and 2 `small` `web` nodes behind a load balancer on ports 80 and 443.
 
-- **`apply`:** 28 recursos en 3 min 52 s.
-- **App con HTTPS:** `apps` instaló el controlador de entrada, cert-manager y la app `hello` (3 réplicas) en 53 s. A los 2 min 12 s respondía en `https://hello.<ip>.sslip.io` con un certificado de Let's Encrypt, y `http` redirigía a `https`.
-- **Cambio de tamaño con `rollout`** (`web` de `small` a `medium`, un nodo a la vez, con un nodo temporal) mientras 10 clientes pedían la app sin pausa: **29 de 317 768 peticiones fallaron** (conexiones cortadas al vaciar cada nodo y esperas de más de 10 s al cambiar uno de tamaño). Tardó 21 min 25 s. Las máquinas quedaron en `e2-custom-4-8192`.
-  - El primer intento **no arrancó**: `rollout` se negaba porque el desplegador de las apps tiene una sola réplica. Arreglado: es parte de stardust y una pausa en él solo retrasa la próxima versión.
-  - El segundo **falló al sacar el primer nodo del balanceador**: Google espera 300 s por puerto antes de soltar una máquina (aquí 2 puertos) y OpenTofu se rinde a los 6 minutos. Arreglado: el balanceador espera 30 s (`connection_draining_timeout_sec`), lo mismo que `rollout` ya espera después; el agente lo usa desde la versión 0.1.16. Con eso, cada salida del balanceador tardó menos de un minuto.
-- **Volúmenes** (`platform`, con su propia cuenta de servicio): el controlador de discos de Google (`pd.csi.storage.gke.io` v1.29.1) arrancó en Talos sin cambios. Un disco nuevo estuvo listo en 17 s; pasó a otro nodo con sus datos en 55 s; se amplió de 10 a 12 GiB montado (el sistema de archivos creció en 66 s).
-- **PostgreSQL** (`blog`, 2 instancias de 10 GiB y copias en Cloudflare R2): `platform` tardó 4 min 9 s, con la primera copia completa. Con 500 filas, al borrar el pod principal la réplica aceptó escrituras a los 10 s, y el viejo principal volvió como réplica en su disco con las 501 filas. `postgres-backups` listó la copia.
-- **`destroy`:** sin `--delete-volumes` se negó y listó los 3 discos (32 GiB, unos 3,20 USD al mes); con él, borró 28 recursos y los 3 discos en 2 min 55 s. No quedó nada.
+- **`apply`:** 28 resources in 3 min 52 s.
+- **App with HTTPS:** `apps` installed the ingress controller, cert-manager and the `hello` app (3 replicas) in 53 s. After 2 min 12 s it answered at `https://hello.<ip>.sslip.io` with a Let's Encrypt certificate, and `http` redirected to `https`.
+- **Resizing with `rollout`** (`web` from `small` to `medium`, one node at a time, with a temporary node) while 10 clients requested the app without a pause: **29 of 317,768 requests failed** (connections cut when draining each node and waits of more than 10 s when resizing one). It took 21 min 25 s. The machines ended up as `e2-custom-4-8192`.
+  - The first attempt **did not start**: `rollout` refused because the apps deployer has a single replica. Fixed: it is part of stardust and a pause in it only delays the next version.
+  - The second **failed when taking the first node out of the load balancer**: Google waits 300 s per port before releasing a machine (here 2 ports) and OpenTofu gives up after 6 minutes. Fixed: the load balancer waits 30 s (`connection_draining_timeout_sec`), the same as `rollout` already waits afterwards; the agent uses it since version 0.1.16. With that, each exit from the load balancer took less than a minute.
+- **Volumes** (`platform`, with its own service account): Google's disk driver (`pd.csi.storage.gke.io` v1.29.1) started on Talos unchanged. A new disk was ready in 17 s; it moved to another node with its data in 55 s; it was grown from 10 to 12 GiB while mounted (the file system grew in 66 s).
+- **PostgreSQL** (`blog`, 2 instances of 10 GiB and backups on Cloudflare R2): `platform` took 4 min 9 s, with the first full backup. With 500 rows, when the primary pod was deleted the replica accepted writes after 10 s, and the old primary came back as a replica on its disk with the 501 rows. `postgres-backups` listed the backup.
+- **`destroy`:** without `--delete-volumes` it refused and listed the 3 disks (32 GiB, about 3.20 USD per month); with it, it deleted 28 resources and the 3 disks in 2 min 55 s. Nothing was left.
 
-El suplente completo, con `failover` y el DNS de un testigo, se probó el 8 de diciembre ([standby.md](standby.md#en-google-cloud-con-el-dns-de-un-testigo)). Sin probar en Google: otras regiones (salvo us-east1) y precios fuera de Estados Unidos.
+The full standby, with `failover` and a witness's DNS, was tested on December 8 ([standby.md](standby.md#on-google-cloud-with-a-witnesss-dns)). Not tested on Google: other regions (except us-east1) and prices outside the United States.
 
-### Autoscaler con el agente 0.1.16
+### Autoscaler with agent 0.1.16
 
-**2026-12-07**, clúster `gt3` en us-central1: 1 nodo de control y un grupo `web` de 1 a 2 nodos detrás de un balanceador, con las cuentas de servicio de `requirements`, y 10 clientes pidiendo una app sin pausa.
+**2026-12-07**, cluster `gt3` in us-central1: 1 control node and a `web` group of 1 to 2 nodes behind a load balancer, with the service accounts from `requirements`, and 10 clients requesting an app without a pause.
 
-- **Hacia arriba:** con un pod pendiente, el agente pidió un nodo a las 02:08:31 y `gt3-web-2` estaba en `Ready` y en el balanceador a los 95 s, al primer intento. Cluster Autoscaler ya no registró `Nodegroup is nil`.
-- **Hacia abajo:** sin carga, el autoscaler decidió quitarlo a los 10 minutos; salió del balanceador a los 2 min 17 s y la máquina y su nodo de Kubernetes se borraron a los 3 min 21 s, al primer intento (antes, 8 minutos y un fallo).
-- **Peticiones:** 0 fallos de 134 997 mientras el grupo crecía y se encogía.
-- Un balanceador recién creado tardó unos 6 minutos en empezar a responder: Google lo propaga despacio. No es un fallo de stardust, pero una app nueva puede no responder en esos minutos.
-- `destroy`: 20 recursos en 2 min 2 s; no quedó nada.
+- **Up:** with a pending pod, the agent asked for a node at 02:08:31 and `gt3-web-2` was `Ready` and in the load balancer after 95 s, on the first attempt. Cluster Autoscaler no longer logged `Nodegroup is nil`.
+- **Down:** with no load, the autoscaler decided to remove it after 10 minutes; it left the load balancer after 2 min 17 s and the machine and its Kubernetes node were deleted after 3 min 21 s, on the first attempt (before, 8 minutes and a failure).
+- **Requests:** 0 failures out of 134,997 while the group grew and shrank.
+- A newly created load balancer took about 6 minutes to start answering: Google propagates it slowly. It is not a stardust failure, but a new app may not answer in those minutes.
+- `destroy`: 20 resources in 2 min 2 s; nothing was left.
 
-### Restaurar bases, MySQL, Redis y el vigía de nodos apagados
+### Restoring databases, MySQL, Redis and the watcher for powered-off nodes
 
-**2026-12-07**, clúster `gt4` en us-central1 (1 nodo de control y 2 `web` `small`) con PostgreSQL, MySQL y Redis en la plataforma, copias en Cloudflare R2 y el agente 0.1.17.
+**2026-12-07**, cluster `gt4` in us-central1 (1 control node and 2 `small` `web`) with PostgreSQL, MySQL and Redis on the platform, backups on Cloudflare R2 and agent 0.1.17.
 
-- **`apply` con la plataforma:** clúster, discos y las tres bases en 7 min 26 s.
-- **PostgreSQL:** 300 filas; `postgres-backup` en 32 s y `postgres-restore` en otra base (`blog2`) en 2 min 13 s, con la misma suma de comprobación.
-- **MySQL:** 250 filas; `mysql-backup` en 22 s y `mysql-restore` en `tienda2` en 38 s, con la misma suma.
-- **Redis** (Valkey): una clave guardada en su disco.
-- **Apagar un nodo** (`gcloud compute instances stop` del que tenía MySQL y Redis): Google apaga en orden, así que Talos vació el nodo y los discos se soltaron solos. MySQL y Redis volvieron en el otro nodo a los 1 min 40 s, con sus datos.
-- **El vigía de nodos apagados** preguntó a Google con la clave de los discos: Google dio la máquina por `TERMINATED` y el vigía marcó el nodo a los 49 s de dejar de responder. Al encenderla, el nodo volvió en 28 s y el vigía le quitó la marca. Aquí no hizo falta, porque los discos ya se habían soltado; sirve cuando una máquina se cae sin apagarse en orden, algo que Google no permite provocar.
-- **`destroy --delete-volumes`:** 16 recursos y 6 discos en 2 min 20 s; no quedó nada.
+- **`apply` with the platform:** cluster, disks and the three databases in 7 min 26 s.
+- **PostgreSQL:** 300 rows; `postgres-backup` in 32 s and `postgres-restore` into another database (`blog2`) in 2 min 13 s, with the same checksum.
+- **MySQL:** 250 rows; `mysql-backup` in 22 s and `mysql-restore` into `tienda2` in 38 s, with the same checksum.
+- **Redis** (Valkey): a key saved on its disk.
+- **Powering off a node** (`gcloud compute instances stop` on the one that had MySQL and Redis): Google powers off in an orderly way, so Talos drained the node and the disks were released by themselves. MySQL and Redis came back on the other node after 1 min 40 s, with their data.
+- **The watcher for powered-off nodes** asked Google with the disks key: Google reported the machine as `TERMINATED` and the watcher marked the node 49 s after it stopped responding. When it was powered on, the node came back in 28 s and the watcher removed the mark. Here it was not needed, because the disks had already been released; it is useful when a machine goes down without an orderly shutdown, something Google does not let you cause.
+- **`destroy --delete-volumes`:** 16 resources and 6 disks in 2 min 20 s; nothing was left.
 
-### Un nodo que se cae sin vaciarse, y una réplica entre clústeres
+### A node that goes down without draining, and a replica between clusters
 
-**2026-12-07**, con el agente 0.1.17 y luego 0.1.18.
+**2026-12-07**, with agent 0.1.17 and then 0.1.18.
 
-**Caída sin vaciar** (clúster `gt5`: 1 nodo de control, 2 `web`, MySQL con 200 filas). `talosctl shutdown --force` apaga sin vaciar el nodo; aun así Talos detiene los pods antes de apagarse.
+**Going down without draining** (cluster `gt5`: 1 control node, 2 `web`, MySQL with 200 rows). `talosctl shutdown --force` powers off without draining the node; even so, Talos stops the pods before powering off.
 
-- **Sin el vigía, la primera vez, MySQL no volvió en 30 minutos.** El controlador de discos de Google corría en el nodo caído. Kubernetes nunca recrea el pod de un StatefulSet cuyo nodo no responde, así que no quedó nadie que moviera discos: el disco de MySQL siguió conectado a la máquina apagada. A los 6 minutos Kubernetes dejó de esperar, pero sin controlador no se pudo conectar en el otro nodo.
-- **Al encender el vigía** marcó el nodo en 2 s (la máquina ya estaba `TERMINATED`). El controlador se recreó en otro nodo y MySQL volvió con sus 200 filas a los 56 s.
-- **Arreglado:** en Google el controlador de discos corre ahora en el plano de control, que no se apaga con el autoscaler. Con eso, otra caída igual del nodo de MySQL: volvió en el otro nodo a los **34 s**, con sus 200 filas. No hizo falta el vigía: con el controlador vivo, el disco se soltó mientras Talos se apagaba.
-- Lo que no se pudo provocar en Google es un corte de luz: ni `stop` ni `shutdown --force` dejan los discos sin soltar si el controlador sigue vivo. Para ese caso queda el vigía, probado al marcar y desmarcar.
+- **Without the watcher, the first time, MySQL did not come back in 30 minutes.** Google's disk driver was running on the down node. Kubernetes never recreates the pod of a StatefulSet whose node does not respond, so nobody was left to move disks: MySQL's disk stayed attached to the powered-off machine. After 6 minutes Kubernetes stopped waiting, but without a driver it could not be attached on the other node.
+- **When the watcher was turned on** it marked the node in 2 s (the machine was already `TERMINATED`). The driver was recreated on another node and MySQL came back with its 200 rows after 56 s.
+- **Fixed:** on Google the disk driver now runs on the control plane, which is not powered off by the autoscaler. With that, another identical fall of the MySQL node: it came back on the other node in **34 s**, with its 200 rows. The watcher was not needed: with the driver alive, the disk was released while Talos was shutting down.
+- What could not be caused on Google is a power cut: neither `stop` nor `shutdown --force` leaves the disks unreleased if the driver is still alive. For that case the watcher remains, tested by marking and unmarking.
 
-**Réplica de PostgreSQL entre clústeres** (`gt6` en us-central1, `gt7` en us-east1, copias en Cloudflare R2):
+**PostgreSQL replica between clusters** (`gt6` in us-central1, `gt7` in us-east1, backups on Cloudflare R2):
 
-- `gt7` en **us-east1, que no tiene zona `a`**: stardust usaba `<región>-a` por defecto y no habría podido desplegarse ahí ni en europe-west1. Arreglado: la primera zona que la región sí tiene (`-b` en esas dos); el agente lo usa desde la versión 0.1.18. Con eso, `gt7` se desplegó en 2 min 41 s.
-- `postgres` en `gt7` en 65 s y `postgres-replica` desde las copias de `gt6` en 2 min 6 s. Con 400 filas en `gt6`, 100 más llegaron a `gt7` a los 34 s.
-- Tras destruir `gt6` y sus discos (1 min 39 s), `postgres-promote` en `gt7` tardó 66 s; la base tenía las 500 filas y aceptó escrituras.
-- `destroy` de los dos, con sus discos: no quedó nada.
+- `gt7` in **us-east1, which has no zone `a`**: stardust used `<region>-a` by default and could not have deployed there or in europe-west1. Fixed: the first zone the region does have (`-b` in those two); the agent uses it since version 0.1.18. With that, `gt7` deployed in 2 min 41 s.
+- `postgres` on `gt7` in 65 s and `postgres-replica` from `gt6`'s backups in 2 min 6 s. With 400 rows on `gt6`, 100 more reached `gt7` after 34 s.
+- After destroying `gt6` and its disks (1 min 39 s), `postgres-promote` on `gt7` took 66 s; the database had the 500 rows and accepted writes.
+- `destroy` of both, with their disks: nothing was left.
 
-### Autoscaler con un rol a medida en vez de `securityAdmin`
+### Autoscaler with a custom role instead of `securityAdmin`
 
-**2026-12-08**, con el agente 0.1.18. Antes el autoscaler tenía `roles/compute.securityAdmin` solo para cambiar las direcciones de las reglas de firewall, pero ese rol también deja crear y borrar cualquier firewall del proyecto.
+**2026-12-08**, with agent 0.1.18. Before, the autoscaler had `roles/compute.securityAdmin` only to change the addresses in the firewall rules, but that role also lets it create and delete any firewall in the project.
 
-- **Medido con una regla de prueba** y la clave del autoscaler: con un rol a medida que solo tenía `compute.firewalls.update`, Google se negó a cambiar la regla: pide también `compute.networks.updatePolicy` sobre la red. Con los dos, la cambió, y se negó a crear otra regla y a borrar esa (403 en `compute.firewalls.create` y `compute.firewalls.delete`). Google tardó unos 2 minutos en aplicar cada cambio de roles.
-- **Autoescalado real** (`gt3`: 1 nodo de control, pool `web` de 1 a 2 detrás de un balanceador), con el rol a medida (`stardustFirewallRules`) en lugar de `securityAdmin`: con 3 pods que no cabían, `gt3-web-2` quedó en `Ready` a los **87 s**, al primer intento, y las reglas pasaron a tener su dirección. Sin carga, se quitó a los 13 min 14 s (10 de ellos, la espera de Cluster Autoscaler): la máquina, su dirección y su nodo de Kubernetes se borraron y las reglas volvieron a 2 direcciones. Ningún 403 en el registro del autoscaler.
-- `check` ya no pide al autoscaler crear ni borrar firewalls, solo actualizarlos.
-- `destroy` borró los 20 recursos; no quedó nada.
+- **Measured with a test rule** and the autoscaler's key: with a custom role that only had `compute.firewalls.update`, Google refused to change the rule: it also asks for `compute.networks.updatePolicy` on the network. With both, it changed it, and refused to create another rule and to delete that one (403 on `compute.firewalls.create` and `compute.firewalls.delete`). Google took about 2 minutes to apply each role change.
+- **Real autoscaling** (`gt3`: 1 control node, `web` pool of 1 to 2 behind a load balancer), with the custom role (`stardustFirewallRules`) instead of `securityAdmin`: with 3 pods that did not fit, `gt3-web-2` was `Ready` after **87 s**, on the first attempt, and the rules ended up with its address. With no load, it was removed after 13 min 14 s (10 of them, Cluster Autoscaler's wait): the machine, its address and its Kubernetes node were deleted and the rules went back to 2 addresses. No 403 in the autoscaler's log.
+- `check` no longer asks the autoscaler to create or delete firewalls, only to update them.
+- `destroy` deleted the 20 resources; nothing was left.
 
-### `gcp_setup`: preparar el proyecto sin pasos a mano
+### `gcp_setup`: preparing the project with no manual steps
 
-**2026-12-08**, por el MCP como lo haría un agente, con la sesión de `gcloud` de la persona.
+**2026-12-08**, through the MCP as an agent would do it, with the person's `gcloud` session.
 
-- **Proyecto nuevo:** el plan para un proyecto que no existía (`gsb-c6848c`) se detuvo en la facturación: la cuenta de `gcloud` de las pruebas no puede usar ninguna cuenta de facturación (no tiene *Billing Account User*, aunque ve `stardust-pruebas` con facturación). El mensaje lo explica y dice qué hacer. Crear el proyecto y enlazar la facturación queda sin probar (ver `TODO.md`).
-- **`stardust-pruebas` con lo hecho a mano borrado** (las 3 cuentas de servicio, el rol a medida y la imagen de Talos), para el clúster `gsb` con volúmenes y autoescalado. El plan dijo: recuperar el rol (borrado hace minutos; Google no deja crear otro con el mismo id durante 7 días), crear las 3 cuentas con sus roles y claves, y subir la imagen. `gcp_setup_apply` lo hizo en **4 min 19 s**, al primer intento; casi todo fue la imagen. No quedó ningún bucket temporal.
-- `check` aceptó las 3 claves nuevas, con todos los permisos, y un segundo plan dijo que no quedaba nada por hacer.
-- `gcloud` no estaba en el `PATH`: stardust lo encontró en la carpeta del instalador.
-- Al primer intento, Google respondió 429 a la lista de cuentas de facturación: la sesión de `gcloud` comparte una cuota con todos los usuarios de `gcloud`. Ahora se reintenta.
-- Con las cuentas ya creadas, `gcp-setup` por el CLI para el principal `gsa` solo hizo una clave nueva para cada una. Una vez falló con `ECONNRESET` al leer la facturación, antes de crear nada; ahora las lecturas se reintentan.
-- Las claves se usaron en el suplente completo en Google ([standby.md](standby.md#en-google-cloud-con-el-dns-de-un-testigo)), sin fallos de permisos.
+- **New project:** the plan for a project that did not exist (`gsb-c6848c`) stopped at billing: the test `gcloud` account cannot use any billing account (it does not have *Billing Account User*, although it sees `stardust-pruebas` with billing). The message explains it and says what to do. Creating the project and linking billing remains untested (see `TODO.md`).
+- **`stardust-pruebas` with what was done by hand deleted** (the 3 service accounts, the custom role and the Talos image), for the cluster `gsb` with volumes and autoscaling. The plan said: recover the role (deleted minutes ago; Google does not allow creating another with the same id for 7 days), create the 3 accounts with their roles and keys, and upload the image. `gcp_setup_apply` did it in **4 min 19 s**, on the first attempt; almost all of it was the image. No temporary bucket was left.
+- `check` accepted the 3 new keys, with all permissions, and a second plan said there was nothing left to do.
+- `gcloud` was not on the `PATH`: stardust found it in the installer's folder.
+- On the first attempt, Google answered 429 to the billing accounts list: the `gcloud` session shares a quota with all `gcloud` users. It is now retried.
+- With the accounts already created, `gcp-setup` from the CLI for the principal `gsa` only made a new key for each. Once it failed with `ECONNRESET` while reading billing, before creating anything; reads are now retried.
+- The keys were used in the full standby on Google ([standby.md](standby.md#on-google-cloud-with-a-witnesss-dns)), with no permission failures.
 
-### Despliegue sin balanceador, con `publicIpAdmin` en vez de `loadBalancerAdmin`
+### Deploy without a load balancer, with `publicIpAdmin` instead of `loadBalancerAdmin`
 
-**2026-12-08.** La cuenta de despliegue pedía `roles/compute.loadBalancerAdmin` aunque el clúster no tuviera balanceador, solo por la dirección reservada de cada nodo. Ahora pide `roles/compute.publicIpAdmin`, y `loadBalancerAdmin` solo con balanceador.
+**2026-12-08.** The deploy account asked for `roles/compute.loadBalancerAdmin` even if the cluster had no load balancer, only because of each node's reserved address. Now it asks for `roles/compute.publicIpAdmin`, and `loadBalancerAdmin` only with a load balancer.
 
-- Se quitó `loadBalancerAdmin` a `stardust-deploy`. `gcp_setup` para el clúster `gnl` (1 nodo de control y 1 `web`, sin balanceador) dijo que solo le faltaba `publicIpAdmin`, se lo dio e hizo una clave nueva.
-- `check` falló justo después con "Google does not accept this key": una clave nueva tarda unos segundos en valer. Arreglado: `gcp_setup` espera hasta que Google acepta cada clave.
-- `apply`: 13 recursos en 1 min 55 s, sin ningún error de permisos; los 2 nodos en `Ready` 1 minuto después. `destroy`: 13 recursos en 56 s. No quedó nada.
+- `loadBalancerAdmin` was removed from `stardust-deploy`. `gcp_setup` for the cluster `gnl` (1 control node and 1 `web`, without a load balancer) said that only `publicIpAdmin` was missing, gave it and made a new key.
+- `check` failed right after with "Google does not accept this key": a new key takes a few seconds to be valid. Fixed: `gcp_setup` waits until Google accepts each key.
+- `apply`: 13 resources in 1 min 55 s, without any permission errors; the 2 nodes `Ready` 1 minute later. `destroy`: 13 resources in 56 s. Nothing was left.
 
-### Desplegar sin esperar al balanceador de la API
+### Deploy without waiting for the API load balancer
 
-**2026-12-08.** Un clúster con 3 nodos de control (`gha`: 3 de control y 2 `web`, con balanceador de la API y del grupo) tardaba en `apply` **5 min 49 s**. Medido con un vigilante que anotaba cada hito:
+**2026-12-08.** A cluster with 3 control nodes (`gha`: 3 control and 2 `web`, with an API load balancer and a group one) took **5 min 49 s** in `apply`. Measured with a watcher that noted each milestone:
 
-| Hito | Segundos desde el inicio |
+| Milestone | Seconds from the start |
 |---|---|
-| OpenTofu termina | 219 |
-| La API responde directamente en un nodo de control | 221 |
-| Los 5 nodos en `Ready` | 330 |
-| La API responde por el balanceador global de Google | 346 |
+| OpenTofu finishes | 219 |
+| The API answers directly on a control node | 221 |
+| The 5 nodes `Ready` | 330 |
+| The API answers through Google's global load balancer | 346 |
 
-Los nodos no necesitan el balanceador (se hablan por la red privada), pero `apply` usaba la dirección del balanceador y lo esperó 2 minutos. Ahora, mientras no responde, `apply` habla con un nodo de control directamente (en el puerto 6443, abierto a `adminCidrs`; el certificado de la API nombra su dirección) y deja una marca. Al terminar, si el balanceador ya responde, lo vuelve a poner en el kubeconfig; si no, lo dice, y el siguiente `plan` o `apply` lo pone.
+The nodes do not need the load balancer (they talk over the private network), but `apply` used the load balancer's address and waited 2 minutes for it. Now, while it does not answer, `apply` talks to a control node directly (on port 6443, open to `adminCidrs`; the API certificate names its address) and leaves a mark. When done, if the load balancer already answers, it puts it back in the kubeconfig; if not, it says so, and the next `plan` or `apply` puts it back.
 
-- Con el cambio, el mismo `apply`: **3 min 22 s**, terminando en cuanto termina OpenTofu. Avisó que el kubeconfig apuntaba a un nodo; un `plan` posterior, con el balanceador ya respondiendo, lo volvió a poner y quitó la marca.
-- El primer intento perdió 80 s: cada prueba del balanceador pasaba por los reintentos de `kubectl`. Ahora es un solo intento.
-- `destroy` funcionó con el kubeconfig apuntando al nodo. No quedó nada.
-- En un clúster con plataforma o apps, lo de dentro dura más que la espera del balanceador, así que al terminar ya responde.
+- With the change, the same `apply`: **3 min 22 s**, finishing as soon as OpenTofu finishes. It warned that the kubeconfig pointed to a node; a later `plan`, with the load balancer already answering, put it back and removed the mark.
+- The first attempt lost 80 s: each load balancer test went through `kubectl`'s retries. Now it is a single attempt.
+- `destroy` worked with the kubeconfig pointing to the node. Nothing was left.
+- In a cluster with a platform or apps, what is inside takes longer than the load balancer's wait, so when it finishes it already answers.
 
-### Acceso a la API solo desde `adminCidrs` y los nodos
+### API access only from `adminCidrs` and the nodes
 
-**2026-12-08**, con el agente 0.1.24, en el proyecto `stardust-pruebas` (clúster `gha`: 3 nodos de control y un grupo `web` de 2 a 3 con autoescalado, dos balanceadores).
+**2026-12-08**, with agent 0.1.24, in the project `stardust-pruebas` (cluster `gha`: 3 control nodes and a `web` group of 2 to 3 with autoscaling, two load balancers).
 
-- **Despliegue:** `apply` creó los 36 recursos, con la política `gha-api` unida al balanceador de la API, en 4 min 38 s. La política quedó con una regla que permite las 7 direcciones (las 2 de `adminCidrs` y las 5 de los nodos) y otra que rechaza el resto.
-- **Desde una dirección de `adminCidrs`:** la API respondió por el balanceador (HTTP 401 sin credenciales) unos 2 minutos después de terminar `apply`, lo que tarda el balanceador de Google en empezar a responder.
-- **Desde fuera:** desde 5 lugares (Brasil, Indonesia, Rusia y dos de Estados Unidos, con check-host.net) la conexión se cortó sin respuesta.
-- **Desde los nodos:** un pod llegó a la API por el balanceador (HTTP 401): los nodos salen con su dirección pública, que es la que lista la política.
-- **Autoescalado:** con un pod que no cabía, `gha-web-3` quedó en `Ready` en unos 100 s y la política pasó a 8 direcciones. Al quitar la carga, borró un nodo (`gha-web-1`) a los 13 min 20 s y la política volvió a 7 direcciones; la API siguió respondiendo y el registro del autoscaler no tuvo ningún rechazo.
-- **Permisos, medidos con `check`:** a la cuenta de despliegue le bastan los roles que ya tenía (`securityAdmin` y `loadBalancerAdmin` cubren crear, cambiar, borrar y unir la política). Al autoscaler le basta `compute.securityPolicies.update` en su rol a medida; no necesita unir la política al balanceador.
-- **`gcp_setup` en un proyecto que ya tenía el rol:** le añadió el permiso que faltaba. Con una cuenta de `gcloud` que no es dueña del proyecto, Google respondió 403 y no cambió nada.
+- **Deploy:** `apply` created the 36 resources, with the policy `gha-api` attached to the API load balancer, in 4 min 38 s. The policy ended up with one rule that allows the 7 addresses (the 2 in `adminCidrs` and the 5 of the nodes) and another that rejects the rest.
+- **From an `adminCidrs` address:** the API answered through the load balancer (HTTP 401 without credentials) about 2 minutes after `apply` finished, which is how long Google's load balancer takes to start answering.
+- **From outside:** from 5 places (Brazil, Indonesia, Russia and two in the United States, with check-host.net) the connection was cut without a response.
+- **From the nodes:** a pod reached the API through the load balancer (HTTP 401): the nodes go out with their public address, which is the one the policy lists.
+- **Autoscaling:** with a pod that did not fit, `gha-web-3` was `Ready` in about 100 s and the policy went to 8 addresses. When the load was removed, it deleted a node (`gha-web-1`) after 13 min 20 s and the policy went back to 7 addresses; the API kept answering and the autoscaler's log had no rejection.
+- **Permissions, measured with `check`:** the deploy account needs only the roles it already had (`securityAdmin` and `loadBalancerAdmin` cover creating, changing, deleting and attaching the policy). The autoscaler needs only `compute.securityPolicies.update` in its custom role; it does not need to attach the policy to the load balancer.
+- **`gcp_setup` in a project that already had the role:** it added the missing permission. With a `gcloud` account that does not own the project, Google answered 403 and changed nothing.
 
-Sin probar: más de 10 direcciones (dos reglas de permitir), cambiar `adminCidrs` con el clúster en marcha, y un clúster creado con un agente anterior al 0.1.24 (su autoscaler no conoce la política: hay que actualizarlo con `rollout` antes de que escale).
+Not tested: more than 10 addresses (two allow rules), changing `adminCidrs` with the cluster running, and a cluster created with an agent older than 0.1.24 (its autoscaler does not know the policy: you have to update it with `rollout` before it scales).
 
-## Lo más incierto
+## The most uncertain
 
-- **Red por defecto.** Se usa la red `default` del proyecto. Si su organización la eliminó, el despliegue falla.
-- **Puertos del balanceador.** Los de un balanceador de grupo deben estar entre los que admite el proxy TCP de Google (80 y 443 funcionan; 443 probado).
-- **Precios de tipos a medida fuera de Estados Unidos.** El recargo regional se tomó de los tipos predefinidos.
+- **Default network.** The project's `default` network is used. If your organization removed it, the deploy fails.
+- **Load balancer ports.** Those of a group load balancer must be among the ones Google's TCP proxy accepts (80 and 443 work; 443 tested).
+- **Prices of custom types outside the United States.** The regional surcharge was taken from the predefined types.

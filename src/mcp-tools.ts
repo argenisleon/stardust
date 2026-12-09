@@ -81,6 +81,7 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const fail = (err: unknown) => ({ ...text((err as Error).message), isError: true });
 const specArg = z.string().describe("The cluster spec as YAML text");
 const holderArg = z.string().describe("The spec as YAML text: a cluster's, a witness's (it starts with witness:) or a cache's (it starts with cache:)");
+const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
 
 /** A cluster spec, or a witness spec (witness/), which keeps credentials of its own. */
 async function holderOf(text: string): Promise<Holder> {
@@ -245,20 +246,19 @@ server.registerTool(
   "check",
   {
     title: "Check before deploying",
-    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), that the provider offers every machine size of the spec in its region right now (also for a witness spec), and that OpenTofu and kubectl are installed. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. plan tries the same itself and refuses while one would make apply fail.",
-    inputSchema: { spec: holderArg },
+    description: "Tries, only reading, everything a deployment of the spec needs: each token and key against its provider (valid, which permissions it lacks and, where the provider shows it, which it has beyond what the cluster needs), that every image of the apps exists and can be pulled, that every secrets file of the apps exists and opens with STARDUST_SECRETS_PASSWORD (line `secrets files`), that every Infisical project, environment and folder of the apps can be read with the infisical session or token apply will use (line `infisical`; an empty one is a warning), what the provider wants prepared once (a key named in providers.digitalocean.sshKeys, the Talos image on Hetzner and Google Cloud), that the provider offers every machine size of the spec in its region right now (also for a witness spec), and that OpenTofu and kubectl are installed. It counts variables and never shows a value. Creates nothing and costs nothing. Call it after credentials and before plan, and again after the user fixes something; show every failed or missing line. Pass specFile when the spec is in a file: the secrets files are found from its folder (with the text, from the server's folder). plan tries the same itself and refuses while one would make apply fail.",
+    inputSchema: { spec: holderArg.optional(), specFile: specFileArg.optional() },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
-  async ({ spec }) => {
-    const parsed = await holderOf(spec);
+  async ({ spec, specFile }) => {
+    const full = specFile === undefined ? undefined : path.resolve(specFile);
+    const parsed = await holderOf(full ? await readFile(full, "utf8") : (spec ?? ""));
     await loadCredentials(parsed);
     const { formatChecks } = await import("./check.js");
     const { checkEverything } = await import("./preflight.js");
-    return text(formatChecks(await checkEverything(parsed)));
+    return text(formatChecks(await checkEverything(parsed, process.env, fetch, undefined, full ? path.dirname(full) : process.cwd())));
   },
 );
-
-const specFileArg = z.string().describe("Path of the spec file on the user's computer, such as stardust.yaml: the secrets files are found from its folder");
 
 /** Where plan records the folder of the spec, for apply to read the paths of the spec from it. */
 const PLAN_FOLDER = "plan-folder.json";
@@ -279,7 +279,7 @@ server.registerTool(
   "plan",
   {
     title: "Plan",
-    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. It also tries the credentials first, as check does, and stops without planning when one is missing, refused or lacks a permission (it would make apply fail, some after machines exist): show that to the user and have them fix the token; skipCheck plans anyway, only when the user knows the check is wrong. And it ends with the monthly cost of the cluster: show it with the plan, since it is part of what the user approves. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
+    description: "For the first deployment of a cluster. Compiles the spec to OpenTofu and saves a plan of the real changes against the current state. To change a cluster that is already running, use rollout_plan instead, which keeps it online. Returns a plan id, the resources to create, update, replace and delete, and the numbered steps apply does inside the cluster after the machines (volumes, databases, standby, apps, traffic), in the order they run: show the user both. It also tries first what check tries, and stops without planning when a credential is missing, refused or lacks a permission, an image is not there, or a secrets file of an app is missing or does not open, or an Infisical project of an app cannot be read (each would make apply fail, some after machines exist): show that to the user and have them fix it (a token with credentials, a secrets file with app_secrets_edit, Infisical with infisical login or access to the project); skipCheck plans anyway, only when the user knows the check is wrong. And it ends with the monthly cost of the cluster: show it with the plan, since it is part of what the user approves. Reads provider APIs but changes nothing. Needs the tokens listed by requirements, in the server environment or kept for the cluster. Pass specFile when the spec is saved in a file (it must be, when apps have secrets files or the cluster stands by for another): apply reads those from its folder.",
     inputSchema: {
       spec: specArg.optional(),
       specFile: specFileArg.optional(),
@@ -1095,7 +1095,7 @@ server.registerTool(
   "telemetry_query",
   {
     title: "Telemetry query",
-    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetria.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Changes nothing. When the answer starts with a Warning that the witness's volume of metrics is nearly full, tell the user before the answer: recent data may be missing; a bigger disk in the witness spec fixes it.",
+    description: "Runs an instant PromQL query on the metrics a witness with telemetry keeps (docs/telemetry.md) and returns one line per series. Use it to answer questions about the clusters that send their metrics there (platform.telemetry in their specs): CPU, memory, disk of nodes, restarts, databases. Every series has a cluster label. Examples: sum by (cluster, instance) (rate(node_cpu_seconds_total{mode!=\"idle\"}[5m])); kube_pod_container_status_restarts_total > 0; pg_up; mysql_up; redis_up. Changes nothing. When the answer starts with a Warning that the witness's volume of metrics is nearly full, tell the user before the answer: recent data may be missing; a bigger disk in the witness spec fixes it.",
     inputSchema: { specFile: witnessFileArg, query: z.string().min(1).describe("A PromQL (MetricsQL) expression") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -1103,6 +1103,26 @@ server.registerTool(
     const { w } = await witnessAt(specFile);
     const { queryTelemetry } = await import("./witness/telemetry-client.js");
     return text(await queryTelemetry(w, telemetryPassword(), query));
+  },
+);
+
+server.registerTool(
+  "telemetry_logs",
+  {
+    title: "Telemetry logs",
+    description: "Runs a LogsQL query on the logs a witness with telemetry keeps (docs/telemetry.md): every pod's lines from the clusters that send telemetry to it, with secrets taken out. Returns the newest `limit` lines since `since`, oldest first, as: time cluster namespace/pod [container] message. Use it for past logs: what a pod said before it was replaced or died, an app's errors over hours, or a cluster that is down or destroyed (the logs stay on the witness). Fields: cluster, namespace, pod, container, app (the stardust app), node, stream (stdout/stderr); words match whole words, i(word) any case. Examples: app:=web i(error); cluster:=shop pod:=\"web-5d9f-abc\"; namespace:=databases i(error) OR i(fatal). Changes nothing.",
+    inputSchema: {
+      specFile: witnessFileArg,
+      query: z.string().min(1).describe("A LogsQL query, such as app:=web i(error)"),
+      since: z.string().regex(/^\d+[mhd]$/).default("24h").describe("How far back: 30m, 6h, 7d"),
+      limit: z.number().int().min(1).max(1000).default(100).describe("At most this many lines, the newest"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, query, since, limit }) => {
+    const { w } = await witnessAt(specFile);
+    const { queryLogs } = await import("./witness/logs-client.js");
+    return text(await queryLogs(w, telemetryPassword(), query, { since, limit }));
   },
 );
 
@@ -1172,6 +1192,44 @@ server.registerTool(
     const { spec } = await specAt(specFile);
     const { clusterStatus } = await import("./status.js");
     return text(await clusterStatus(spec));
+  },
+);
+
+server.registerTool(
+  "drift",
+  {
+    title: "Drift",
+    description: "Says what changed in the provider's account outside stardust since the cluster's last apply or rollout: a firewall rule, a machine size or a load balancer changed in the panel, or a resource deleted by hand. OpenTofu reads every resource of the cluster from the provider and compares; it changes nothing, neither the resources nor the state. Call it when the user asks whether someone touched the cluster, before a plan of a cluster that was not applied from here for a while, or when a plan shows updates or replacements the spec does not explain. Do not call it for the apps or databases inside the cluster (use status). It needs the cluster's tokens and takes as long as a plan.",
+    inputSchema: { specFile: specFileArg },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile }) => {
+    const { spec } = await targetAt(specFile);
+    const { checkDrift } = await import("./drift.js");
+    return text(await checkDrift(engine.workdir(spec)));
+  },
+);
+
+server.registerTool(
+  "app_logs",
+  {
+    title: "Logs of an app",
+    description: "Reads the recent logs of an app of a running cluster, live from its pods: every pod's lines merged in time order and labelled by pod, with values that look like secrets hidden as … (passwords, tokens, keys, Authorization headers, passwords in URLs, and the app's own secret values). It also says which pods restarted, how many times and their last exit reason (OOMKilled, Error with its code). app can also be a MySQL, PostgreSQL or Redis of the platform, or deployer (the stardust deployer that follows the images). Call it when an app fails (500s, CrashLoopBackOff, a deploy that does not become ready, a scheduled command that fails), after status, before guessing at the cause; after restarts, with previous: true for the logs before the crash. Only what the pods still have: a deleted pod, or a cluster that does not answer, has none. Changes nothing. Never paste secrets to the user even if one slipped through.",
+    inputSchema: {
+      specFile: specFileArg,
+      app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
+      lines: z.number().int().min(1).max(5000).optional().describe("Lines per container, from the newest. Default 200 (1000 with since)"),
+      since: z.string().optional().describe("Only this recent, such as 30s, 15m or 2h"),
+      errors: z.boolean().optional().describe("Only the lines that look like errors (ERROR, Exception, FATAL, panic, Traceback, level=error...) and the stack traces under them; heuristic, so read without it when it finds nothing"),
+      grep: z.string().optional().describe("Only the lines with this text, case-insensitive"),
+      previous: z.boolean().optional().describe("The logs of each container before its last restart, for an app that crashed"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ specFile, ...options }) => {
+    const { spec } = await specAt(specFile);
+    const { appLogs } = await import("./app-logs.js");
+    return text(await appLogs(spec, options));
   },
 );
 
@@ -1334,7 +1392,7 @@ server.registerTool(
   "access_list",
   {
     title: "Who may use the gateway",
-    description: "Lists the people who have a token for the stardust gateway (docs/acceso-remoto.md): their role on each cluster and until when the token works; never the tokens. It also says on which clusters a second person must apply. Reads only stardust-access.yaml. Call it before access_grant or access_revoke, or when the user asks who has access.",
+    description: "Lists the people who have a token for the stardust gateway (docs/remote-access.md): their role on each cluster and until when the token works; never the tokens. It also says on which clusters a second person must apply. Reads only stardust-access.yaml. Call it before access_grant or access_revoke, or when the user asks who has access.",
     inputSchema: { accessFile: accessFileArg },
     annotations: readOnly,
   },
@@ -1348,7 +1406,7 @@ server.registerTool(
   "access_grant",
   {
     title: "Give someone a gateway token",
-    description: "Gives a person a token for the stardust gateway, with a role per cluster: viewer (plans, backups list, telemetry, reads only), deployer (also apps_apply and database_backup) or operator (also platform_apply, database_restore and monitor_apply). Creating or deleting machines, failover, credentials and the witness never go through the gateway. Writes the grant (a hash, never the token) to stardust-access.yaml and opens a page on this computer that shows the token once, for the user to hand over privately; the token never passes through the chat. Ask the user the person's name, the roles and how many days it should last before calling. Then tell them to commit and push stardust-access.yaml: the gateway reads it from its branch. To change someone's roles, access_revoke and grant again.",
+    description: "Gives a person a token for the stardust gateway, with a role per cluster: viewer (plans, backups list, telemetry, reads only), deployer (also app_logs, apps_apply and database_backup) or operator (also platform_apply, database_restore and monitor_apply). Creating or deleting machines, failover, credentials and the witness never go through the gateway. Writes the grant (a hash, never the token) to stardust-access.yaml and opens a page on this computer that shows the token once, for the user to hand over privately; the token never passes through the chat. Ask the user the person's name, the roles and how many days it should last before calling. Then tell them to commit and push stardust-access.yaml: the gateway reads it from its branch. To change someone's roles, access_revoke and grant again.",
     inputSchema: {
       accessFile: accessFileArg,
       name: z.string().describe("Who the token is for, such as ana or ana@example.com"),

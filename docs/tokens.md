@@ -1,83 +1,83 @@
-# Tokens y sus permisos
+# Tokens and their permissions
 
-Qué credenciales pide stardust, qué permisos marcar en cada una y cuáles se comprobaron en una prueba real.
+Which credentials stardust asks for, which permissions to tick on each, and which were checked in a real test.
 
-La lista exacta para **su** spec la da `requirements` (MCP, o `bun run cli -- requirements stardust.yaml`): solo pide lo que ese spec crea. Esta página es la referencia completa; si difiere de `requirements`, manda `requirements` (sale de `src/requirements.ts`) y esta página está desactualizada. Un test (`test/requirements.test.ts`) comprueba que cada permiso de DigitalOcean, Vultr, Cloudflare y del testigo que el código pide aparece aquí.
+The exact list for **your** spec is given by `requirements` (MCP, or `bun run cli -- requirements stardust.yaml`): it only asks for what that spec creates. This page is the full reference; if it differs from `requirements`, `requirements` wins (it comes from `src/requirements.ts`) and this page is out of date. A test (`test/requirements.test.ts`) checks that every DigitalOcean, Vultr, Cloudflare and witness permission the code asks for appears here.
 
-Después de crearlos, `check` prueba cada token contra su proveedor, solo leyendo: si es válido, si le falta algún permiso de lectura y si tiene permisos de más. Con los mismos tokens, y sin pedir ningún permiso nuevo, busca también la clave SSH de DigitalOcean (`ssh_key: read`, que el spec con `sshKeys` ya pide), el snapshot de Talos en Hetzner y la imagen de Talos en Google Cloud. En Google Cloud, leer imágenes (`compute.images.get`) no está en la lista de permisos: si la cuenta no lo tiene, esa búsqueda se omite sin fallar.
+After you create them, `check` tests each token against its provider, read-only: whether it is valid, whether it lacks any read permission and whether it has extra permissions. With the same tokens, and without asking for any new permission, it also looks for the DigitalOcean SSH key (`ssh_key: read`, which the spec with `sshKeys` already asks for), the Talos snapshot in Hetzner and the Talos image in Google Cloud. In Google Cloud, reading images (`compute.images.get`) is not in the permission list: if the account does not have it, that lookup is skipped without failing.
 
-## Dónde vive cada token
+## Where each token lives
 
-| Token | Se queda | Para qué |
+| Token | Stays | What for |
 |---|---|---|
-| De despliegue (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY`, `GOOGLE_CREDENTIALS`) | Solo en su máquina | Crear, cambiar y borrar la infraestructura (`plan`, `apply`, `destroy`, `rollout`) |
-| `STARDUST_AUTOSCALER_TOKEN` | En el clúster | Que el autoscaler cree y borre máquinas de los grupos con `autoscale` |
-| `STARDUST_CSI_TOKEN` | En el clúster | Que el clúster cree, conecte y borre discos (`platform.storage`) |
-| `STARDUST_BACKUP_*` | En el clúster | Copias de seguridad de las bases de datos |
-| `STARDUST_REGISTRY_TOKEN` | En el clúster | Bajar las imágenes privadas de las apps |
-| `STARDUST_SECRETS_PASSWORD` | Solo en su máquina | Abrir los archivos cifrados (variables de las apps y credenciales guardadas) |
-| `STARDUST_CLOUDFLARE_TOKEN` | Solo en su máquina | El monitor en Cloudflare y el balanceador delante de un clúster en espera |
-| Token del testigo (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY` o `GOOGLE_CREDENTIALS` del spec del testigo) | Solo en su máquina | Crear la máquina del testigo, su dirección fija, su firewall y, con telemetría, el volumen de las métricas |
+| Deploy (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY`, `GOOGLE_CREDENTIALS`) | Only on your machine | Create, change and delete the infrastructure (`plan`, `apply`, `destroy`, `rollout`) |
+| `STARDUST_AUTOSCALER_TOKEN` | In the cluster | Lets the autoscaler create and delete machines of the groups with `autoscale` |
+| `STARDUST_CSI_TOKEN` | In the cluster | Lets the cluster create, attach and delete disks (`platform.storage`) |
+| `STARDUST_BACKUP_*` | In the cluster | Database backups |
+| `STARDUST_REGISTRY_TOKEN` | In the cluster | Pull the apps' private images |
+| `STARDUST_SECRETS_PASSWORD` | Only on your machine | Open the encrypted files (the apps' variables and saved credentials) |
+| `STARDUST_CLOUDFLARE_TOKEN` | Only on your machine | The monitor in Cloudflare and the load balancer in front of a standby cluster |
+| Witness token (`DIGITALOCEAN_TOKEN`, `HCLOUD_TOKEN`, `VULTR_API_KEY` or `GOOGLE_CREDENTIALS` of the witness spec) | Only on your machine | Create the witness machine, its fixed address, its firewall and, with telemetry, the metrics volume |
 
-Los tokens del clúster deben ser **distintos** del de despliegue: si alguien compromete el clúster solo obtiene esos, que no pueden borrar la cuenta. `check` y `apply` rechazan un token del clúster igual al de despliegue.
+The cluster tokens must be **different** from the deploy one: if someone compromises the cluster they only get those, which cannot delete the account. `check` and `apply` reject a cluster token that is the same as the deploy one.
 
-## Credenciales en Infisical
+## Credentials in Infisical
 
-Los tokens y las contraseñas de stardust pueden vivir en [Infisical](https://infisical.com) (su nube; el plan gratuito alcanza para empezar) en vez de en `~/.stardust` o en el entorno. Es lo que conviene a un equipo: cada persona entra con su cuenta, se le da acceso solo a lo que necesita, se le quita cuando se va, y Infisical registra quién leyó o cambió qué.
+stardust's tokens and passwords can live in [Infisical](https://infisical.com) (its cloud; the free plan is enough to start) instead of in `~/.stardust` or in the environment. This suits a team: each person signs in with their own account, is given access only to what they need, loses it when they leave, and Infisical records who read or changed what.
 
-1. En Infisical, **un proyecto solo para stardust** (por ejemplo `<empresa>-infra`), con los nombres exactos que lista `requirements` (`DIGITALOCEAN_TOKEN`, `STARDUST_CSI_TOKEN`, `STARDUST_BACKUP_*`, `STARDUST_REGISTRY_*`, `STARDUST_SECRETS_PASSWORD`…) en el entorno que corresponda (`prod` por defecto). Que sea aparte del de las variables de la app: quien desarrolla la app no necesita el token que puede borrar los servidores.
-2. El CLI: `scoop bucket add org https://github.com/Infisical/scoop-infisical.git` y `scoop install infisical` en Windows, `brew install infisical/get-cli/infisical` en macOS. Luego `infisical login`, que abre el navegador; la sesión queda en el llavero del sistema.
-3. En la carpeta de sus specs (o una superior): `infisical init`, que escribe `.infisical.yaml` con el id del proyecto. No contiene secretos y puede ir en el repositorio.
+1. In Infisical, **a project only for stardust** (for example `<company>-infra`), with the exact names that `requirements` lists (`DIGITALOCEAN_TOKEN`, `STARDUST_CSI_TOKEN`, `STARDUST_BACKUP_*`, `STARDUST_REGISTRY_*`, `STARDUST_SECRETS_PASSWORD`…) in the matching environment (`prod` by default). Keep it separate from the one with the app's variables: whoever develops the app does not need the token that can delete the servers.
+2. The CLI: `scoop bucket add org https://github.com/Infisical/scoop-infisical.git` and `scoop install infisical` on Windows, `brew install infisical/get-cli/infisical` on macOS. Then `infisical login`, which opens the browser; the session stays in the system keychain.
+3. In the folder of your specs (or a parent one): `infisical init`, which writes `.infisical.yaml` with the project id. It holds no secrets and can go in the repository.
 
-Antes de usar un spec, el MCP y el CLI buscan `.infisical.yaml` en la carpeta o sus superiores y toman con `infisical export` todo lo del proyecto que no esté ya en el entorno (por eso el proyecto debe tener solo lo de stardust). Lo que ya está en el entorno gana. El ambiente de Infisical lo dice el spec, con `credentials: { infisical: staging }`: así prueba y producción tienen cada uno sus tokens en el mismo proyecto, y stardust nunca usa los de uno en el otro ([ambientes.md](ambientes.md)). Sin eso vale `STARDUST_INFISICAL_ENV`, y si no, `prod`. Si el CLI no está, la sesión venció o falta algo, stardust lo dice en su registro y lo pide en la página de `credentials`, como siempre.
+Before using a spec, the MCP and the CLI look for `.infisical.yaml` in the folder or its parents and take with `infisical export` everything in the project that is not already in the environment (that is why the project must hold only stardust's things). What is already in the environment wins. The Infisical environment is named by the spec, with `credentials: { infisical: staging }`: this way test and production each have their tokens in the same project, and stardust never uses those of one in the other ([environments.md](environments.md)). Without that, `STARDUST_INFISICAL_ENV` works, and if not, `prod`. If the CLI is missing, the session expired or something else is missing, stardust says so in its log and asks for it on the `credentials` page, as always.
 
-**Navegador con varias cuentas:** `infisical login` abre el perfil por defecto del navegador. Si la cuenta de la empresa está en otro perfil, abra en ese perfil `https://app.infisical.com/login?callback_port=<puerto>` (el puerto en que escucha el CLI) y acepte el aviso de Chrome "acceder a otras apps y servicios de este dispositivo": es el que deja a la página pasar la sesión al CLI. Revise con `infisical login status` que quedó la organización correcta.
+**Browser with several accounts:** `infisical login` opens the browser's default profile. If the company account is in another profile, open `https://app.infisical.com/login?callback_port=<puerto>` in that profile (the port the CLI listens on) and accept Chrome's "access other apps and services on this device" prompt: it is the one that lets the page pass the session to the CLI. Check with `infisical login status` that the right organization was kept.
 
-**Probado el 7 de diciembre de 2026** con Infisical Cloud y DigitalOcean: el MCP arrancó sin ningún token en su entorno, tomó los 9 del proyecto enlazado (`DIGITALOCEAN_TOKEN`, `STARDUST_CSI_TOKEN`, `STARDUST_BACKUP_*`, `STARDUST_REGISTRY_*`), y con ellos pasaron `requirements` y `check`, y `plan`, `apply` (10 min) y `destroy` del clúster `gol-inf`. El primer `infisical login` abrió otro perfil de Chrome y entró con otra cuenta: de ahí el aviso de arriba.
+**Tested on December 7, 2026** with Infisical Cloud and DigitalOcean: the MCP started without any token in its environment, took the 9 of the linked project (`DIGITALOCEAN_TOKEN`, `STARDUST_CSI_TOKEN`, `STARDUST_BACKUP_*`, `STARDUST_REGISTRY_*`), and with them `requirements` and `check` passed, and so did `plan`, `apply` (10 min) and `destroy` of the cluster `gol-inf`. The first `infisical login` opened another Chrome profile and signed in with another account: hence the warning above.
 
-Las variables de las apps también pueden venir de Infisical: vea `infisical` en [apps.md](apps.md#variables-en-infisical).
+The apps' variables can also come from Infisical: see `infisical` in [apps.md](apps.md#variables-in-infisical).
 
-**Una contraseña para todo, solo sin Infisical.** `STARDUST_SECRETS_PASSWORD` cifra los tokens en `~/.stardust` y también los archivos de variables de las apps (`secrets:`) en el repositorio: quien la tenga para cambiar una variable de la app puede leer los tokens si le llega una copia de `~/.stardust`. Con un equipo, las variables de las apps van en su proyecto de Infisical (`infisical:` en la app) y los tokens en otro, solo de stardust: cada persona recibe acceso al que necesita y no se comparte ninguna contraseña. Decidido el 8 de diciembre de 2026, en vez de separar la contraseña en dos.
+**One password for everything, only without Infisical.** `STARDUST_SECRETS_PASSWORD` encrypts the tokens in `~/.stardust` and also the apps' variable files (`secrets:`) in the repository: whoever has it to change an app variable can read the tokens if a copy of `~/.stardust` reaches them. With a team, the apps' variables go in their Infisical project (`infisical:` in the app) and the tokens in another one, only for stardust: each person gets access to the one they need and no password is shared. Decided on December 8, 2026, instead of splitting the password in two.
 
 ## DigitalOcean
 
-Todos se crean en <https://cloud.digitalocean.com/account/api/tokens> con **Custom Scopes**, nunca *Full Access*.
+All are created at <https://cloud.digitalocean.com/account/api/tokens> with **Custom Scopes**, never *Full Access*.
 
-### `DIGITALOCEAN_TOKEN` (despliegue)
+### `DIGITALOCEAN_TOKEN` (deploy)
 
-| Scope | Cuándo |
+| Scope | When |
 |---|---|
-| `droplet: create, read, update, delete` | Siempre |
-| `firewall: create, read, update, delete` | Siempre |
-| `tag: create, read, delete` | Siempre |
-| `image: create, read, delete` | Sin `cache` en el spec (sube la imagen de Talos del clúster) |
-| `image: read` | Con `cache` en el spec: la imagen la guarda la cache y el clúster solo la lee |
-| `load_balancer: create, read, update, delete` | Si el spec tiene balanceador (3 nodos de control, o un grupo detrás de uno) |
-| `ssh_key: create, read, delete` | Sin `providers.digitalocean.sshKeys`: el clúster crea una llave SSH propia, que nadie usa (DigitalOcean pide una en las imágenes propias, aunque Talos no tenga SSH), y `destroy` la borra |
-| `ssh_key: read` | Si el spec tiene `providers.digitalocean.sshKeys` (llaves de la cuenta) |
-| `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
+| `droplet: create, read, update, delete` | Always |
+| `firewall: create, read, update, delete` | Always |
+| `tag: create, read, delete` | Always |
+| `image: create, read, delete` | Without `cache` in the spec (uploads the cluster's Talos image) |
+| `image: read` | With `cache` in the spec: the cache keeps the image and the cluster only reads it |
+| `load_balancer: create, read, update, delete` | If the spec has a load balancer (3 control nodes, or a group behind one) |
+| `ssh_key: create, read, delete` | Without `providers.digitalocean.sshKeys`: the cluster creates an SSH key of its own, which nobody uses (DigitalOcean asks for one on custom images, even though Talos has no SSH), and `destroy` deletes it |
+| `ssh_key: read` | If the spec has `providers.digitalocean.sshKeys` (keys of the account) |
+| `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Always |
 
-No necesita `account: read`.
+It does not need `account: read`.
 
-**La llave SSH propia, probada el 8 de diciembre de 2026** con un token limitado a los scopes de arriba (sin `sshKeys` en el spec, con autoscaler): `apply` creó la llave `stardust-sshown` y los 14 recursos en 4 min 38 s, sin ningún 403; con carga, el autoscaler (agente 0.1.23, con `ssh_key: read`) creó un tercer nodo en `Ready` a los 84 s; `destroy` borró los 16 recursos y la llave. Con eso basta `ssh_key: create, read, delete`: no hace falta `update`.
+**The cluster's own SSH key, tested on December 8, 2026** with a token limited to the scopes above (without `sshKeys` in the spec, with autoscaler): `apply` created the key `stardust-sshown` and the 14 resources in 4 min 38 s, without any 403; under load, the autoscaler (agent 0.1.23, with `ssh_key: read`) created a third node in `Ready` after 84 s; `destroy` deleted the 16 resources and the key. `ssh_key: create, read, delete` is enough: `update` is not needed.
 
-### `STARDUST_AUTOSCALER_TOKEN` (en el clúster)
+### `STARDUST_AUTOSCALER_TOKEN` (in the cluster)
 
-El OpenTofu del agente lee todos los recursos del clúster, crea y borra máquinas, y actualiza el balanceador del grupo y el firewall entre los nodos. Este último lista los nodos por dirección, así que cada máquina nueva lo cambia.
+The agent's OpenTofu reads all the cluster's resources, creates and deletes machines, and updates the group's load balancer and the firewall between the nodes. The latter lists the nodes by address, so each new machine changes it.
 
-| Scope | Cuándo |
+| Scope | When |
 |---|---|
-| `droplet: create, read, update, delete` | Siempre |
-| `tag: create, read` | Siempre: un droplet con tags necesita `tag: create` aunque el tag ya exista |
-| `firewall: read, update` | Siempre |
-| `image: read` | Siempre |
-| `load_balancer: read, update` | Si el grupo está detrás de un balanceador |
-| `ssh_key: read` | Siempre: lee la llave que nombran los droplets, la de la cuenta o la propia del clúster |
-| `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Siempre |
+| `droplet: create, read, update, delete` | Always |
+| `tag: create, read` | Always: a droplet with tags needs `tag: create` even if the tag already exists |
+| `firewall: read, update` | Always |
+| `image: read` | Always |
+| `load_balancer: read, update` | If the group is behind a load balancer |
+| `ssh_key: read` | Always: reads the key the droplets name, the account's or the cluster's own |
+| `actions: read`, `regions: read`, `sizes: read`, `vpc: read` | Always |
 
-No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.
+It cannot create or delete firewalls, load balancers, tags or images.
 
-### `STARDUST_CSI_TOKEN` (en el clúster)
+### `STARDUST_CSI_TOKEN` (in the cluster)
 
 | Scope |
 |---|
@@ -87,300 +87,300 @@ No puede crear ni borrar firewalls, balanceadores, tags ni imágenes.
 | `tag: create, read` |
 | `droplet: read`, `actions: read`, `account: read` |
 
-`droplet: read` también lo usa el [vigía de nodos](volumenes.md#vigía-de-nodos-apagados) para saber si la máquina de un nodo que no responde está apagada.
+`droplet: read` is also used by the [node watcher](volumes.md#watcher-for-powered-off-nodes) to know whether the machine of an unresponsive node is off.
 
-Alcanza los volúmenes de **toda la cuenta**. Para aislarlo de verdad, un equipo de DigitalOcean solo para el clúster.
+It reaches the volumes of the **whole account**. To really isolate it, use a DigitalOcean team only for the cluster.
 
-### `DIGITALOCEAN_TOKEN` de una cache
+### `DIGITALOCEAN_TOKEN` of a cache
 
-El spec de una cache ([cache.md](cache.md)) guarda su token aparte del de los clústeres (`requirements`, `credentials` y `check` aceptan su spec). Sube, cambia de región y borra las imágenes de Talos de la cuenta.
+A cache spec ([cache.md](cache.md)) keeps its token apart from the clusters' (`requirements`, `credentials` and `check` accept its spec). It uploads, changes region of and deletes the account's Talos images.
 
-| Scope | Cuándo |
+| Scope | When |
 |---|---|
-| `image: create, read, update, delete` | Siempre |
-| `actions: read`, `regions: read` | Siempre |
-| `droplet: create, read, update, delete` | Con `registry`: la máquina del registro |
-| `reserved_ip: create, read, update, delete` | Con `registry`: su dirección fija |
-| `firewall: create, read, update, delete` | Con `registry` |
-| `block_storage: create, read, update, delete`, `block_storage_action: create, read` | Con `registry`: el volumen de las imágenes |
-| `sizes: read`, `vpc: read` | Con `registry` |
+| `image: create, read, update, delete` | Always |
+| `actions: read`, `regions: read` | Always |
+| `droplet: create, read, update, delete` | With `registry`: the registry machine |
+| `reserved_ip: create, read, update, delete` | With `registry`: its fixed address |
+| `firewall: create, read, update, delete` | With `registry` |
+| `block_storage: create, read, update, delete`, `block_storage_action: create, read` | With `registry`: the images volume |
+| `sizes: read`, `vpc: read` | With `registry` |
 
-**Medido el 8 de diciembre de 2026** con un token de solo estos permisos: creó la cache con su registro, le amplió el disco, añadió una región a la imagen y la borró entera. El de despliegue con `image: read` también: DigitalOcean le rechazó crear una imagen (403) y con él se desplegó y se destruyó un clúster con balanceador que arranca de la cache. Sin medir: si sobra alguno (no se quitaron uno a uno), y qué permisos agrega el panel por su cuenta al marcar estos.
+**Measured on December 8, 2026** with a token of only these permissions: it created the cache with its registry, grew its disk, added a region to the image and deleted it entirely. The deploy token with `image: read` also worked: DigitalOcean rejected its attempt to create an image (403), and with it a cluster with a load balancer that boots from the cache was deployed and destroyed. Not measured: whether any is extra (they were not removed one by one), and which permissions the panel adds on its own when these are ticked.
 
-### Lo que hace el panel por su cuenta
+### What the panel does on its own
 
-- Al marcar `droplet: create`, DigitalOcean agrega solo `vpc: read` y `snapshot: read`, y marca `droplet: read`. Con `droplet: read` el token también puede leer `image`, `regions` y `sizes` aunque no se marquen; `check` no lo cuenta como permiso de más.
-- Al marcar `update` o `create` de un recurso, el panel marca su `read` y no deja quitarlo.
-- Los scopes no se pueden editar después de generar el token: si falta uno, hay que crear otro.
+- When you tick `droplet: create`, DigitalOcean adds `vpc: read` and `snapshot: read` by itself, and ticks `droplet: read`. With `droplet: read` the token can also read `image`, `regions` and `sizes` even if they are not ticked; `check` does not count it as an extra permission.
+- When you tick `update` or `create` of a resource, the panel ticks its `read` and does not let you remove it.
+- Scopes cannot be edited after the token is generated: if one is missing, you have to create another token.
 
 ## Hetzner
 
-`HCLOUD_TOKEN` y `STARDUST_AUTOSCALER_TOKEN`: **Read & Write**. Hetzner no tiene permisos más finos: un token alcanza todo su proyecto. Cree un proyecto solo para el clúster y los tokens dentro (Security → API tokens). El del autoscaler va aparte para poder revocarlo sin tocar el de despliegue. Se crean en <https://console.hetzner.com/projects>.
+`HCLOUD_TOKEN` and `STARDUST_AUTOSCALER_TOKEN`: **Read & Write**. Hetzner has no finer permissions: a token reaches its whole project. Create a project only for the cluster and the tokens inside it (Security → API tokens). The autoscaler's goes apart so it can be revoked without touching the deploy one. They are created at <https://console.hetzner.com/projects>.
 
 ## Vultr
 
-Una llave de API tiene los permisos de su usuario. Cree un usuario para stardust con solo estos permisos, active su llave y, en *Access Control*, permita solo su dirección (y la de los nodos si hay autoscaling). Se crean en <https://my.vultr.com/settings/#settingsapi>.
+An API key has the permissions of its user. Create a user for stardust with only these permissions, activate its key and, in *Access Control*, allow only your address (and the nodes' if there is autoscaling). They are created at <https://my.vultr.com/settings/#settingsapi>.
 
-| Token | Permisos |
+| Token | Permissions |
 |---|---|
-| `VULTR_API_KEY` | `instances`, `ISOs`, `firewall groups`, y `load balancers` si el spec tiene balanceador |
-| `STARDUST_AUTOSCALER_TOKEN` | La llave de **otro** usuario con `instances`, `ISOs: list, read`, `firewall groups: list, read, update`, y `load balancers` si el grupo está detrás de uno; en *Access Control*, solo las direcciones de los nodos. El OpenTofu del autoscaler lee la ISO de Talos y el firewall, y cada nodo que agrega o quita cambia las reglas del firewall: Vultr lo cuenta como `update` del grupo, sin `create` ni `delete` (medido el 2026-12-07). |
-| `STARDUST_CSI_TOKEN` (volúmenes) | La llave de **otro** usuario con `block storage`, `instances` y `VFS: list, read`; en *Access Control*, las direcciones de los nodos, que cambian cuando se reemplazan |
+| `VULTR_API_KEY` | `instances`, `ISOs`, `firewall groups`, and `load balancers` if the spec has a load balancer |
+| `STARDUST_AUTOSCALER_TOKEN` | The key of **another** user with `instances`, `ISOs: list, read`, `firewall groups: list, read, update`, and `load balancers` if the group is behind one; in *Access Control*, only the nodes' addresses. The autoscaler's OpenTofu reads the Talos ISO and the firewall, and each node it adds or removes changes the firewall rules: Vultr counts it as an `update` of the group, with no `create` or `delete` (measured 2026-12-07). |
+| `STARDUST_CSI_TOKEN` (volumes) | The key of **another** user with `block storage`, `instances` and `VFS: list, read`; in *Access Control*, the nodes' addresses, which change when they are replaced |
 
-El controlador de discos lista los sistemas de archivos de Vultr (VFS) antes de crear un disco, aunque nunca crea ninguno: sin `VFS: list, read` las reclamaciones quedan en `Pending` con un 403. `check` lo comprueba.
+The disk controller lists Vultr's file systems (VFS) before creating a disk, although it never creates one: without `VFS: list, read` the claims stay in `Pending` with a 403. `check` tests it.
 
-**Una llave limitada no puede leer la cuenta.** Vultr responde 403 a `/v2/account` con un usuario que solo tiene estos permisos (visto el 7 de diciembre de 2026). `check` la da por válida si puede leer lo que le toca (`instances`, o `blocks` la de volúmenes), y avisa de que no puede listar qué más permite.
+**A limited key cannot read the account.** Vultr answers 403 to `/v2/account` with a user that only has these permissions (seen on December 7, 2026). `check` accepts the key as valid if it can read what it is meant for (`instances`, or `blocks` for the volumes key), and warns that it cannot list what else it allows.
 
-**Si su conexión sale por varias direcciones**, Vultr rechaza las llamadas que lleguen por una que no esté en *Access Control* (`Unauthorized IP address: …`). `check` dice cuál es; añada todas.
+**If your connection goes out through several addresses**, Vultr rejects the calls that arrive from one that is not in *Access Control* (`Unauthorized IP address: …`). `check` tells you which one it is; add them all.
 
-### Que stardust cree los usuarios de Vultr
+### Let stardust create the Vultr users
 
-En vez de crear a mano los usuarios de Vultr, sus permisos y sus llaves, se le puede dar a stardust **una llave** que los crea: `STARDUST_VULTR_SETUP_KEY`. Es la llave de un usuario de servicio (*Manage Organization → Users → Service User*) con una política que permite solo:
+Instead of creating the Vultr users, their permissions and their keys by hand, you can give stardust **one key** that creates them: `STARDUST_VULTR_SETUP_KEY`. It is the key of a service user (*Manage Organization → Users → Service User*) with a policy that allows only:
 
-| Acciones | Para qué |
+| Actions | What for |
 |---|---|
-| `account.user: Create, List, Read, Update, Delete` | Crear los usuarios, sus llaves y su *Access Control* |
-| `iam.policy: Create, List, Read, Update, Delete` | Crear la política de cada usuario y asignársela |
+| `account.user: Create, List, Read, Update, Delete` | Create the users, their keys and their *Access Control* |
+| `iam.policy: Create, List, Read, Update, Delete` | Create each user's policy and assign it |
 
-Luego `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) dice qué haría, y `vultr_setup_apply` (`--yes`) lo hace. Por cada llave de Vultr del spec que no esté puesta, crea un usuario de servicio con una política de solo los permisos de la tabla de arriba, traducidos a las acciones de IAM de Vultr (`instances` → `compute.instance.*`, `VFS: list, read` → `storage.vfs.List` y `storage.vfs.Read`…), y su llave:
+Then `vultr_setup_plan` (CLI: `vultr-setup stardust.yaml`) says what it would do, and `vultr_setup_apply` (`--yes`) does it. For each Vultr key of the spec that is not set, it creates a service user with a policy of only the permissions in the table above, translated to Vultr's IAM actions (`instances` → `compute.instance.*`, `VFS: list, read` → `storage.vfs.List` and `storage.vfs.Read`…), and its key:
 
-| Usuario | Llave | *Access Control* |
+| User | Key | *Access Control* |
 |---|---|---|
-| `stardust-<clúster>` | `VULTR_API_KEY` | Las direcciones de `adminCidrs`; solo agrega, no quita las que usted haya puesto |
-| `stardust-<clúster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | Las direcciones de los nodos del plano de control |
-| `stardust-<clúster>-disks` | `STARDUST_CSI_TOKEN` | Las direcciones de los nodos del plano de control, y las de `adminCidrs`: `destroy` lista y borra los discos desde su computadora |
+| `stardust-<cluster>` | `VULTR_API_KEY` | The addresses in `adminCidrs`; it only adds, it does not remove those you set |
+| `stardust-<cluster>-autoscaler` | `STARDUST_AUTOSCALER_TOKEN` | The control plane nodes' addresses |
+| `stardust-<cluster>-disks` | `STARDUST_CSI_TOKEN` | The control plane nodes' addresses, and those in `adminCidrs`: `destroy` lists and deletes the disks from your computer |
 
-**Solo el plano de control.** En Vultr, el autoscaler y el controlador de discos, las únicas partes del clúster que llaman a su API, corren en los nodos del plano de control; el plugin de cada nodo solo monta los discos, sin llave. Así los nodos que el autoscaler agrega o quita nunca necesitan estar en *Access Control*. Esas direcciones solo se conocen con el clúster en marcha: si la llave de instalación está a mano (guardada con las credenciales del clúster o en Infisical), `apply` las permite solo, cuando los nodos se registran y antes de instalar los discos, y `rollout`, que puede reemplazar un nodo del plano de control, permite la nueva al terminar. Solo cambian *Access Control*, nunca crean usuarios ni llaves, y si fallan avisan sin detenerse; entonces `vultr_setup_plan` lo hace.
+**Only the control plane.** On Vultr, the autoscaler and the disk controller, the only parts of the cluster that call its API, run on the control plane nodes; each node's plugin only mounts the disks, without a key. This way the nodes the autoscaler adds or removes never need to be in *Access Control*. Those addresses are only known with the cluster running: if the setup key is at hand (saved with the cluster's credentials or in Infisical), `apply` allows them by itself, when the nodes register and before installing the disks, and `rollout`, which can replace a control plane node, allows the new one when it finishes. They only change *Access Control*, never create users or keys, and if they fail they warn without stopping; then `vultr_setup_plan` does it.
 
-**Vultr limita cuántos usuarios se crean en un periodo.** Si responde `Rate limit hit`, `vultr_setup` espera 20 s y lo intenta de nuevo, hasta 5 veces. El 7 de diciembre de 2026, tras crear unos 15 usuarios en un día, siguió rechazando durante más de 15 minutos, y otra prueba el mismo día, más de 8 horas (de 01:19 a 08:42 UTC del día siguiente), aunque la cuenta ya solo tenía 3 usuarios: no limita cuántos usuarios tiene la cuenta, sino cuántos se crean, contando los borrados, en un periodo que Vultr no documenta (su documentación solo habla del límite general de 30 peticiones por segundo por dirección, con HTTP 429; este responde HTTP 400). No hay más que esperar, o usar los usuarios de un clúster que ya no existe.
+**Vultr limits how many users are created in a period.** If it answers `Rate limit hit`, `vultr_setup` waits 20 s and tries again, up to 5 times. On December 7, 2026, after creating about 15 users in a day, it kept rejecting for more than 15 minutes, and another test the same day, for more than 8 hours (from 01:19 to 08:42 UTC the next day), even though the account only had 3 users left: it does not limit how many users the account has, but how many are created, counting the deleted ones, in a period Vultr does not document (its documentation only talks about the general limit of 30 requests per second per address, with HTTP 429; this one answers HTTP 400). There is nothing to do but wait, or use the users of a cluster that no longer exists.
 
-**La política sigue al spec.** Si el spec pide después algo que la política de un usuario no permite (un balanceador añadido, por ejemplo), `vultr_setup_plan` dice "its policy gains load balancers" y `vultr_setup_apply` lo añade. Solo añade: lo que usted le haya dado a mano se queda. `apply` nunca cambia una política por su cuenta. Probado ese día en un usuario real: el `apply` siguiente pudo crear su balanceador.
+**The policy follows the spec.** If the spec later asks for something a user's policy does not allow (a load balancer added, for example), `vultr_setup_plan` says "its policy gains load balancers" and `vultr_setup_apply` adds it. It only adds: what you gave it by hand stays. `apply` never changes a policy on its own. Tested that day on a real user: the next `apply` could create its load balancer.
 
-**Un usuario de servicio nuevo no permite ninguna dirección.** Por eso el de discos permite también `adminCidrs`: `destroy` lista y borra los discos desde su computadora.
+**A new service user allows no address.** That is why the disks one also allows `adminCidrs`: `destroy` lists and deletes the disks from your computer.
 
-Las llaves se guardan como las de Cloudflare: cifradas, o en el proyecto de Infisical enlazado. Una llave ya puesta cuyo usuario no creó stardust no se toca.
+The keys are saved like Cloudflare's: encrypted, or in the linked Infisical project. A key already set whose user stardust did not create is not touched.
 
-La llave de instalación también necesita *Access Control*: permita en su usuario la dirección de esta computadora, todas si su conexión sale por varias.
+The setup key also needs *Access Control*: allow your computer's address in its user, all of them if your connection goes out through several.
 
-**El testigo en Vultr.** `vultr_setup` también toma el spec de un testigo (`vultr-setup testigo.yaml`): crea un solo usuario, `stardust-witness-<nombre>`, con los permisos del testigo (`instances`, `reserved IPs`, `firewall groups`, y `block storage` si guarda telemetría) y su `VULTR_API_KEY`, guardada con las credenciales del testigo. Como un usuario nuevo no permite ninguna dirección, el spec del testigo necesita `adminCidrs`, las direcciones desde las que esta computadora llama a Vultr; sin ellas, `vultr_setup` no hace nada y lo dice. La llave de instalación se guarda con las del testigo (`credentials testigo.yaml`), aparte de las del clúster.
+**The witness on Vultr.** `vultr_setup` also takes a witness spec (`vultr-setup testigo.yaml`): it creates a single user, `stardust-witness-<name>`, with the witness permissions (`instances`, `reserved IPs`, `firewall groups`, and `block storage` if it keeps telemetry) and its `VULTR_API_KEY`, saved with the witness credentials. Since a new user allows no address, the witness spec needs `adminCidrs`, the addresses this computer calls Vultr from; without them, `vultr_setup` does nothing and says so. The setup key is saved with the witness's (`credentials testigo.yaml`), apart from the cluster's.
 
-#### Probado el 7 de diciembre de 2026
+#### Tested on December 7, 2026
 
-Con la llave de un usuario de servicio cuya política tenía solo esas acciones, y un spec de prueba en Vultr con autoscaler y discos:
+With the key of a service user whose policy had only those actions, and a test spec on Vultr with autoscaler and disks:
 
-| Qué | Resultado |
+| What | Result |
 |---|---|
-| `vultr-setup --yes` | Creó los 3 usuarios de servicio, sus 3 políticas (asignadas a cada uno) y sus llaves en 7,6 s. Vultr aceptó la versión `2026-03-20` de las políticas y devolvió la llave al crear el usuario (su llave "Default"): no hizo falta crear otra. |
-| *Access Control* | El de despliegue quedó con las 2 direcciones de `adminCidrs`. Los otros dos, sin ninguna: un usuario de servicio nuevo no permite ninguna dirección. |
-| `check` antes de los nodos | La de despliegue leyó las instancias; las del autoscaler y los discos, `Unauthorized IP address`. |
-| Nodos simulados (las 2 direcciones de esta computadora) | Los permitió en los dos usuarios; `check` dio bien las 3 llaves, la de discos leyendo discos y VFS. Repetirlo: nada que cambiar. |
-| Un nodo reemplazado (queda 1 dirección) | Quitó la otra de los dos usuarios; el de despliegue conservó las suyas. |
-| Un clúster real con esos usuarios (despliegue y discos), como suplente con MySQL ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)) | `apply`, un disco, `failover` y `destroy` funcionaron con las políticas tal como se crean. Encontró dos fallos, ya arreglados: `apply` daba los nodos por permitidos sin haber leído ninguno, y `destroy` no podía listar los discos desde la computadora. |
+| `vultr-setup --yes` | Created the 3 service users, their 3 policies (assigned to each) and their keys in 7.6 s. Vultr accepted policy version `2026-03-20` and returned the key when creating the user (its "Default" key): there was no need to create another. |
+| *Access Control* | The deploy one was left with the 2 addresses of `adminCidrs`. The other two, with none: a new service user allows no address. |
+| `check` before the nodes | The deploy key read the instances; the autoscaler's and the disks', `Unauthorized IP address`. |
+| Simulated nodes (this computer's 2 addresses) | It allowed them in both users; `check` passed the 3 keys, the disks one reading disks and VFS. Repeating it: nothing to change. |
+| A replaced node (1 address left) | It removed the other from both users; the deploy one kept its own. |
+| A real cluster with those users (deploy and disks), as a standby with MySQL ([standby.md](standby.md#with-mysql-and-the-witnesss-alerts)) | `apply`, a disk, `failover` and `destroy` worked with the policies as they are created. It found two failures, now fixed: `apply` took the nodes as allowed without having read any, and `destroy` could not list the disks from the computer. |
 
-La llave de instalación funcionó solo después de permitir en su usuario **las dos** direcciones por las que sale esta conexión: con una, la mitad de las llamadas daban `Unauthorized IP address`. Al terminar se borraron los 3 usuarios y las 3 políticas.
+The setup key only worked after allowing in its user **both** addresses this connection goes out through: with one, half the calls gave `Unauthorized IP address`. At the end the 3 users and the 3 policies were deleted.
 
-#### En un clúster real, el mismo día
+#### On a real cluster, the same day
 
-Clúster `vreal` en `ewr` (1 nodo de control y un grupo `web` de 2 a 3 con autoescalado y discos), solo con la llave de instalación y la contraseña: todas las llaves de Vultr las creó `vultr-setup`.
+Cluster `vreal` in `ewr` (1 control node and a `web` group of 2 to 3 with autoscaling and disks), with only the setup key and the password: all the Vultr keys were created by `vultr-setup`.
 
-| Qué | Resultado |
+| What | Result |
 |---|---|
-| `plan` y `apply` con la llave de despliegue creada por stardust | Creó los 27 recursos. Su política (instancias, ISOs y firewall) bastó: no hicieron falta `compute.iso.ListPublic` ni `metrics.instance.*`. |
-| El paso nuevo de `apply` | Permitió las 3 direcciones de los nodos en los usuarios del autoscaler y de los discos, antes de instalar los discos. |
-| Un disco de 1 GiB con la llave de discos | Creado, conectado y escrito en 12 s. |
-| Autoscaler creciendo de 2 a 3 nodos | Con solo `instances` falló: su OpenTofu lee la ISO y el firewall. Se midió agregando permisos de a uno: necesita `compute.iso.List`/`Read` y `network.firewall.List`/`Read`/`Update`. Las reglas del nodo nuevo se crean con `Update` del grupo: sin `network.firewall.Create` ni `Delete`, creció en 2 min (de la carga a los pods corriendo) y se encogió (borró la máquina y sus 3 reglas). |
-| `vultr-setup` tras el crecimiento | Detectó el nodo nuevo y lo permitió en los dos usuarios. |
-| `destroy` | La primera vez se negó sin borrar nada: lista los discos con la llave de discos desde esta computadora, y su usuario solo permitía los nodos. Ahora el usuario de discos permite también `adminCidrs` (el mismo arreglo llegó a la vez desde otra prueba); con eso borró los 32 recursos y la cuenta quedó sin servidores, ISOs, firewalls ni discos. Se borraron también los 3 usuarios y sus políticas. |
+| `plan` and `apply` with the deploy key created by stardust | Created the 27 resources. Its policy (instances, ISOs and firewall) was enough: `compute.iso.ListPublic` and `metrics.instance.*` were not needed. |
+| The new step of `apply` | Allowed the 3 node addresses in the autoscaler's and disks users, before installing the disks. |
+| A 1 GiB disk with the disks key | Created, attached and written in 12 s. |
+| Autoscaler growing from 2 to 3 nodes | With only `instances` it failed: its OpenTofu reads the ISO and the firewall. It was measured by adding permissions one at a time: it needs `compute.iso.List`/`Read` and `network.firewall.List`/`Read`/`Update`. The new node's rules are created with `Update` of the group: without `network.firewall.Create` or `Delete`, it grew in 2 min (from the load to the pods running) and shrank (it deleted the machine and its 3 rules). |
+| `vultr-setup` after the growth | Detected the new node and allowed it in both users. |
+| `destroy` | The first time it refused without deleting anything: it lists the disks with the disks key from this computer, and its user only allowed the nodes. Now the disks user also allows `adminCidrs` (the same fix arrived at the same time from another test); with that it deleted the 32 resources and the account was left without servers, ISOs, firewalls or disks. The 3 users and their policies were deleted too. |
 
-Encontró además dos problemas de stardust, ya arreglados: la imagen del agente 0.1.9 rechazaba un spec de Vultr con discos (el autoscaler no arrancaba; ahora 0.1.10), y un `apply` cortado por Vultr (un tamaño agotado un momento) dejaba un grupo con autoescalado por debajo de su mínimo, sin que el siguiente `plan` creara lo que faltaba.
+It also found two stardust problems, now fixed: the agent image 0.1.9 rejected a Vultr spec with disks (the autoscaler did not start; now 0.1.10), and an `apply` cut off by Vultr (a size sold out for a moment) left a group with autoscaling below its minimum, without the next `plan` creating what was missing.
 
-Después, con el controlador de discos en el plano de control (clúster `vcp`, el mismo día): `apply` permitió solo la dirección del nodo del plano de control en los dos usuarios; el autoscaler, creado con los permisos de `requirements`, creció a 3 nodos en 2 min 18 s sin un error; y un disco para un pod fijado al nodo nuevo, cuya dirección Vultr no permitía, se creó y montó en 17 s. Vultr volvió a quedarse un momento sin el tamaño `vc2-2c-4gb` en `ewr` (el primer `apply` creó 1 de 3 servidores): el siguiente `plan` creó los 2 que faltaban.
+Then, with the disk controller on the control plane (cluster `vcp`, the same day): `apply` allowed only the control plane node's address in both users; the autoscaler, created with the permissions of `requirements`, grew to 3 nodes in 2 min 18 s without an error; and a disk for a pod pinned to the new node, whose address Vultr did not allow, was created and mounted in 17 s. Vultr again ran out of the `vc2-2c-4gb` size in `ewr` for a moment (the first `apply` created 1 of 3 servers): the next `plan` created the 2 that were missing.
 
-#### Con Infisical, balanceador y `rollout` (clúster `vlb`, el mismo día)
+#### With Infisical, a load balancer and `rollout` (cluster `vlb`, the same day)
 
-Spec con `credentials: { infisical: staging }` en una carpeta enlazada a un proyecto de Infisical vacío, y un grupo `web` de 2 a 3 con autoescalado detrás de un balanceador:
+A spec with `credentials: { infisical: staging }` in a folder linked to an empty Infisical project, and a `web` group of 2 to 3 with autoscaling behind a load balancer:
 
-| Qué | Resultado |
+| What | Result |
 |---|---|
-| `vultr-setup --yes` | Guardó las 3 llaves en Infisical (`staging`), sin archivo local. `check`, `plan`, `apply`, `rollout` y `destroy` las tomaron de ahí al arrancar. |
-| `check` antes del `apply` | La llave del autoscaler, permitida solo desde el plano de control, salía `failed`; ahora sale `ok` diciendo que no se puede probar desde esta computadora, como la de discos. |
-| Un `apply` cortado a medias (la sesión se cerró) | El siguiente `plan`/`apply` terminó lo que faltaba: permitió el plano de control e instaló los discos. |
-| Autoescalado detrás del balanceador | Con `load balancers` en su política, creó el nodo y lo agregó al balanceador sin un error. |
-| `rollout` del nodo del plano de control, `small` → `medium` | Vultr lo cambió de tamaño y el nodo **no volvió**: arrancó desde la ISO de Talos, que seguía conectada, y Talos se detuvo ("Please reboot from the disk"); reiniciarlo hizo lo mismo. Visto en la consola de Vultr. Arreglado: `apply` y el agente desconectan la ISO cuando Talos ya está instalado (Vultr reinicia el servidor desde el disco, cerca de un minuto) y OpenTofu ignora el cambio. |
-| `apply` con el arreglo | Desconectó la ISO de los 2 nodos que aún la tenían; volvieron `Ready` y el `plan` no recreó ningún servidor. |
-| `rollout` `medium` → `large` con el arreglo | Completo en 2 min 23 s: el nodo volvió solo desde su disco, y al final `rollout` comprobó *Access Control* (la dirección no cambia: Vultr la conserva al cambiar de tamaño). |
+| `vultr-setup --yes` | Saved the 3 keys in Infisical (`staging`), with no local file. `check`, `plan`, `apply`, `rollout` and `destroy` took them from there at start. |
+| `check` before the `apply` | The autoscaler's key, allowed only from the control plane, came out `failed`; now it comes out `ok` saying it cannot be tested from this computer, like the disks one. |
+| An `apply` cut off halfway (the session closed) | The next `plan`/`apply` finished what was missing: it allowed the control plane and installed the disks. |
+| Autoscaling behind the load balancer | With `load balancers` in its policy, it created the node and added it to the load balancer without an error. |
+| `rollout` of the control plane node, `small` → `medium` | Vultr resized it and the node **did not come back**: it booted from the Talos ISO, which was still attached, and Talos stopped ("Please reboot from the disk"); rebooting it did the same. Seen in the Vultr console. Fixed: `apply` and the agent detach the ISO once Talos is installed (Vultr restarts the server from the disk, about a minute) and OpenTofu ignores the change. |
+| `apply` with the fix | Detached the ISO from the 2 nodes that still had it; they came back `Ready` and the `plan` did not recreate any server. |
+| `rollout` `medium` → `large` with the fix | Done in 2 min 23 s: the node came back by itself from its disk, and at the end `rollout` checked *Access Control* (the address does not change: Vultr keeps it when resizing). |
 
-| Agente 0.1.11 con un nodo que creó el autoscaler | Desconectó la ISO **antes** de que Talos terminara de instalarse: Vultr lo reinició y el disco quedó vacío ("Custom OS selected. Please mount an ISO" en la consola). El nodo nunca se registró, y el autoscaler no lo reemplazó porque el grupo estaba en su máximo contándolo. Arreglado (agente 0.1.13): la ISO se desconecta solo cuando el nodo está `Ready`, que significa que Talos ya corre desde el disco; `apply` espera hasta 5 minutos y dice cuáles dejó, el agente espera en segundo plano hasta 15. Las versiones 0.1.11 y 0.1.12 tienen el error. |
-| `apply` con un nodo nuevo, con el arreglo | Creó `vlb-web-4`, esperó a que se uniera, desconectó su ISO y volvió `Ready` desde su disco. |
-| Agente 0.1.13 con un nodo que creó el autoscaler | Creó `vlb-web-5`, esperó a que se uniera y desconectó su ISO 2 min 23 s después de crearlo; volvió `Ready` desde su disco y los 3 pods de carga corrieron. |
+| Agent 0.1.11 with a node the autoscaler created | Detached the ISO **before** Talos finished installing: Vultr restarted it and the disk was left empty ("Custom OS selected. Please mount an ISO" in the console). The node never registered, and the autoscaler did not replace it because the group was at its maximum counting it. Fixed (agent 0.1.13): the ISO is detached only when the node is `Ready`, which means Talos already runs from the disk; `apply` waits up to 5 minutes and says which ones it left, the agent waits in the background up to 15. Versions 0.1.11 and 0.1.12 have the bug. |
+| `apply` with a new node, with the fix | Created `vlb-web-4`, waited for it to join, detached its ISO and it came back `Ready` from its disk. |
+| Agent 0.1.13 with a node the autoscaler created | Created `vlb-web-5`, waited for it to join and detached its ISO 2 min 23 s after creating it; it came back `Ready` from its disk and the 3 load pods ran. |
 
-Después, sin nube: el nodo con el disco vacío no se reemplazaba porque Cluster Autoscaler pide borrar un nodo que nunca se registró por su *provider id*, y el agente solo lo buscaba por nombre; ahora acepta los dos (agente 0.1.14, cubierto por los tests, sin probar en real). Y un `rollout` repetido tras uno cortado ya no espera el reinicio de una máquina que ya tenía el tamaño.
+Then, without a cloud: the node with the empty disk was not replaced because Cluster Autoscaler asks to delete a node that never registered by its *provider id*, and the agent only looked it up by name; now it accepts both (agent 0.1.14, covered by tests, not tested for real). And a repeated `rollout` after one that was cut off no longer waits for the restart of a machine that already had the size.
 
-Al terminar: `destroy` borró los 34 recursos, se borraron los 3 usuarios con sus políticas y las 3 llaves de Infisical, y la cuenta de Vultr quedó sin servidores, ISOs, firewalls, discos ni balanceadores de la prueba.
+At the end: `destroy` deleted the 34 resources, the 3 users with their policies and the 3 Infisical keys were deleted, and the Vultr account was left without the test's servers, ISOs, firewalls, disks or load balancers.
 
 ## Google Cloud
 
-Cuentas de servicio en <https://console.cloud.google.com/iam-admin/serviceaccounts>, con una clave JSON cada una.
+Service accounts at <https://console.cloud.google.com/iam-admin/serviceaccounts>, each with a JSON key.
 
-| Token | Roles en el proyecto |
+| Token | Roles in the project |
 |---|---|
-| `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin` y `roles/compute.publicIpAdmin` (la dirección reservada de cada nodo). Si el spec tiene balanceador, `roles/compute.loadBalancerAdmin` en vez de `publicIpAdmin`: ya lo incluye (así se probó `gt1` el 2026-12-07) |
-| `STARDUST_CSI_TOKEN` | Otra cuenta de servicio con `roles/compute.storageAdmin` (crea, amplía y borra discos) y `roles/compute.instanceAdmin.v1` (los conecta a las máquinas; sin él, `check` dice que faltan `compute.instances.attachDisk` y `detachDisk`) |
-| `STARDUST_AUTOSCALER_TOKEN` | Otra cuenta de servicio con `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (crea la dirección reservada de cada nodo), `roles/compute.viewer` y el rol a medida `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (las reglas de firewall y, con 3 nodos de control, la política de acceso de la API listan la dirección de cada nodo) |
+| `GOOGLE_CREDENTIALS` | `roles/compute.instanceAdmin.v1`, `roles/compute.securityAdmin` and `roles/compute.publicIpAdmin` (each node's reserved address). If the spec has a load balancer, `roles/compute.loadBalancerAdmin` instead of `publicIpAdmin`: it already includes it (that is how `gt1` was tested on 2026-12-07) |
+| `STARDUST_CSI_TOKEN` | Another service account with `roles/compute.storageAdmin` (creates, grows and deletes disks) and `roles/compute.instanceAdmin.v1` (attaches them to the machines; without it, `check` says `compute.instances.attachDisk` and `detachDisk` are missing) |
+| `STARDUST_AUTOSCALER_TOKEN` | Another service account with `roles/compute.instanceAdmin.v1`, `roles/compute.publicIpAdmin` (creates each node's reserved address), `roles/compute.viewer` and the custom role `projects/GOOGLE_PROJECT/roles/stardustFirewallRules` (the firewall rules and, with 3 control nodes, the API access policy list each node's address) |
 
-**El rol a medida** `stardustFirewallRules` tiene solo `compute.firewalls.update`, `compute.networks.updatePolicy` (Google pide el segundo para cambiar una regla) y `compute.securityPolicies.update` (la política de acceso de la API; los tres medidos el 8 de diciembre de 2026). Deja al autoscaler cambiar las direcciones de las reglas y de la política, pero no crear ni borrar firewalls ni políticas, como sí permitía `roles/compute.securityAdmin`, que usaba antes. Se crea una vez por proyecto:
+**The custom role** `stardustFirewallRules` has only `compute.firewalls.update`, `compute.networks.updatePolicy` (Google requires the second one to change a rule) and `compute.securityPolicies.update` (the API access policy; all three measured on December 8, 2026). It lets the autoscaler change the addresses of the rules and of the policy, but not create or delete firewalls or policies, as `roles/compute.securityAdmin`, which it used before, did allow. It is created once per project:
 
 ```sh
 gcloud iam roles create stardustFirewallRules --project PROYECTO --title "stardust firewall rules"   --permissions compute.firewalls.update,compute.networks.updatePolicy,compute.securityPolicies.update --stage GA
 ```
 
-`GOOGLE_PROJECT` es el id del proyecto, no un secreto. `check` comprueba los permisos exactos con `testIamPermissions`, incluidos los de crear.
+`GOOGLE_PROJECT` is the project id, not a secret. `check` tests the exact permissions with `testIamPermissions`, including the create ones.
 
-### Que stardust prepare el proyecto de Google
+### Let stardust prepare the Google project
 
-En vez de la consola, `gcp-setup` (`gcp_setup_plan` y `gcp_setup_apply` en el MCP) lo hace con la sesión de `gcloud` de la persona (`gcloud auth login`); stardust pide a `gcloud` un token de acceso y no lo guarda. Busca `gcloud` en el `PATH` y en las carpetas donde lo deja el instalador, o en `STARDUST_GCLOUD`.
+Instead of the console, `gcp-setup` (`gcp_setup_plan` and `gcp_setup_apply` in the MCP) does it with the person's `gcloud` session (`gcloud auth login`); stardust asks `gcloud` for an access token and does not save it. It looks for `gcloud` in the `PATH` and in the folders where the installer leaves it, or in `STARDUST_GCLOUD`.
 
-1. **El proyecto:** `GOOGLE_PROJECT`, o el que se le indique (`--project`), o uno nuevo con el nombre del clúster y un final al azar (los ids son únicos en todo Google). Si no existe, lo crea.
-2. **La facturación:** si el proyecto no tiene, enlaza la única cuenta de facturación que la persona pueda usar, o la que indique (`--billing-account`) si tiene varias. Para enlazarla hace falta el rol *Billing Account User* en esa cuenta: ver proyectos con facturación no basta.
-3. **Las APIs** de Compute Engine, Cloud Resource Manager, IAM y Cloud Storage, y la red `default` si no existe.
-4. **La imagen de Talos:** la baja de Image Factory (unos 240 MB), la sube a un bucket temporal, la importa y borra el bucket.
-5. **El rol a medida** `stardustFirewallRules` del autoscaler. Si se borró hace menos de 7 días, lo recupera: Google no deja usar ese id otra vez. Si ya existe y le falta un permiso (un rol creado antes del 8 de diciembre de 2026 no tiene `compute.securityPolicies.update`), se lo añade.
-6. **Una cuenta de servicio por clave que falte**, con solo los roles de `requirements`: `stardust-deploy` (`GOOGLE_CREDENTIALS`), `stardust-volumes` (`STARDUST_CSI_TOKEN`) y `stardust-autoscaler` (`STARDUST_AUTOSCALER_TOKEN`). Si ya existen (otro clúster del mismo proyecto), las usa y les hace una clave nueva. Guarda `GOOGLE_PROJECT` y las claves cifradas (o en Infisical), sin mostrarlas.
+1. **The project:** `GOOGLE_PROJECT`, or the one you give it (`--project`), or a new one with the cluster's name and a random ending (ids are unique across all of Google). If it does not exist, it creates it.
+2. **Billing:** if the project has none, it links the only billing account the person can use, or the one you give (`--billing-account`) if they have several. To link it you need the *Billing Account User* role on that account: seeing projects with billing is not enough.
+3. **The APIs** of Compute Engine, Cloud Resource Manager, IAM and Cloud Storage, and the `default` network if it does not exist.
+4. **The Talos image:** it downloads it from Image Factory (about 240 MB), uploads it to a temporary bucket, imports it and deletes the bucket.
+5. **The custom role** `stardustFirewallRules` of the autoscaler. If it was deleted less than 7 days ago, it recovers it: Google does not let that id be used again. If it already exists and lacks a permission (a role created before December 8, 2026 does not have `compute.securityPolicies.update`), it adds it.
+6. **One service account for each missing key**, with only the roles from `requirements`: `stardust-deploy` (`GOOGLE_CREDENTIALS`), `stardust-volumes` (`STARDUST_CSI_TOKEN`) and `stardust-autoscaler` (`STARDUST_AUTOSCALER_TOKEN`). If they already exist (another cluster in the same project), it uses them and makes a new key for them. It saves `GOOGLE_PROJECT` and the keys encrypted (or in Infisical), without showing them.
 
-Lo que ya está hecho no se repite: si se corta a medias, basta con volver a planear. Si la organización prohíbe las claves de cuentas de servicio (`iam.disableServiceAccountKeyCreation`, activa por defecto en las organizaciones creadas desde 2024), lo dice: hay que desactivarla para ese proyecto.
+What is already done is not repeated: if it is cut off halfway, planning again is enough. If the organization forbids service account keys (`iam.disableServiceAccountKeyCreation`, on by default in organizations created since 2024), it says so: you have to turn it off for that project.
 
-## Fuera de los proveedores
+## Outside the providers
 
-| Credencial | Permisos |
+| Credential | Permissions |
 |---|---|
-| `STARDUST_BACKUP_ACCESS_KEY` + `STARDUST_BACKUP_SECRET_KEY` | Lectura y escritura **solo en el bucket** de las copias (DigitalOcean Spaces, Cloudflare R2 y Amazon S3 permiten limitar una llave a un bucket). También piden `STARDUST_BACKUP_ENDPOINT`, `STARDUST_BACKUP_BUCKET`, `STARDUST_BACKUP_PASSWORD` (16 caracteres o más; guárdela también fuera del clúster) y, solo para Amazon S3 fuera de `us-east-1`, `STARDUST_BACKUP_REGION`. |
-| `STARDUST_REGISTRY_TOKEN` (+ `STARDUST_REGISTRY_USER`) | Token clásico de GitHub con solo `read:packages`. Opcional si todas las imágenes son públicas; sin apps no se lee. |
-| `STARDUST_SECRETS_PASSWORD` | No es un token: la contraseña de los archivos cifrados, 16 caracteres o más. |
+| `STARDUST_BACKUP_ACCESS_KEY` + `STARDUST_BACKUP_SECRET_KEY` | Read and write **only on the bucket** of the backups (DigitalOcean Spaces, Cloudflare R2 and Amazon S3 allow limiting a key to one bucket). They also ask for `STARDUST_BACKUP_ENDPOINT`, `STARDUST_BACKUP_BUCKET`, `STARDUST_BACKUP_PASSWORD` (16 characters or more; also keep it outside the cluster) and, only for Amazon S3 outside `us-east-1`, `STARDUST_BACKUP_REGION`. |
+| `STARDUST_REGISTRY_TOKEN` (+ `STARDUST_REGISTRY_USER`) | GitHub classic token with only `read:packages`. Optional if all the images are public; without apps it is not read. |
+| `STARDUST_SECRETS_PASSWORD` | Not a token: the password of the encrypted files, 16 characters or more. |
 
 ## Cloudflare
 
-`STARDUST_CLOUDFLARE_TOKEN` se crea en <https://dash.cloudflare.com/profile/api-tokens>. Un solo token con los permisos de lo que el spec pone en Cloudflare; además, `STARDUST_CLOUDFLARE_ACCOUNT` (el id de la cuenta, no es secreto).
+`STARDUST_CLOUDFLARE_TOKEN` is created at <https://dash.cloudflare.com/profile/api-tokens>. A single token with the permissions of what the spec puts in Cloudflare; also `STARDUST_CLOUDFLARE_ACCOUNT` (the account id, not a secret).
 
-| Permiso | Cuándo |
+| Permission | When |
 |---|---|
-| `Account: Workers Scripts: Edit`, `Account: D1: Edit`, `Account: Email Routing Addresses: Read` | `monitor: cloudflare` (ver `monitor.md`); pide también `STARDUST_MONITOR_FROM` y `STARDUST_MONITOR_TO` |
-| `Account: Load Balancing: Monitors and Pools: Edit`, `Zone: Load Balancers: Edit`, `Zone: Zone: Read` | `standby.traffic: cloudflare`. Load Balancing es un complemento de pago de la zona y hay que activarlo antes. |
+| `Account: Workers Scripts: Edit`, `Account: D1: Edit`, `Account: Email Routing Addresses: Read` | `monitor: cloudflare` (see `monitor.md`); it also asks for `STARDUST_MONITOR_FROM` and `STARDUST_MONITOR_TO` |
+| `Account: Load Balancing: Monitors and Pools: Edit`, `Zone: Load Balancers: Edit`, `Zone: Zone: Read` | `standby.traffic: cloudflare`. Load Balancing is a paid add-on of the zone and has to be activated first. |
 
-### Que stardust cree los de Cloudflare
+### Let stardust create the Cloudflare ones
 
-En vez de crear a mano el token de Cloudflare y la llave de R2 de las copias, se puede dar a stardust **un solo token** que crea los demás: `STARDUST_CLOUDFLARE_SETUP_TOKEN`. Se crea en Manage Account → Account API Tokens → Create Token → Custom, con solo:
+Instead of creating the Cloudflare token and the backups' R2 key by hand, you can give stardust **a single token** that creates the others: `STARDUST_CLOUDFLARE_SETUP_TOKEN`. It is created in Manage Account → Account API Tokens → Create Token → Custom, with only:
 
-| Permiso | Para qué |
+| Permission | What for |
 |---|---|
-| `Account: Account API Tokens: Edit` | Crear los tokens del clúster |
-| `Account: Workers R2 Storage: Edit` | Crear el bucket de las copias |
+| `Account: Account API Tokens: Edit` | Create the cluster's tokens |
+| `Account: Workers R2 Storage: Edit` | Create the backups bucket |
 
-Luego `cloudflare_setup_plan` (CLI: `cloudflare-setup stardust.yaml`) dice qué crearía, y `cloudflare_setup_apply` (`--yes`) lo crea. Solo crea lo que falta:
+Then `cloudflare_setup_plan` (CLI: `cloudflare-setup stardust.yaml`) says what it would create, and `cloudflare_setup_apply` (`--yes`) creates it. It only creates what is missing:
 
-- `STARDUST_CLOUDFLARE_TOKEN` (token `stardust-<clúster>`), con los permisos de la tabla de arriba, si el spec tiene `monitor: cloudflare` o `standby.traffic: cloudflare`.
-- Para las copias, si el spec tiene bases de datos: el bucket (`STARDUST_BACKUP_BUCKET`, o `stardust-backups`) si no existe, y un token `stardust-<clúster>-backups` que solo lee y escribe en ese bucket. Su id es `STARDUST_BACKUP_ACCESS_KEY` y el SHA-256 de su valor, `STARDUST_BACKUP_SECRET_KEY`: así da Cloudflare las llaves de R2. Antes de terminar comprueba que la llave lee el bucket.
-- `STARDUST_BACKUP_PASSWORD`, aleatoria, si no está.
-- `STARDUST_CLOUDFLARE_ACCOUNT`, si el token de instalación solo ve una cuenta.
+- `STARDUST_CLOUDFLARE_TOKEN` (token `stardust-<cluster>`), with the permissions of the table above, if the spec has `monitor: cloudflare` or `standby.traffic: cloudflare`.
+- For the backups, if the spec has databases: the bucket (`STARDUST_BACKUP_BUCKET`, or `stardust-backups`) if it does not exist, and a token `stardust-<cluster>-backups` that only reads and writes in that bucket. Its id is `STARDUST_BACKUP_ACCESS_KEY` and the SHA-256 of its value, `STARDUST_BACKUP_SECRET_KEY`: that is how Cloudflare gives out R2 keys. Before finishing it checks that the key reads the bucket.
+- `STARDUST_BACKUP_PASSWORD`, random, if it is not set.
+- `STARDUST_CLOUDFLARE_ACCOUNT`, if the setup token only sees one account.
 
-Los guarda cifrados con el resto de las credenciales del clúster o, si la carpeta del spec está enlazada a Infisical, en ese proyecto. Nunca borra un token: si ya hay uno con el mismo nombre, lo dice y crea otro. Si las copias van a otro almacenamiento (`STARDUST_BACKUP_ENDPOINT` que no es R2 de esa cuenta), no crea su llave.
+It saves them encrypted with the rest of the cluster's credentials or, if the spec's folder is linked to Infisical, in that project. It never deletes a token: if one with the same name already exists, it says so and creates another. If the backups go to other storage (a `STARDUST_BACKUP_ENDPOINT` that is not that account's R2), it does not create its key.
 
-Con todo creado, borre el token de instalación o guárdelo para otro clúster: puede crear tokens con cualquier permiso de la cuenta.
+With everything created, delete the setup token or keep it for another cluster: it can create tokens with any permission of the account.
 
-#### Probado el 7 de diciembre de 2026
+#### Tested on December 7, 2026
 
-Con un token de instalación que tenía solo esos dos permisos, en una cuenta de Cloudflare con R2:
+With a setup token that had only those two permissions, in a Cloudflare account with R2:
 
-| Qué | Resultado |
+| What | Result |
 |---|---|
-| CLI, spec con `monitor: cloudflare` y PostgreSQL | Creó el bucket, el token del monitor y el de las copias, y la contraseña, en 9,7 s. Antes de terminar, la llave leyó el bucket. |
-| El token del monitor | Activo; leyó Workers, D1 y Email Routing, y R2 le respondió 403: tiene solo lo pedido. |
-| La llave de las copias | Leyó su bucket; otro bucket de la misma cuenta le respondió `AccessDenied`. |
-| CLI, spec suplente con `traffic: cloudflare` | Creó el token del balanceador; leyó las zonas y los monitores. No se usó con un balanceador real: Load Balancing es de pago y no está activado. |
-| MCP: `cloudflare_setup_plan` y `cloudflare_setup_apply`, con el bucket ya existente | Lo usó tal cual; un id inventado fue rechazado; `check` dio bien el token y la llave. |
-| Repetir el plan con todo creado | "Nothing": no crea otro. |
+| CLI, spec with `monitor: cloudflare` and PostgreSQL | Created the bucket, the monitor token and the backups token, and the password, in 9.7 s. Before finishing, the key read the bucket. |
+| The monitor token | Active; it read Workers, D1 and Email Routing, and R2 answered 403: it has only what was asked. |
+| The backups key | It read its bucket; another bucket of the same account answered `AccessDenied`. |
+| CLI, standby spec with `traffic: cloudflare` | Created the load balancer token; it read the zones and the monitors. It was not used with a real load balancer: Load Balancing is paid and not activated. |
+| MCP: `cloudflare_setup_plan` and `cloudflare_setup_apply`, with the bucket already existing | It used it as is; an invented id was rejected; `check` passed the token and the key. |
+| Repeating the plan with everything created | "Nothing": it does not create another. |
 
-Lo que encontró: `check` daba por inválido un token **de cuenta** (como los que crea esto), porque solo lo verificaba en `/user/tokens/verify`. Ahora prueba también en la cuenta. Al terminar se borraron los 5 tokens y el bucket de la prueba.
+What it found: `check` took an **account** token (like those this creates) as invalid, because it only verified it at `/user/tokens/verify`. Now it also tests it on the account. At the end the 5 tokens and the test bucket were deleted.
 
-Sin probar: guardar en Infisical en vez del archivo cifrado (los tests lo cubren con un CLI falso), y que la llave escriba (`check` solo lee; el permiso es el de lectura y escritura de R2).
+Not tested: saving in Infisical instead of the encrypted file (the tests cover it with a fake CLI), and that the key writes (`check` only reads; the permission is R2's read and write).
 
-### Que stardust cree la llave de Spaces
+### Let stardust create the Spaces key
 
-Si las copias van a DigitalOcean Spaces en vez de R2, stardust crea el bucket y su llave con **un token de DigitalOcean** de instalación: `STARDUST_DO_SPACES_SETUP_TOKEN`. Se crea en <https://cloud.digitalocean.com/account/api/tokens> con "Custom Scopes" y solo:
+If the backups go to DigitalOcean Spaces instead of R2, stardust creates the bucket and its key with a setup **DigitalOcean token**: `STARDUST_DO_SPACES_SETUP_TOKEN`. It is created at <https://cloud.digitalocean.com/account/api/tokens> with "Custom Scopes" and only:
 
-| Permiso | Para qué |
+| Permission | What for |
 |---|---|
-| `spaces: read, update` | El servicio de Spaces de la cuenta |
-| `spaces_key: create, read, update, delete, create credentials` | Crear la llave del bucket (y la temporaria que crea el bucket), y borrar la temporaria. `create credentials` es lo que devuelve el secreto de una llave nueva |
+| `spaces: read, update` | The account's Spaces service |
+| `spaces_key: create, read, update, delete, create credentials` | Create the bucket's key (and the temporary one that creates the bucket), and delete the temporary one. `create credentials` is what returns the secret of a new key |
 
-Luego `spaces_setup_plan` (CLI: `spaces-setup stardust.yaml`) dice qué crearía, y `spaces_setup_apply` (`--yes`) lo crea, solo si el spec tiene bases de datos y `STARDUST_BACKUP_ACCESS_KEY` no está puesta:
+Then `spaces_setup_plan` (CLI: `spaces-setup stardust.yaml`) says what it would create, and `spaces_setup_apply` (`--yes`) creates it, only if the spec has databases and `STARDUST_BACKUP_ACCESS_KEY` is not set:
 
-- El bucket, en la región de `STARDUST_BACKUP_ENDPOINT` si es de Spaces; si no está puesto, en la del clúster si Spaces la tiene (`nyc3`, `sfo2`, `sfo3`, `ams3`, `sgp1`, `fra1`, `syd1`, `blr1`, `lon1`, `tor1`, `atl1`), y si no, en `nyc3`. Si `STARDUST_BACKUP_ENDPOINT` apunta a otro almacenamiento, no hace nada.
-- Su nombre es `STARDUST_BACKUP_BUCKET` o, si no está, `<clúster>-backups-<6 letras al azar>`: los nombres de Spaces son de todas las cuentas a la vez. El nombre elegido se guarda en `.stardust/<clúster>/spaces-bucket`, así repetir el plan usa el mismo. Un bucket que ya es de la cuenta se usa tal cual; uno de otra cuenta da error.
-- La API de DigitalOcean no crea buckets, y no deja crear una llave limitada a un bucket que todavía no existe (responde `invalid grant`). Por eso crea una llave **temporaria con acceso total**, crea el bucket con ella por S3, y la borra siempre, también si algo falla.
-- La llave `stardust-<clúster>-backups`, con lectura y escritura solo en ese bucket. Antes de terminar comprueba que lee el bucket.
-- `STARDUST_BACKUP_PASSWORD`, aleatoria, si no está.
+- The bucket, in the region of `STARDUST_BACKUP_ENDPOINT` if it is a Spaces one; if it is not set, in the cluster's if Spaces has it (`nyc3`, `sfo2`, `sfo3`, `ams3`, `sgp1`, `fra1`, `syd1`, `blr1`, `lon1`, `tor1`, `atl1`), and if not, in `nyc3`. If `STARDUST_BACKUP_ENDPOINT` points to other storage, it does nothing.
+- Its name is `STARDUST_BACKUP_BUCKET` or, if it is not set, `<cluster>-backups-<6 random letters>`: Spaces names are shared by all accounts at once. The chosen name is saved in `.stardust/<cluster>/spaces-bucket`, so repeating the plan uses the same one. A bucket that already belongs to the account is used as is; one from another account gives an error.
+- DigitalOcean's API does not create buckets, and does not let you create a key limited to a bucket that does not exist yet (it answers `invalid grant`). So it creates a **temporary key with full access**, creates the bucket with it over S3, and always deletes it, also if something fails.
+- The key `stardust-<cluster>-backups`, with read and write only on that bucket. Before finishing it checks that it reads the bucket.
+- `STARDUST_BACKUP_PASSWORD`, random, if it is not set.
 
-Los guarda como `cloudflare_setup`: cifrados, o en Infisical si la carpeta está enlazada. Spaces cuesta 5 USD al mes por cuenta (250 GiB y 1 TiB de tráfico incluidos); si la cuenta ya tiene buckets, no cambia. Con todo creado, borre el token de instalación: crea llaves con acceso a todos los buckets de la cuenta.
+It saves them like `cloudflare_setup`: encrypted, or in Infisical if the folder is linked. Spaces costs 5 USD a month per account (250 GiB and 1 TiB of traffic included); if the account already has buckets, it does not change. With everything created, delete the setup token: it creates keys with access to all the account's buckets.
 
-#### Probado el 7 de diciembre de 2026 (Spaces)
+#### Tested on December 7, 2026 (Spaces)
 
-Con un token de instalación con solo esos dos permisos, en la cuenta de DigitalOcean de las pruebas, que ya tenía otros buckets:
+With a setup token with only those two permissions, in the test DigitalOcean account, which already had other buckets:
 
-| Qué | Resultado |
+| What | Result |
 |---|---|
-| A mano, antes de escribir el código | Una llave limitada a un bucket que no existe: `403 invalid grant`. La llave temporaria creó el bucket por S3 (firmando con `us-east-1`) y la limitada se creó después. Las llaves nuevas tardan unos 5 s en funcionar. |
-| CLI, spec en `fra1` con PostgreSQL | Creó el bucket `sptest-backups-…` en `fra1`, la llave y la contraseña en 12,8 s; borró la temporaria. |
-| La llave creada | Leyó su bucket, escribió y borró un archivo en él; el bucket `canine` de la misma cuenta le respondió `AccessDenied`. `check` la dio por buena. |
-| Repetir el plan | "Nothing": la llave ya está puesta. |
-| MCP: `spaces_setup_plan` y `spaces_setup_apply`, spec en `nyc1` (sin Spaces) | Eligió `nyc3`; un id inventado fue rechazado; con el id del plan creó todo en unos 10 s. |
+| By hand, before writing the code | A key limited to a bucket that does not exist: `403 invalid grant`. The temporary key created the bucket over S3 (signing with `us-east-1`) and the limited one was created afterwards. New keys take about 5 s to work. |
+| CLI, spec in `fra1` with PostgreSQL | Created the bucket `sptest-backups-…` in `fra1`, the key and the password in 12.8 s; it deleted the temporary one. |
+| The created key | It read its bucket, wrote and deleted a file in it; the `canine` bucket of the same account answered `AccessDenied`. `check` passed it. |
+| Repeating the plan | "Nothing": the key is already set. |
+| MCP: `spaces_setup_plan` and `spaces_setup_apply`, spec in `nyc1` (without Spaces) | It chose `nyc3`; an invented id was rejected; with the plan's id it created everything in about 10 s. |
 
-Al terminar se borraron los 2 buckets y las 2 llaves; en la cuenta no quedó ninguna llave ni bucket de la prueba.
+At the end the 2 buckets and the 2 keys were deleted; no key or bucket of the test was left in the account.
 
-**En un clúster real, el mismo día.** Clúster `sppg` en `nyc3` (1 nodo de control `small`, 2 nodos `web` `medium`, PostgreSQL `tienda` de 2 instancias y 2 GiB), con las variables de las copias **solo** de `spaces-setup` (las del `.env` de pruebas quitadas):
+**On a real cluster, the same day.** Cluster `sppg` in `nyc3` (1 `small` control node, 2 `medium` `web` nodes, PostgreSQL `tienda` with 2 instances and 2 GiB), with the backup variables **only** from `spaces-setup` (those of the test `.env` removed):
 
-| Qué | Resultado |
+| What | Result |
 |---|---|
-| `spaces-setup --yes` | Bucket `sppg-backups-…` en `nyc3`, llave y contraseña |
-| `apply`, luego `platform --yes` | Clúster en 8 min 25 s; PostgreSQL con su primera copia completa en el bucket, en 3 min 38 s |
-| 2 000 filas, `postgres-backup` | Copia guardada con la llave limitada al bucket |
-| `postgres-restore --name copia --from tienda` | 1 min 42 s; las 2 000 filas con la misma suma de comprobación, y acepta escrituras |
-| El bucket después | 20 archivos de las dos bases, bajo `postgres/sppg/` |
-| `destroy --delete-volumes` | 14 recursos y 4 discos en 38 s; nada quedó en DigitalOcean. Se vació y borró el bucket y su llave |
+| `spaces-setup --yes` | Bucket `sppg-backups-…` in `nyc3`, key and password |
+| `apply`, then `platform --yes` | Cluster in 8 min 25 s; PostgreSQL with its first full backup in the bucket, in 3 min 38 s |
+| 2,000 rows, `postgres-backup` | Backup saved with the key limited to the bucket |
+| `postgres-restore --name copia --from tienda` | 1 min 42 s; the 2,000 rows with the same checksum, and it accepts writes |
+| The bucket afterwards | 20 files from the two databases, under `postgres/sppg/` |
+| `destroy --delete-volumes` | 14 resources and 4 disks in 38 s; nothing was left in DigitalOcean. The bucket and its key were emptied and deleted |
 
-Así, la llave de lectura y escritura de un solo bucket le basta al plugin de copias de PostgreSQL: no necesita listar los buckets de la cuenta. El primer `apply` no instaló la plataforma por un error del `kubectl` de la prueba (le faltaba una variable al programa que reintenta), no de stardust.
+So the read-and-write key of a single bucket is enough for the PostgreSQL backup plugin: it does not need to list the account's buckets. The first `apply` did not install the platform because of an error in the test's `kubectl` (a variable was missing for the program that retries), not in stardust.
 
-Sin probar: las copias de MySQL en un bucket creado así; guardar en Infisical; y si sobra alguno de los permisos (no se midió quitándolos uno a uno, y no se anotó qué scopes agregó el panel por su cuenta).
+Not tested: MySQL backups in a bucket created this way; saving in Infisical; and whether any of the permissions is extra (it was not measured by removing them one by one, and which scopes the panel added on its own was not noted).
 
-## Testigo
+## Witness
 
-El testigo tiene su propio spec y su propio token, aparte del de los clústeres.
+The witness has its own spec and its own token, apart from the clusters'.
 
-| Proveedor | Permisos |
+| Provider | Permissions |
 |---|---|
-| DigitalOcean | `droplet: create, read, update, delete`, `reserved_ip: create, read, update, delete`, `firewall: create, read, update, delete`, `actions: read`, `regions: read`, `sizes: read`, `image: read`, `vpc: read`. El token de los clústeres no tiene `reserved_ip`. Con `telemetry`, además `block_storage: create, read, update, delete` y `block_storage_action: create, read`, para el volumen de las métricas. |
-| Hetzner | `Read & Write`, en un proyecto solo para el testigo. Hetzner no admite telemetría en el testigo (ver [telemetria.md](telemetria.md)). |
-| Vultr | `instances`, `reserved IPs`, `firewall groups`. Con `telemetry`, además `block storage`, para el volumen de las métricas (sin medir en una prueba real todavía). |
-| Google Cloud | Una cuenta de servicio con `roles/compute.instanceAdmin.v1` (la máquina y sus discos, el de las métricas incluido), `roles/compute.networkAdmin` (la red propia del testigo, su subred y su dirección fija) y `roles/compute.securityAdmin` (las reglas de firewall, que `networkAdmin` no puede crear); su llave JSON va en `GOOGLE_CREDENTIALS` y el id del proyecto en `GOOGLE_PROJECT`. Esos roles alcanzan todas las redes y máquinas del proyecto: cree un proyecto solo para el testigo. `gcp_setup` todavía no toma el spec de un testigo, así que la cuenta se crea a mano (como en [google-cloud.md](google-cloud.md), con estos roles). Sin medir en una prueba real todavía. |
+| DigitalOcean | `droplet: create, read, update, delete`, `reserved_ip: create, read, update, delete`, `firewall: create, read, update, delete`, `actions: read`, `regions: read`, `sizes: read`, `image: read`, `vpc: read`. The clusters' token does not have `reserved_ip`. With `telemetry`, also `block_storage: create, read, update, delete` and `block_storage_action: create, read`, for the metrics volume. |
+| Hetzner | `Read & Write`, in a project only for the witness. Hetzner does not support telemetry on the witness (see [telemetry.md](telemetry.md)). |
+| Vultr | `instances`, `reserved IPs`, `firewall groups`. With `telemetry`, also `block storage`, for the metrics volume (not yet measured in a real test). |
+| Google Cloud | A service account with `roles/compute.instanceAdmin.v1` (the machine and its disks, the metrics one included), `roles/compute.networkAdmin` (the witness's own network, its subnet and its fixed address) and `roles/compute.securityAdmin` (the firewall rules, which `networkAdmin` cannot create); its JSON key goes in `GOOGLE_CREDENTIALS` and the project id in `GOOGLE_PROJECT`. Those roles reach all the networks and machines of the project: create a project only for the witness. `gcp_setup` does not take a witness spec yet, so the account is created by hand (as in [google-cloud.md](google-cloud.md), with these roles). Not yet measured in a real test. |
 
-Además pide `STARDUST_BACKUP_PASSWORD` (la misma de los clústeres: con ella reportan al testigo) y los canales de las alertas: `STARDUST_SMTP_URL` (credenciales SMTP que solo puedan enviar desde `STARDUST_MONITOR_FROM`), `STARDUST_MONITOR_FROM` y `STARDUST_MONITOR_TO`, y/o `STARDUST_NTFY_URL`.
+It also asks for `STARDUST_BACKUP_PASSWORD` (the same as the clusters': they report to the witness with it) and the alert channels: `STARDUST_SMTP_URL` (SMTP credentials that can only send from `STARDUST_MONITOR_FROM`), `STARDUST_MONITOR_FROM` and `STARDUST_MONITOR_TO`, and/or `STARDUST_NTFY_URL`.
 
-## Qué se probó de verdad
+## What was really tested
 
-| Token | Estado |
+| Token | Status |
 |---|---|
-| DigitalOcean, despliegue | **Probado** el 2026-12-06 (clúster `tokens-do`: 1 nodo de control, grupo `web` de 1 a 2, `sshKeys`, volúmenes): `apply` y `destroy` funcionaron con exactamente la lista de arriba sin `load_balancer`. Con balanceador, también el 2026-12-06 (clúster `lbtok-do`: grupo `web` de 1 a 2 detrás de un balanceador): `apply` y `destroy` funcionaron con la lista completa, incluido `load_balancer: create, read, update, delete`. |
-| DigitalOcean, autoscaler | **Probado** el 2026-12-06: con la lista de arriba sin `load_balancer`, creó `tokens-do-web-2` cuando hubo un pod pendiente y la borró (también en DigitalOcean) al quitar la carga. La primera versión, sin `tag: create` ni `firewall: update`, no pudo crecer: `You are missing the required permission tag:create`, y el plan del agente cambiaba el firewall `peers`. Con balanceador (clúster `lbtok-do`), la lista completa con `load_balancer: read, update`: creó `lbtok-do-web-2` en 93 s y la agregó al balanceador; al quitar la carga la sacó del balanceador y la borró. |
-| DigitalOcean, volúmenes | **Probado** (ver `volumenes.md`, y de nuevo el 2026-12-06): un disco se creó, se conectó y guardó datos. No se comprobó si sobra algún scope. |
-| Testigo en DigitalOcean | Creado con un token que tenía esos permisos y más; no se probó con un token limitado a la lista. Con telemetría, **probado** el 2026-12-07 con un token limitado exactamente a esta lista, `block_storage` incluido: creó y borró el testigo con su volumen (ver [telemetria.md](telemetria.md#por-el-mcp-con-un-token-limitado)). |
-| Testigo en Vultr con telemetría | Sin probar: `block storage` se agregó al usuario del testigo sin crear todavía un testigo con volumen. |
-| Testigo en Google Cloud | Sin probar, con o sin telemetría: los tres roles salen de la documentación de Google, no de una prueba con una cuenta limitada a ellos. |
-| Cloudflare, balanceador | Creado por `cloudflare_setup` el 2026-12-07 y verificado leyendo; sin usar en un balanceador real. |
-| Vultr, despliegue | **Probado con exactamente la lista** el 2026-12-07, con el usuario que crea `vultr_setup` (sin balanceador): `apply` y `destroy`. Antes, ([vultr.md](vultr.md#probado)) con la llave de un usuario limitado a instancias, ISOs, firewall, discos, balanceadores y direcciones reservadas: `apply` y `destroy` funcionaron. Es más que la lista de arriba (el spec no usaba balanceador ni direcciones reservadas); no se probó con exactamente la lista. Ese usuario no puede leer la cuenta, las llaves SSH ni las VPC, y no hizo falta. |
-| Vultr, volúmenes | **Probado** el 2026-12-07: crear, conectar, mover, ampliar y borrar discos funcionó con otra llave del mismo usuario del despliegue, una vez añadido `VFS: list, read` a su política. El mismo día, con el usuario aparte que crea `vultr_setup`, limitado a exactamente `block storage`, `instances` y VFS: crear, conectar y borrar un disco funcionó. |
-| Vultr, autoscaler | Creada por `vultr_setup` el 2026-12-07 con solo `instances`, y leyó las instancias; sin probar en un clúster que crezca. |
-| Google Cloud, despliegue | **Probado con exactamente la lista** el 2026-12-07 (clúster `gt1`, con balanceadores): `apply` y `destroy`. |
-| Google Cloud, volúmenes | **Probado** el 2026-12-07 (clúster `gt2`): con exactamente esos dos roles, crear, conectar, mover, ampliar y borrar discos, y PostgreSQL sobre ellos. |
-| Google Cloud, autoscaler | **Probado** el 2026-12-07 (clúster `gt1`): creó y borró un nodo. Con solo `instanceAdmin.v1` y `viewer` no pudo crecer: le faltaban `compute.addresses.create` y `compute.firewalls.update`. |
-| Hetzner | Sin probar con tokens limitados. |
-| Registro, monitor de Cloudflare | Probados con tokens que tenían solo esos permisos (ver `apps.md`, `monitor.md`). |
-| Backups | Probados con una llave de Cloudflare R2 (ver `postgresql.md`). La que crea `cloudflare_setup` está limitada a su bucket: probado el 2026-12-07, otro bucket le respondió `AccessDenied`. La de Spaces que crea `spaces_setup`, igual: leyó y escribió en su bucket, y otro le respondió `AccessDenied` (2026-12-07). |
+| DigitalOcean, deploy | **Tested** on 2026-12-06 (cluster `tokens-do`: 1 control node, `web` group of 1 to 2, `sshKeys`, volumes): `apply` and `destroy` worked with exactly the list above without `load_balancer`. With a load balancer, also on 2026-12-06 (cluster `lbtok-do`: `web` group of 1 to 2 behind a load balancer): `apply` and `destroy` worked with the full list, including `load_balancer: create, read, update, delete`. |
+| DigitalOcean, autoscaler | **Tested** on 2026-12-06: with the list above without `load_balancer`, it created `tokens-do-web-2` when a pod was pending and deleted it (also in DigitalOcean) when the load was removed. The first version, without `tag: create` or `firewall: update`, could not grow: `You are missing the required permission tag:create`, and the agent's plan changed the `peers` firewall. With a load balancer (cluster `lbtok-do`), the full list with `load_balancer: read, update`: it created `lbtok-do-web-2` in 93 s and added it to the load balancer; when the load was removed it took it out of the load balancer and deleted it. |
+| DigitalOcean, volumes | **Tested** (see `volumes.md`, and again on 2026-12-06): a disk was created, attached and kept data. It was not checked whether any scope is extra. |
+| Witness on DigitalOcean | Created with a token that had those permissions and more; not tested with a token limited to the list. With telemetry, **tested** on 2026-12-07 with a token limited exactly to this list, `block_storage` included: it created and deleted the witness with its volume (see [telemetry.md](telemetry.md#through-the-mcp-with-a-limited-token)). |
+| Witness on Vultr with telemetry | Not tested: `block storage` was added to the witness user without yet creating a witness with a volume. |
+| Witness on Google Cloud | Not tested, with or without telemetry: the three roles come from Google's documentation, not from a test with an account limited to them. |
+| Cloudflare, load balancer | Created by `cloudflare_setup` on 2026-12-07 and verified by reading; not used on a real load balancer. |
+| Vultr, deploy | **Tested with exactly the list** on 2026-12-07, with the user that `vultr_setup` creates (without a load balancer): `apply` and `destroy`. Before, ([vultr.md](vultr.md#tested)) with the key of a user limited to instances, ISOs, firewall, disks, load balancers and reserved addresses: `apply` and `destroy` worked. It is more than the list above (the spec used neither a load balancer nor reserved addresses); it was not tested with exactly the list. That user cannot read the account, the SSH keys or the VPCs, and it did not need to. |
+| Vultr, volumes | **Tested** on 2026-12-07: creating, attaching, moving, growing and deleting disks worked with another key of the same deploy user, once `VFS: list, read` was added to its policy. The same day, with the separate user that `vultr_setup` creates, limited to exactly `block storage`, `instances` and VFS: creating, attaching and deleting a disk worked. |
+| Vultr, autoscaler | Created by `vultr_setup` on 2026-12-07 with only `instances`, and it read the instances; not tested on a cluster that grows. |
+| Google Cloud, deploy | **Tested with exactly the list** on 2026-12-07 (cluster `gt1`, with load balancers): `apply` and `destroy`. |
+| Google Cloud, volumes | **Tested** on 2026-12-07 (cluster `gt2`): with exactly those two roles, creating, attaching, moving, growing and deleting disks, and PostgreSQL on top of them. |
+| Google Cloud, autoscaler | **Tested** on 2026-12-07 (cluster `gt1`): it created and deleted a node. With only `instanceAdmin.v1` and `viewer` it could not grow: it lacked `compute.addresses.create` and `compute.firewalls.update`. |
+| Hetzner | Not tested with limited tokens. |
+| Registry, Cloudflare monitor | Tested with tokens that had only those permissions (see `apps.md`, `monitor.md`). |
+| Backups | Tested with a Cloudflare R2 key (see `postgresql.md`). The one `cloudflare_setup` creates is limited to its bucket: tested on 2026-12-07, another bucket answered `AccessDenied`. The Spaces one that `spaces_setup` creates, the same: it read and wrote in its bucket, and another answered `AccessDenied` (2026-12-07). |

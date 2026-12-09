@@ -5,7 +5,7 @@ import { PASSWORD_ENV, readSecretsFile } from "./secrets.js";
 
 /**
  * The page where the person pastes the tokens of a cluster, so they never pass
- * through the chat (docs/flujo-usuario.md). How it listens: local-page.ts.
+ * through the chat (docs/user-flow.md). How it listens: local-page.ts.
  */
 
 type Env = Record<string, string | undefined>;

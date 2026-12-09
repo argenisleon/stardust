@@ -12,7 +12,7 @@ import { WITNESS_ENV, type Witness } from "./witness/spec.js";
 /**
  * The credentials a spec needs to be deployed, and what each one must be
  * allowed to do. Shown before any is asked for, so the person creates each
- * token with only those permissions (docs/flujo-usuario.md).
+ * token with only those permissions (docs/user-flow.md).
  */
 export interface Requirement {
   /** The variable stardust reads it from. */
@@ -298,7 +298,7 @@ const digitalOceanStorageCredential = (): Requirement => ({
   purpose: "Lets the cluster create, attach and delete its disks (volumes).",
   kept: "cluster",
   secret: true,
-  // Measured in the DigitalOcean test of docs/volumenes.md.
+  // Measured in the DigitalOcean test of docs/volumes.md.
   permissions: [
     "block_storage: create, read, delete",
     "block_storage_action: create, read",

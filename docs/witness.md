@@ -1,74 +1,74 @@
-# Testigo
+# Witness
 
-> **[Probado en DigitalOcean](#prueba) el 6 de diciembre de 2026**, con el testigo en San Francisco y un clúster en Nueva York: aviso de prueba, «no responde» y «resuelto» por ntfy, y reemplazo de la máquina sin tocar el clúster. Sin probar en una nube: Hetzner, Vultr, Google Cloud (nuevo, solo con pruebas automáticas y `tofu validate`) y el correo por SMTP (probado solo con pruebas automáticas). Los avisos de réplica sin sincronía se probaron el 7 de diciembre con MySQL entre DigitalOcean y Vultr ([standby.md](standby.md#con-mysql-y-los-avisos-del-testigo)).
+> **[Tested on DigitalOcean](#test) on December 6, 2026**, with the witness in San Francisco and a cluster in New York: test alert, "not responding" and "resolved" through ntfy, and replacing the machine without touching the cluster. Not tested on a cloud: Hetzner, Vultr, Google Cloud (new, only with automated tests and `tofu validate`) and email over SMTP (tested only with automated tests). The alerts for a replica that is not in sync were tested on December 7 with MySQL between DigitalOcean and Vultr ([standby.md](standby.md#with-mysql-and-the-witnesss-alerts)).
 
-El [monitor](monitor.md) puede vivir en Cloudflare o en un **testigo**: una máquina pequeña en un proveedor distinto al de los clústeres, que también es software abierto de punta a punta. Los clústeres le informan cada minuto y él envía los avisos. Las reglas son las mismas que en Cloudflare (un aviso por incidente, otro cuando termina, «no responde» a los 3 minutos sin señal).
+The [monitor](monitor.md) can live in Cloudflare or in a **witness**: a small machine on a provider different from the clusters', which is also open-source software from end to end. The clusters report to it every minute and it sends the alerts. The rules are the same as in Cloudflare (one alert per incident, another when it ends, "not responding" after 3 minutes without a signal).
 
-¿Por qué en un tercer proveedor? Si cada clúster vigilara al otro, no habría forma de distinguir un clúster caído de un corte de red entre ambos, y si cayeran los dos nadie avisaría. El testigo los ve desde fuera.
+Why on a third provider? If each cluster watched the other, there would be no way to tell a down cluster from a network cut between them, and if both went down nobody would alert. The witness sees them from outside.
 
-## Cómo funciona
+## How it works
 
-- **Una máquina**: la más pequeña del proveedor, con Debian 13, que solo acepta conexiones en el puerto 443. No tiene SSH abierto.
-- **Una dirección fija**: la IP reservada del proveedor. Si la máquina se reemplaza (al cambiar el servidor o sus ajustes), la dirección se mantiene y los clústeres no necesitan cambios.
-- **Un certificado propio**: lo genera OpenTofu para esa dirección, con 10 años de validez. Cada clúster recibe ese certificado y solo confía en él. No hace falta dominio ni autoridad externa.
-- **El servidor**: un archivo para [Bun](https://bun.sh) (versión fija, comprobada contra su suma publicada) que guarda los informes en SQLite. Corre como un usuario creado por systemd para él, que solo puede escribir en su carpeta.
-- **Actualizaciones de seguridad** de Debian automáticas (unattended-upgrades).
+- **One machine**: the smallest one of the provider, with Debian 13, that only accepts connections on port 443. It has no SSH open.
+- **A fixed address**: the provider's reserved IP. If the machine is replaced (when the server or its settings change), the address stays and the clusters need no changes.
+- **Its own certificate**: OpenTofu generates it for that address, valid for 10 years. Each cluster receives that certificate and trusts only it. No domain or external authority is needed.
+- **The server**: a file for [Bun](https://bun.sh) (a fixed version, checked against its published checksum) that stores the reports in SQLite. It runs as a user systemd creates for it, which can only write to its folder.
+- **Automatic security updates** from Debian (unattended-upgrades).
 
-| Proveedor | Máquina | Dirección fija | Total aprox. por mes |
+| Provider | Machine | Fixed address | Approx. total per month |
 |---|---|---|---|
-| Hetzner | cx23 | IPv4 primaria, 0,50 € | 6,49 € |
-| Vultr | vc2-1c-1gb, 5 USD | IP reservada, 3 USD | 8 USD |
-| DigitalOcean | s-1vcpu-1gb, 6 USD | IP reservada, gratis mientras está asignada | 6 USD |
-| Google Cloud | e2-small, 12,23 USD en us-central1 (más un disco de arranque de 10 GiB, 1 USD) | IPv4 estática en uso, 3,65 USD | 16,88 USD |
+| Hetzner | cx23 | Primary IPv4, 0.50 € | 6.49 € |
+| Vultr | vc2-1c-1gb, 5 USD | Reserved IP, 3 USD | 8 USD |
+| DigitalOcean | s-1vcpu-1gb, 6 USD | Reserved IP, free while assigned | 6 USD |
+| Google Cloud | e2-small, 12.23 USD in us-central1 (plus a 10 GiB boot disk, 1 USD) | Static IPv4 in use, 3.65 USD | 16.88 USD |
 
-Con [telemetría](telemetria.md) la máquina es más grande y lleva un volumen: ver los precios allí. La telemetría está en DigitalOcean, Vultr y Google Cloud; en Hetzner no, porque sus máquinas aceptan como mucho 32 KiB de datos de arranque y el testigo con telemetría necesita unos 54 KiB.
+With [telemetry](telemetry.md) the machine is bigger and has a volume: see the prices there. Telemetry is on DigitalOcean, Vultr and Google Cloud; not on Hetzner yet, where stardust does not make its volume.
 
-**Dónde ponerlo:** en un proveedor que no use ninguno de los clústeres que vigila, y eso vale también para el testigo de métricas. Si comparte nube con el clúster principal, una caída de esa nube se lleva a la vez el clúster, sus métricas y los avisos.
+**Where to put it:** on a provider that none of the clusters it watches use, and that goes for the metrics witness too. If it shares a cloud with the primary cluster, an outage of that cloud takes down the cluster, its metrics and the alerts at the same time.
 
-### En Google Cloud
+### On Google Cloud
 
-El testigo de Google Cloud (`provider: gcp`) tiene su propia red y subred (`stardust-witness-<nombre>`), así que no comparte nada con los clústeres del proyecto ni le llegan las reglas de la red `default` (que abren SSH a todo el mundo). La red deja entrar solo lo que permiten sus reglas (443, y 53 con `dns`) y salir todo. La máquina no lleva cuenta de servicio: no llama a ninguna API de Google.
+The Google Cloud witness (`provider: gcp`) has its own network and subnet (`stardust-witness-<name>`), so it shares nothing with the project's clusters and the rules of the `default` network (which open SSH to everyone) do not reach it. The network lets in only what its rules allow (443, and 53 with `dns`) and lets everything out. The machine has no service account: it calls no Google API.
 
-Las imágenes de Debian de Google Cloud no traen cloud-init: el agente de Google corre el script de arranque de los metadatos (`startup-script`). Por eso, en Google Cloud, stardust da el mismo arranque como script: escribe los mismos archivos, instala los mismos paquetes y corre los mismos comandos que el cloud-config de los otros proveedores, en una unidad de systemd propia (para que una actualización del agente no lo corte), y deja una marca al terminar para no repetirlo en cada reinicio. Cambiar el script reemplaza la máquina, como cambiar el user data en los otros proveedores. Los ajustes y la llave del certificado van en ese script, así que cualquiera con permiso para ver la máquina en el proyecto puede leerlos: un proyecto solo para el testigo lo evita.
+Google Cloud's Debian images do not ship cloud-init: the Google agent runs the startup script from the metadata (`startup-script`). So, on Google Cloud, stardust gives the same startup as a script: it writes the same files, installs the same packages and runs the same commands as the cloud-config of the other providers, in its own systemd unit (so an agent update does not cut it off), and leaves a marker when it finishes so it does not repeat on every reboot. Changing the script replaces the machine, like changing the user data on the other providers. The settings and the certificate key go in that script, so anyone with permission to see the machine in the project can read them: a project just for the witness avoids that.
 
-Región: una de las del catálogo (`us-central1`, `us-east1`, `europe-west1`, `europe-west3`, `southamerica-east1`); la zona es la primera de la región, como en los clústeres. Credenciales: `GOOGLE_CREDENTIALS` (la llave JSON de una cuenta de servicio con los roles que da `requirements`) y `GOOGLE_PROJECT`. `gcp_setup` todavía no toma el spec de un testigo: la cuenta se crea a mano ([tokens.md](tokens.md#testigo)), y la API de Compute Engine debe estar activada en el proyecto.
+Region: one from the catalog (`us-central1`, `us-east1`, `europe-west1`, `europe-west3`, `southamerica-east1`); the zone is the first one of the region, as with the clusters. Credentials: `GOOGLE_CREDENTIALS` (the JSON key of a service account with the roles `requirements` gives) and `GOOGLE_PROJECT`. `gcp_setup` does not take a witness spec yet: the account is created by hand ([tokens.md](tokens.md#witness)), and the Compute Engine API must be enabled in the project.
 
-## Avisos
+## Alerts
 
-Por correo, por [ntfy](https://ntfy.sh) (notificaciones al celular) o por los dos. Si uno falla, basta con que el otro llegue. Si no llega ninguno, el testigo lo vuelve a intentar cada minuto.
+By email, by [ntfy](https://ntfy.sh) (phone notifications) or by both. If one fails, it is enough that the other arrives. If neither arrives, the witness tries again every minute.
 
-| Variable | Para qué |
+| Variable | What for |
 |---|---|
-| `STARDUST_BACKUP_PASSWORD` | La clave con que informan los clústeres, la misma que ya tienen. Obligatoria. |
-| `STARDUST_SMTP_URL` | Correo: `smtps://usuario:contraseña@host:465` (SMTP con TLS; usuario y contraseña codificados para URL). Por ejemplo, las credenciales SMTP de Amazon SES. |
-| `STARDUST_MONITOR_FROM`, `STARDUST_MONITOR_TO` | Remitente y destinatario del correo. |
-| `STARDUST_NTFY_URL` | ntfy: la dirección de un tema, como `https://ntfy.sh/un-nombre-dificil-de-adivinar`. En ntfy.sh cualquiera que conozca el nombre puede leer el tema. |
+| `STARDUST_BACKUP_PASSWORD` | The key the clusters report with, the same one they already have. Required. |
+| `STARDUST_SMTP_URL` | Email: `smtps://usuario:contraseña@host:465` (SMTP with TLS; user and password URL-encoded). For example, the SMTP credentials of Amazon SES. |
+| `STARDUST_MONITOR_FROM`, `STARDUST_MONITOR_TO` | Sender and recipient of the email. |
+| `STARDUST_NTFY_URL` | ntfy: the address of a topic, like `https://ntfy.sh/un-nombre-dificil-de-adivinar`. On ntfy.sh anyone who knows the name can read the topic. |
 
-El token del proveedor del testigo necesita, en DigitalOcean, el permiso `reserved_ip`, que el de los clústeres no tiene. Estos valores se leen al hacer el plan y viajan a la máquina sin escribirse en `main.tf.json`. Sí quedan en el plan y en el estado de OpenTofu (`.stardust/witness-<nombre>/`), igual que los secretos de los clústeres.
+The witness provider's token needs, on DigitalOcean, the `reserved_ip` permission, which the clusters' token does not have. These values are read when planning and travel to the machine without being written to `main.tf.json`. They do stay in the plan and in the OpenTofu state (`.stardust/witness-<name>/`), like the clusters' secrets.
 
-## Uso
+## Usage
 
-Un archivo para el testigo, junto a los specs de los clústeres:
+A file for the witness, next to the cluster specs:
 
 ```yaml
 # testigo.yaml
 witness:
   name: testigo
-  provider: hetzner     # hetzner, vultr, digitalocean o gcp; distinto al de los clústeres
+  provider: hetzner     # hetzner, vultr, digitalocean or gcp; different from the clusters'
   region: fsn1
 ```
 
 ```sh
-stardust requirements testigo.yaml                 # qué credenciales necesita, con qué permisos
-stardust check testigo.yaml                        # las prueba solo leyendo, sin crear nada
-stardust witness testigo.yaml                      # plan: qué crea y cuánto cuesta
-stardust witness testigo.yaml --plan-id <id>       # lo crea y espera a que responda (unos 3-5 minutos)
-stardust witness testigo.yaml --test               # envía un aviso de prueba por cada canal
+stardust requirements testigo.yaml                 # which credentials it needs, with which permissions
+stardust check testigo.yaml                        # tests them by only reading, creating nothing
+stardust witness testigo.yaml                      # plan: what it creates and how much it costs
+stardust witness testigo.yaml --plan-id <id>       # creates it and waits for it to respond (about 3-5 minutes)
+stardust witness testigo.yaml --test               # sends a test alert on each channel
 ```
 
-En Vultr, `stardust vultr-setup testigo.yaml` crea el usuario y la llave del testigo, con solo sus permisos, en vez de hacerlo a mano en el panel. Para eso el spec lleva `adminCidrs: ["<su dirección>/32"]`: un usuario nuevo de Vultr no permite ninguna dirección ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)).
+On Vultr, `stardust vultr-setup testigo.yaml` creates the witness's user and key, with only its permissions, instead of doing it by hand in the panel. For that the spec carries `adminCidrs: ["<your address>/32"]`: a new Vultr user allows no address ([tokens.md](tokens.md#let-stardust-create-the-vultr-users)).
 
-Y en el spec de cada clúster:
+And in each cluster's spec:
 
 ```yaml
 monitor: { witness: testigo.yaml }
@@ -79,24 +79,24 @@ stardust monitor a.yaml --yes
 stardust monitor b.yaml --yes
 ```
 
-Para cambiar los ajustes (otro correo, añadir ntfy), se repiten el plan y el `--plan-id`: la máquina se reemplaza y durante unos 3 minutos nadie vigila. Los clústeres siguen informando a la misma dirección.
+To change the settings (another email, add ntfy), repeat the plan and the `--plan-id`: the machine is replaced and for about 3 minutes nobody is watching. The clusters keep reporting to the same address.
 
-Para dejar de vigilar un clúster: `stardust monitor a.yaml --remove --yes`. Para borrar el testigo: `stardust witness testigo.yaml --remove --yes`. No deja nada en la cuenta: en DigitalOcean la máquina no lleva etiquetas, que sobrevivirían al testigo. Hasta el 2026-12-06 llevaba `stardust-witness`; si queda vacía en la cuenta, se puede borrar a mano. En un testigo creado antes, el siguiente plan quita la etiqueta; el proveedor de DigitalOcean la cambia sin recrear la máquina, pero revise que el plan diga `update` y no `replace` (no se ha probado).
+To stop watching a cluster: `stardust monitor a.yaml --remove --yes`. To delete the witness: `stardust witness testigo.yaml --remove --yes`. It leaves nothing in the account: on DigitalOcean the machine carries no tags, which would outlive the witness. Until 2026-12-06 it carried `stardust-witness`; if it is left empty in the account, you can delete it by hand. On a witness created before, the next plan removes the tag; the DigitalOcean provider changes it without recreating the machine, but check that the plan says `update` and not `replace` (this has not been tested).
 
-## DNS en los testigos
+## DNS on the witnesses
 
-> **[Probado en DigitalOcean](#prueba-del-dns) el 6 de diciembre de 2026** con un testigo, y [con dos](#prueba-con-dos-testigos) el 7 de diciembre. Sin probar: Hetzner y Vultr.
+> **[Tested on DigitalOcean](#dns-test) on December 6, 2026** with one witness, and [with two](#test-with-two-witnesses) on December 7. Not tested: Hetzner and Vultr.
 
-La alternativa abierta al balanceador de Cloudflare de un [clúster suplente](standby.md): los testigos responden el DNS de los dominios de las apps.
+The open alternative to Cloudflare's load balancer for a [standby cluster](standby.md): the witnesses answer the DNS of the apps' domains.
 
-- **Cómo:** [PowerDNS](https://www.powerdns.com) en cada testigo, con un registro Lua por dominio. Da la IP del balanceador de A mientras A responde con 200 al `healthcheck` de la app por HTTPS, y la de B cuando no. Cada testigo revisa por su cuenta cada 5 segundos, y un clúster se da por caído tras 2 fallos seguidos.
-- **TTL de 30 segundos:** el cambio tarda eso más lo que guarden algunos resolvers. Los visitantes llegan directo a los clústeres, así que sus IP son públicas y no hay protección DDoS.
-- **Certificados:** B tiene que tener ya un certificado válido cuando recibe visitantes, y también para pasar la revisión por HTTPS. Por eso `apply` de B copia los certificados de los dominios desde A. cert-manager en B los da por buenos hasta su fecha de renovación, y cada `apply` los vuelve a copiar: conviene aplicar B una vez al mes (lo mismo que pide el certificado de PostgreSQL).
-- **Seguridad:** la zona solo cambia con una clave de administración que sale de `STARDUST_BACKUP_PASSWORD`, distinta de la de los clústeres. El servidor del testigo recibe los registros descritos (nombre, IP, ruta) y escribe él el Lua, después de validar cada valor. Nadie puede meter código en PowerDNS. Su API solo escucha dentro de la máquina.
+- **How:** [PowerDNS](https://www.powerdns.com) on each witness, with one Lua record per domain. It gives the IP of A's load balancer while A answers 200 to the app's `healthcheck` over HTTPS, and B's when it does not. Each witness checks on its own every 5 seconds, and a cluster is considered down after 2 failures in a row.
+- **TTL of 30 seconds:** the change takes that long plus whatever some resolvers keep. Visitors reach the clusters directly, so their IPs are public and there is no DDoS protection.
+- **Certificates:** B must already have a valid certificate when it receives visitors, and also to pass the HTTPS check. That is why B's `apply` copies the domains' certificates from A. cert-manager on B accepts them until their renewal date, and every `apply` copies them again: it is a good idea to apply B once a month (the same as the PostgreSQL certificate asks for).
+- **Security:** the zone only changes with an admin key that comes from `STARDUST_BACKUP_PASSWORD`, different from the clusters'. The witness's server receives the described records (name, IP, path) and writes the Lua itself, after validating each value. Nobody can put code into PowerDNS. Its API only listens inside the machine.
 
-### Uso
+### Usage
 
-En el spec de cada testigo, la zona delegada y el nombre del testigo como servidor de nombres (fuera de la zona):
+In each witness's spec, the delegated zone and the witness's name as the name server (outside the zone):
 
 ```yaml
 witness:
@@ -104,91 +104,91 @@ witness:
   provider: hetzner
   region: fsn1
   dns:
-    zone: apps.ejemplo.com          # los dominios de las apps van dentro: tienda.apps.ejemplo.com
+    zone: apps.ejemplo.com          # the apps' domains go inside: tienda.apps.ejemplo.com
     nameserver: ns-testigo.ejemplo.com
 ```
 
-En el spec de B:
+In B's spec:
 
 ```yaml
 standby:
   of: a.yaml
   databases: [tienda]
-  traffic: { witness: [testigo.yaml, testigo2.yaml] }   # dos testigos en proveedores distintos
+  traffic: { witness: [testigo.yaml, testigo2.yaml] }   # two witnesses on different providers
 ```
 
-`apply` de B dice qué poner, una vez, en el DNS de la zona de arriba (donde se maneja hoy `ejemplo.com`):
+B's `apply` says what to put, once, in the DNS of the zone above (where `ejemplo.com` is managed today):
 
 ```
 apps.ejemplo.com NS ns-testigo.ejemplo.com
 apps.ejemplo.com NS ns-testigo2.ejemplo.com
-ns-testigo.ejemplo.com A <IP del testigo>
-ns-testigo2.ejemplo.com A <IP del segundo testigo>
+ns-testigo.ejemplo.com A <witness IP>
+ns-testigo2.ejemplo.com A <second witness IP>
 ```
 
-Con un solo testigo funciona, pero si se cae ese testigo, los dominios dejan de resolver: el sitio se cae aunque A y B estén bien. Por eso se recomiendan dos, en proveedores distintos entre sí y de los clústeres.
+With a single witness it works, but if that witness goes down, the domains stop resolving: the site goes down even though A and B are fine. That is why two are recommended, on providers different from each other and from the clusters'.
 
-**Si un testigo está caído cuando cambia la zona** (en un `failover`, por ejemplo), no la recibe, y al volver respondería la vieja: con A de vuelta, mandaría a A a parte de los visitantes. Para evitarlo, cada zona lleva un número de versión (`serial`), más alto que el de cualquier testigo que responda, y la lista de testigos. Cada testigo pregunta a los demás cada minuto, y al arrancar, y toma una zona con un número más alto. `failover` y `apply` avisan qué testigo no la recibió. Los testigos creados antes del 7 de diciembre de 2026 no lo hacen: hay que aplicar su spec de nuevo, lo que reemplaza la máquina y conserva la IP. En los clústeres no corre ningún servidor de nombres: Talos ocupa el puerto 53 de los nodos con su propio DNS, y los balanceadores de DigitalOcean y Hetzner no reciben UDP.
+**If a witness is down when the zone changes** (in a `failover`, for example), it does not receive it, and when it comes back it would answer the old one: with A back, it would send part of the visitors to A. To avoid that, each zone carries a version number (`serial`), higher than that of any witness that answers, and the list of witnesses. Each witness asks the others every minute, and at startup, and takes a zone with a higher number. `failover` and `apply` say which witness did not receive it. Witnesses created before December 7, 2026 do not do this: you have to apply their spec again, which replaces the machine and keeps the IP. No name server runs on the clusters: Talos uses port 53 on the nodes with its own DNS, and the DigitalOcean and Hetzner load balancers do not receive UDP.
 
-## Límites
+## Limits
 
-- **El testigo es una sola máquina.** Si se cae, el tráfico y las bases de datos siguen igual, pero nadie avisa. Por ahora no hay nada que vigile al testigo.
-- **Al reemplazar la máquina se pierde la lista de clústeres.** Se rellena con el siguiente informe de cada uno, pero un clúster que ya estuviera caído en ese momento no aparece hasta que vuelva.
-- **Las métricas son aparte.** Con `telemetry` en su spec, el testigo guarda también las métricas de los clústeres y las muestra en Grafana: [telemetria.md](telemetria.md).
-- **Solo vigila lo que los clústeres informan.** Todavía no revisa desde fuera que las apps respondan.
-- **No decide nada.** Avisa, pero no hace el failover. Eso sigue siendo `stardust failover`.
+- **The witness is a single machine.** If it goes down, traffic and databases carry on the same, but nobody alerts. For now nothing watches the witness.
+- **Replacing the machine loses the list of clusters.** It is filled in again with each cluster's next report, but a cluster that was already down at that moment does not appear until it comes back.
+- **Metrics are separate.** With `telemetry` in its spec, the witness also stores the clusters' metrics and shows them in Grafana: [telemetry.md](telemetry.md).
+- **It only watches what the clusters report.** It does not yet check from outside that the apps respond.
+- **It decides nothing.** It alerts, but it does not do the failover. That is still `stardust failover`.
 
-## Prueba
+## Test
 
-En DigitalOcean, el 5 y 6 de diciembre de 2026: testigo `prueba` en sfo3 y clúster `wt-a` en nyc3 (1 control plane y 1 nodo pequeños, PostgreSQL de 1 instancia), avisos por ntfy.
+On DigitalOcean, on December 5 and 6, 2026: witness `prueba` in sfo3 and cluster `wt-a` in nyc3 (1 small control plane and 1 small node, 1-instance PostgreSQL), alerts through ntfy.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| Crear el testigo | Respondió 2 min 7 s después de `--plan-id` (OpenTofu, cloud-init, Bun y el servicio). |
-| `--test` | El aviso llegó a ntfy. |
-| `stardust monitor wt-a.yaml --yes` | La tarea del clúster informó al testigo con `--cacert` (el certificado propio, para la IP reservada). |
-| Suspender la tarea del clúster | «no responde» llegó 3 min 51 s después del último informe. |
-| Reanudarla | «resuelto» al minuto. |
-| Cambiar un ajuste (otro tema de ntfy) | La máquina se reemplazó en 2 min 44 s. La IP y el certificado se mantuvieron y el clúster siguió informando sin cambios. |
-| Borrar | Testigo y clúster destruidos. |
+| Creating the witness | It responded 2 min 7 s after `--plan-id` (OpenTofu, cloud-init, Bun and the service). |
+| `--test` | The alert reached ntfy. |
+| `stardust monitor wt-a.yaml --yes` | The cluster's job reported to the witness with `--cacert` (its own certificate, for the reserved IP). |
+| Suspending the cluster's job | "not responding" arrived 3 min 51 s after the last report. |
+| Resuming it | "resolved" within a minute. |
+| Changing a setting (another ntfy topic) | The machine was replaced in 2 min 44 s. The IP and the certificate stayed and the cluster kept reporting unchanged. |
+| Deleting | Witness and cluster destroyed. |
 
-Lo que encontró la prueba, ya corregido:
+What the test found, already fixed:
 
-- DigitalOcean ya no ofrece Debian 12: el testigo usa Debian 13 en los tres proveedores.
-- El token de DigitalOcean necesita el permiso `reserved_ip` (create, read, update, delete), que los clústeres no usan.
+- DigitalOcean no longer offers Debian 12: the witness uses Debian 13 on the three providers.
+- The DigitalOcean token needs the `reserved_ip` permission (create, read, update, delete), which the clusters do not use.
 
-## Prueba del DNS
+## DNS test
 
-En DigitalOcean, el 6 de diciembre de 2026: clúster `dns-a` en nyc3, su suplente `dns-b` en tor1 (PostgreSQL en sincronía) y el testigo `dns-prueba` en sfo3, con la zona `stardust-prueba.example.com` delegada en él desde Cloudflare.
+On DigitalOcean, on December 6, 2026: cluster `dns-a` in nyc3, its standby `dns-b` in tor1 (PostgreSQL in sync) and the witness `dns-prueba` in sfo3, with the zone `stardust-prueba.example.com` delegated to it from Cloudflare.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| PowerDNS en el testigo | LMDB, API y puerto 53 bien. `ifurlup` **no verifica** el certificado TLS; pasa al segundo grupo cuando el primero falla, y los registros viejos se borran. |
-| Parar la app de A | El testigo respondió con B en unos 6 s; 1.1.1.1 y 8.8.8.8, en 30 s o menos. B sirvió HTTPS con el certificado copiado de A. |
-| Volver a arrancarla | El DNS volvió a A en 24 s o menos. |
-| `failover b.yaml --yes` | 72 s: paró las apps de A, promovió PostgreSQL (las 100 filas, y acepta escrituras) y dejó el DNS solo en B, aunque la app de A respondiera. |
-| Borrar | Los tres destruidos, y los registros de prueba de Cloudflare borrados. |
+| PowerDNS on the witness | LMDB, API and port 53 fine. `ifurlup` **does not verify** the TLS certificate; it moves to the second group when the first fails, and the old records are deleted. |
+| Stopping A's app | The witness answered with B in about 6 s; 1.1.1.1 and 8.8.8.8, in 30 s or less. B served HTTPS with the certificate copied from A. |
+| Starting it again | The DNS went back to A in 24 s or less. |
+| `failover b.yaml --yes` | 72 s: it stopped A's apps, promoted PostgreSQL (all 100 rows, and it accepts writes) and left the DNS only on B, even though A's app responded. |
+| Deleting | All three destroyed, and the Cloudflare test records deleted. |
 
-Lo que encontró la prueba:
+What the test found:
 
-- PostgreSQL con 2 instancias necesita 2 nodos: cada instancia va en uno distinto.
-- Dos `apply` a la vez en el mismo computador se quedaron sin memoria y dejaron el bloqueo del estado tomado. Se aplican de uno en uno.
+- PostgreSQL with 2 instances needs 2 nodes: each instance goes on a different one.
+- Two `apply` at the same time on the same computer ran out of memory and left the state lock taken. They are applied one at a time.
 
-## Prueba con dos testigos
+## Test with two witnesses
 
-En DigitalOcean, el 7 de diciembre de 2026: los testigos `dns-prueba` en sfo3 y `dns-prueba2` en ams3, con la zona `stardust-prueba.example.com` delegada en los dos desde Cloudflare. Sin clústeres: las zonas se enviaron con el código de stardust (`trafficFor(...).switch`), con direcciones de documentación (192.0.2.1 para A y 192.0.2.2 para B).
+On DigitalOcean, on December 7, 2026: the witnesses `dns-prueba` in sfo3 and `dns-prueba2` in ams3, with the zone `stardust-prueba.example.com` delegated to both from Cloudflare. No clusters: the zones were sent with stardust's code (`trafficFor(...).switch`), with documentation addresses (192.0.2.1 for A and 192.0.2.2 for B).
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| Crear los dos | 2 min 8 s y 2 min 49 s. |
-| Zona a A | Los dos testigos, 1.1.1.1, 8.8.8.8 y los DNS por HTTPS de Cloudflare y Google respondieron A. |
-| Apagar el testigo 2 | 36 de 36 consultas a 1.1.1.1, 8.8.8.8 y 9.9.9.9, durante 2 minutos, respondieron bien con el otro. |
-| Zona a B con el testigo 2 apagado | El testigo 1 la tomó, y stardust avisó que el 2 no. |
-| Encender el testigo 2 | Respondió a los 39 s, y ya con B: lo tomó del testigo 1. Revisando cada 2 s, nunca respondió la zona vieja. |
-| Borrar | Los dos testigos y los 4 registros de Cloudflare. La IP fija del segundo tardó menos de un minuto en desaparecer de la cuenta, después de que OpenTofu la diera por borrada. |
+| Creating both | 2 min 8 s and 2 min 49 s. |
+| Zone to A | Both witnesses, 1.1.1.1, 8.8.8.8 and Cloudflare's and Google's DNS over HTTPS answered A. |
+| Powering off witness 2 | 36 of 36 queries to 1.1.1.1, 8.8.8.8 and 9.9.9.9, over 2 minutes, answered fine with the other one. |
+| Zone to B with witness 2 off | Witness 1 took it, and stardust warned that 2 did not. |
+| Powering on witness 2 | It answered after 39 s, and already with B: it took it from witness 1. Checking every 2 s, it never answered the old zone. |
+| Deleting | Both witnesses and the 4 Cloudflare records. The second one's fixed IP took less than a minute to disappear from the account, after OpenTofu considered it deleted. |
 
-Lo que se cambió por esta prueba, antes de hacerla: el número de versión de la zona y la consulta entre testigos (arriba).
+What was changed because of this test, before running it: the zone's version number and the query between witnesses (above).
 
-## Desde Claude Code
+## From Claude Code
 
-El token del testigo se guarda como el de un clúster: `requirements`, `credentials` y `check` aceptan su spec (empieza con `witness:`), y lo guardan cifrado en `~/.stardust/credentials/witness-<nombre>.enc`; también `credentials-set` en la línea de comandos. Las herramientas MCP son `witness_plan` y `witness_apply` (con plan y costo), `witness_test` y `witness_remove_plan`/`witness_remove`. Probado el 2026-12-06 por el servidor MCP, como lo usa el agente: con el token guardado con `credentials-set` (no en el entorno), `requirements` y `check` aceptaron el spec del testigo; `witness_plan` dio el costo (6 USD al mes en DigitalOcean); `witness_apply` lo creó; `witness_test` mandó la alerta y llegó al canal de ntfy; `witness_remove` se negó con un identificador equivocado y, con el de `witness_remove_plan`, borró los 6 recursos sin dejar máquina ni dirección reservada.
+The witness's token is saved like a cluster's: `requirements`, `credentials` and `check` accept its spec (it starts with `witness:`), and save it encrypted in `~/.stardust/credentials/witness-<name>.enc`; so does `credentials-set` on the command line. The MCP tools are `witness_plan` and `witness_apply` (with plan and cost), `witness_test` and `witness_remove_plan`/`witness_remove`. Tested on 2026-12-06 through the MCP server, as the agent uses it: with the token saved with `credentials-set` (not in the environment), `requirements` and `check` accepted the witness spec; `witness_plan` gave the cost (6 USD per month on DigitalOcean); `witness_apply` created it; `witness_test` sent the alert and it reached the ntfy channel; `witness_remove` refused with a wrong identifier and, with the one from `witness_remove_plan`, deleted the 6 resources without leaving a machine or a reserved address.

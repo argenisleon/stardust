@@ -1,36 +1,36 @@
 # Cache
 
-> **[Probado en DigitalOcean](#prueba) el 7 de diciembre de 2026:** el mismo clúster que tardó 16 min 31 s sin cache se levantó en **7 min 45 s** con ella. Las máquinas pasaron de 8 min 11 s a 2 min 36 s. El [registro](#el-registro) no acelera el despliegue, pero sin salida a internet sirvió las 23 imágenes que había guardado. Solo DigitalOcean por ahora.
+> **[Tested on DigitalOcean](#test) on December 7, 2026:** the same cluster that took 16 min 31 s without a cache came up in **7 min 45 s** with it. The machines went from 8 min 11 s to 2 min 36 s. The [registry](#the-registry) does not speed up the deployment, but with no internet access it served the 23 images it had stored. DigitalOcean only for now.
 
-La cache guarda en la cuenta del proveedor lo que un despliegue tiene que descargar, y lo deja ahí mientras exista la infraestructura. Así, crear un clúster de nuevo no vuelve a descargarlo, ni depende de que el origen responda en ese momento.
+The cache stores in the provider's account what a deployment has to download, and keeps it there as long as the infrastructure exists. This way, creating a cluster again does not download it again, nor does it depend on the source answering at that moment.
 
-Guarda dos cosas:
+It stores two things:
 
-- **La imagen de Talos** de la que arrancan las máquinas. Sin cache, cada clúster sube la suya a la cuenta, y eso tarda entre 2 y 5 minutos de cada primer `apply`. Con cache se sube una vez y todos los clústeres que la nombran arrancan de ella.
-- **Las imágenes de contenedores**, si se le pide un [registro](#el-registro): una máquina propia que guarda copia de lo que bajan los nodos.
+- **The Talos image** the machines boot from. Without a cache, each cluster uploads its own to the account, and that takes between 2 and 5 minutes on every first `apply`. With a cache it is uploaded once and every cluster that names it boots from it.
+- **Container images**, if you ask for a [registry](#the-registry): a machine of its own that keeps a copy of what the nodes pull.
 
-El skill de diseño la pone sin preguntar cuando se van a crear clústeres más de una vez en la cuenta (producción, una pareja o un suplente, prueba y producción). `validate` y `plan` avisan cuando un clúster de DigitalOcean con `pair` o `standby` no tiene cache.
+The design skill adds it without asking when clusters will be created more than once in the account (production, a pair or a standby, test and production). `validate` and `plan` warn when a DigitalOcean cluster with `pair` or `standby` has no cache.
 
-## Cómo se usa
+## How to use it
 
-La cache tiene su propio archivo, como el testigo, porque varios clústeres apuntan a ella:
+The cache has its own file, like the witness, because several clusters point to it:
 
 ```yaml
 # cache.yaml
 cache:
   name: cache
   provider: digitalocean
-  regions: [nyc3]            # dónde se guarda la imagen: las regiones de sus clústeres
-  # talosVersions: [v1.14.7] # una imagen por versión; por omisión, la que stardust instala
+  regions: [nyc3]            # where the image is stored: the regions of your clusters
+  # talosVersions: [v1.14.7] # one image per version; by default, the one stardust installs
 ```
 
 ```bash
-bun run cli -- requirements cache.yaml              # el token que necesita
-bun run cli -- cache cache.yaml                     # plan y costo
-bun run cli -- cache cache.yaml --plan-id <id>      # la crea (unos minutos, una vez)
+bun run cli -- requirements cache.yaml              # the token it needs
+bun run cli -- cache cache.yaml                     # plan and cost
+bun run cli -- cache cache.yaml --plan-id <id>      # creates it (a few minutes, once)
 ```
 
-Y en el spec de cada clúster, una línea con la ruta desde su carpeta:
+And in each cluster's spec, one line with the path from its folder:
 
 ```yaml
 name: tienda
@@ -39,151 +39,151 @@ provider: digitalocean
 region: nyc3
 ```
 
-`plan` dice entonces que las máquinas arrancan de la imagen de la cache, y ya no lista `digitalocean_custom_image.talos` entre lo que crea. Si la cache no guarda la versión de Talos del clúster o su región, `plan` se detiene y dice qué agregar.
+`plan` then says the machines boot from the cache's image, and no longer lists `digitalocean_custom_image.talos` among what it creates. If the cache does not store the cluster's Talos version or its region, `plan` stops and says what to add.
 
-Por el MCP: `cache_plan` y `cache_apply`; `requirements`, `credentials` y `check` aceptan el spec de la cache.
+Through the MCP: `cache_plan` and `cache_apply`; `requirements`, `credentials` and `check` accept the cache spec.
 
-## El registro
+## The registry
 
-Cada pieza que corre en el clúster (PostgreSQL, Traefik, las apps) viene en una imagen de contenedor que los nodos bajan de un registro público. Un despliegue de stardust baja 23 imágenes de cuatro: `docker.io`, `ghcr.io`, `registry.k8s.io` y `quay.io`. Con `registry` en su spec, la cache tiene una máquina que guarda copia de esas imágenes:
+Every piece that runs in the cluster (PostgreSQL, Traefik, the apps) comes in a container image that the nodes pull from a public registry. A stardust deployment pulls 23 images from four registries: `docker.io`, `ghcr.io`, `registry.k8s.io` and `quay.io`. With `registry` in its spec, the cache has a machine that keeps a copy of those images:
 
 ```yaml
 cache:
   name: cache
   provider: digitalocean
   regions: [nyc3]
-  registry: {}        # o { disk: 40 }: GiB del disco de las imágenes; 20 por omisión
+  registry: {}        # or { disk: 40 }: GiB of the images disk; 20 by default
 ```
 
-- **Para qué sirve:** para poder redesplegar sin depender de que esos cuatro registros respondan, ni del límite de descargas anónimas de `docker.io`. **No acelera el despliegue** ([medido](#prueba-del-registro)).
-- **Cómo funciona:** los nodos le piden cada imagen a ella primero. La primera vez, la máquina la baja del registro de origen y la guarda en su disco; después la sirve ella. Solo tiene lo que algún nodo ya pidió.
-- **Si no tiene una imagen, el nodo va al origen.** Pero **si la máquina no responde, cada descarga tarda minutos**: el nodo espera a que el registro dé por perdida la conexión antes de ir al origen (2 min 31 s para una imagen de 2 MB, [medido](#prueba-del-registro-con-fallos)). Por eso `plan` comprueba antes que el registro responda: a un clúster nuevo no se lo da si está caído, y lo avisa; a uno que ya corre se lo deja y avisa que sus descargas van lentas hasta que vuelva.
-- **Las imágenes privadas no se guardan:** copia sin credenciales, así que una imagen privada (sus apps en GHCR) no está en ella y los nodos la bajan de GHCR con el token del clúster, como siempre.
-- **Nadie más la usa:** responde solo con su contraseña y su certificado, que stardust genera y pone en la configuración de los nodos.
-- **Qué es:** una máquina `s-1vcpu-1gb` en la primera región de la cache, con una dirección fija y un disco propio. Corre el registro libre de Distribution, un proceso por cada registro de origen (puertos 5001 a 5004). Si la máquina se reemplaza, la dirección, el certificado, la contraseña y el disco se conservan, y los clústeres no cambian.
-- **Costo:** unos 8 USD al mes: 6 la máquina y 0.10 por GiB de disco.
-- **Si su disco se llena, deja de atender a propósito.** La máquina revisa su disco cada minuto y, por encima del 90 %, para los espejos: los nodos van directo al origen, a su velocidad normal, y `plan` avisa que el registro no responde. Suba `registry.disk` en el spec y aplique la cache: el disco crece sin perder nada y el registro vuelve solo en menos de un minuto. Sin esta guarda, un registro lleno entrega capas incompletas y los nodos se quedan reintentando contra él ([medido](#prueba-del-disco-lleno-y-de-dos-clústeres)).
+- **What it is for:** to be able to redeploy without depending on those four registries answering, or on the anonymous pull limit of `docker.io`. It **does not speed up the deployment** ([measured](#registry-test)).
+- **How it works:** the nodes ask it for each image first. The first time, the machine pulls it from the source registry and stores it on its disk; after that it serves it itself. It only has what some node has already requested.
+- **If it does not have an image, the node goes to the source.** But **if the machine does not answer, each download takes minutes**: the node waits for the connection to the registry to be given up as lost before going to the source (2 min 31 s for a 2 MB image, [measured](#registry-test-with-failures)). That is why `plan` first checks that the registry answers: for a new cluster it does not give it the registry if it is down, and says so; for a cluster that is already running it leaves it and warns that its downloads are slow until it comes back.
+- **Private images are not stored:** it copies without credentials, so a private image (your apps on GHCR) is not in it and the nodes pull it from GHCR with the cluster's token, as always.
+- **No one else uses it:** it answers only with its password and its certificate, which stardust generates and puts in the nodes' configuration.
+- **What it is:** an `s-1vcpu-1gb` machine in the cache's first region, with a fixed address and a disk of its own. It runs the free Distribution registry, one process for each source registry (ports 5001 to 5004). If the machine is replaced, the address, the certificate, the password and the disk are kept, and the clusters do not change.
+- **Cost:** about 8 USD a month: 6 for the machine and 0.10 per GiB of disk.
+- **If its disk fills up, it stops serving on purpose.** The machine checks its disk every minute and, above 90 %, stops the mirrors: the nodes go straight to the source, at their normal speed, and `plan` warns that the registry does not answer. Raise `registry.disk` in the spec and apply the cache: the disk grows without losing anything and the registry comes back by itself in less than a minute. Without this guard, a full registry hands out incomplete layers and the nodes keep retrying against it ([measured](#full-disk-and-two-clusters-test)).
 
-### Llenarlo sin redesplegar
+### Fill it without redeploying
 
-El registro solo guarda lo que algún nodo le pidió. Los nodos de un clúster que ya existía antes del registro ya tienen sus imágenes y no las vuelven a pedir, así que el registro quedaría vacío justo para ese clúster. Para eso:
+The registry only stores what some node asked it for. The nodes of a cluster that existed before the registry already have their images and do not request them again, so the registry would stay empty for exactly that cluster. For that:
 
 ```bash
 bun run cli -- cache cache.yaml --fill stardust.yaml
 ```
 
-Lanza un trabajo dentro del clúster que le pide al registro cada imagen que tienen sus nodos, capa por capa. Los datos van de los registros de origen a la cache, sin pasar por su computadora. Al terminar dice cuántas guardó y cuáles no: las privadas nunca se guardan, y eso es lo esperado. Por el MCP: `cache_fill`.
+It launches a job inside the cluster that asks the registry for each image its nodes have, layer by layer. The data goes from the source registries to the cache, without passing through your computer. When it finishes it says how many it stored and which it did not: private ones are never stored, and that is expected. Through the MCP: `cache_fill`.
 
-Un clúster creado con el registro ya lo llenó al desplegarse; no hace falta.
+A cluster created with the registry already filled it when it was deployed; it is not needed.
 
-Dos cosas a tener en cuenta:
+Two things to keep in mind:
 
-- **La cache con registro se aplica desde la carpeta donde se despliegan sus clústeres.** El `plan` de un clúster lee de ahí la dirección y la contraseña; si no las encuentra, se detiene y lo dice.
-- **Agregar o quitar `registry` cambia la configuración de los nodos** de los clústeres que ya corren: hágalo con `rollout`, que no reinicia nodos (31 y 46 s en la prueba). Al quitarlo, aplique la cache y enseguida el `rollout` de cada clúster: mientras tanto sus nodos esperan a un registro que ya no existe.
+- **A cache with a registry is applied from the folder where its clusters are deployed.** A cluster's `plan` reads the address and the password from there; if it does not find them, it stops and says so.
+- **Adding or removing `registry` changes the configuration of the nodes** of clusters that are already running: do it with `rollout`, which does not restart nodes (31 and 46 s in the test). When removing it, apply the cache and then run each cluster's `rollout` right away: in the meantime its nodes wait for a registry that no longer exists.
 
-## Reglas
+## Rules
 
-- **Una cache por cuenta.** La imagen se llama `stardust-talos-<versión>`, sin el nombre de la cache, para que un clúster la encuentre sabiendo solo su versión. Dos caches con la misma versión en la misma cuenta dejan dos imágenes con el mismo nombre, y `plan` falla.
-- **`destroy` de un clúster no la toca.** La imagen es de la cache, no del clúster.
-- **El token de la cache es aparte.** Es el único que crea y borra imágenes; con `cache`, los tokens del clúster solo necesitan `image: read` ([tokens.md](tokens.md#digitalocean_token-de-una-cache)).
-- **Con autoescalado, desde el agente 0.1.19.** El agente que añade nodos dentro del clúster arranca los nuevos de la imagen de la cache y les da los mismos espejos: `apply` le deja la configuración del registro en su secreto. Su token necesita `image: read`. Probado: 2 nodos nuevos listos en poco más de un minuto, con un token de autoescalado limitado.
-- **Cambiar de versión de Talos:** primero se agrega la versión nueva a `talosVersions` y se aplica la cache; después se cambia en los clústeres. La versión vieja se quita de la cache cuando ningún clúster la usa.
+- **One cache per account.** The image is named `stardust-talos-<version>`, without the cache's name, so that a cluster finds it knowing only its version. Two caches with the same version in the same account leave two images with the same name, and `plan` fails.
+- **A cluster's `destroy` does not touch it.** The image belongs to the cache, not to the cluster.
+- **The cache's token is separate.** It is the only one that creates and deletes images; with `cache`, the cluster's tokens only need `image: read` ([tokens.md](tokens.md#digitalocean_token-of-a-cache)).
+- **With autoscaling, from agent 0.1.19.** The agent that adds nodes inside the cluster boots the new ones from the cache's image and gives them the same mirrors: `apply` leaves the registry configuration in its secret. Its token needs `image: read`. Tested: 2 new nodes ready in a little over a minute, with a limited autoscaling token.
+- **Changing the Talos version:** first add the new version to `talosVersions` and apply the cache; then change it in the clusters. The old version is removed from the cache when no cluster uses it.
 
-## Costo
+## Cost
 
-DigitalOcean cobra por guardar la imagen según su tamaño. La de Talos ocupó 0.23 GiB en la prueba: alrededor de 0.02 USD al mes por imagen, con el precio de 0.06 USD por GiB que stardust usa para la estimación (no verificado contra la factura).
+DigitalOcean charges for storing the image according to its size. Talos's took 0.23 GiB in the test: around 0.02 USD a month per image, with the price of 0.06 USD per GiB that stardust uses for the estimate (not checked against the invoice).
 
-## Borrarla
+## Delete it
 
 ```bash
-bun run cli -- cache cache.yaml --remove         # dice qué pasa y qué clústeres la usan
+bun run cli -- cache cache.yaml --remove         # says what happens and which clusters use it
 bun run cli -- cache cache.yaml --remove --yes
 ```
 
-Por el MCP: `cache_remove_plan` y `cache_remove`.
+Through the MCP: `cache_remove_plan` and `cache_remove`.
 
-Las máquinas que ya corren siguen igual: no vuelven a leer la imagen. Pero un clúster que nombra la cache no puede crear máquinas sin ella (un `rollout`, un `apply` nuevo). Antes de borrarla, quite la línea `cache` de esos specs. El aviso nombra los clústeres desplegados desde esa carpeta que la usan; los desplegados desde otra computadora no los ve.
+Machines that are already running stay as they are: they do not read the image again. But a cluster that names the cache cannot create machines without it (a `rollout`, a new `apply`). Before deleting it, remove the `cache` line from those specs. The alert names the clusters deployed from that folder that use it; it does not see those deployed from another computer.
 
-## Prueba
+## Test
 
-El 7 de diciembre de 2026, en `nyc3`, con el mismo spec de la [prueba de los pasos de `apply`](plataforma.md#probado-en-digitalocean-el-7-de-diciembre-de-2026): 1 nodo de control y 2 de trabajo, un balanceador, MySQL, PostgreSQL de 2 instancias, Redis y 2 apps.
+On December 7, 2026, in `nyc3`, with the same spec as the [test of the `apply` steps](platform.md#tested-on-digitalocean-on-december-7-2026): 1 control plane node and 2 worker nodes, a load balancer, MySQL, 2-instance PostgreSQL, Redis and 2 apps.
 
-| | Sin cache | Con cache |
+| | Without cache | With cache |
 |---|---|---|
-| `apply` completo | 16 min 31 s | 7 min 45 s |
-| Máquinas | 8 min 11 s | 2 min 36 s |
-| Pasos dentro del clúster | 8 min 20 s | 5 min 9 s |
-| Imagen de Talos | 4 min 39 s (subirla) | 0 s (ya estaba) |
-| Balanceador | 2 min 22 s | 1 min 31 s |
+| Full `apply` | 16 min 31 s | 7 min 45 s |
+| Machines | 8 min 11 s | 2 min 36 s |
+| Steps inside the cluster | 8 min 20 s | 5 min 9 s |
+| Talos image | 4 min 39 s (uploading it) | 0 s (already there) |
+| Load balancer | 2 min 22 s | 1 min 31 s |
 
-Una segunda corrida con cache, el mismo día, dio casi lo mismo: 8 min 6 s (2 min 44 s las máquinas, 5 min 22 s los pasos).
+A second run with cache, the same day, gave almost the same: 8 min 6 s (2 min 44 s the machines, 5 min 22 s the steps).
 
-- Crear la cache tardó 2 min 21 s. Subir la imagen varía: en el clúster sin cache, ese mismo día, fueron 4 min 39 s.
-- **De la diferencia, solo las máquinas son mérito de la cache.** Los pasos de dentro también fueron 3 minutos más rápidos, con el mismo código, y la segunda corrida con cache repitió ese tiempo: la corrida sin cache fue la lenta (cert-manager tardó 1 min 27 s contra 29 y 32 s), sin que sepamos por qué. Lo que la cache ahorra de forma segura es subir la imagen.
-- El clúster quedó igual que sin cache: 3 nodos `Ready`, las tres bases, Traefik y las apps.
-- `destroy` del clúster borró sus 13 recursos y 4 discos, y la imagen de la cache siguió en la cuenta. Después `cache --remove --yes` la borró; no quedó nada.
+- Creating the cache took 2 min 21 s. Uploading the image varies: in the cluster without a cache, the same day, it was 4 min 39 s.
+- **Of the difference, only the machines are the cache's doing.** The steps inside were also 3 minutes faster, with the same code, and the second run with cache repeated that time: the run without cache was the slow one (cert-manager took 1 min 27 s against 29 and 32 s), and we do not know why. What the cache saves for sure is uploading the image.
+- The cluster ended up the same as without a cache: 3 `Ready` nodes, the three databases, Traefik and the apps.
+- The cluster's `destroy` deleted its 13 resources and 4 disks, and the cache's image stayed in the account. Then `cache --remove --yes` deleted it; nothing was left.
 
-### Cuánto tardan las descargas de contenedores
+### How long container downloads take
 
-Para decidir si un registro espejo vale la pena, una segunda corrida igual (con cache, `apply` en 8 min 6 s: 2 min 44 s las máquinas y 5 min 22 s los pasos) guardó cuánto tardó cada nodo en bajar cada imagen.
+To decide whether a mirror registry is worth it, a second identical run (with cache, `apply` in 8 min 6 s: 2 min 44 s the machines and 5 min 22 s the steps) recorded how long each node took to pull each image.
 
-- **23 imágenes distintas, 1.36 GB en total, de 4 registros**: `ghcr.io` (9), `registry.k8s.io` (7), `quay.io` (4) y `docker.io` (3: MySQL, Traefik y Valkey).
-- **Sumando los tres nodos, 189 s de descarga**, pero los nodos bajan a la vez. En el camino de los pasos, que van uno tras otro, son cerca de **100 s de los 5 min 22 s**, como mucho.
-- Las más lentas: PostgreSQL (221 MB, 12 s por nodo), MySQL (231 MB, 20 s), el agente de stardust (157 MB, 11 s por nodo), el plugin de copias (107 MB, 10 s por nodo) y el driver de discos (35 MB, 7 s por nodo).
-- Lo demás no es descarga: de los 2 min 15 s de PostgreSQL, unos 45 s son bajar imágenes; el resto es arrancar la base, unir la réplica y la primera copia.
+- **23 distinct images, 1.36 GB in total, from 4 registries**: `ghcr.io` (9), `registry.k8s.io` (7), `quay.io` (4) and `docker.io` (3: MySQL, Traefik and Valkey).
+- **Adding up the three nodes, 189 s of download**, but the nodes pull at the same time. On the path of the steps, which run one after another, it is about **100 s of the 5 min 22 s**, at most.
+- The slowest: PostgreSQL (221 MB, 12 s per node), MySQL (231 MB, 20 s), the stardust agent (157 MB, 11 s per node), the backup plugin (107 MB, 10 s per node) and the disk driver (35 MB, 7 s per node).
+- The rest is not download: of PostgreSQL's 2 min 15 s, about 45 s is pulling images; the rest is starting the database, joining the replica and the first backup.
 
-Conclusión: un registro espejo en la misma región ahorraría **alrededor de un minuto** de un despliegue de 8, si bajara las imágenes dos o tres veces más rápido. Su razón de ser no es la velocidad, sino no depender de cuatro registros ajenos al redesplegar, y del límite de descargas anónimas de `docker.io`.
+Conclusion: a mirror registry in the same region would save **about a minute** of an 8-minute deployment, if it served the images two or three times faster. Its reason to exist is not speed, but not depending on four registries you do not control when redeploying, and on the anonymous pull limit of `docker.io`.
 
-### Prueba del registro
+### Registry test
 
-El mismo día y con el mismo spec, una cache con `registry: {}` y el clúster desplegado dos veces seguidas: la primera con el registro vacío, la segunda ya lleno.
+The same day and with the same spec, a cache with `registry: {}` and the cluster deployed twice in a row: the first time with the registry empty, the second with it already full.
 
-| | Sin registro | Registro vacío | Registro lleno |
+| | Without registry | Empty registry | Full registry |
 |---|---|---|---|
-| `apply` completo | 8 min 6 s | 8 min 34 s | 8 min 28 s |
-| Descargas, sumando los 3 nodos | 189 s | 266 s | 236 s |
+| Full `apply` | 8 min 6 s | 8 min 34 s | 8 min 28 s |
+| Downloads, adding the 3 nodes | 189 s | 266 s | 236 s |
 
-- Crear la cache con su registro tardó 2 min 38 s, y los cuatro espejos respondieron al terminar.
-- **No acelera.** Bajar a través del registro fue igual o algo más lento, también ya lleno: es la máquina más pequeña sirviendo a tres nodos a la vez, y buena parte del tiempo de cada descarga es descomprimir en el nodo, que no cambia.
-- **Los nodos lo usaron:** el registro guardó las imágenes de los cuatro registros, también las que Talos baja al arrancar (`kubelet`, `etcd`, `kube-apiserver`). Los dos clústeres quedaron con todos sus pods corriendo.
-- **Sin contraseña no responde** (401). Una imagen que no existe o es privada da 404, que es lo que hace que el nodo vaya al origen.
-- **Sin salida a internet sirvió todo lo guardado.** Con el firewall de la máquina cerrando su salida, se le pidieron las 23 imágenes del despliegue como las piden los nodos: las 13 pedidas por su huella (`@sha256:...`) respondieron en menos de medio segundo, y las 10 pedidas por etiqueta respondieron tras 10 s, lo que tarda en dar por caído el origen. Una imagen nunca pedida dio 404.
-- Al borrar la cache se fueron sus 10 recursos; no quedó nada.
+- Creating the cache with its registry took 2 min 38 s, and the four mirrors answered when it finished.
+- **It does not speed things up.** Pulling through the registry was the same or a little slower, also when full: it is the smallest machine serving three nodes at once, and a good part of each download's time is decompressing on the node, which does not change.
+- **The nodes used it:** the registry stored the images from the four registries, also those that Talos pulls at boot (`kubelet`, `etcd`, `kube-apiserver`). Both clusters ended up with all their pods running.
+- **Without the password it does not answer** (401). An image that does not exist or is private gives 404, which is what makes the node go to the source.
+- **With no internet access it served everything it had stored.** With the machine's firewall closing its outbound traffic, it was asked for the 23 images of the deployment the way the nodes ask for them: the 13 requested by digest (`@sha256:...`) answered in under half a second, and the 10 requested by tag answered after 10 s, which is how long it takes to give up on the source. An image never requested gave 404.
+- When the cache was deleted its 10 resources went away; nothing was left.
 
-### Prueba del registro con fallos
+### Registry test with failures
 
-El 8 de diciembre de 2026, con la cache creada por el MCP y un clúster con autoescalado (agente 0.1.19), desplegado con un token de despliegue limitado y uno de autoescalado limitado.
+On December 8, 2026, with the cache created by the MCP and a cluster with autoscaling (agent 0.1.19), deployed with a limited deployment token and a limited autoscaling token.
 
-- **Un despliegue entero solo desde la cache.** Con el registro lleno, se le cerró la salida a internet y se les quitó a los nodos la vuelta al origen (`skipFallback`, solo para la prueba). Un clúster nuevo se levantó completo en 9 min 17 s, con todos sus pods corriendo y ninguna descarga fallida. Lo que sí salió a internet fue stardust desde la computadora: los manifiestos de cert-manager y CloudNativePG, y la comprobación de las imágenes de las apps.
-- **Autoescalado.** El agente añadió 2 nodos, listos en 66 y 90 s, arrancados de la imagen de la cache y con los mismos espejos. Un `plan` posterior no mostró ningún cambio: el agente no les quitó el registro a los nodos que ya estaban.
-- **Imagen privada.** Una imagen privada de GHCR (4.2 GB) se bajó en 1 min 34 s con el secreto del clúster, y no quedó guardada en el registro. Sin credenciales, falla, como debe.
-- **La máquina del registro apagada.** Un nodo que ya lo tenía tardó **2 min 31 s** en bajar una imagen de 2 MB. Con el clúster corriendo, `plan` avisó y no cambió nada. Un clúster nuevo desplegado así recibió el aviso, quedó sin registro y avanzó a ritmo normal.
-- **La máquina reiniciada.** Al encenderla volvió con todo lo guardado y los cuatro espejos respondiendo, sin tocar nada.
-- **Agregar el registro a un clúster en marcha.** `rollout` en 31 s, sin reiniciar nodos; una imagen nueva pedida después ya quedó guardada en el registro.
-- **Llenarlo.** `cache_fill` por el MCP: 28 de 28 imágenes de los nodos en 65 s.
-- **Quitar el registro.** El plan de la cache avisó que se borraba el disco; `rollout` del clúster en 46 s; una imagen nueva se bajó directo del origen en menos de un segundo.
+- **A whole deployment from the cache only.** With the registry full, internet access was closed and the nodes' fallback to the source was removed (`skipFallback`, for the test only). A new cluster came up complete in 9 min 17 s, with all its pods running and no failed download. What did go out to the internet was stardust from the computer: the cert-manager and CloudNativePG manifests, and the check of the apps' images.
+- **Autoscaling.** The agent added 2 nodes, ready in 66 and 90 s, booted from the cache's image and with the same mirrors. A later `plan` showed no change: the agent did not remove the registry from the nodes that were already there.
+- **Private image.** A private GHCR image (4.2 GB) was pulled in 1 min 34 s with the cluster's secret, and was not stored in the registry. Without credentials, it fails, as it should.
+- **The registry machine turned off.** A node that already had it took **2 min 31 s** to pull a 2 MB image. With the cluster running, `plan` warned and changed nothing. A new cluster deployed this way got the alert, ended up without the registry and went ahead at a normal pace.
+- **The machine restarted.** When turned on again it came back with everything stored and the four mirrors answering, without touching anything.
+- **Adding the registry to a running cluster.** `rollout` in 31 s, without restarting nodes; a new image requested afterwards was already stored in the registry.
+- **Filling it.** `cache_fill` through the MCP: 28 of 28 node images in 65 s.
+- **Removing the registry.** The cache's plan warned that the disk would be deleted; the cluster's `rollout` took 46 s; a new image was pulled directly from the source in under a second.
 
-Lo que encontró, ya corregido:
+What it found, already fixed:
 
-- Con el registro caído, cada descarga tardaba minutos: ahora `plan` lo comprueba y avisa.
-- Un `apply` cortado después de crear un PostgreSQL y antes de su primera copia lo dejaba corriendo sin copia, y repetir `platform` solo decía que ya existía. Ahora, al repetir, hace la copia que falta y lo dice ([plataforma.md](plataforma.md)).
+- With the registry down, each download took minutes: now `plan` checks it and warns.
+- An `apply` cut off after creating a PostgreSQL and before its first backup left it running without a backup, and repeating `platform` only said it already existed. Now, when repeated, it makes the missing backup and says so ([platform.md](platform.md)).
 
-### Prueba del disco lleno y de dos clústeres
+### Full disk and two clusters test
 
-El 8 de diciembre de 2026, con una cache de dos regiones (`nyc3`, `sfo3`), dos versiones de Talos (v1.14.7 y v1.14.6) y un registro con disco de 10 GiB.
+On December 8, 2026, with a two-region cache (`nyc3`, `sfo3`), two Talos versions (v1.14.7 and v1.14.6) and a registry with a 10 GiB disk.
 
-- **Dos clústeres a la vez de la misma cache**, uno en cada región y con distinta versión: creados en paralelo en 2 min 23 s y 2 min 45 s (1 nodo de control y 1 de trabajo, sin plataforma). Cada uno arrancó de la imagen de su versión en su región.
-- **Una app de stardust con imagen privada**, desplegada por `apply` con el token del registro: quedó corriendo, y su imagen no quedó guardada en la cache.
-- **Reemplazar la máquina del registro:** conservó la dirección, el certificado, la contraseña y los 15 repositorios guardados; volvió a responder en menos de 3 minutos.
-- **El disco lleno.** Con unos 16 GB de imágenes públicas pedidas a un disco de 10 GiB, la tercera falló con `unexpected commit digest`: el registro, sin espacio, entregó una capa incompleta, y el nodo siguió reintentando contra él sin ir al origen, hasta 10 veces en 4 minutos. Lo ya guardado se seguía sirviendo.
-- **Con la guarda del disco** (el arreglo): la máquina paró los espejos al ver el disco por encima del 90 %. La imagen atascada se bajó sola del origen en 1 min 53 s, y una imagen nueva en 0.7 s: un puerto cerrado se rechaza al instante, a diferencia de una máquina apagada.
-- **Ampliar el disco** de 10 a 20 GiB: `cache` lo aplicó en 27 s y el registro volvió a atender solo, con los 21 repositorios que tenía.
-- **Borrarla por el MCP:** `cache_remove_plan` nombró los dos clústeres que la usaban; destruidos estos, `cache_remove` borró sus 11 recursos. No quedó nada.
+- **Two clusters at once from the same cache**, one in each region and with a different version: created in parallel in 2 min 23 s and 2 min 45 s (1 control plane node and 1 worker, no platform). Each booted from its version's image in its region.
+- **A stardust app with a private image**, deployed by `apply` with the registry token: it ended up running, and its image was not stored in the cache.
+- **Replacing the registry machine:** it kept the address, the certificate, the password and the 15 stored repositories; it answered again in under 3 minutes.
+- **The full disk.** With about 16 GB of public images requested onto a 10 GiB disk, the third failed with `unexpected commit digest`: the registry, out of space, handed out an incomplete layer, and the node kept retrying against it without going to the source, up to 10 times in 4 minutes. What was already stored kept being served.
+- **With the disk guard** (the fix): the machine stopped the mirrors on seeing the disk above 90 %. The stuck image was pulled from the source by itself in 1 min 53 s, and a new image in 0.7 s: a closed port is refused instantly, unlike a machine that is turned off.
+- **Growing the disk** from 10 to 20 GiB: `cache` applied it in 27 s and the registry went back to serving by itself, with the 21 repositories it had.
+- **Deleting it through the MCP:** `cache_remove_plan` named the two clusters that used it; once those were destroyed, `cache_remove` deleted its 11 resources. Nothing was left.
 
-- **Tokens limitados.** Con un token de solo los permisos que `requirements` lista para la cache: creada con su registro en 3 min 33 s, cambiada en 34 s (disco de 10 a 20 GiB y una región más para la imagen) y borrada. Con un token de despliegue que solo lee imágenes (DigitalOcean le rechazó crear una, 403): un clúster con balanceador desplegado desde la cache en 2 min 50 s y destruido.
+- **Limited tokens.** With a token of only the permissions that `requirements` lists for the cache: created with its registry in 3 min 33 s, changed in 34 s (disk from 10 to 20 GiB and one more region for the image) and deleted. With a deployment token that only reads images (DigitalOcean refused to let it create one, 403): a cluster with a load balancer deployed from the cache in 2 min 50 s and destroyed.
 
-Lo que encontró, ya corregido: el disco lleno rompía las descargas (ahora la guarda para el registro), y aplicar la cache con el disco lleno esperaba 10 minutos sin decir la causa (ahora el mensaje la nombra).
+What it found, already fixed: the full disk broke downloads (now the guard stops the registry), and applying the cache with a full disk waited 10 minutes without saying the cause (now the message names it).
 
-Sin probar:
+Not tested:
 
-- Que el registro vuelva a atender solo cuando el disco baja del 90 % sin ampliarlo: nada borra imágenes del registro, así que hoy solo vuelve ampliando el disco.
+- That the registry goes back to serving by itself when the disk drops below 90 % without growing it: nothing deletes images from the registry, so today it only comes back by growing the disk.

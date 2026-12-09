@@ -21,7 +21,7 @@ export const AUTOSCALER = {
 /**
  * The agent gets a token of its own, never the deploy token: it is kept in the
  * cluster, so it must not be able to delete the firewalls, load balancers or
- * anything else of the account (docs/flujo-usuario.md).
+ * anything else of the account (docs/user-flow.md).
  */
 export const AUTOSCALER_TOKEN = "STARDUST_AUTOSCALER_TOKEN";
 

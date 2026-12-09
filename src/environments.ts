@@ -7,7 +7,7 @@ import { domainsOf, parseSpec, SpecError, type App, type Spec } from "./spec.js"
 /**
  * Environments of the same system (test, production): each is a cluster of its own, with its spec in a
  * folder of its own, so its secrets files, its state and its workflow never mix with another's
- * (docs/ambientes.md). This creates one from another and says how two differ.
+ * (docs/environments.md). This creates one from another and says how two differ.
  */
 
 export interface NewEnvironment {

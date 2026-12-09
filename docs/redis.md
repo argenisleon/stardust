@@ -1,78 +1,78 @@
-# Redis: colas y cachés dentro del clúster
+# Redis: queues and caches inside the cluster
 
-> **Probado en DigitalOcean el 6 y el 7 de diciembre de 2026**; ver "Probado" al final.
+> **Tested on DigitalOcean on December 6 and 7, 2026**; see "Tested" at the end.
 
-Para las apps que necesitan una cola (Laravel, Sidekiq, BullMQ, Celery…) o una caché. stardust instala **Valkey**, que habla el mismo protocolo que Redis y tiene licencia BSD: los clientes de Redis funcionan sin cambios.
+For apps that need a queue (Laravel, Sidekiq, BullMQ, Celery…) or a cache. stardust installs **Valkey**, which speaks the same protocol as Redis and has a BSD license: Redis clients work unchanged.
 
 ```yaml
 platform:
-  storage: true                       # el disco de Redis
+  storage: true                       # Redis's disk
   redis:
-    - { name: cola, memory: 256Mi }   # size: GiB de disco, 1 por omisión
+    - { name: cola, memory: 256Mi }   # size: GiB of disk, 1 by default
 
 apps:
   - name: web
     image: ghcr.io/su-usuario/tienda
     port: 80
     redis: cola
-  - name: worker                      # sin port: corre en segundo plano
+  - name: worker                      # no port: runs in the background
     image: ghcr.io/su-usuario/tienda
     command: [php, artisan, queue:work]
     redis: cola
 ```
 
-Cada app con `redis:` recibe `REDIS_URL`, `REDIS_HOST`, `REDIS_PORT` y `REDIS_PASSWORD`, junto con sus otras variables secretas. Solo se alcanza desde dentro del clúster.
+Each app with `redis:` gets `REDIS_URL`, `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD`, along with its other secret variables. It can only be reached from inside the cluster.
 
-## Cómo es
+## How it works
 
-- **Una instancia, con su disco.** Cada escritura va a un archivo en el disco (AOF), que se vuelca cada segundo: un reinicio o un cambio de nodo conserva los trabajos. Si su nodo se apaga, Redis vuelve en otro nodo con todos los trabajos escritos: en menos de un minuto si se paró antes de que cayera el nodo, y en un minuto y medio si el nodo cayó primero, porque el [vigía de nodos](volumenes.md#vigía-de-nodos-apagados) suelta su disco al ver la máquina apagada (probado con [MySQL](mysql.md#losing-the-database-node-2026-12-07); sin el vigía eran 6 o 7 minutos). Mientras tanto las apps no pueden encolar: deben reintentar la conexión. Si el nodo se cuelga sin apagarse, Kubernetes no mueve Redis hasta que la máquina vuelve o se borra (sin probar).
-- **Nunca descarta datos para hacer sitio** (`maxmemory-policy noeviction`). Una cola que pierde claves pierde trabajos. Cuando la memoria se llena, rechaza las escrituras nuevas con `OOM command not allowed`, y la app ve el error al encolar.
-- **`memory`** es la memoria del contenedor. Los datos pueden ocupar el 75 %; el resto queda para reescribir su archivo y para las conexiones. Hay que calcularla para los trabajos que pueden acumularse si los workers se paran.
-- **Sin copias de seguridad.** Lo que guarda una cola es para procesarse, no para conservarse. Si la usa para datos que importan, guárdelos en una base de datos.
-- **No se copia a un clúster suplente** ([standby.md](standby.md)). El suplente pone su propio Redis en su `platform`, que empieza vacío. Si hay failover, los trabajos que esperaban en la cola del principal se pierden.
+- **One instance, with its own disk.** Every write goes to a file on the disk (AOF), which is flushed every second: a restart or a node change keeps the jobs. If its node shuts down, Redis comes back on another node with all the written jobs: in under a minute if it was stopped before the node went down, and in a minute and a half if the node went down first, because the [node watcher](volumes.md#watcher-for-powered-off-nodes) releases its disk when it sees the machine is off (tested with [MySQL](mysql.md#losing-the-databases-node-2026-12-07); without the watcher it took 6 or 7 minutes). Meanwhile the apps cannot enqueue: they must retry the connection. If the node hangs without shutting down, Kubernetes does not move Redis until the machine comes back or is deleted (not tested).
+- **It never discards data to make room** (`maxmemory-policy noeviction`). A queue that loses keys loses jobs. When memory is full, it rejects new writes with `OOM command not allowed`, and the app sees the error when it enqueues.
+- **`memory`** is the container's memory. Data can use 75% of it; the rest is left for rewriting its file and for connections. Size it for the jobs that can pile up if the workers stop.
+- **No backups.** What a queue holds is meant to be processed, not kept. If you use it for data that matters, store that data in a database.
+- **It is not copied to a standby cluster** ([standby.md](standby.md)). The standby sets up its own Redis in its `platform`, which starts empty. If there is a failover, the jobs that were waiting in the primary's queue are lost.
 
-## Cambiar la memoria
+## Changing the memory
 
-Cambie `memory` en el spec y ejecute `platform --yes`, o `platform_plan` y `platform_apply` desde el agente. Redis se reinicia unos segundos con la memoria nueva, la misma contraseña y sus trabajos. El disco (`size`) no cambia una vez creado.
+Change `memory` in the spec and run `platform --yes`, or `platform_plan` and `platform_apply` from the agent. Redis restarts for a few seconds with the new memory, the same password and its jobs. The disk (`size`) does not change once created.
 
 ## Laravel
 
 ```dotenv
-QUEUE_CONNECTION=redis     # las apps antiguas leen QUEUE_DRIVER
-REDIS_CLIENT=predis        # o phpredis, si la imagen tiene la extensión redis
-CACHE_DRIVER=redis         # opcional
+QUEUE_CONNECTION=redis     # older apps read QUEUE_DRIVER
+REDIS_CLIENT=predis        # or phpredis, if the image has the redis extension
+CACHE_DRIVER=redis         # optional
 ```
 
-Esas variables van en el archivo de secretos de la app ([apps.md](apps.md#contraseñas)). `REDIS_HOST`, `REDIS_PORT` y `REDIS_PASSWORD` las pone stardust.
+Those variables go in the app's secrets file ([apps.md](apps.md#passwords)). stardust sets `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD`.
 
-**¿Hace falta Redis?** Laravel también puede guardar la cola en la base de datos (`QUEUE_CONNECTION=database`, con su migración `jobs`). Para pocos trabajos por minuto es suficiente y no añade nada al clúster.
+**Do you need Redis?** Laravel can also keep the queue in the database (`QUEUE_CONNECTION=database`, with its `jobs` migration). For a few jobs per minute that is enough and adds nothing to the cluster.
 
-## Probado
+## Tested
 
-En DigitalOcean (nyc3), el 6 de diciembre de 2026, con 1 nodo de control y 1 nodo de trabajo `s-2vcpu-4gb`:
+On DigitalOcean (nyc3), on December 6, 2026, with 1 control node and 1 worker node `s-2vcpu-4gb`:
 
-- **Crear:** `platform --yes` instaló los volúmenes y el Redis `cola` en **28 s**. La primera prueba encontró un fallo: con Redis como única pieza de la plataforma no se creaba el espacio de nombres `databases`; ya está corregido.
-- **Apps:** un app en segundo plano recibió las cuatro variables, se autenticó con `REDIS_URL` y encoló un trabajo cada 5 s.
-- **Reinicio:** al borrar el pod de Redis volvió en **6 s** con los mismos 14 trabajos.
-- **Memoria:** de 128Mi a 256Mi con `platform_plan`/`platform_apply` (las tools MCP) en **10 s**. Conservó la contraseña y los trabajos. Repetir `platform --yes` respondió "already there" sin reiniciarlo.
-- **Llena:** escribiendo hasta pasar los 192 MB de datos, Redis respondió `OOM command not allowed`, tanto al script como al app que encolaba. No borró ningún trabajo y el contenedor no se reinició.
-- **Destruir:** `destroy --delete-volumes` borró las 12 piezas y el disco de Redis.
+- **Create:** `platform --yes` installed the volumes and the `cola` Redis in **28 s**. The first test found a bug: with Redis as the only piece of the platform, the `databases` namespace was not created; it is fixed now.
+- **Apps:** a background app received the four variables, authenticated with `REDIS_URL` and enqueued a job every 5 s.
+- **Restart:** when the Redis pod was deleted, it came back in **6 s** with the same 14 jobs.
+- **Memory:** from 128Mi to 256Mi with `platform_plan`/`platform_apply` (the MCP tools) in **10 s**. It kept the password and the jobs. Repeating `platform --yes` answered "already there" without restarting it.
+- **Full:** writing past 192 MB of data, Redis answered `OOM command not allowed`, both to the script and to the app that was enqueueing. It deleted no jobs and the container did not restart.
+- **Destroy:** `destroy --delete-volumes` deleted the 12 pieces and Redis's disk.
 
-### Cambiar de nodo (7 de diciembre de 2026)
+### Changing nodes (December 7, 2026)
 
-En DigitalOcean (nyc3), con 1 nodo de control y 2 nodos de trabajo `s-2vcpu-4gb`, el agente 0.1.7, y una app que encolaba un trabajo por segundo (cada trabajo, su hora en milisegundos). El clúster se creó en 5 min 18 s.
+On DigitalOcean (nyc3), with 1 control node and 2 worker nodes `s-2vcpu-4gb`, agent 0.1.7, and an app that enqueued one job per second (each job holding its time in milliseconds). The cluster was created in 5 min 18 s.
 
-| Qué | Redis sin aceptar trabajos | Trabajos perdidos |
+| What | Redis not accepting jobs | Jobs lost |
 |---|---|---|
-| Apagar su nodo desde la API de DigitalOcean (`power_off`) | 53,5 s, hasta volver en el otro nodo con su disco | 0: el último trabajo antes del apagado seguía en la lista |
-| Apagar su nodo nuevo con `talosctl shutdown --force` | 45,8 s | 0 |
+| Shut down its node from the DigitalOcean API (`power_off`) | 53.5 s, until it came back on the other node with its disk | 0: the last job before the shutdown was still in the list |
+| Shut down its new node with `talosctl shutdown --force` | 45.8 s | 0 |
 
-- **Los dos apagados fueron ordenados.** Talos recibe el apagado de DigitalOcean y el kubelet para los pods antes de caer, aun con `--force` (que solo se salta el vaciado). Por eso Kubernetes recrea Redis enseguida y el disco se suelta sin esperar. Un nodo que se cuelga sin apagarse, o que se queda sin red, no se pudo provocar: los firewalls de DigitalOcean no filtran la red privada y Talos no deja parar el kubelet. Ese caso sigue sin probar.
-- **La app que encolaba se reinició 3 veces** mientras Redis no respondía, porque salía con el primer error de conexión, y siguió sola al volver. Una app que reintente no se reinicia.
-- **Los nodos encendidos de nuevo** volvieron `Ready` en 25 a 70 s. Los pods que murieron con su nodo quedan listados como `Error`; no cuentan para su app.
+- **Both shutdowns were orderly.** Talos receives the shutdown from DigitalOcean and the kubelet stops the pods before going down, even with `--force` (which only skips the drain). That is why Kubernetes recreates Redis right away and the disk is released without waiting. A node that hangs without shutting down, or that loses its network, could not be provoked: DigitalOcean firewalls do not filter the private network and Talos does not let you stop the kubelet. That case is still not tested.
+- **The app that was enqueueing restarted 3 times** while Redis was not answering, because it exited on the first connection error, and it carried on by itself when Redis came back. An app that retries does not restart.
+- **The nodes powered on again** came back `Ready` in 25 to 70 s. The pods that died with their node stay listed as `Error`; they do not count for their app.
 
-### Un worker de Laravel real (7 de diciembre de 2026)
+### A real Laravel worker (December 7, 2026)
 
-Con la app de [`examples/apps/laravel-queue`](../examples/apps/laravel-queue) (Laravel 12 y `predis`), en el clúster de la prueba de [MySQL](mysql.md#losing-the-database-node-2026-12-07): `php artisan migrate --force` corrió contra la base de la plataforma, y `queue:work` procesó cada trabajo en unos 10 ms, con las variables `REDIS_*` y `DB_*` que pone stardust y solo `QUEUE_CONNECTION=redis` y `REDIS_CLIENT=predis` añadidas. Al mover Redis de nodo, el productor no pudo encolar durante 5 s y `predis` se reconectó solo.
+With the app in [`examples/apps/laravel-queue`](../examples/apps/laravel-queue) (Laravel 12 and `predis`), in the cluster of the [MySQL](mysql.md#losing-the-databases-node-2026-12-07) test: `php artisan migrate --force` ran against the platform's database, and `queue:work` processed each job in about 10 ms, with the `REDIS_*` and `DB_*` variables that stardust sets and only `QUEUE_CONNECTION=redis` and `REDIS_CLIENT=predis` added. When Redis was moved to another node, the producer could not enqueue for 5 s and `predis` reconnected by itself.
 
-Sin probar: un nodo que se cuelga sin apagarse, y un clúster suplente con su propio Redis.
+Not tested: a node that hangs without shutting down, and a standby cluster with its own Redis.
