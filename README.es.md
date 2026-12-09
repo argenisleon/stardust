@@ -1,6 +1,8 @@
 # stardust
 
-**Infraestructura que sobrevive a la pérdida de una nube entera, para un equipo pequeño, en máquinas baratas, manejada hablando con su agente de IA.**
+**Hable con su agente de IA. Obtenga un Kubernetes multinube que sobrevive a la caída de un proveedor.**
+
+Infraestructura que sobrevive a la pérdida de una nube entera, para un equipo pequeño, en máquinas baratas, manejada hablando con su agente de IA.
 
 stardust convierte un archivo YAML en su propio clúster de Kubernetes en Hetzner, Vultr, DigitalOcean o Google Cloud. Puede mantener un segundo clúster en otro proveedor, con sus bases de datos replicadas y sus apps en marcha, y llevar su tráfico allí en cerca de un minuto cuando el primero se cae. Una máquina pequeña en un tercer proveedor vigila a los dos, guarda sus métricas y lo despierta.
 

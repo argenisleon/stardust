@@ -1,6 +1,8 @@
 # stardust
 
-**Infrastructure that survives losing a whole cloud, for a small team, on cheap machines, run by talking to your AI agent.**
+**Talk to your AI agent. Get multi-cloud Kubernetes that survives a provider outage.**
+
+Infrastructure that survives losing a whole cloud, for a small team, on cheap machines, run by talking to your AI agent.
 
 stardust turns a YAML file into your own Kubernetes cluster on Hetzner, Vultr, DigitalOcean or Google Cloud. It can keep a second cluster in another provider, with your databases replicated and your apps running, and move your traffic there in about a minute when the first one goes down. A small machine in a third provider watches both, keeps your metrics and wakes you up.
 

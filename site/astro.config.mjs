@@ -14,7 +14,7 @@ export default defineConfig({
     mermaid({ autoTheme: true }),
     starlight({
       title: "stardust",
-      description: "Infrastructure that survives losing a whole cloud, run from your AI agent.",
+      description: "Talk to your AI agent. Get multi-cloud Kubernetes that survives a provider outage.",
       defaultLocale: "root",
       locales: {
         root: { label: "English", lang: "en" },
