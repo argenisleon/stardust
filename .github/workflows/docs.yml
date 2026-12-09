@@ -1,11 +1,11 @@
-# Builds the documentation site (site/, from docs/, docs/es/ and README.md) and
+# Builds the documentation site (site/, from docs/, docs/es/, README.md and README.es.md) and
 # publishes it to GitHub Pages: https://argenisleon.github.io/stardust/
 name: docs
 
 on:
   push:
     branches: [master]
-    paths: ["docs/**", "README.md", "site/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "README.md", "README.es.md", "site/**", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:

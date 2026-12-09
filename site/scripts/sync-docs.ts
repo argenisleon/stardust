@@ -1,5 +1,6 @@
 // Copies the docs into the Starlight content folder: ../../docs/*.md as English,
-// ../../docs/es/*.md as Spanish and ../../README.md as the home page. Takes the
+// ../../docs/es/*.md as Spanish, and ../../README.md and ../../README.es.md as
+// the home pages of each language. Takes the
 // title from the first "# " heading and turns links into site URLs; links to
 // anything that is not a doc (source files, examples) go to GitHub.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ const GITHUB = "https://github.com/argenisleon/stardust/blob/master/";
 /** The site URL of a repository file, or undefined when it is not a page of the site. */
 function pageUrl(file: string): string | undefined {
   if (file === "README.md") return BASE;
+  if (file === "README.es.md") return `${BASE}es/`;
   const m = /^docs\/(es\/)?([a-z0-9-]+)\.md$/.exec(file);
   return m ? `${BASE}${m[1] ?? ""}${m[2]}/` : undefined;
 }
@@ -39,6 +41,7 @@ function convert(source: string, target: string) {
 
 rmSync(OUT, { recursive: true, force: true });
 convert("README.md", path.join(OUT, "index.md"));
+convert("README.es.md", path.join(OUT, "es", "index.md"));
 for (const [dir, out] of [["docs", OUT], ["docs/es", path.join(OUT, "es")]] as const) {
   for (const f of readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith(".md"))) convert(`${dir}/${f}`, path.join(out, f));
 }

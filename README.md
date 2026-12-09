@@ -6,7 +6,7 @@ stardust turns a YAML file into your own Kubernetes cluster on Hetzner, Vultr, D
 
 It ships as an MCP server and two skills, so you design, deploy and operate all of it from an AI agent. The same engine is a CLI for people who prefer to type.
 
-> Detailed guides are in [`docs/`](docs), and on the [documentation site](https://argenisleon.github.io/stardust/) in English and Spanish.
+> Detailed guides are in [`docs/`](docs), and on the [documentation site](https://argenisleon.github.io/stardust/) in English and Spanish. [Este README en español](README.es.md).
 
 ## Why stardust
 

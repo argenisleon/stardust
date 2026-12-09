@@ -25,6 +25,10 @@ test("the Spanish translation of each doc has the same headings, in the same ord
   for (const f of docs("docs")) assert.deepEqual(headings(`docs/es/${f}`), headings(`docs/${f}`), `docs/es/${f} does not follow docs/${f}: translate what changed`);
 });
 
+test("README.es.md, the Spanish home page of the site, has the same headings as README.md", () => {
+  assert.deepEqual(headings("README.es.md"), headings("README.md"), "README.es.md does not follow README.md: translate what changed");
+});
+
 test("every doc has a place in the sidebar of the documentation site", () => {
   const config = readFileSync("site/astro.config.mjs", "utf8");
   for (const f of docs("docs")) assert.ok(config.includes(`"${f.slice(0, -3)}"`), `add ${f.slice(0, -3)} to the sidebar in site/astro.config.mjs`);
