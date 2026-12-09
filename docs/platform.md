@@ -32,11 +32,11 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 
 | Piece | Needs | Detail |
 |---|---|---|
-| `storage` | `STARDUST_CSI_TOKEN` | [volumenes.md](volumes.md). On DigitalOcean, Vultr and Google Cloud |
+| `storage` | `STARDUST_CSI_TOKEN` | [volumes.md](volumes.md). On DigitalOcean, Vultr and Google Cloud |
 | `mysql` | `storage`, `STARDUST_BACKUP_*` | One instance and an encrypted daily dump; [mysql.md](mysql.md) |
 | `postgres` | `storage`, `STARDUST_BACKUP_*` | Replicas on other nodes and continuous backup; [postgresql.md](postgresql.md) |
 | `redis` | `storage` | A Valkey instance kept on its disk, without backups; [redis.md](redis.md) |
-| `telemetry` | A witness with `telemetry`, `STARDUST_BACKUP_PASSWORD` | Sends the metrics of nodes, pods and databases to the witness, which stores them and shows them in Grafana; [telemetria.md](telemetry.md). It is installed after the databases, to give an exporter to each MySQL and Redis |
+| `telemetry` | A witness with `telemetry`, `STARDUST_BACKUP_PASSWORD` | Sends the metrics of nodes, pods and databases to the witness, which stores them and shows them in Grafana; [telemetry.md](telemetry.md). It is installed after the databases, to give an exporter to each MySQL and Redis |
 
 ## The steps of `apply`
 

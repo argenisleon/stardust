@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { registryAuthFor } from "./apps.js";
 import { CATALOG } from "./catalog.js";
 import type { Cache } from "./cache/spec.js";
+import { checkInfisicalSources, checkSecretsFiles } from "./app-vars-check.js";
 import { checkHolder, type CheckResult, type Fetch } from "./check.js";
 import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
@@ -13,8 +14,9 @@ import type { Witness } from "./witness/spec.js";
 /**
  * What a deployment needs besides valid credentials, and that would otherwise
  * be found missing by `apply`, some of it with the machines already created:
- * the programs stardust runs, the images of the apps, and what each provider
- * wants prepared once (an SSH key, the Talos image). Only reads.
+ * the programs stardust runs, the images of the apps and their secret
+ * variables, and what each provider wants prepared once (an SSH key, the
+ * Talos image). Only reads.
  */
 
 type Env = Record<string, string | undefined>;
@@ -135,7 +137,8 @@ async function attempt(name: string, run: () => Promise<CheckResult[]>): Promise
   }
 }
 
-export async function checkPrerequisites(spec: Spec, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool): Promise<CheckResult[]> {
+/** `baseDir`: the folder of the spec, where the secrets files of the apps are. */
+export async function checkPrerequisites(spec: Spec, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool, baseDir = process.cwd()): Promise<CheckResult[]> {
   const groups = await Promise.all([
     checkTools(["tofu", "kubectl"], env, probe),
     attempt("images of the apps", () => checkImages(spec, env, request)),
@@ -143,15 +146,17 @@ export async function checkPrerequisites(spec: Spec, env: Env = process.env, req
     attempt("Talos image in Hetzner", () => checkHetznerImage(spec, env, request)),
     attempt("Talos image in Google Cloud", () => checkGoogleImage(spec, env, request)),
     checkMachineSizes(spec, env, request),
+    attempt("secrets files", () => checkSecretsFiles(spec, baseDir, env)),
+    attempt("infisical", () => checkInfisicalSources(spec)),
   ]);
   return groups.flat();
 }
 
 /** Everything `check` tries for a cluster, a witness or a cache: its credentials, then what else the deployment needs. */
-export async function checkEverything(holder: Spec | Witness | Cache, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool): Promise<CheckResult[]> {
+export async function checkEverything(holder: Spec | Witness | Cache, env: Env = process.env, request: Fetch = fetch, probe: Probe = runTool, baseDir = process.cwd()): Promise<CheckResult[]> {
   const credentials = await checkHolder(holder, env, request);
   // A witness and a cache are only machines: OpenTofu creates them and nothing is installed with kubectl.
-  if ("pools" in holder) return [...credentials, ...(await checkPrerequisites(holder, env, request, probe))];
+  if ("pools" in holder) return [...credentials, ...(await checkPrerequisites(holder, env, request, probe, baseDir))];
   // A witness's machine is offered in its region; a cache's registry machine is left to apply.
   const sizes = "kind" in holder ? [] : await checkMachineSizes(holder, env, request);
   return [...credentials, ...(await checkTools(["tofu"], env, probe)), ...sizes];

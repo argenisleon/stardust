@@ -38,12 +38,22 @@ function projectArgs(folder: string): string[] {
   return id ? ["--projectId", id] : [];
 }
 
+/**
+ * Why the CLI failed. Its last lines are only "Unable to fetch secrets" and a support link; the reason is in
+ * the lines with the HTTP code and the API's message (project or folder not found, token refused; seen on
+ * 2026-12-08), which never hold a value.
+ */
+export function cliFailure(stderr: string, fallback: string): string {
+  const told = stderr.match(/^(?:Response Code|Message):.*$/gm);
+  return told ? told.join(" ").replace(/\s+/g, " ") : (stderr.trim() || fallback).split("\n").slice(-3).join(" ");
+}
+
 const runCli: InfisicalRunner = (args, cwd) =>
   new Promise((resolve, reject) => {
     execFile("infisical", args, { cwd, timeout: 60_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       const code = (err as NodeJS.ErrnoException).code;
-      reject(new Error(code === "ENOENT" ? "the infisical CLI is not installed" : (stderr.trim() || err.message).split("\n").slice(-3).join(" ")));
+      reject(new Error(code === "ENOENT" ? "the infisical CLI is not installed" : cliFailure(stderr, err.message)));
     });
   });
 
