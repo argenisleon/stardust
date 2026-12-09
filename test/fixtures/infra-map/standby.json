@@ -135,11 +135,11 @@
         "name": "shop",
         "image": "ghcr.io/acme/shop:main",
         "port": 8080,
-        "replicas": 2,
         "domains": [
           "shop.example.com"
         ],
-        "database": "orders"
+        "database": "orders",
+        "replicas": 2
       }
     },
     {
@@ -154,9 +154,9 @@
       "attributes": {
         "name": "worker",
         "image": "ghcr.io/acme/shop:main",
-        "replicas": 2,
         "domains": [],
         "database": "legacy",
+        "replicas": 2,
         "stopped": true
       }
     },
@@ -279,11 +279,11 @@
         "name": "shop",
         "image": "ghcr.io/acme/shop:main",
         "port": 8080,
-        "replicas": 2,
         "domains": [
           "shop.example.com"
         ],
-        "database": "orders"
+        "database": "orders",
+        "replicas": 2
       }
     },
     {
@@ -416,11 +416,11 @@
         "name": "shop",
         "image": "ghcr.io/acme/shop:main",
         "port": 8080,
-        "replicas": 2,
         "domains": [
           "shop.example.com"
         ],
-        "database": "orders"
+        "database": "orders",
+        "replicas": 2
       }
     },
     {
@@ -434,9 +434,9 @@
       "attributes": {
         "name": "worker",
         "image": "ghcr.io/acme/shop:main",
-        "replicas": 2,
         "domains": [],
-        "database": "legacy"
+        "database": "legacy",
+        "replicas": 2
       }
     },
     {
@@ -464,7 +464,6 @@
     {
       "id": "n_traffic_main_standby",
       "kind": "traffic",
-      "parent": "n_cloud_cloudflare",
       "lines": [
         "Cloudflare load balancer",
         "shop.example.com"
@@ -478,7 +477,8 @@
         "domains": [
           "shop.example.com"
         ]
-      }
+      },
+      "parent": "n_cloud_cloudflare"
     },
     {
       "id": "n_visitors",

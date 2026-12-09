@@ -31,7 +31,7 @@ const readText: ReadText = (file) => readFile(file, "utf8");
 export const refOf = (from: string, rel: string): string => path.resolve(path.dirname(from), rel);
 
 /** The files a cluster spec points to. */
-export function referencesOf(spec: Spec): string[] {
+function referencesOf(spec: Spec): string[] {
   const traffic = spec.pair?.traffic ?? spec.standby?.traffic;
   const monitor = spec.monitor;
   return [

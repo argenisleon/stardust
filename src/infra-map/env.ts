@@ -57,13 +57,22 @@ export interface Outside {
 
 const kindOfKey = (key: string): string | undefined => KEY_KINDS.find(([re]) => re.test(key))?.[1];
 
+/** A URL, host:port or bare host name, outside the cluster and this machine. */
+function outsideTarget(value: string): { scheme?: string; host: string } | undefined {
+  const bare = value.trim();
+  const target = parseTarget(value) ?? (/^[A-Za-z0-9.-]+$/.test(bare) ? { host: bare.toLowerCase() } : undefined);
+  const inside = !target || !target.host.includes(".") || IN_CLUSTER.test(target.host) || target.host.startsWith("127.");
+  return inside ? undefined : target;
+}
+
 function outsideOf(key: string, value: string): Outside | undefined {
-  const target = parseTarget(value) ?? (/^[A-Za-z0-9.-]+$/.test(value.trim()) ? { host: value.trim().toLowerCase() } : undefined);
-  if (!target || !target.host.includes(".") || IN_CLUSTER.test(target.host) || target.host.startsWith("127.")) return undefined;
-  const byScheme = target.scheme ? DB_SCHEMES[target.scheme] : undefined;
-  if (!byScheme && !DB_KEY.test(key)) return undefined;
-  const what = byScheme ?? kindOfKey(key);
-  return { host: target.host, via: key, ...(what ? { what } : {}) };
+  const target = outsideTarget(value);
+  if (!target) return undefined;
+  const what = (target.scheme ? DB_SCHEMES[target.scheme] : undefined) ?? (DB_KEY.test(key) ? kindOfKey(key) ?? "" : undefined);
+  if (what === undefined) return undefined;
+  const found: Outside = { host: target.host, via: key };
+  if (what) found.what = what;
+  return found;
 }
 
 /** The databases and brokers outside stardust an app's plain env points to. */

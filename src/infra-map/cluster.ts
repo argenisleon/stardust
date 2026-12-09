@@ -38,7 +38,7 @@ function addLbs(ctx: Ctx, spec: Spec, parent: string): string[] {
 }
 
 /** The tag of an image, or the start of its digest. */
-export const imageTag = (image: string): string | undefined => {
+const imageTag = (image: string): string | undefined => {
   const digest = /@sha256:([0-9a-f]{7})/.exec(image);
   if (digest) return `@${digest[1]}`;
   const tag = /:([^/:]+)$/.exec(image);
@@ -68,18 +68,21 @@ function appLines(app: App, role: ClusterRole, live: { ready: number; want: numb
   ];
 }
 
+type Ready = { ready: number; want: number };
+
+/** What the JSON says of an app: what the spec gives, whether a standby stops it, and how many replicas are ready. */
+function appAttributes(app: App, role: ClusterRole, live: Ready | undefined): Record<string, unknown> {
+  const a: Record<string, unknown> = { name: app.name, image: app.image, port: app.port, domains: domainsOf(app), database: app.database, redis: app.redis };
+  if (app.autoscale) a.autoscale = { min: app.autoscale.min, max: app.autoscale.max };
+  else a.replicas = app.replicas ?? 2;
+  if (stoppedLine(app, role)) a.stopped = role.stopsWorkers === "yes" ? true : "when standby";
+  a.ready = live;
+  return Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined));
+}
+
 function addApp(ctx: Ctx, spec: Spec, app: App, parent: string, role: ClusterRole): string {
   const live = ctx.live?.[spec.name]?.apps?.[app.name];
-  const stopped = stoppedLine(app, role);
-  return ctx.g.node(`cluster/${spec.name}/app/${app.name}`, {
-    kind: "app", parent, lines: appLines(app, role, live),
-    attributes: {
-      name: app.name, image: app.image, ...(app.port ? { port: app.port } : {}),
-      ...(app.autoscale ? { autoscale: { min: app.autoscale.min, max: app.autoscale.max } } : { replicas: app.replicas ?? 2 }),
-      domains: domainsOf(app), ...(app.database ? { database: app.database } : {}), ...(app.redis ? { redis: app.redis } : {}),
-      ...(stopped ? { stopped: role.stopsWorkers === "yes" ? true : "when standby" } : {}), ...(live ? { ready: live } : {}),
-    },
-  });
+  return ctx.g.node(`cluster/${spec.name}/app/${app.name}`, { kind: "app", parent, lines: appLines(app, role, live), attributes: appAttributes(app, role, live) });
 }
 
 interface Data { id: string; engine: "MySQL" | "PostgreSQL" | "Redis" }

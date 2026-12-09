@@ -26,7 +26,7 @@ const CLASSES: Partial<Record<NodeKind, string>> = {
 };
 
 /** Text Mermaid shows as is: quotes, angle brackets and backticks as entities, one line. */
-export const escapeLabel = (s: string): string =>
+const escapeLabel = (s: string): string =>
   s.replace(/[\r\n]+/g, " ").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;").replace(/`/g, "#96;");
 
 const label = (n: MapNode): string => n.lines.map(escapeLabel).join("<br/>");

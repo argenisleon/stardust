@@ -119,11 +119,11 @@
         "name": "shop",
         "image": "ghcr.io/acme/shop:main",
         "port": 8080,
-        "replicas": 2,
         "domains": [
           "shop.apps.example.com"
         ],
-        "database": "orders"
+        "database": "orders",
+        "replicas": 2
       }
     },
     {
@@ -138,8 +138,8 @@
       "attributes": {
         "name": "mailer",
         "image": "ghcr.io/acme/mailer:main",
-        "replicas": 2,
         "domains": [],
+        "replicas": 2,
         "stopped": "when standby"
       }
     },
@@ -261,11 +261,11 @@
         "name": "shop",
         "image": "ghcr.io/acme/shop:main",
         "port": 8080,
-        "replicas": 2,
         "domains": [
           "shop.apps.example.com"
         ],
-        "database": "orders"
+        "database": "orders",
+        "replicas": 2
       }
     },
     {
@@ -280,8 +280,8 @@
       "attributes": {
         "name": "mailer",
         "image": "ghcr.io/acme/mailer:main",
-        "replicas": 2,
         "domains": [],
+        "replicas": 2,
         "stopped": "when standby"
       }
     },

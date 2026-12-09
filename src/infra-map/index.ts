@@ -1,5 +1,5 @@
 import { addCluster } from "./cluster.js";
-import { collect, type Collection, type ReadText } from "./collect.js";
+import { collect, type Collection, type Loaded, type ReadText } from "./collect.js";
 import type { Ctx, External } from "./context.js";
 import { GraphBuilder, type InfraMap, type MapEdge, type MapNode } from "./graph.js";
 import { addCache, addClusterLinks, addExternal, addMissing, addWitness } from "./links.js";
@@ -25,51 +25,77 @@ export interface MapOptions {
   liveIO?: LiveIO;
 }
 
-/** The whole graph, apps and platform included. */
-export function buildMap(col: Collection, opts: { live?: LiveFacts; external?: External[] } = {}): InfraMap {
-  const ctx: Ctx = { g: new GraphBuilder(), col, ...(opts.live ? { live: opts.live } : {}) };
+/** A witness, a cache, or a spec that could not be read. */
+function addOther(ctx: Ctx, l: Loaded): void {
+  if (l.kind === "witness") addWitness(ctx, l.witness, l.file);
+  else if (l.kind === "cache") addCache(ctx, l.cache, l.file);
+  else if (l.kind === "missing") addMissing(ctx, l.file, l.reason);
+}
+
+/** The whole graph, apps and platform included: the clusters first, then what they point to, then the edges. */
+function buildMap(col: Collection, live: LiveFacts | undefined, external: External[]): InfraMap {
+  const ctx: Ctx = { g: new GraphBuilder(), col, live };
   const items = [...col.items.values()];
-  for (const l of items) if (l.kind === "cluster") addCluster(ctx, l.file, l.spec);
-  for (const l of items) {
-    if (l.kind === "witness") addWitness(ctx, l.witness, l.file);
-    if (l.kind === "cache") addCache(ctx, l.cache, l.file);
-    if (l.kind === "missing") addMissing(ctx, l.file, l.reason);
-  }
-  for (const l of items) if (l.kind === "cluster") addClusterLinks(ctx, l.file, l.spec);
-  for (const e of opts.external ?? []) addExternal(ctx, e);
+  const clusters = items.flatMap((l) => (l.kind === "cluster" ? [l] : []));
+  for (const c of clusters) addCluster(ctx, c.file, c.spec);
+  for (const l of items) addOther(ctx, l);
+  for (const c of clusters) addClusterLinks(ctx, c.file, c.spec);
+  for (const e of external) addExternal(ctx, e);
   return { detail: "full", nodes: ctx.g.nodes, edges: ctx.g.edges, warnings: ctx.g.warnings };
 }
 
 const INNER = new Set(["app", "database", "redis", "volumes"]);
 
-/** The map without what is inside the clusters: an edge from an app to outside its cluster starts at the cluster instead. */
-export function overview(map: InfraMap): InfraMap {
-  const byId = new Map(map.nodes.map((n) => [n.id, n]));
-  const clusterOf = (id: string): string | undefined => {
-    for (let n = byId.get(id); n; n = n.parent ? byId.get(n.parent) : undefined) if (n.kind === "cluster") return n.id;
+/** Where the nodes of a map sit: the cluster each is in, and the machines node that stands for that cluster. */
+class Places {
+  private readonly byId: Map<string, MapNode>;
+  constructor(private readonly nodes: MapNode[]) {
+    this.byId = new Map(nodes.map((n) => [n.id, n]));
+  }
+
+  clusterOf(id: string): string | undefined {
+    for (let n = this.byId.get(id); n; n = n.parent ? this.byId.get(n.parent) : undefined) if (n.kind === "cluster") return n.id;
     return undefined;
-  };
-  const machinesOf = (cluster: string | undefined) => map.nodes.find((n) => n.kind === "machines" && n.parent === cluster)?.id;
-  const inner = (id: string) => INNER.has(byId.get(id)!.kind);
+  }
+
+  inner(id: string): boolean {
+    return INNER.has(this.byId.get(id)!.kind);
+  }
+
+  /** The node itself, or the machines of its cluster when it is inside one. */
+  outer(id: string): string | undefined {
+    if (!this.inner(id)) return id;
+    const cluster = this.clusterOf(id);
+    return this.nodes.find((n) => n.kind === "machines" && n.parent === cluster)?.id;
+  }
+}
+
+/** An edge of the overview: one that touched an app or a database starts or ends at its cluster; none inside one cluster. */
+function collapse(e: MapEdge, at: Places): MapEdge | undefined {
+  if (!at.inner(e.from) && !at.inner(e.to)) return e;
+  const [from, to] = [at.outer(e.from), at.outer(e.to)];
+  if (!from || !to || at.clusterOf(from) === at.clusterOf(to)) return undefined;
+  const edge: MapEdge = { from, to, kind: e.kind };
+  if (e.dashed) edge.dashed = true;
+  return edge;
+}
+
+/** The map without what is inside the clusters: an edge from an app to outside its cluster starts at the cluster instead. */
+function overview(map: InfraMap): InfraMap {
+  const at = new Places(map.nodes);
   const edges: MapEdge[] = [];
   for (const e of map.edges) {
-    if (!inner(e.from) && !inner(e.to)) {
-      edges.push(e);
-      continue;
-    }
-    const [from, to] = [inner(e.from) ? machinesOf(clusterOf(e.from)) : e.from, inner(e.to) ? machinesOf(clusterOf(e.to)) : e.to];
-    if (!from || !to || clusterOf(from) === clusterOf(to)) continue;
-    if (!edges.some((x) => x.from === from && x.to === to && x.kind === e.kind)) edges.push({ from, to, kind: e.kind, ...(e.dashed ? { dashed: true } : {}) });
+    const c = collapse(e, at);
+    if (c && !edges.some((x) => x.from === c.from && x.to === c.to && x.kind === c.kind)) edges.push(c);
   }
-  const nodes: MapNode[] = map.nodes.filter((n) => !INNER.has(n.kind));
-  return { ...map, detail: "overview", nodes, edges };
+  return { ...map, detail: "overview", nodes: map.nodes.filter((n) => !INNER.has(n.kind)), edges };
 }
 
 /** The map of the specs in these files and every spec they point to. */
 export async function infraMap(files: string[], opts: MapOptions = {}): Promise<InfraMap> {
   const col = await collect(files, opts.read);
   const live = opts.live ? await liveFacts(col, opts.liveIO ?? realLiveIO) : undefined;
-  const full = buildMap(col, { ...(live ? { live } : {}), ...(opts.external ? { external: opts.external } : {}) });
+  const full = buildMap(col, live, opts.external ?? []);
   return opts.detail === "overview" ? overview(full) : full;
 }
 

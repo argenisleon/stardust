@@ -49,22 +49,29 @@ function entriesOf(ctx: Ctx, file: string): string[] {
 
 const domainsIn = (spec: Spec): string[] => (spec.apps ?? []).flatMap((a) => domainsOf(a));
 
+/** The witnesses that answer the DNS of a traffic section; none for Cloudflare. */
+const dnsWitnesses = (spec: Spec): string[] => {
+  const traffic = spec.pair?.traffic ?? spec.standby?.traffic;
+  return traffic === "cloudflare" || !traffic ? [] : traffic.witness;
+};
+
+/** The node of the traffic of two clusters, Cloudflare's or the witnesses' DNS. */
+function trafficNode(ctx: Ctx, names: string[], domains: string[], byWitness: boolean): string {
+  const by = byWitness ? { title: "DNS of the witnesses", kind: "witness" } : { title: "Cloudflare load balancer", kind: "cloudflare" };
+  const node = { kind: "traffic" as const, lines: [by.title, shortList(domains)], attributes: { by: by.kind, clusters: names, domains } };
+  return ctx.g.node(`traffic/${names.join("+")}`, byWitness ? node : { ...node, parent: cloudOf(ctx.g, "cloudflare") });
+}
+
 /** The traffic of a pair or standby: Cloudflare, or the DNS of witnesses, in front of both clusters. */
 function addTraffic(ctx: Ctx, file: string, spec: Spec): void {
-  const traffic = spec.pair?.traffic ?? spec.standby?.traffic;
   const other = refOf(file, spec.pair?.with ?? spec.standby!.of);
-  const names = [spec.name, nameAt(ctx, other)].sort();
   const domains = domainsIn(spec);
+  const witnesses = dnsWitnesses(spec);
+  const id = trafficNode(ctx, [spec.name, nameAt(ctx, other)].sort(), domains, witnesses.length > 0);
   const { g } = ctx;
-  const byWitness = typeof traffic === "object";
-  const id = g.node(`traffic/${names.join("+")}`, {
-    kind: "traffic", parent: byWitness ? undefined : cloudOf(g, "cloudflare"),
-    lines: [byWitness ? "DNS of the witnesses" : "Cloudflare load balancer", shortList(domains)],
-    attributes: { by: byWitness ? "witness" : "cloudflare", clusters: names, domains },
-  });
   g.edge({ from: visitors(ctx), to: id, kind: "visit", label: shortList(domains) });
-  for (const f of [file, other]) for (const e of entriesOf(ctx, f)) g.edge({ from: id, to: e, kind: "traffic" });
-  if (byWitness) for (const w of traffic.witness) g.edge({ from: anchorOf(ctx, refOf(file, w)), to: id, kind: "dns", label: "answers DNS", dashed: true });
+  for (const e of [...entriesOf(ctx, file), ...entriesOf(ctx, other)]) g.edge({ from: id, to: e, kind: "traffic" });
+  for (const w of witnesses) g.edge({ from: anchorOf(ctx, refOf(file, w)), to: id, kind: "dns", label: "answers DNS", dashed: true });
 }
 
 function addVisitors(ctx: Ctx, file: string, spec: Spec): void {
@@ -97,26 +104,43 @@ function addStandbyLink(ctx: Ctx, file: string, spec: Spec): void {
   ctx.g.edge({ from: main, to: anchorOf(ctx, file), kind: "replication", label, dashed: true });
 }
 
-function addReports(ctx: Ctx, file: string, spec: Spec): void {
-  const { g } = ctx;
-  const me = g.id(anchorKey(loadedAt(ctx, file)));
+/** Whether the witness keeps the logs a cluster sends: a witness spec that could not be read is taken as keeping them. */
+function keepsLogs(ctx: Ctx, file: string): boolean {
+  const w = loadedAt(ctx, file);
+  if (w.kind !== "witness") return true;
+  return !!w.witness.telemetry && w.witness.telemetry.logs !== false;
+}
+
+function addTelemetry(ctx: Ctx, me: string, file: string, spec: Spec): void {
   const telemetry = spec.platform?.telemetry;
-  if (telemetry) {
-    const w = loadedAt(ctx, refOf(file, telemetry.witness));
-    const logs = telemetry.logs && (w.kind !== "witness" || (w.witness.telemetry && w.witness.telemetry.logs !== false));
-    g.edge({ from: me, to: anchorOf(ctx, refOf(file, telemetry.witness)), kind: "telemetry", label: logs ? "metrics · logs" : "metrics", dashed: true });
-  }
+  if (!telemetry) return;
+  const witness = refOf(file, telemetry.witness);
+  const logs = telemetry.logs && keepsLogs(ctx, witness);
+  ctx.g.edge({ from: me, to: anchorOf(ctx, witness), kind: "telemetry", label: logs ? "metrics · logs" : "metrics", dashed: true });
+}
+
+function addMonitor(ctx: Ctx, me: string, file: string, spec: Spec): void {
   const monitor = spec.monitor;
-  if (typeof monitor === "object") g.edge({ from: me, to: anchorOf(ctx, refOf(file, monitor.witness)), kind: "monitor", label: "replica reports" });
-  if (monitor === "cloudflare") {
-    const id = g.node("monitor/cloudflare", { kind: "monitor", parent: cloudOf(g, "cloudflare"), lines: ["Cloudflare monitor"], attributes: { by: "cloudflare" } });
-    g.edge({ from: me, to: id, kind: "monitor", label: "replica reports" });
-  }
-  if (spec.cache) {
-    const c = loadedAt(ctx, refOf(file, spec.cache));
-    const registry = c.kind === "cache" && c.cache.registry;
-    g.edge({ from: anchorOf(ctx, refOf(file, spec.cache)), to: me, kind: "image", label: registry ? "Talos image · app images" : "Talos image", dashed: true });
-  }
+  if (!monitor) return;
+  const to = monitor === "cloudflare"
+    ? ctx.g.node("monitor/cloudflare", { kind: "monitor", parent: cloudOf(ctx.g, "cloudflare"), lines: ["Cloudflare monitor"], attributes: { by: "cloudflare" } })
+    : anchorOf(ctx, refOf(file, monitor.witness));
+  ctx.g.edge({ from: me, to, kind: "monitor", label: "replica reports" });
+}
+
+function addCacheImage(ctx: Ctx, me: string, file: string, spec: Spec): void {
+  if (!spec.cache) return;
+  const cache = refOf(file, spec.cache);
+  const c = loadedAt(ctx, cache);
+  const registry = c.kind === "cache" && !!c.cache.registry;
+  ctx.g.edge({ from: anchorOf(ctx, cache), to: me, kind: "image", label: registry ? "Talos image · app images" : "Talos image", dashed: true });
+}
+
+function addReports(ctx: Ctx, file: string, spec: Spec): void {
+  const me = ctx.g.id(anchorKey(loadedAt(ctx, file)));
+  addTelemetry(ctx, me, file, spec);
+  addMonitor(ctx, me, file, spec);
+  addCacheImage(ctx, me, file, spec);
 }
 
 /** Every edge of a cluster with what is outside it. */

@@ -15,7 +15,7 @@ export interface External {
 export interface Ctx {
   g: GraphBuilder;
   col: Collection;
-  live?: LiveFacts;
+  live: LiveFacts | undefined;
 }
 
 /** The key of the node others point to for a file: a cluster's machines, a witness, a cache, or a spec that could not be read. */
