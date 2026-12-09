@@ -33,6 +33,12 @@ interface Target { what: string; namespace: string; selector: string; secrets: s
 const DEFAULT_LINES = 200;
 const DEFAULT_LINES_SINCE = 1000;
 const MAX_LINES = 5000;
+/**
+ * With errors or grep, how far back each container is read before filtering: the filter then keeps the last
+ * `lines` that match. Filtering only the last `lines` missed them: a web logs its health check every few
+ * seconds, so 200 lines were a few minutes (seen on 2026-12-09). With since, the whole window is read.
+ */
+const SCAN_LINES = 20_000;
 /** About 12,000 tokens: enough to read, not enough to fill the agent's context. */
 const MAX_CHARS = 48_000;
 const DEPLOYER = new Set(["deployer", APPS.deployer]);
@@ -113,8 +119,13 @@ export function parseLogLines(raw: string, source: string): LogLine[] {
   });
 }
 
+const filters = (o: LogOptions): boolean => Boolean(o.errors || o.grep);
+
+/** Lines per container returned: as asked, or the default for a window or for the end of the logs. */
+const wantedLines = (o: LogOptions): number => o.lines ?? (o.since ? DEFAULT_LINES_SINCE : DEFAULT_LINES);
+
 function logArgs(pod: string, container: string, t: Target, o: LogOptions): string[] {
-  const tail = o.lines ?? (o.since ? DEFAULT_LINES_SINCE : DEFAULT_LINES);
+  const tail = !filters(o) ? wantedLines(o) : o.since ? -1 : SCAN_LINES;
   return ["logs", pod, "-n", t.namespace, "-c", container, "--timestamps", `--tail=${tail}`, ...(o.since ? [`--since=${o.since}`] : []), ...(o.previous ? ["--previous"] : []), "--request-timeout=30s"];
 }
 
@@ -123,7 +134,8 @@ function filtered(lines: LogLine[], known: string[], o: LogOptions): LogLine[] {
   const clean = lines.map((l) => ({ ...l, text: redact(l.text, known) }));
   const wanted = o.errors ? errorLines(clean) : clean;
   const needle = o.grep?.toLowerCase();
-  return needle ? wanted.filter((l) => l.text.toLowerCase().includes(needle)) : wanted;
+  const found = needle ? wanted.filter((l) => l.text.toLowerCase().includes(needle)) : wanted;
+  return filters(o) ? found.slice(-wantedLines(o)) : found;
 }
 
 interface Read { lines: LogLine[]; notes: string[] }
@@ -154,7 +166,7 @@ export function fitLines(lines: string[], max = MAX_CHARS): { kept: string[]; cu
 const lineOf = (l: LogLine) => `${l.at ? `${l.at.slice(0, 23).replace("T", " ")} ` : ""}${l.source}  ${l.text}`;
 
 function header(cluster: string, t: Target, pods: Pod[], o: LogOptions): string {
-  const how = [o.since ? `the last ${o.since}` : "", o.lines || !o.since ? `the last ${o.lines ?? DEFAULT_LINES} lines per container` : "", o.previous ? "before its last restart" : ""].filter(Boolean).join(", ");
+  const how = [o.since ? `the last ${o.since}` : "", o.lines || !o.since ? `the last ${wantedLines(o)}${filters(o) ? " matching" : ""} lines per container${filters(o) && !o.since ? ` (of its last ${SCAN_LINES.toLocaleString("en")})` : ""}` : "", o.previous ? "before its last restart" : ""].filter(Boolean).join(", ");
   const only = [o.errors ? "only lines that look like errors (heuristic)" : "", o.grep ? `only lines with '${o.grep}'` : ""].filter(Boolean).join(", ");
   return `Logs of ${t.what} in cluster '${cluster}' (namespace ${t.namespace}, ${pods.length} pod(s): ${pods.map((p) => p.metadata.name).join(", ")}), ${how}${only ? `, ${only}` : ""}; times in UTC, secrets hidden as …:`;
 }
