@@ -101,12 +101,15 @@ function restartLine(pod: Pod): string | undefined {
 
 export interface LogLine { at: string; source: string; text: string }
 
-/** `kubectl logs --timestamps` output as lines: the timestamp, then the text. */
+/** Terminal colours some apps print (NestJS does), which only make the lines harder to read. Seen on 2026-12-09. */
+const COLOURS = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+
+/** `kubectl logs --timestamps` output as lines: the timestamp, then the text, without terminal colours. */
 export function parseLogLines(raw: string, source: string): LogLine[] {
   return raw.split("\n").filter((l) => l.trim()).map((l) => {
     const space = l.indexOf(" ");
     const at = space > 0 && /^\d{4}-\d\d-\d\dT/.test(l) ? l.slice(0, space) : "";
-    return { at, source, text: at ? l.slice(space + 1) : l };
+    return { at, source, text: (at ? l.slice(space + 1) : l).replace(COLOURS, "") };
   });
 }
 
