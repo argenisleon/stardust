@@ -143,10 +143,11 @@ function mysqlSteps({ spec, run, log, start, disks }: Shared): Step[] {
       id: `mysql:${db.name}`, title: `MySQL '${db.name}' (${db.size} GiB)`, needs: ["mysql", ...disks],
       run: async () => {
         const { before } = await start();
-        if (before.mysql.includes(db.name)) return [`MySQL '${db.name}': already there.`];
+        const mysql = await import("./mysql.js");
+        if (before.mysql.includes(db.name)) return [(await mysql.keepSchedule(db, run)) ?? `MySQL '${db.name}': already there.`];
         log(`Creating MySQL '${db.name}'`);
-        await (await import("./mysql.js")).createDatabase({ name: db.name, size: db.size }, run, { log });
-        return [`MySQL '${db.name}': created, ${db.size} GiB.`];
+        await mysql.createDatabase({ name: db.name, size: db.size, backups: db.backups }, run, { log });
+        return [`MySQL '${db.name}': created, ${db.size} GiB${db.backups === "hourly" ? ", dumped every hour" : ""}.`];
       },
     })),
   ];

@@ -12,7 +12,7 @@ It ships as an MCP server and two skills, so you design, deploy and operate all 
 
 Setting up the infrastructure a large company has (autoscaling, databases replicated to another cloud, failover, monitoring from the outside, least-privilege credentials) usually takes weeks of an SRE's time, or locks you into one provider's managed services. stardust gives a small team that setup from a spec file:
 
-- **It survives losing a cloud.** A standby cluster in another provider keeps a synchronous copy of your PostgreSQL or MySQL databases and the same apps. `failover` promotes it in 1 to 3 minutes, with no confirmed write lost in the tests. With `pair`, neither spec says which cluster is the primary, so nothing has to be edited after a failover, and the old primary comes back as the new standby. ([standby](docs/standby.md))
+- **It survives losing a cloud.** A standby cluster in another provider keeps a synchronous copy of your PostgreSQL or MySQL databases and the same apps. `failover` promotes it in 1 to 3 minutes, with no confirmed write lost in the tests. With `pair`, neither spec says which cluster is the primary, so nothing has to be edited after a failover, and the old primary comes back as the new standby. Or keep the standby **cold**: it does not exist and costs nothing until `activate` creates it from the backups. ([standby](docs/standby.md), [cold standby](docs/cold-standby.md))
 - **Something outside your clusters watches them.** A *witness*, a small machine in a third provider (about 6 USD a month), receives a heartbeat from every cluster, alerts you when one stops answering or a replica falls out of sync, serves the DNS that sends visitors to whichever cluster is alive, and stores your metrics. A cluster that dies does not take with it the metrics that explain why. ([witness](docs/witness.md), [telemetry](docs/telemetria.md))
 - **No managed services, no lock-in.** stardust only uses virtual machines, firewalls and load balancers. Kubernetes runs on [Talos Linux](https://www.talos.dev/), which you own. Databases, Redis and volumes run inside the cluster. The same spec works on any of the four providers, and the state lives in the cluster itself, not in a cloud bucket.
 - **It scales on its own without going offline.** Pods scale with HPA from the first deploy. Nodes scale between a `min` and a `max` with the official Cluster Autoscaler, without any provider autoscaling group, and the `max` is your spending cap. Bigger or smaller machines roll out one node at a time, without lowering capacity.
@@ -54,7 +54,7 @@ stardust.yaml ──▶ validate ──▶ diagram + cost ──▶ plan ──�
 2. stardust maps them to each provider's machine types and generates the OpenTofu configuration.
 3. Scaling is a change to the YAML: `count` to scale out, `size` to scale up.
 4. Nothing changes in the cloud until `apply` or `rollout --run`, which only accept a plan that was already reviewed.
-5. A running cluster changes with `rollout`, which keeps it online. `apply` refuses a plan that changes running machines all at once, unless you pass `--allow-offline` ([what else it refuses](docs/flujo-usuario.md#lo-que-apply-se-niega-a-hacer)).
+5. A running cluster changes with `rollout`, which keeps it online. `apply` refuses a plan that changes running machines all at once, unless you pass `--allow-offline` ([what else it refuses](docs/flujo-usuario.md#what-apply-refuses-to-do)).
 
 **One cluster per provider.** Each cluster lives in one provider and one region. To be on several providers you create one cluster in each (one spec file per cluster) and send traffic to them with DNS or a load balancer in front. Each cluster stays simpler, there is no cross-cloud latency inside a cluster, and the design stays compatible with Cluster API if stardust adopts it later.
 
@@ -79,6 +79,8 @@ apps:                        # the same apps as A, same domains
 ```
 
 B keeps a synchronous copy of A's databases and the same apps, ready to start. If A is lost, `failover` promotes the copies, starts the apps and sends visitors to B. Afterwards A can come back as B's standby. With `pair` in both specs, stardust reads from the clusters which one is the primary, so a failover never requires editing a file. See [`docs/standby.md`](docs/standby.md), [`docs/postgresql.md`](docs/postgresql.md) and [`docs/mysql.md`](docs/mysql.md).
+
+A standby can also be **cold**: with `cold: true` in its `standby` section, B does not exist while A works, so it costs nothing beyond the bucket of A's backups. When A is lost, `activate` creates B, restores the databases from A's newest backups, starts the apps and sends the visitors to B. It takes 15 to 30 minutes or more, and loses what changed after the newest backups if A does not answer: up to about a minute for PostgreSQL, and up to the last dump for MySQL (`backups: hourly` on it makes that an hour). `standby_ready` checks that the backups are there and how old they are. See [`docs/cold-standby.md`](docs/cold-standby.md); not tested in a real cloud yet.
 
 The [witness](docs/witness.md) lives in a third provider because two clusters watching each other cannot tell a dead cluster from a network cut between them, and if both die nobody is left to warn you. The [monitor](docs/monitor.md) can also run on Cloudflare (Workers and D1) instead.
 
@@ -177,7 +179,7 @@ Optional sections:
 |---|---|---|
 | `platform` | Volumes, PostgreSQL, MySQL and Redis inside the cluster, with encrypted backups, installed by the same `apply` | [plataforma.md](docs/plataforma.md) |
 | `apps` | Your apps, with their domains (one or several), resources, replicas and secrets; the cluster deploys every new image GitHub Actions pushes | [apps.md](docs/apps.md) |
-| `standby` / `pair` | A standby cluster in another provider, and failover | [standby.md](docs/standby.md) |
+| `standby` / `pair` | A standby cluster in another provider, and failover; with `cold: true`, one that is created only when activated | [standby.md](docs/standby.md), [cold-standby.md](docs/cold-standby.md) |
 | `inbound` | More ports open on every node, each only to the addresses you list (used by cross-cluster replicas) | [postgresql.md](docs/postgresql.md#réplica-síncrona-en-otro-clúster) |
 | `credentials` | Which Infisical environment the cluster takes its tokens from | [ambientes.md](docs/ambientes.md) |
 | `cache` | Boot from a Talos image kept in the account, and optionally a registry that caches container images | [cache.md](docs/cache.md) |
@@ -260,6 +262,9 @@ bun run mcp
 | `database_restore` | Creates that new database with the backup's data; never writes over another one | **Yes** |
 | `rollout_plan` | Steps to change a running cluster without going offline, or why it cannot | No |
 | `rollout_run` | Runs those steps, node by node | **Yes** |
+| `standby_ready` | For a cold standby: how old the newest backup of each of the main cluster's databases is, read from the bucket as an activation would. With `setDns`, also makes the witnesses answer the domains with the main cluster's address | No (with `setDns`, changes the witnesses' DNS) |
+| `activate_plan` | For a cold standby: the plan that creates it, the steps of the activation, how old each backup is and the cost, with an id. `plan` refuses a cold standby | No |
+| `activate` | Does it with that id: creates the machines, stops the main cluster's apps and saves a last backup if it answers, restores the databases, starts every app, sends the visitors here; cannot be undone | **Yes** |
 | `failover_plan` | What turning the standby cluster into the primary would do, with an id. With `pair`, refuses if it is already the primary | No |
 | `failover` | Does it with that id: promotes the copies (if the pair has databases), starts the apps, sends the visitors; cannot be undone. With `pair` it changes no spec | **Yes** |
 | `monitor_plan` / `monitor_apply` | Watch from outside that the replicas stay in sync (or stop watching), in two steps | **Yes** |

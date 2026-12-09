@@ -2,7 +2,7 @@
 
 > **[Probado en DigitalOcean](#prueba) el 5 de diciembre de 2026**, con una réplica síncrona de PostgreSQL entre Nueva York y Toronto: llegaron los avisos de réplica cortada, de vuelta a la normalidad y de clúster perdido. Sin probar con clústeres: las revisiones de MySQL (probadas solo con pruebas automáticas).
 
-Una réplica en otro clúster ([PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster), [MySQL](mysql.md#réplica-en-otro-clúster)) solo protege los datos mientras está conectada. Si se corta, la base principal sigue sola sin avisar. El monitor avisa **por correo**:
+Una réplica en otro clúster ([PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster), [MySQL](mysql.md#replica-in-another-cluster)) solo protege los datos mientras está conectada. Si se corta, la base principal sigue sola sin avisar. El monitor avisa **por correo**:
 
 | Cuándo | Asunto |
 |---|---|

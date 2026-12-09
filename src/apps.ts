@@ -498,7 +498,7 @@ async function rollOut(spec: Spec, run: Kubectl, opts: DeployOptions, { auth, im
     await run(["delete", ...withCertificates(stale), "-n", APPS.namespace, "--ignore-not-found"]);
   }
   const following = await settle(spec, run);
-  const stopped = spec.standby ? apps.filter((a) => a.port === undefined) : [];
+  const stopped = standingBy(spec) ? apps.filter((a) => a.port === undefined) : [];
   // Seen on 2026-12-08: a standby listed its stopped worker as running, one line above saying it was stopped.
   const running = apps.filter((a) => !stopped.includes(a));
   return [
@@ -509,6 +509,9 @@ async function rollOut(spec: Spec, run: Kubectl, opts: DeployOptions, { auth, im
   ].filter(Boolean).join("\n");
 }
 
+/** A standby that waits, with its databases only reading: an activated cold one is the main cluster. */
+const standingBy = (spec: Spec): boolean => !!spec.standby && !spec.standby.cold;
+
 /** Sets the replicas and waits until every app and the deployer run. Returns what to say of new images. */
 async function settle(spec: Spec, run: Kubectl): Promise<string> {
   const apps = spec.apps ?? [];
@@ -516,7 +519,7 @@ async function settle(spec: Spec, run: Kubectl): Promise<string> {
   // After deleting the HPA of an app that no longer scales on its own, which would undo it.
   for (const app of apps) {
     // While the cluster stands by its databases only read: queues and schedulers would fail.
-    const replicas = spec.standby && app.port === undefined ? 0 : fixedReplicas(app);
+    const replicas = standingBy(spec) && app.port === undefined ? 0 : fixedReplicas(app);
     if (replicas !== undefined) await run(["scale", `deployment/${app.name}`, "-n", APPS.namespace, `--replicas=${replicas}`]);
   }
   for (const app of apps) await ready(app.name);

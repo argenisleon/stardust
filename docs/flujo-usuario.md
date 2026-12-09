@@ -1,258 +1,266 @@
-# Cómo usa stardust una persona: diseñar y desplegar desde el agente
+# How a person uses stardust: design and deploy from the agent
 
-Estado: **en curso**. Hechos: los pasos 1 a 6. Falta la prueba real.
+Status: **in progress**. Done: steps 1 to 6. The real test is still missing.
 
-## Qué se quiere
+## What we want
 
-Que alguien sin experiencia en Kubernetes ni en la nube pueda, hablando con su agente (Claude Code):
+Someone with no experience in Kubernetes or the cloud can, by talking to their agent (Claude Code):
 
-1. **Diseñar** su clúster y terminar con un `stardust.yaml`.
-2. **Desplegarlo**, con el agente pidiéndole los tokens que hagan falta, sin que tenga que saber qué permisos marcar.
+1. **Design** their cluster and end up with a `stardust.yaml`.
+2. **Deploy it**, with the agent asking for the tokens that are needed, without the person having to know which permissions to tick.
 
-Con dos condiciones:
+With two conditions:
 
-- Los tokens **nunca pasan por el chat**: ni el modelo ni el historial los ven.
-- Cada token tiene **solo los permisos que ese spec necesita**. Los que quedan dentro del clúster son aún más limitados, para que robar el clúster no signifique perder la cuenta.
+- The tokens **never go through the chat**: neither the model nor the history sees them.
+- Each token has **only the permissions that spec needs**. The ones that stay inside the cluster are even more limited, so that stealing the cluster does not mean losing the account.
 
-## Flujo
+## Flow
 
 ```mermaid
 flowchart LR
-  A[La persona describe lo que quiere] --> B[Skill stardust-design<br/>MCP: catalog, validate, diagram, estimate]
-  B --> C[stardust.yaml en su repo]
+  A[The person describes what they want] --> B[Skill stardust-design<br/>MCP: catalog, validate, diagram, estimate]
+  B --> C[stardust.yaml in their repo]
   C --> D[Skill stardust-deploy]
-  D --> E[MCP: requirements<br/>qué tokens y permisos pide este spec]
-  E --> F[MCP: credentials<br/>página local, fuera del chat]
-  F --> G[MCP: check<br/>prueba cada token y sus permisos]
-  G --> H[plan → costo → aprobación → apply]
+  D --> E[MCP: requirements<br/>which tokens and permissions this spec asks for]
+  E --> F[MCP: credentials<br/>local page, outside the chat]
+  F --> G[MCP: check<br/>tests each token and its permissions]
+  G --> H[plan → cost → approval → apply]
 ```
 
-### 1. Diseñar (ya existe)
+### 1. Design (already exists)
 
-El plugin de Claude Code trae el skill `stardust-design` y el servidor MCP con `catalog`, `validate`, `diagram`, `estimate` y `scale`. No necesita credenciales. Termina con un `stardust.yaml` que la persona guarda en su repo.
+The Claude Code plugin brings the `stardust-design` skill and the MCP server with `catalog`, `validate`, `diagram`, `estimate` and `scale`. It needs no credentials. It ends with a `stardust.yaml` that the person saves in their repo.
 
-### 2. Desplegar (nuevo)
+### 2. Deploy (new)
 
-Un skill nuevo, `stardust-deploy`, guía al agente por estos pasos. Cada uno es una herramienta MCP:
+A new skill, `stardust-deploy`, guides the agent through these steps. Each one is an MCP tool:
 
-| Paso | Herramienta | Qué hace | El modelo ve |
+| Step | Tool | What it does | The model sees |
 |---|---|---|---|
-| 1 | `requirements` (hecha) | Lee el spec y lista las credenciales que necesita: para qué es cada una, qué permisos marcar y el enlace para crearla. | La lista, sin valores. |
-| 2 | `credentials` (hecha) | Abre una página local donde la persona pega los tokens. Los guarda cifrados. | "Guardados: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
-| 3 | `check` (hecha) | Llama a la API de cada proveedor con cada token: si es válido, si le falta algún permiso y si tiene permisos de más. También busca lo que el despliegue necesita además de los tokens: la imagen de cada app, la imagen de Talos del proveedor, y OpenTofu y kubectl. | "DigitalOcean: válido; le falta `load_balancer:create`"; "la imagen ghcr.io/... no existe todavía". |
-| 3b | `cache_plan` / `cache_apply` (opcional) | Si el spec nombra una cache (`cache: <archivo>`) que aún no existe: guarda la imagen de Talos en la cuenta, una vez, para que este clúster y los siguientes arranquen de ella ([cache.md](cache.md)). | El plan, el costo (centavos al mes) y el resultado. |
-| 4 | `plan` (ya existe) | Lo que se va a crear y lo que cuesta al mes. Recibe la ruta del spec (`specFile`), para que `apply` lea los secretos de las apps desde su carpeta. | El plan de las máquinas, la lista numerada de los pasos que `apply` hará dentro del clúster (discos, cada base, apps) y el costo. |
-| 5 | `apply` (ya existe) | Solo con el id del plan que la persona aprobó. Crea las máquinas y luego hace esos pasos, uno tras otro. | El resultado y cuánto tardó cada paso. Si un paso falla: cuál, por qué y cuáles no se hicieron. |
+| 1 | `requirements` (done) | Reads the spec and lists the credentials it needs: what each one is for, which permissions to tick and the link to create it. | The list, without values. |
+| 2 | `credentials` (done) | Opens a local page where the person pastes the tokens. It saves them encrypted. | "Saved: DIGITALOCEAN_TOKEN, STARDUST_CSI_TOKEN". |
+| 3 | `check` (done) | Calls each provider's API with each token: whether it is valid, whether it lacks any permission and whether it has extra permissions. It also looks for what the deployment needs besides the tokens: the image of each app, the provider's Talos image, and OpenTofu and kubectl. | "DigitalOcean: valid; missing `load_balancer:create`"; "the image ghcr.io/... does not exist yet". |
+| 3b | `cache_plan` / `cache_apply` (optional) | If the spec names a cache (`cache: <file>`) that does not exist yet: it keeps the Talos image in the account, once, so that this cluster and the next ones boot from it ([cache.md](cache.md)). | The plan, the cost (cents a month) and the result. |
+| 4 | `plan` (already exists) | What will be created and what it costs per month. It takes the path of the spec (`specFile`), so that `apply` reads the apps' secrets from its folder. | The plan of the machines, the numbered list of the steps `apply` will do inside the cluster (disks, each database, apps) and the cost. |
+| 5 | `apply` (already exists) | Only with the id of the plan the person approved. It creates the machines and then does those steps, one after another. | The result and how long each step took. If a step fails: which one, why and which ones were not done. |
 
-En diseño, todo clúster de producción lleva `platform.telemetry` por omisión (el skill escribe el spec del testigo si falta, por omisión en DigitalOcean, Vultr o Google Cloud, en uno que no use ningún clúster, y muestra su costo; quitar la línea la apaga). Si el spec pide `platform.telemetry`, el testigo que nombra se crea antes (`witness_plan` / `witness_apply`, con `telemetry` en su spec) y `apply` lo lee desde la carpeta del spec. Después, `telemetry_query` responde preguntas sobre la carga y `telemetry_open` da la dirección de Grafana ([telemetria.md](telemetria.md)). Las bases que aparezcan después tienen su exporter sin aplicar de nuevo, y las métricas propias de una app se piden con `metrics` en su entrada de `apps`.
+In design, every production cluster gets `platform.telemetry` by default (the skill writes the witness spec if it is missing, by default on DigitalOcean, Vultr or Google Cloud, in one that no cluster uses, and shows its cost; removing the line turns it off). If the spec asks for `platform.telemetry`, the witness it names is created first (`witness_plan` / `witness_apply`, with `telemetry` in its spec) and `apply` reads it from the spec's folder. After that, `telemetry_query` answers questions about the load and `telemetry_open` gives the address of Grafana ([telemetria.md](telemetria.md)). Databases that appear later get their exporter without applying again, and an app's own metrics are requested with `metrics` in its entry of `apps`.
 
-`plan` y `apply` leen las credenciales guardadas. Las variables de entorno siguen funcionando y tienen prioridad, para CI y para quien ya las usa.
+`plan` and `apply` read the saved credentials. Environment variables still work and take priority, for CI and for people who already use them.
 
-## Cómo se piden los tokens sin que pasen por el chat
+## How tokens are asked for without going through the chat
 
-La especificación de MCP prohíbe pedir datos sensibles con un formulario normal de *elicitation*, porque el cliente los ve. Para eso existe el **modo URL**:
+The MCP specification forbids asking for sensitive data with a normal *elicitation* form, because the client sees it. For that there is the **URL mode**:
 
-1. `credentials` levanta una página en `http://127.0.0.1:<puerto aleatorio>/<código de un solo uso>`.
-2. Si el cliente soporta el modo URL (Claude Code sí), el servidor le pide que la abra. Si no, la herramienta devuelve el enlace y el agente se lo muestra a la persona. Así sirve también para otros agentes.
-3. La persona pega los tokens en el navegador. El valor va directo al servidor MCP, que corre en su máquina.
-4. El enlace caduca a los 10 minutos o cuando se usa. Solo escucha en `127.0.0.1`.
+1. `credentials` starts a page at `http://127.0.0.1:<random port>/<one-time code>`.
+2. If the client supports URL mode (Claude Code does), the server asks it to open the page. If not, the tool returns the link and the agent shows it to the person. This way it works with other agents too.
+3. The person pastes the tokens in the browser. The value goes straight to the MCP server, which runs on their machine.
+4. The link expires after 10 minutes or when it is used. It only listens on `127.0.0.1`.
 
-La página muestra lo mismo que `requirements`: para qué es cada token, qué marcar y el enlace del panel del proveedor.
+The page shows the same as `requirements`: what each token is for, what to tick and the link to the provider's panel.
 
-Los de Cloudflare (el token del monitor o del balanceador, y la llave de R2 de las copias) no hace falta crearlos a mano: con un token de instalación, `cloudflare_setup_plan` y `cloudflare_setup_apply` los crean y los guardan (ver [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). En Vultr, `vultr_setup_plan` y `vultr_setup_apply` crean los usuarios y sus llaves, y después de cada `apply` permiten las direcciones de los nodos ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)). Si las copias van a DigitalOcean Spaces, `spaces_setup_plan` y `spaces_setup_apply` crean el bucket y una llave limitada a él con un token de instalación de DigitalOcean ([tokens.md](tokens.md#que-stardust-cree-la-llave-de-spaces)). En Google Cloud, `gcp_setup_plan` y `gcp_setup_apply` preparan el proyecto con la sesión de `gcloud` de la persona: lo crean si falta, enlazan la facturación, activan las APIs, suben la imagen de Talos y crean las cuentas de servicio con sus roles y sus claves ([tokens.md](tokens.md#que-stardust-prepare-el-proyecto-de-google)). Los tokens de DigitalOcean y de Hetzner sí hay que crearlos a mano: sus APIs no dejan.
+The Cloudflare ones (the monitor or balancer token, and the R2 key for the backups) do not need to be created by hand: with an installation token, `cloudflare_setup_plan` and `cloudflare_setup_apply` create and save them (see [tokens.md](tokens.md#que-stardust-cree-los-de-cloudflare)). On Vultr, `vultr_setup_plan` and `vultr_setup_apply` create the users and their keys, and after each `apply` they allow the nodes' addresses ([tokens.md](tokens.md#que-stardust-cree-los-usuarios-de-vultr)). If the backups go to DigitalOcean Spaces, `spaces_setup_plan` and `spaces_setup_apply` create the bucket and a key limited to it with a DigitalOcean installation token ([tokens.md](tokens.md#que-stardust-cree-la-llave-de-spaces)). On Google Cloud, `gcp_setup_plan` and `gcp_setup_apply` prepare the project with the person's `gcloud` session: they create it if missing, link billing, enable the APIs, upload the Talos image and create the service accounts with their roles and keys ([tokens.md](tokens.md#que-stardust-prepare-el-proyecto-de-google)). The DigitalOcean and Hetzner tokens do have to be created by hand: their APIs do not allow it.
 
-## Dónde se guardan
+## Where they are stored
 
-En un archivo cifrado por clúster, **fuera del repo**: `~/.stardust/credentials/<nombre del clúster>.enc`. Así no se suben a git por error.
+In one encrypted file per cluster, **outside the repo**: `~/.stardust/credentials/<cluster name>.enc`. This way they are not pushed to git by mistake.
 
-- Se cifra igual que los secretos de las apps (ya existe en `src/secrets.ts`), con `STARDUST_SECRETS_PASSWORD`.
-- Si esa contraseña no está en el entorno, la página la pide la primera vez y el servidor MCP la guarda en memoria mientras corre. Nunca se escribe en disco.
-- `credentials` también sirve para cambiar o borrar un token.
+- It is encrypted the same way as the apps' secrets (it already exists in `src/secrets.ts`), with `STARDUST_SECRETS_PASSWORD`.
+- If that password is not in the environment, the page asks for it the first time and the MCP server keeps it in memory while it runs. It is never written to disk.
+- `credentials` also serves to change or delete a token.
 
-### Las variables secretas de las apps
+### The apps' secret variables
 
-No son tokens del clúster sino de cada app (contraseñas, claves de API). Viven cifradas **dentro del repo**, en el archivo que cada app nombra con `secrets: secrets/<app>.env`, para que quien despliegue el repositorio las tenga. Usan la misma `STARDUST_SECRETS_PASSWORD`.
+They are not cluster tokens but each app's (passwords, API keys). They live encrypted **inside the repo**, in the file that each app names with `secrets: secrets/<app>.env`, so that whoever deploys the repository has them. They use the same `STARDUST_SECRETS_PASSWORD`.
 
-- `app_secrets` (MCP) lista los nombres que tiene cada app, nunca los valores, y los que faltan según un `.env.example`.
-- `app_secrets_edit` abre una página local, como la de `credentials`, para agregarlas, cambiarlas, borrarlas o importar un `.env` que ya exista indicando su ruta: el servidor lo lee en la computadora de la persona y los valores no pasan por el chat.
-- En un clúster en marcha, los valores nuevos llegan con `apps_plan` (qué cambia, con un identificador) y `apps_apply` (lo despliega con aprobación): solo se reinician las apps, una réplica a la vez.
+- `app_secrets` (MCP) lists the names each app has, never the values, and the ones that are missing according to a `.env.example`.
+- `app_secrets_edit` opens a local page, like the one of `credentials`, to add, change or delete them, or to import an existing `.env` by giving its path: the server reads it on the person's computer and the values do not go through the chat.
+- In a running cluster, the new values arrive with `apps_plan` (what changes, with an identifier) and `apps_apply` (deploys it with approval): only the apps are restarted, one replica at a time.
 
-### Sin archivos `.env`
+### No `.env` files
 
-Bun carga por su cuenta el `.env` de la carpeta donde se ejecuta. stardust lo desactiva (`--no-env-file` en los scripts, el plugin y los shebangs; `env = false` en `bunfig.toml`): si no, el `.env` de la app de la persona, con tokens en texto plano, se mezclaría con el entorno de stardust y ganaría sobre lo guardado. Para pasar un `.env` existente al archivo cifrado: `bun run cli -- credentials-set stardust.yaml --env-file .env`, y después borrar del `.env` esos tokens.
+Bun loads on its own the `.env` of the folder where it runs. stardust turns this off (`--no-env-file` in the scripts, the plugin and the shebangs; `env = false` in `bunfig.toml`): otherwise, the `.env` of the person's app, with tokens in plain text, would mix with stardust's environment and win over what is saved. To pass an existing `.env` to the encrypted file: `bun run cli -- credentials-set stardust.yaml --env-file .env`, and then delete those tokens from the `.env`.
 
-## Permisos: un token para desplegar, otros para el clúster
+## Permissions: one token to deploy, others for the cluster
 
-Hay dos tipos de token por proveedor:
+There are two kinds of token per provider:
 
-| | Token de despliegue | Tokens del clúster |
+| | Deployment token | Cluster tokens |
 |---|---|---|
-| Para qué | `plan`, `apply`, `rollout`, `destroy` | Autoscaler (crear y borrar máquinas), volúmenes (CSI) |
-| Dónde vive | Solo en la máquina de la persona | En un secret de `kube-system` |
-| Permisos | Lo que el spec necesita para crear su infraestructura | Lo mínimo para su tarea |
+| What for | `plan`, `apply`, `rollout`, `destroy` | Autoscaler (create and delete machines), volumes (CSI) |
+| Where it lives | Only on the person's machine | In a secret of `kube-system` |
+| Permissions | What the spec needs to create its infrastructure | The minimum for its task |
 
-Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad), solo obtiene los tokens del clúster. No puede borrar la cuenta, ni otros proyectos, ni DNS, ni backups.
+If someone compromises the cluster (for example, an app with a vulnerability), they only get the cluster tokens. They cannot delete the account, other projects, DNS or backups.
 
-**Hecho:** el autoscaler recibe un token propio, `STARDUST_AUTOSCALER_TOKEN`, igual que los volúmenes usan `STARDUST_CSI_TOKEN`, y se rechaza si es igual al de despliegue. No puede ser solo de máquinas: el OpenTofu del agente lee todos los recursos del clúster y actualiza el balanceador del grupo (en DigitalOcean lista sus máquinas por id) y el firewall entre los nodos (los lista por dirección), y un droplet con tags necesita `tag: create`. Pero no puede crear ni borrar firewalls, balanceadores ni imágenes (en Google Cloud, con un rol a medida que solo deja actualizar las reglas). Lista completa en [`tokens.md`](tokens.md). En Google Cloud es otra cuenta de servicio con `compute.instanceAdmin.v1`, `compute.publicIpAdmin`, `compute.viewer` y el rol a medida `stardustFirewallRules`; en Hetzner, otro token del mismo proyecto (no se puede limitar más, pero se revoca aparte).
+**Done:** the autoscaler gets its own token, `STARDUST_AUTOSCALER_TOKEN`, just as the volumes use `STARDUST_CSI_TOKEN`, and it is rejected if it equals the deployment one. It cannot be machines-only: the agent's OpenTofu reads all the cluster's resources and updates the group's balancer (on DigitalOcean it lists its machines by id) and the firewall between the nodes (it lists them by address), and a droplet with tags needs `tag: create`. But it cannot create or delete firewalls, balancers or images (on Google Cloud, with a custom role that only allows updating the rules). Full list in [`tokens.md`](tokens.md). On Google Cloud it is another service account with `compute.instanceAdmin.v1`, `compute.publicIpAdmin`, `compute.viewer` and the custom role `stardustFirewallRules`; on Hetzner, another token of the same project (it cannot be limited further, but it is revoked separately).
 
-### Lo que permite cada proveedor
+### What each provider allows
 
-`requirements` calcula la lista para cada spec, y `check` la confirma. Los permisos exactos se miden en una prueba real, como se hizo con `STARDUST_CSI_TOKEN` (ver `volumenes.md`). Esta tabla dice qué se puede limitar en cada proveedor, no la lista final:
+`requirements` computes the list for each spec, and `check` confirms it. The exact permissions are measured in a real test, as was done with `STARDUST_CSI_TOKEN` (see `volumenes.md`). This table says what can be limited at each provider, not the final list:
 
-| Proveedor | Se puede limitar por | Consecuencia |
+| Provider | Can be limited by | Consequence |
 |---|---|---|
-| DigitalOcean | Permiso por tipo de recurso (*custom scopes*) | Despliegue y clúster con permisos distintos. Ya medido para volúmenes. |
-| Hetzner | Proyecto, y lectura o lectura/escritura | No hay permisos finos. Recomendar **un proyecto de Hetzner por clúster**: así el token solo alcanza ese clúster. |
-| Vultr | Nada: la API key da acceso a toda la cuenta. Solo admite lista de IPs permitidas. | Avisar a la persona. Restringir la key a las IPs de su máquina y de los nodos. Recomendar una subcuenta aparte. |
-| Google Cloud | Cuenta de servicio con roles | Una cuenta de servicio para desplegar y otra para el clúster, con roles más limitados. |
-| Cloudflare (monitor, balanceador) | Permiso y zona | Token solo para la zona y los servicios que use el spec. |
-| GHCR (apps privadas) | `read:packages` | Ya es así. |
-| Backups (R2, S3) | Bucket | Llave limitada al bucket de backups. |
+| DigitalOcean | Permission per resource type (*custom scopes*) | Deployment and cluster with different permissions. Already measured for volumes. |
+| Hetzner | Project, and read or read/write | No fine-grained permissions. Recommend **one Hetzner project per cluster**: this way the token only reaches that cluster. |
+| Vultr | Nothing: the API key gives access to the whole account. It only supports an allowed IP list. | Warn the person. Restrict the key to the IPs of their machine and of the nodes. Recommend a separate subaccount. |
+| Google Cloud | Service account with roles | One service account to deploy and another for the cluster, with more limited roles. |
+| Cloudflare (monitor, balancer) | Permission and zone | A token only for the zone and the services the spec uses. |
+| GHCR (private apps) | `read:packages` | Already so. |
+| Backups (R2, S3) | Bucket | A key limited to the backups bucket. |
 
-## Con un equipo
+## With a team
 
-Cuando despliega más de una persona, el agente ofrece `deploy_workflow`: los cambios del spec se proponen con un pull request, GitHub comenta el plan y el costo, y alguien con permiso de escritura aplica el plan revisado. Nadie tiene el token de despliegue en su ordenador; las credenciales y el acceso al clúster viven en Infisical. El primer despliegue sigue siendo desde un ordenador. Ver [ci.md](ci.md).
+When more than one person deploys, the agent offers `deploy_workflow`: changes to the spec are proposed with a pull request, GitHub comments the plan and the cost, and someone with write permission applies the reviewed plan. Nobody has the deployment token on their computer; the credentials and the access to the cluster live in Infisical. The first deployment is still done from a computer. See [ci.md](ci.md).
 
-Para que el equipo opere desde su propio agente sin tener las credenciales, el dueño levanta el **gateway** y da a cada persona un token con un rol por clúster (`access_grant`). Cada persona conecta su Claude Code al gateway y ve solo lo que su rol permite: planes, despliegue de apps, copias, telemetría. En producción, `access_second_person` hace que quien aplica un plan no pueda ser quien lo hizo. Ver [acceso-remoto.md](acceso-remoto.md).
+So that the team can operate from their own agent without having the credentials, the owner starts the **gateway** and gives each person a token with a role per cluster (`access_grant`). Each person connects their Claude Code to the gateway and sees only what their role allows: plans, app deployment, backups, telemetry. In production, `access_second_person` makes the person who applies a plan unable to be the one who made it. See [acceso-remoto.md](acceso-remoto.md).
 
-## Con varios ambientes
+## With several environments
 
-Prueba y producción son dos specs, cada uno en su carpeta ([ambientes.md](ambientes.md)). Cuando el usuario pide otro ambiente de un sistema que ya tiene spec, el agente:
+Test and production are two specs, each in its own folder ([ambientes.md](ambientes.md)). When the user asks for another environment of a system that already has a spec, the agent:
 
-1. Pregunta el nombre, el dominio o los dominios de cada app y, si usa Infisical, el ambiente de sus tokens.
-2. Llama a `environment_new`, que escribe el spec nuevo y dice lo que queda por decidir.
-3. Repasa con el usuario los tamaños y cambia el archivo.
-4. Abre `app_secrets_edit` con `like`: la página lista cada variable que el otro ambiente tiene, para escribir su valor en este.
-5. Llama a `environment_diff` y muestra en qué difieren antes del primer `plan`.
-6. Sigue con el despliegue de siempre: `requirements`, `credentials`, `check`, `plan`, `apply`.
+1. Asks for the name, the domain or domains of each app and, if it uses Infisical, the environment of its tokens.
+2. Calls `environment_new`, which writes the new spec and says what is left to decide.
+3. Goes over the sizes with the user and changes the file.
+4. Opens `app_secrets_edit` with `like`: the page lists each variable the other environment has, so a value can be written for it in this one.
+5. Calls `environment_diff` and shows how they differ before the first `plan`.
+6. Continues with the usual deployment: `requirements`, `credentials`, `check`, `plan`, `apply`.
 
-## Lo que `plan` hace por su cuenta
+## Surviving the loss of a cloud: standby and cold standby
 
-`plan` no depende de que quien lo llama se acuerde de los pasos anteriores:
+A standby or pair (a second cluster that keeps copies of the databases of the first one in another cloud) is designed with the `standby` section of the spec and deployed with the usual flow; see [standby.md](standby.md).
 
-- **Prueba lo mismo que `check`** antes de planificar: las credenciales y lo que el despliegue necesita además de ellas (abajo). Si una credencial falta, el proveedor la rechaza o le falta un permiso, o si falta una imagen o un programa, no planifica y dice cuál y por qué (`Not planned: ...`): así falla aquí y no a mitad de `apply`, con máquinas ya creadas. Un aviso (permisos de más) o una comprobación que no se pudo hacer (el proveedor no respondió) no lo detienen; se muestran con el plan. `--skip-check` (`skipCheck` en el MCP) planifica sin probar nada de esto, para cuando la comprobación se equivoca.
-- **Busca lo que no son credenciales** (`src/preflight.ts`), solo leyendo: que cada imagen de cada app exista y se pueda bajar (las públicas también; una fijada a un digest no se consulta), que la cuenta de DigitalOcean tenga cada clave que el spec nombre en `sshKeys`, que el proyecto de Hetzner tenga el snapshot de Talos con la etiqueta del spec y el de Google Cloud la imagen de Talos, que el proveedor ofrezca hoy en la región (en Google Cloud, en la zona) cada tamaño de máquina que el spec crea (`src/size-check.ts`), y que OpenTofu y kubectl estén instalados (`kubectl` solo se usa después de crear las máquinas). Si el registro o el proveedor no responden, queda como comprobación que no se pudo hacer. En Google Cloud, si la cuenta no puede leer imágenes, esa búsqueda se omite.
-- **Trae los avisos del spec** (los de `validate`) en la respuesta del MCP, porque son parte de lo que se aprueba.
-- **Trae el costo mensual** del clúster al final, con el mínimo y el máximo si hay autoescalado. El testigo y la cache que el spec nombre tienen su costo en su propio plan.
+The **cold standby** is the cheap variant, where the second cluster does not exist until it is needed. A spec with `standby: { of: a.yaml, databases: [...], cold: true, traffic: { witness: [w.yaml] } }` is never planned with `plan` (it refuses). After the main cluster is deployed, the agent calls `standby_ready` to check that the main cluster's backups are in the bucket and how old they are. When the spec has witness traffic, the agent calls it once with `setDns: true`, so that the witnesses answer the domains with the main cluster's address before the zone is delegated. When the main cluster is lost (or to move on purpose), `activate_plan` shows the machines, the steps (stop the main cluster's apps and save a last backup if it answers, restore the databases from the newest backups, start every app, send the visitors here) and the cost, and `activate` with that id does it. Afterwards the spec loses its standby section and gets the databases in `platform`.
 
-Los permisos de crear y borrar no se pueden probar sin crear algo, así que `apply` todavía puede encontrar uno que falte.
+It costs nothing while it waits. Activating takes 15 to 30 minutes or more, and when the main cluster does not answer it loses what changed after the newest backups: up to a minute for PostgreSQL, and up to the last dump for MySQL, which can be made hourly with `backups: hourly` on the MySQL database in the main cluster's `platform`. Details in [cold-standby.md](cold-standby.md).
 
-**Los tamaños de máquina en la región** (línea `machine sizes`, desde el 8 de diciembre de 2026): ese día DigitalOcean ya no ofrecía `s-2vcpu-4gb` en nyc3, `check` no lo vio y `apply` falló con `422 Size is not available in this region` después de crear 5 recursos. Ahora `check` (y `plan`, que prueba lo mismo) pregunta al proveedor por cada tipo de máquina que el spec crea: el del plano de control y el de cada grupo (el autoscaler crece con el mismo tamaño), y el del testigo en el spec de un testigo. DigitalOcean: `GET /v2/sizes` (`regions` y `available` de cada tamaño; el token ya tiene `sizes: read`). Vultr: `GET /v2/regions/<región>/availability` (lo que la región tiene hoy) y `GET /v2/plans` (`locations`, para decir dónde sí); las dos son públicas y no se manda la clave. Hetzner: `GET /v1/server_types` y `GET /v1/datacenters` (`server_types.available` de cada centro de la ubicación). Google Cloud: `machineTypes.get` en la zona (404 si no lo ofrece; `roles/compute.instanceAdmin.v1` incluye `compute.machineTypes.get`), y para sugerir otras zonas, `aggregated/machineTypes` con el tipo de la misma serie (`e2-standard-2` para los `e2-custom-*`, que no aparecen en las listas). La línea falla nombrando el tipo, qué parte del spec lo usa, la región y las regiones (primero las del catálogo) que sí lo ofrecen; `plan` se detiene. Si el proveedor no responde o niega la lectura, es un aviso (`Could not check it`) y `plan` sigue. La cache no se comprueba (su máquina del registro queda para `apply`). Solo tiene pruebas automáticas (`test/size-check.test.ts`); contra las API reales, solo se miró la forma de las respuestas públicas de Vultr.
+## What `plan` does on its own
 
-Probado el 8 de diciembre de 2026 contra las API reales, solo leyendo: en DigitalOcean, un spec con `s-2vcpu-4gb` en nyc3 dio `failed` y nombró las regiones que sí lo ofrecían (nyc1 entre ellas); en Google Cloud, `ok` para un testigo `e2-medium` y para un clúster con `e2-custom-2-4096` en us-central1-a, con una cuenta que solo tiene `compute.instanceAdmin.v1` y los roles de red (no hizo falta otro permiso); en Vultr, `ok` para `vc2-1c-2gb` en ewr. Sin probar: Hetzner.
+`plan` does not depend on the caller remembering the earlier steps:
 
-La negativa de `plan` solo tiene pruebas automáticas (`test/plan-checks.test.ts`, `test/preflight.test.ts`); con un clúster real está [sin probar](pruebas.md#sin-probar-todavía).
+- **It tests the same as `check`** before planning: the credentials and what the deployment needs besides them (below). If a credential is missing, the provider rejects it or it lacks a permission, or if an image or a program is missing, it does not plan and says which one and why (`Not planned: ...`): this way it fails here and not halfway through `apply`, with machines already created. A warning (extra permissions) or a check that could not be done (the provider did not answer) does not stop it; they are shown with the plan. `--skip-check` (`skipCheck` in the MCP) plans without testing any of this, for when the check is wrong.
+- **It looks for what is not credentials** (`src/preflight.ts`), only reading: that each image of each app exists and can be pulled (public ones too; one pinned to a digest is not queried), that the DigitalOcean account has each key the spec names in `sshKeys`, that the Hetzner project has the Talos snapshot with the spec's label and the Google Cloud one the Talos image, that the provider offers today in the region (on Google Cloud, in the zone) each machine size the spec creates (`src/size-check.ts`), and that OpenTofu and kubectl are installed (`kubectl` is only used after the machines are created). If the registry or the provider does not answer, it stays as a check that could not be done. On Google Cloud, if the account cannot read images, that search is skipped.
+- **It brings the spec's warnings** (those of `validate`) in the MCP response, because they are part of what is approved.
+- **It brings the cluster's monthly cost** at the end, with the minimum and the maximum if there is autoscaling. The witness and the cache the spec names have their cost in their own plan.
 
-**Probado el 7 de diciembre de 2026 en DigitalOcean**, lo que no son credenciales, con `check` (spec `preflight-do`, por el CLI y por el MCP, solo lecturas, nada creado): con una clave SSH que la cuenta no tiene y una etiqueta de ghcr.io que no existe, `check` falló esas dos líneas y dio por buena la imagen pública de Docker Hub; con la clave y la etiqueta reales no encontró nada. Sin OpenTofu ni kubectl en el `PATH`, `check` falló sus dos líneas y `plan` se detuvo en menos de 1 s nombrando los dos. El 8 de diciembre, ya unidas estas comprobaciones a la negativa única de `plan`, se repitió por el CLI: `check` dio lo mismo y `plan` con la clave y la etiqueta falsas respondió `Not planned: 2 of what check tries would make apply fail` con esas dos líneas, sin planificar nada. Por el MCP, y con `--skip-check`, esa negativa no se repitió. Sin probar: las búsquedas de Hetzner y Google Cloud (solo con respuestas simuladas) y una imagen privada.
+The permissions to create and delete cannot be tested without creating something, so `apply` may still find one missing.
 
-## Errores que dicen qué hacer
+**Machine sizes in the region** (the `machine sizes` line, since 8 December 2026): that day DigitalOcean no longer offered `s-2vcpu-4gb` in nyc3, `check` did not see it and `apply` failed with `422 Size is not available in this region` after creating 5 resources. Now `check` (and `plan`, which tests the same) asks the provider about each machine type the spec creates: the control plane's and each group's (the autoscaler grows with the same size), and the witness's in a witness spec. DigitalOcean: `GET /v2/sizes` (`regions` and `available` of each size; the token already has `sizes: read`). Vultr: `GET /v2/regions/<region>/availability` (what the region has today) and `GET /v2/plans` (`locations`, to say where it does); both are public and the key is not sent. Hetzner: `GET /v1/server_types` and `GET /v1/datacenters` (`server_types.available` of each datacenter of the location). Google Cloud: `machineTypes.get` in the zone (404 if it does not offer it; `roles/compute.instanceAdmin.v1` includes `compute.machineTypes.get`), and to suggest other zones, `aggregated/machineTypes` with the type of the same series (`e2-standard-2` for the `e2-custom-*`, which do not appear in the lists). The line fails naming the type, which part of the spec uses it, the region and the regions (the catalog's first) that do offer it; `plan` stops. If the provider does not answer or denies the read, it is a warning (`Could not check it`) and `plan` goes on. The cache is not checked (its registry machine is left for `apply`). It only has automated tests (`test/size-check.test.ts`); against the real APIs, only the shape of Vultr's public responses was looked at.
 
-Cuando un error de un proveedor o del clúster dice poco por sí solo y stardust ya lo conoce, el mensaje termina con un párrafo que dice qué hacer (`src/hints.ts`). Así el remedio llega con el error, igual desde la CLI que desde el MCP, y el skill no tiene que recordar cada caso: solo indica al agente que lea ese párrafo a la persona y lo siga.
+Tested on 8 December 2026 against the real APIs, only reading: on DigitalOcean, a spec with `s-2vcpu-4gb` in nyc3 gave `failed` and named the regions that did offer it (nyc1 among them); on Google Cloud, `ok` for an `e2-medium` witness and for a cluster with `e2-custom-2-4096` in us-central1-a, with an account that only has `compute.instanceAdmin.v1` and the network roles (no other permission was needed); on Vultr, `ok` for `vc2-1c-2gb` in ewr. Not tested: Hetzner.
 
-| Error | Lo que dice |
+The refusal of `plan` only has automated tests (`test/plan-checks.test.ts`, `test/preflight.test.ts`); with a real cluster it is [not tested yet](pruebas.md#not-tested-yet).
+
+**Tested on 7 December 2026 on DigitalOcean**, what is not credentials, with `check` (spec `preflight-do`, through the CLI and the MCP, only reads, nothing created): with an SSH key the account does not have and a ghcr.io tag that does not exist, `check` failed those two lines and passed the public Docker Hub image; with the real key and tag it found nothing. Without OpenTofu or kubectl in the `PATH`, `check` failed their two lines and `plan` stopped in under 1 s naming both. On 8 December, with these checks already joined to `plan`'s single refusal, it was repeated through the CLI: `check` gave the same and `plan` with the false key and tag answered `Not planned: 2 of what check tries would make apply fail` with those two lines, without planning anything. Through the MCP, and with `--skip-check`, that refusal was not repeated. Not tested: the Hetzner and Google Cloud searches (only with simulated responses) and a private image.
+
+## Errors that say what to do
+
+When an error from a provider or from the cluster says little by itself and stardust already knows it, the message ends with a paragraph that says what to do (`src/hints.ts`). This way the remedy arrives with the error, the same from the CLI as from the MCP, and the skill does not have to remember each case: it only tells the agent to read that paragraph to the person and follow it.
+
+| Error | What it says |
 |---|---|
-| DigitalOcean no deja crear la llave SSH del clúster (403) | Qué permiso agregar al token, o nombrar una llave de la cuenta |
-| A un token le falta un permiso (DigitalOcean lo nombra; Google Cloud también) | Cuál falta, que hay que crear un token nuevo con todos los de `requirements`, y que lo ya creado se reutiliza |
-| Vultr rechaza la dirección (`Unauthorized IP address`) | Qué dirección agregar al Access Control del usuario de esa llave, y que repetir no sirve |
-| El puerto 6443 o 50000 del clúster no responde | Que la dirección de salida probablemente no está en `adminCidrs` |
-| El estado no se puede leer | Ejecutar `restore-state`, y no restaurar si el clúster responde |
+| DigitalOcean does not allow creating the cluster's SSH key (403) | Which permission to add to the token, or to name a key of the account |
+| A token lacks a permission (DigitalOcean names it; Google Cloud too) | Which one is missing, that a new token with all those of `requirements` must be created, and that what was already created is reused |
+| Vultr rejects the address (`Unauthorized IP address`) | Which address to add to the Access Control of that key's user, and that repeating does not help |
+| Port 6443 or 50000 of the cluster does not answer | That the outgoing address is probably not in `adminCidrs` |
+| The state cannot be read | Run `restore-state`, and do not restore if the cluster answers |
 
-Cada caso salió de una prueba real; el siguiente que aparezca se agrega ahí en vez de al skill. Los textos solo tienen pruebas automáticas (`test/hints.test.ts`) con errores copiados o reconstruidos: el de Google Cloud y el del estado no se han visto con este párrafo en una nube real.
+Each case came from a real test; the next one that appears is added there instead of to the skill. The texts only have automated tests (`test/hints.test.ts`) with copied or reconstructed errors: the Google Cloud one and the state one have not been seen with this paragraph in a real cloud.
 
-## Lo que `status` reconoce
+## What `status` recognizes
 
-`status` termina con una sección `What to do:` cuando encuentra algo que stardust ya vio en un clúster real (`src/status-advice.ts`). Lo lee del clúster, así que solo lo dice cuando aplica, en vez de que el skill cargue con "clústeres aplicados antes de tal fecha":
+`status` ends with a `What to do:` section when it finds something stardust has already seen in a real cluster (`src/status-advice.ts`). It reads it from the cluster, so it only says it when it applies, instead of the skill carrying "clusters applied before such a date":
 
-| Lo que encuentra | Lo que dice |
+| What it finds | What it says |
 |---|---|
-| Piezas con la imagen del agente de un stardust anterior (el desplegador de las apps, el autoescalado, el vigía de nodos, el vigilante de los exportadores) | Cuáles y con qué versión, y que `plan` y `apply` con el spec actual las actualizan |
-| Lo mismo en Google Cloud, con un agente anterior a 0.1.20 | Que un cambio de máquinas suelta los discos de las bases (`Input/output error`) y cómo recuperarlas |
-| Volúmenes instalados sin el vigía de nodos (DigitalOcean, Vultr y Google Cloud) | Que una base espera unos 6 minutos en vez de 80 s cuando su máquina se apaga, y que `platform` lo agrega |
-| En Vultr, el controlador de los discos terminando con código 139 | Qué nodo acordonar y qué pod borrar |
+| Pieces with the agent image of an earlier stardust (the apps' deployer, the autoscaler, the node watcher, the exporter watcher) | Which ones and with which version, and that `plan` and `apply` with the current spec update them |
+| The same on Google Cloud, with an agent older than 0.1.20 | That a machine change drops the databases' disks (`Input/output error`) and how to recover them |
+| Volumes installed without the node watcher (DigitalOcean, Vultr and Google Cloud) | That a database waits about 6 minutes instead of 80 s when its machine goes down, and that `platform` adds it |
+| On Vultr, the disks controller ending with code 139 | Which node to cordon and which pod to delete |
 
-Solo tiene pruebas automáticas (`test/status-advice.test.ts`); con un clúster real que tenga alguno de esos casos está [sin probar](pruebas.md#sin-probar-todavía).
+It only has automated tests (`test/status-advice.test.ts`); with a real cluster that has any of those cases it is [not tested yet](pruebas.md#not-tested-yet).
 
-## Lo que `apply` se niega a hacer
+## What `apply` refuses to do
 
-Un aviso en el plan se puede pasar por alto: una persona con prisa, o un agente que llama `apply` justo después de `plan`. Por eso lo que pierde algo no depende del aviso: `apply` y `witness_apply` lo comprueban ellos mismos, igual desde la CLI que desde el MCP, y se niegan sin cambiar nada. Cada caso tiene su propia opción, que no sirve para los otros. El mismo id de plan vale para repetir con la opción.
+A warning in the plan can be overlooked: a person in a hurry, or an agent that calls `apply` right after `plan`. That is why what loses something does not depend on the warning: `apply` and `witness_apply` check it themselves, the same from the CLI as from the MCP, and refuse without changing anything. Each case has its own option, which does not work for the others. The same plan id is valid to repeat with the option.
 
-| Caso | Qué hace `apply` | Para seguir |
+| Case | What `apply` does | To go on |
 |---|---|---|
-| El plan cambia de tamaño, reemplaza o borra máquinas que ya corren, todas a la vez | Se niega y nombra las máquinas | `rollout` hace el mismo cambio un nodo a la vez. Para aplicarlo tal cual (un clúster que nadie usa aún, o un primer `apply` que se cortó): `--allow-offline` (`allowOffline` en el MCP) |
-| Un clúster que perdió un failover vuelve como suplente y borraría sus bases de antes, con sus discos | Se niega antes de tocar las máquinas y nombra las bases | `--replace-databases` (`replaceDatabases`). Lo que ese clúster escribió después del failover se pierde ([standby.md](standby.md#volver-a-estar-protegido-a-como-suplente-de-b)) |
-| El plan del testigo borra el volumen de las métricas | `witness --plan-id` se niega | Devolver `telemetry.disk` a su tamaño las conserva. Para borrarlas: `--delete-metrics` (`deleteMetrics`) |
-| Un plan vencido: un día después de hacerse, o una hora si crea la imagen de Talos en Vultr ([vultr.md](vultr.md#cómo-arranca-un-nodo)). El campo `expires` del plan dice cuándo | Se niega: el clúster y lo aprobado pueden haber cambiado, y Vultr ya no podría bajar la imagen | Ninguna opción: planificar de nuevo |
+| The plan resizes, replaces or deletes machines that are already running, all at once | It refuses and names the machines | `rollout` makes the same change one node at a time. To apply it as is (a cluster nobody uses yet, or a first `apply` that was cut off): `--allow-offline` (`allowOffline` in the MCP) |
+| A cluster that lost a failover comes back as a standby and would delete its earlier databases, with their disks | It refuses before touching the machines and names the databases | `--replace-databases` (`replaceDatabases`). What that cluster wrote after the failover is lost ([standby.md](standby.md#volver-a-estar-protegido-a-como-suplente-de-b)) |
+| The witness plan deletes the metrics volume | `witness --plan-id` refuses | Returning `telemetry.disk` to its size keeps them. To delete them: `--delete-metrics` (`deleteMetrics`) |
+| An expired plan: one day after it was made, or one hour if it creates the Talos image on Vultr ([vultr.md](vultr.md#cómo-arranca-un-nodo)). The plan's `expires` field says when | It refuses: the cluster and what was approved may have changed, and Vultr could no longer download the image | No option: plan again |
 
-Desde Claude Code, el skill indica al agente que no pase ninguna de esas opciones en la primera llamada ni por su cuenta: solo después de decir qué se pierde y de que la persona lo acepte. Lo que sigue dependiendo del agente es ese sí: el motor garantiza que la opción llegó, no quién la decidió.
+From Claude Code, the skill tells the agent not to pass any of those options in the first call or on its own: only after saying what is lost and after the person accepts. What still depends on the agent is that yes: the engine guarantees that the option arrived, not who decided it.
 
-Si el suplente no puede leer el otro clúster antes de las máquinas (no responde), la misma negativa llega en el paso del suplente, con las máquinas ya cambiadas; entonces hay que planificar de nuevo antes de repetir con la opción.
+If the standby cannot read the other cluster before the machines (it does not answer), the same refusal arrives at the standby's step, with the machines already changed; then you have to plan again before repeating with the option.
 
-Solo tienen pruebas automáticas (`test/apply-guards.test.ts`); con un clúster real está [sin probar](pruebas.md#sin-probar-todavía).
+They only have automated tests (`test/apply-guards.test.ts`); with a real cluster it is [not tested yet](pruebas.md#not-tested-yet).
 
-## Lo que no cambia
+## What does not change
 
-- Diseñar sigue sin pedir credenciales.
-- `plan` antes de `apply`, con el costo, y `apply` solo con el id aprobado.
-- Las variables de entorno siguen funcionando, con prioridad sobre lo guardado.
+- Designing still asks for no credentials.
+- `plan` before `apply`, with the cost, and `apply` only with the approved id.
+- Environment variables still work, with priority over what is saved.
 
-## Prueba con un usuario nuevo (8 de diciembre de 2026)
+## Test with a new user (8 December 2026)
 
-Un Claude Code nuevo, sin nada de esta conversación ni de la configuración de la persona, solo con el plugin de stardust (los dos skills y el servidor MCP), en una carpeta vacía y con un `STARDUST_HOME` vacío. Un único proceso `claude -p` con la entrada en streaming, para que el servidor MCP y su página local vivan entre mensajes como en un Claude Code abierto. La persona (simulada) escribió en español, sin saber de Kubernetes: "una app web con PostgreSQL en DigitalOcean, lo más barato posible, la imagen pública `traefik/whoami`, no tengo dominio".
+A new Claude Code, with nothing from this conversation or from the person's configuration, only with the stardust plugin (the two skills and the MCP server), in an empty folder and with an empty `STARDUST_HOME`. A single `claude -p` process with streaming input, so that the MCP server and its local page live between messages as in an open Claude Code. The (simulated) person wrote in Spanish, without knowing Kubernetes: "a web app with PostgreSQL on DigitalOcean, as cheap as possible, the public image `traefik/whoami`, I have no domain".
 
-| Paso | Lo que hizo el agente | Resultado |
+| Step | What the agent did | Result |
 |---|---|---|
-| Diseño | Skill `stardust-design`; `catalog`, `validate`, `estimate`, `diagram`; detectó la IP de la persona | Spec válido, diagrama, 60,10 USD al mes y una alternativa sin balanceador de 48,10 USD |
-| Llave SSH | La persona no sabía qué era: el agente creó una y explicó dónde subirla; al final se usó una que ya había en la cuenta | Bien, pero es un paso en el panel que stardust podría ahorrar |
-| Tokens | `requirements` con los permisos de cada token y dónde crearlo; `credentials`; `check` | La página no se abrió (ver abajo); con el arreglo, el enlace; los tokens pasaron `check` |
-| Backups | Ofreció `spaces_setup` con el costo (5 USD al mes) y pidió aprobación | Bucket y llave creados |
-| Despliegue | `plan`, explicó qué se crea y el costo total, pidió aprobación, `apply` | Clúster, PostgreSQL y la app; lo de dentro en 4 min 19 s |
-| Sin dominio | Propuso `whoami.<ip>.sslip.io` con `apps_plan`/`apps_apply`; el correo de Let's Encrypt no era obligatorio | HTTPS válido a los 15 s |
-| Nodo de trabajo apagado de golpe | "La página dejó de abrir": con `kubectl` vio el nodo apagado y la marca del vigía, explicó por qué la app no tenía dónde ir y cómo encenderlo | Al encenderlo, todo volvió solo en unos 3 minutos; el agente lo comprobó |
-| Borrado | `destroy_plan` con el disco explícito, confirmación, `destroy` | 13 recursos y el disco; dijo qué quedaba en el panel |
+| Design | Skill `stardust-design`; `catalog`, `validate`, `estimate`, `diagram`; detected the person's IP | Valid spec, diagram, 60.10 USD a month and an alternative without a balancer at 48.10 USD |
+| SSH key | The person did not know what it was: the agent created one and explained where to upload it; in the end one that was already in the account was used | Fine, but it is a step in the panel that stardust could save |
+| Tokens | `requirements` with each token's permissions and where to create it; `credentials`; `check` | The page did not open (see below); with the fix, the link; the tokens passed `check` |
+| Backups | Offered `spaces_setup` with the cost (5 USD a month) and asked for approval | Bucket and key created |
+| Deployment | `plan`, explained what is created and the total cost, asked for approval, `apply` | Cluster, PostgreSQL and the app; what is inside in 4 min 19 s |
+| No domain | Proposed `whoami.<ip>.sslip.io` with `apps_plan`/`apps_apply`; the Let's Encrypt email was not required | Valid HTTPS after 15 s |
+| Worker node suddenly turned off | "The page stopped opening": with `kubectl` it saw the node off and the watcher's mark, explained why the app had nowhere to go and how to turn it on | On turning it on, everything came back on its own in about 3 minutes; the agent checked it |
+| Deletion | `destroy_plan` with the disk explicit, confirmation, `destroy` | 13 resources and the disk; it said what was left in the panel |
 
-Lo que encontró, de más a menos grave:
+What it found, from most to least serious:
 
-- **`credentials` sin salida.** Un cliente sin persona delante (`claude -p`) rechaza solo abrir la página, sin mostrar nada; stardust respondía "no se abrió" y el agente no tenía cómo dar el enlace. Arreglado: el mensaje dice que pida el enlace con `showLink: true`, y el skill lo explica (también para `app_secrets_edit`).
-- **No había herramienta de estado.** Para diagnosticar, el agente usó `kubectl` con el kubeconfig del disco; por el gateway del equipo no podría. Hecho: `status` (MCP, CLI y gateway con el rol `viewer`), y el skill de despliegue la llama primero cuando algo deja de funcionar. Probado el mismo día en DigitalOcean (`st-test`, 1 nodo de control y 1 de trabajo, una app de 2 réplicas y un Redis): sano, dijo que todo estaba bien; con el nodo de trabajo apagado, a los 2 min 30 s, lo marcó `NOT READY` y fuera de servicio por el vigía, la app 0 de 2 y el Redis 0 de 1, y por qué esperaba cada pod; encendido, todo de vuelta a los 2 min 30 s. `destroy` borró los 12 recursos y el disco.
-- **Encender una máquina** se lo pidió a la persona en el panel, aunque stardust tiene el token que puede hacerlo. Hecho: `power_on_plan`/`power_on` (CLI `power-on`), en DigitalOcean, Vultr, Hetzner y Google Cloud. Probado en DigitalOcean el mismo día, con el token de despliegue limitado: con todo encendido dijo que no había nada apagado; con el nodo de trabajo apagado encontró solo ese, lo encendió, y `status` dijo que todo estaba bien 1 min 34 s después. Vultr, Hetzner y Google Cloud, solo con tests.
-- **El bucket de los backups y su llave** los crea `spaces_setup`, pero nada los borra: la persona tiene que ir al panel. Hecho para Spaces: `backups_remove_plan`/`backups_remove` (CLI `backups-remove`), que no lo hace mientras el clúster siga desplegado. Probado contra Spaces el mismo día: un bucket de `spaces_setup` con dos archivos; borró los dos, el bucket (responde 404) y su llave, y olvidó las credenciales. R2, pendiente.
-- **`estimate` no incluía el bucket de los backups** (5 USD al mes en Spaces); el agente lo añadió por su cuenta. Hecho: una nota con el precio de Spaces y de R2 cuando hay bases.
-- **La llave SSH de DigitalOcean** la tenía que subir la persona. Hecho el 8 de diciembre: sin `sshKeys`, el clúster crea una propia que nadie usa (Talos no usa SSH) y `destroy` la borra; el token pide `ssh_key: create, read, delete`. Probado en real (ver [tokens.md](tokens.md#digitalocean_token-despliegue)).
-- **Sin dominio** y el correo de Let's Encrypt: el agente lo resolvió leyendo el código; ahora está en el skill de diseño. Lo mismo el nombre completo de la imagen (`docker.io/...`).
+- **`credentials` with no way out.** A client with no person in front (`claude -p`) rejects opening the page on its own, showing nothing; stardust answered "it did not open" and the agent had no way to give the link. Fixed: the message says to ask for the link with `showLink: true`, and the skill explains it (also for `app_secrets_edit`).
+- **There was no status tool.** To diagnose, the agent used `kubectl` with the kubeconfig on disk; through the team's gateway it could not. Done: `status` (MCP, CLI and gateway with the `viewer` role), and the deploy skill calls it first when something stops working. Tested the same day on DigitalOcean (`st-test`, 1 control node and 1 worker node, an app with 2 replicas and a Redis): healthy, it said everything was fine; with the worker node off, after 2 min 30 s, it marked it `NOT READY` and out of service by the watcher, the app 0 of 2 and the Redis 0 of 1, and why each pod was waiting; turned back on, everything was back after 2 min 30 s. `destroy` deleted the 12 resources and the disk.
+- **Turning a machine on** was asked of the person in the panel, although stardust has the token that can do it. Done: `power_on_plan`/`power_on` (CLI `power-on`), on DigitalOcean, Vultr, Hetzner and Google Cloud. Tested on DigitalOcean the same day, with the limited deployment token: with everything on it said nothing was off; with the worker node off it found only that one, turned it on, and `status` said everything was fine 1 min 34 s later. Vultr, Hetzner and Google Cloud, only with tests.
+- **The backups bucket and its key** are created by `spaces_setup`, but nothing deletes them: the person has to go to the panel. Done for Spaces: `backups_remove_plan`/`backups_remove` (CLI `backups-remove`), which does not do it while the cluster is still deployed. Tested against Spaces the same day: a `spaces_setup` bucket with two files; it deleted both, the bucket (it answers 404) and its key, and forgot the credentials. R2, pending.
+- **`estimate` did not include the backups bucket** (5 USD a month on Spaces); the agent added it on its own. Done: a note with the price of Spaces and R2 when there are databases.
+- **The DigitalOcean SSH key** had to be uploaded by the person. Done on 8 December: without `sshKeys`, the cluster creates its own that nobody uses (Talos does not use SSH) and `destroy` deletes it; the token needs `ssh_key: create, read, delete`. Tested for real (see [tokens.md](tokens.md#digitalocean_token-despliegue)).
+- **No domain** and the Let's Encrypt email: the agent solved it by reading the code; it is now in the design skill. The same for the full image name (`docker.io/...`).
 
-Costo de la prueba: unos 0,15 USD de DigitalOcean y unos 4 USD del agente. No se probó: otro proveedor, una app propia que use la base, ni una persona que se equivoque con los permisos de un token.
+Cost of the test: about 0.15 USD of DigitalOcean and about 4 USD of the agent. Not tested: another provider, an own app that uses the database, or a person who gets a token's permissions wrong.
 
-### Segunda prueba: WordPress en Vultr (8 de diciembre de 2026)
+### Second test: WordPress on Vultr (8 December 2026)
 
-La misma preparación, con el plugin de la rama principal de ese momento. La persona pidió "un WordPress en Vultr con MySQL, barato pero que no se caiga si una máquina falla, sin dominio todavía".
+The same setup, with the plugin of the main branch at that time. The person asked for "a WordPress on Vultr with MySQL, cheap but that does not go down if a machine fails, no domain yet".
 
-| Paso | Lo que hizo el agente | Resultado |
+| Step | What the agent did | Result |
 |---|---|---|
-| Diseño | Dos opciones con costo (1 o 3 nodos de control, 71 y 121 USD al mes) y recomendó la barata explicando qué pasa si falla cada máquina; descubrió por `validate` que MySQL no tiene réplicas y que las apps no tienen disco | Bien; la telemetría por defecto añadía una máquina en DigitalOcean a un blog en Vultr, y la persona no tenía cuenta allí |
-| Imágenes de WordPress | Propuso guardarlas en R2 con un plugin, dentro de una imagen propia | Bien, pero WordPress sin disco es un límite de stardust |
-| Credenciales | Pidió solo las dos de instalación (`STARDUST_VULTR_SETUP_KEY` y `STARDUST_CLOUDFLARE_SETUP_TOKEN`); vio que el bucket de R2 ya existía y preguntó antes de usarlo | La petición de abrir la página quedó sin respuesta (`Request timed out`); con `showLink` funcionó |
-| `vultr_setup` | Vultr respondió `Rate limit hit` al crear los usuarios (la cuenta había creado muchos ese día); el agente no insistió, dijo qué quedó hecho y dio dos caminos | No se desplegó |
+| Design | Two options with cost (1 or 3 control nodes, 71 and 121 USD a month) and recommended the cheap one explaining what happens if each machine fails; discovered through `validate` that MySQL has no replicas and that apps have no disk | Fine; the default telemetry added a machine on DigitalOcean to a blog on Vultr, and the person had no account there |
+| WordPress images | Proposed keeping them in R2 with a plugin, inside an own image | Fine, but WordPress without a disk is a stardust limit |
+| Credentials | Asked only for the two installation ones (`STARDUST_VULTR_SETUP_KEY` and `STARDUST_CLOUDFLARE_SETUP_TOKEN`); saw that the R2 bucket already existed and asked before using it | The request to open the page went unanswered (`Request timed out`); with `showLink` it worked |
+| `vultr_setup` | Vultr answered `Rate limit hit` when creating the users (the account had created many that day); the agent did not insist, said what was done and gave two ways forward | Not deployed |
 
-Encontró, además:
+It also found:
 
-- **Las variables de la base con otro nombre.** WordPress pide `WORDPRESS_DB_*` y `database:` da `DB_*`; `env` solo tenía valores fijos, así que la contraseña no podía llegar. Se resuelve con `$(DB_PASSWORD)` en `env`, que Kubernetes llena: probado el mismo día en DigitalOcean con `wordpress:6.8-apache` y una MySQL; las cuatro variables llegaron con su valor y la página de instalación respondió 200 (conectó con la base). Ahora está en el skill de diseño y en [apps.md](apps.md).
-- **Un cliente que no contesta la petición de abrir la página** dejaba al agente esperando hasta el error. Ahora, a los 3 minutos sin respuesta, `credentials` y `app_secrets_edit` dan el enlace.
-- **Una cuenta de token sin `ssh_key: create`** (los creados antes de la llave SSH propia del clúster) hace fallar el `apply` con el 403 de DigitalOcean, sin decir qué permiso falta. Arreglado el mismo día: el error de `apply` dice qué permiso añadir, o que se nombre una llave de la cuenta en `providers.digitalocean.sshKeys`, y el skill de despliegue lo explica.
+- **The database variables with another name.** WordPress asks for `WORDPRESS_DB_*` and `database:` gives `DB_*`; `env` only had fixed values, so the password could not arrive. It is solved with `$(DB_PASSWORD)` in `env`, which Kubernetes fills in: tested the same day on DigitalOcean with `wordpress:6.8-apache` and a MySQL; the four variables arrived with their value and the installation page answered 200 (it connected to the database). Now it is in the design skill and in [apps.md](apps.md).
+- **A client that does not answer the request to open the page** left the agent waiting until the error. Now, after 3 minutes without an answer, `credentials` and `app_secrets_edit` give the link.
+- **A token account without `ssh_key: create`** (those created before the cluster's own SSH key) makes `apply` fail with DigitalOcean's 403, without saying which permission is missing. Fixed the same day: the `apply` error says which permission to add, or to name a key of the account in `providers.digitalocean.sshKeys`, and the deploy skill explains it.
 
-No se probó: el despliegue en Vultr (por el límite de usuarios), ni WordPress con sus imágenes en R2.
+Not tested: the deployment on Vultr (because of the users limit), or WordPress with its images in R2.
 
-## Pasos para implementarlo
+## Steps to implement it
 
-1. **Hecho.** `requirements` (MCP y `bun run cli -- requirements`): a partir del spec, la lista de credenciales con permisos y enlaces, con tests por proveedor y por sección del spec (autoscaling, volúmenes, apps, backups). Los permisos del token de despliegue salen de los recursos que `compile` genera para ese spec; si aparece un recurso sin permiso conocido, falla. Faltan por medir en una prueba real todos salvo los de volúmenes.
-2. **Hecho.** Archivo cifrado de credenciales (`src/credentials.ts`) y su lectura en todo comando que llega al proveedor o al clúster (CLI) y en `plan`, `apply` y `rollout` (MCP). Solo guarda y carga los nombres que el spec usa, así que el archivo no puede fijar `PATH` ni otras variables, y nunca guarda la contraseña. Mientras no exista la página del paso 3: `bun run cli -- credentials-set stardust.yaml --env-file tokens.env` y `credentials-unset`.
-3. **Hecho.** `credentials` (MCP y `bun run cli -- credentials stardust.yaml`): página local con enlace de un solo uso, que solo responde a peticiones dirigidas a sí misma (`Host` y `Origin`), con elicitation en modo URL si el cliente la soporta y, si no, el enlace para mostrarlo. Probado con un cliente MCP real en los dos casos.
-4. **Hecho.** `check` (MCP y `bun run cli -- check stardust.yaml`), solo con lecturas:
-   - DigitalOcean: valida el token, prueba la lectura de cada permiso que el spec usa y avisa si lee lo que ningún clúster necesita (dominios, bases de datos, Kubernetes, apps, facturación). El token de volúmenes, que se guarda en el clúster, no debe leer nada más que lo suyo ni ser el de despliegue. Crear y borrar no se puede comprobar sin crear algo.
-   - Google Cloud: `testIamPermissions` con los permisos exactos de los recursos del spec, incluidos los de crear.
-   - Hetzner y Vultr: si el token es válido; en Vultr, los permisos de su usuario que ningún clúster necesita.
-   - Backups: que la llave lea el bucket. Registro: que el token baje una imagen de ghcr.io del spec (a Docker Hub nunca se le envía el token).
-   - Con el token real de las pruebas de DigitalOcean resultó que el de despliegue no necesita `account: read`: se quitó de `requirements`.
-   - **Además de los tokens** (`src/preflight.ts`, 2026-12-07): las imágenes de las apps, lo que el proveedor quiere preparado y los programas. `plan` lo prueba también; está en [Lo que `plan` hace por su cuenta](#lo-que-plan-hace-por-su-cuenta), con lo probado.
-5. **Hecho.** `STARDUST_AUTOSCALER_TOKEN` separado del de despliegue: lo piden `requirements` y la página, lo prueba `check` (como token guardado en el clúster) y `apply` lo guarda en lugar del de despliegue. Sin él, `apply` termina pero avisa que el autoscaling no se instaló.
-6. **Hecho.** Skill `stardust-deploy` (`skills/stardust-deploy/SKILL.md`): credenciales (`requirements` → `credentials` → `check`), lo que hay que preparar en cada proveedor, `plan`, costo y `apply` con aprobación explícita, y las rollouts de un clúster en marcha. `stardust-design` se queda con el diseño y remite a él.
-7. **Hecho.** Prueba real en DigitalOcean el 2026-12-06 con tres tokens limitados (despliegue, autoscaler y volúmenes): `apply`, un disco, el autoscaler de 1 a 2 nodos y de vuelta, y `destroy`. El autoscaler necesitó además `tag: create` y `firewall: update`. Los permisos de cada token, y cuáles se probaron, están en [`tokens.md`](tokens.md).
+1. **Done.** `requirements` (MCP and `bun run cli -- requirements`): from the spec, the list of credentials with permissions and links, with tests per provider and per section of the spec (autoscaling, volumes, apps, backups). The deployment token's permissions come from the resources that `compile` generates for that spec; if a resource with no known permission appears, it fails. Still to measure in a real test: all except those of the volumes.
+2. **Done.** Encrypted credentials file (`src/credentials.ts`) and its reading in every command that reaches the provider or the cluster (CLI) and in `plan`, `apply` and `rollout` (MCP). It only saves and loads the names the spec uses, so the file cannot set `PATH` or other variables, and it never saves the password. While the page of step 3 did not exist: `bun run cli -- credentials-set stardust.yaml --env-file tokens.env` and `credentials-unset`.
+3. **Done.** `credentials` (MCP and `bun run cli -- credentials stardust.yaml`): a local page with a one-time link, which only answers requests addressed to itself (`Host` and `Origin`), with elicitation in URL mode if the client supports it and, if not, the link to show. Tested with a real MCP client in both cases.
+4. **Done.** `check` (MCP and `bun run cli -- check stardust.yaml`), only with reads:
+   - DigitalOcean: validates the token, tests the read of each permission the spec uses and warns if it reads what no cluster needs (domains, databases, Kubernetes, apps, billing). The volumes token, which is stored in the cluster, must not read anything but its own nor be the deployment one. Creating and deleting cannot be checked without creating something.
+   - Google Cloud: `testIamPermissions` with the exact permissions of the spec's resources, including those to create.
+   - Hetzner and Vultr: whether the token is valid; on Vultr, the permissions of its user that no cluster needs.
+   - Backups: that the key reads the bucket. Registry: that the token pulls a ghcr.io image of the spec (the token is never sent to Docker Hub).
+   - With the real token from the DigitalOcean tests it turned out that the deployment one does not need `account: read`: it was removed from `requirements`.
+   - **Besides the tokens** (`src/preflight.ts`, 2026-12-07): the apps' images, what the provider wants prepared and the programs. `plan` tests it too; it is in [What `plan` does on its own](#what-plan-does-on-its-own), with what was tested.
+5. **Done.** `STARDUST_AUTOSCALER_TOKEN` separate from the deployment one: `requirements` and the page ask for it, `check` tests it (as a token stored in the cluster) and `apply` saves it instead of the deployment one. Without it, `apply` finishes but warns that autoscaling was not installed.
+6. **Done.** Skill `stardust-deploy` (`skills/stardust-deploy/SKILL.md`): credentials (`requirements` → `credentials` → `check`), what to prepare at each provider, `plan`, cost and `apply` with explicit approval, and the rollouts of a running cluster. `stardust-design` stays with the design and points to it.
+7. **Done.** Real test on DigitalOcean on 2026-12-06 with three limited tokens (deployment, autoscaler and volumes): `apply`, a disk, the autoscaler from 1 to 2 nodes and back, and `destroy`. The autoscaler also needed `tag: create` and `firewall: update`. Each token's permissions, and which ones were tested, are in [`tokens.md`](tokens.md).

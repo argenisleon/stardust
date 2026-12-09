@@ -77,6 +77,9 @@ export const TOOL_ACCESS: Record<string, Role | "local"> = {
   vultr_setup_apply: "local",
   failover_plan: "local",
   failover: "local",
+  standby_ready: "local",
+  activate_plan: "local",
+  activate: "local",
   // A cache keeps its state on the computer it is created from, as a witness.
   cache_plan: "local",
   cache_apply: "local",

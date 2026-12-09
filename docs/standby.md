@@ -1,6 +1,6 @@
 # Clúster suplente en otra nube
 
-> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Y el 7 de diciembre, [entre dos nubes](#prueba-entre-dos-nubes): el principal en DigitalOcean y el suplente en Vultr. Y el 8, [en Google Cloud](#en-google-cloud-con-el-dns-de-un-testigo). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago). Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#réplica-en-otro-clúster).
+> **Probado en DigitalOcean** el 6 de diciembre de 2026 con PostgreSQL, con MySQL (ida y vuelta), con el [DNS de un testigo](witness.md#prueba-del-dns) y con [el principal apagado durante el failover](#prueba-con-a-sin-responder). Y el 7 de diciembre, [entre dos nubes](#prueba-entre-dos-nubes): el principal en DigitalOcean y el suplente en Vultr. Y el 8, [en Google Cloud](#en-google-cloud-con-el-dns-de-un-testigo). Sin probar: `traffic: cloudflare` (necesita Load Balancing de pago). Las réplicas están probadas por separado: [PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster) y [MySQL](mysql.md#replica-in-another-cluster).
 
 Un clúster B puede estar de **suplente** de un clúster A en otra nube. B tiene una copia en sincronía de las bases de A y las mismas apps. Si A se pierde, una orden hace de B el principal, y Cloudflare lleva a los visitantes a B.
 
@@ -155,7 +155,7 @@ Lo que encontró, y se cambió:
 En este orden, después de las máquinas y la platform:
 
 1. **Bases**:
-   - Crea la copia en sincronía de cada base que falte ([PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster), [MySQL](mysql.md#réplica-en-otro-clúster)), con el tamaño y las instancias que tiene en A.
+   - Crea la copia en sincronía de cada base que falte ([PostgreSQL](postgresql.md#réplica-síncrona-en-otro-clúster), [MySQL](mysql.md#replica-in-another-cluster)), con el tamaño y las instancias que tiene en A.
    - Renueva el certificado copiado de PostgreSQL cuando le quedan menos de 30 días. Para esto basta con aplicar B una vez al mes, o cuando el [monitor](monitor.md) lo avise.
 2. **Apps**: despliega las apps. Las que no tienen puerto (colas, tareas programadas) quedan **paradas**, porque mientras B es suplente sus bases solo leen. Las apps web corren y responden lo que solo lee.
 3. **Visitantes**:

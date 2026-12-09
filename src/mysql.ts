@@ -27,7 +27,11 @@ export const MYSQL = {
   rclone: "docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466",
   /** Every day at 03:45 UTC, as the PostgreSQL backups. */
   schedule: "45 3 * * *",
+  /** With backups: hourly, at minute 45 of each hour. */
+  hourly: "45 * * * *",
   keepDays: 30,
+  /** With backups: hourly, the dumps of other hours are kept this long; those of the 03 and 04 hours as long as the daily ones. */
+  keepHourlyDays: 2,
   usdPerGib: POSTGRES.usdPerGib,
   secret: "stardust-mysql-backups",
   database: "app",
@@ -53,7 +57,12 @@ export interface Database {
   name: string;
   /** GiB of its disk. */
   size: number;
+  /** How often it is dumped: daily unless told. */
+  backups?: "daily" | "hourly";
 }
+
+/** When the dumps of a database are made. */
+const scheduleOf = (db: Pick<Database, "backups">): string => (db.backups === "hourly" ? MYSQL.hourly : MYSQL.schedule);
 
 export function checkDatabase(db: Database): void {
   if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(db.name)) throw new SpecError("--name is up to 32 lowercase letters, digits and hyphens, starting with a letter.");
@@ -109,7 +118,7 @@ const pod = { securityContext: { seccompProfile: { type: "RuntimeDefault" } } };
 const dumpVolume = { name: "dump", emptyDir: {} };
 const mounted = { volumeMounts: [{ name: "dump", mountPath: "/dump" }] };
 
-/** The database, how to reach it, and its daily dump. */
+/** The database, how to reach it, and its dumps. */
 export function databaseManifests(db: Database, password: string, root: string): Obj[] {
   const selector = { "stardust.dev/mysql": db.name };
   const host = hostOf(db.name);
@@ -165,7 +174,7 @@ export function databaseManifests(db: Database, password: string, root: string):
     {
       apiVersion: "batch/v1", kind: "CronJob", metadata: meta(`${db.name}-backup`, selector),
       spec: {
-        schedule: MYSQL.schedule, timeZone: "Etc/UTC", concurrencyPolicy: "Forbid",
+        schedule: scheduleOf(db), timeZone: "Etc/UTC", concurrencyPolicy: "Forbid",
         successfulJobsHistoryLimit: 3, failedJobsHistoryLimit: 3,
         jobTemplate: { spec: backupJobSpec(db.name) },
       },
@@ -196,6 +205,9 @@ export function backupJobSpec(name: string): Obj {
             `rclone copyto /dump/dump.sql.gz "safe:${name}/$(date -u +%Y%m%dt%H%M%Sz)${SUFFIX}"`,
             // After the new one is saved, so there is always one left.
             `rclone delete --min-age ${MYSQL.keepDays}d "safe:${name}/"`,
+            // Hourly dumps: past a few days only those of each day's 03 and 04 hours stay, as if they were daily.
+            // Daily ones start at 03:45 (04 when the dump is slow), so this deletes none of them.
+            `rclone delete --min-age ${MYSQL.keepHourlyDays}d --exclude "*t0[34]*" "safe:${name}/"`,
           ].join("\n")],
         }],
         volumes: [dumpVolume],
@@ -282,6 +294,17 @@ export async function backupDatabase(name: string, run: Kubectl, opts: Options =
   return `Saved a dump of '${name}'.`;
 }
 
+/** For a database already there: dumped as often as the spec says now. Says what changed, or nothing. */
+export async function keepSchedule(db: Database, run: Kubectl): Promise<string | undefined> {
+  const now = (await run(["get", "cronjob", `${db.name}-backup`, ...inDb, "--ignore-not-found", "-o", "jsonpath={.spec.schedule}"])).trim();
+  const wanted = scheduleOf(db);
+  // Without its job (a copy of another cluster's, not promoted yet) there is nothing to change.
+  if (!now || now === wanted) return undefined;
+  // The job too: one made before hourly dumps existed would keep every one of them for 30 days.
+  await run(["patch", "cronjob", `${db.name}-backup`, ...inDb, "--type=merge", "-p", JSON.stringify({ spec: { schedule: wanted, jobTemplate: { spec: backupJobSpec(db.name) } } })]);
+  return `MySQL '${db.name}': now dumped ${db.backups === "hourly" ? "every hour" : "every day"}.`;
+}
+
 async function create(db: Database, run: Kubectl, opts: Options): Promise<void> {
   const { log = () => {}, password = newPassword } = opts;
   if (await taken(run, db.name)) throw new SpecError(`There is already a database '${db.name}'. Nothing was changed.`);
@@ -299,7 +322,7 @@ export async function createDatabase(db: Database, run: Kubectl, opts: Options =
   checkDatabase(db);
   await requireInstalled(run);
   await create(db, run, opts);
-  return [`MySQL database '${db.name}' is running. It is dumped every day at 03:45 UTC; mysql-backup does it now.`, howToConnect(db.name)].join("\n");
+  return [`MySQL database '${db.name}' is running. It is dumped ${db.backups === "hourly" ? "every hour at minute 45" : "every day at 03:45 UTC"}; mysql-backup does it now.`, howToConnect(db.name)].join("\n");
 }
 
 /** The dumps a cluster saved, oldest first, as "<database>/<moment>". */
@@ -333,7 +356,7 @@ export async function restoreDatabase(spec: Spec, config: BackupConfig, req: Res
   const dumps = all.filter((d) => d.startsWith(`${req.from}/`));
   const dump = dumps.filter((d) => !at || d.split("/")[1]! <= stamp(new Date(at))).at(-1);
   if (!dump) throw new SpecError(`There are no dumps of '${req.from}'${at && dumps.length ? ` from before ${at}` : ""} in cluster '${cluster}'. There are: ${all.join(", ") || "none"}.`);
-  await create({ name: req.name, size: req.size }, run, opts);
+  await create({ name: req.name, size: req.size, ...(req.backups ? { backups: req.backups } : {}) }, run, opts);
   log(`Loading '${dump}' of cluster '${cluster}'`);
   const job = `${req.name}-restore-${stamp(now())}`.slice(0, 63);
   await apply(run, [restoreJob(req.name, job, cluster, `${dump}${SUFFIX}`)]);

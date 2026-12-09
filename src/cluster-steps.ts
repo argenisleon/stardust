@@ -25,7 +25,7 @@ import { AT_ONCE, formatDuration, numbered, planSteps, runPlan, stepTimes, type 
 
 
 /** What a step belongs to: how its lines are shown, and what to say when it fails. */
-type Group = "access" | "pair" | "platform" | "standby" | "apps" | "traffic";
+type Group = "access" | "pair" | "platform" | "standby" | "activate" | "apps" | "traffic";
 
 export interface ClusterStep extends Step {
   group: Group;
@@ -52,6 +52,11 @@ const GROUPS: Record<Group, { title?: string; warning: (reason: string) => strin
     title: "Standby:",
     warning: (r) => `Warning: the cluster was changed, but it does not follow the main cluster's databases, and its apps were not deployed: ${r}\nFix that and run apply again.`,
     // The whole error, not only its first line: it may say what to change.
+    whole: true,
+  },
+  activate: {
+    title: "Activation:",
+    warning: (r) => `Warning: the cluster was created, but its activation did not end: ${r}\nFix that and activate again (activate_plan, then activate): it goes on with what is left.`,
     whole: true,
   },
   apps: { warning: (r) => `Warning: the cluster was changed, but its apps were not deployed: ${r}\nFix that and run the apps command with --yes.` },
@@ -100,7 +105,8 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
     }]);
   }
   if (spec.platform) add("platform", of("access"), platformSteps(spec, run, { dir, log: opts.log, baseDir: opts.baseDir }));
-  if (spec.standby?.databases.length) {
+  if (spec.standby?.cold) add("activate", of("platform"), activateSteps(spec, { dir, run, opts }));
+  else if (spec.standby?.databases.length) {
     // After the platform: it installs PostgreSQL too, on the same disks.
     add("standby", of("platform"), [{
       id: "standby", title: standbyTitle(spec.standby), needs: [],
@@ -115,11 +121,20 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
     const certManager = of("platform").filter((id) => id === "cert-manager");
     // The check and the apps read how to reach their databases, and the copies of the main cluster's.
     // Traefik reads none: it is installed meanwhile, and the check that guards the apps still runs before them.
-    const databases = databasesOfApps(spec, steps).concat(of("standby"));
+    const databases = databasesOfApps(spec, steps).concat(of("standby", "activate"));
     const needs = (s: Step) => (s.id === "ingress" ? [] : s.id === "apps-check" ? databases : s.needs.concat(databases));
     add("apps", certManager, appSteps(spec, run, opts).map((s) => ({ ...s, needs: needs(s) })));
   }
-  if (spec.standby?.traffic) {
+  if (spec.standby?.cold) {
+    // Once the apps answer here: every visitor to this cluster, and none to the main one.
+    add("traffic", of("activate", "apps"), [{
+      id: "traffic", title: spec.standby.traffic ? "Send every visitor of the domains here, on the DNS of the witnesses, and none to the main cluster" : "Say where to point the domains", needs: [],
+      run: async () => {
+        log("Sending the visitors here");
+        return (await import("./cold.js")).sendTrafficStep(spec, dir, { baseDir: opts.baseDir });
+      },
+    }]);
+  } else if (spec.standby?.traffic) {
     // Once the apps answer here, the traffic may be sent to them.
     add("traffic", of("standby", "apps"), [{
       id: "traffic", title: trafficTitle(spec.standby), needs: [],
@@ -138,6 +153,31 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
   return steps;
 }
 
+/** Activating a cold standby (cold.ts): the main cluster stopped if it answers, then its databases restored here. */
+function activateSteps(spec: Spec, { run, opts }: ClusterContext): Step[] {
+  const log = opts.log ?? (() => {});
+  const of = spec.standby!.of;
+  const stop: Step = {
+    id: "stop-main", title: `If the cluster of ${of} answers, stop its apps and save a last backup of each database`, needs: [],
+    run: async () => (await import("./cold.js")).stopMainStep(spec, { baseDir: opts.baseDir, log }),
+  };
+  if (!spec.standby!.databases.length) return [stop];
+  return [stop, {
+    id: "restore", title: `Restore ${spec.standby!.databases.join(", ")} from the newest backups of the cluster of ${of}`, needs: ["stop-main"],
+    run: async () => {
+      const { backupConfig } = await import("./backup.js");
+      const config = backupConfig();
+      if (!config) throw new SpecError("Restoring the databases needs the STARDUST_BACKUP_ variables of the main cluster: the same bucket, keys and password. Save them with credentials.");
+      log("Restoring the databases of the main cluster");
+      return (await import("./cold.js")).restoreStep(spec, config, run, { baseDir: opts.baseDir, log });
+    },
+  }];
+}
+
+const coldNote = (dbs: string[]) => dbs.length
+  ? "This activates a cold standby. If the main cluster does not answer, what changed after its newest backups is lost (up to a minute for PostgreSQL, up to the last dump for MySQL); if it answers, a last backup is saved first and nothing is lost. There is no undo: the main cluster's databases must not be used again."
+  : "This activates a cold standby. Its apps start against the same database as the main cluster's, so those of the main cluster are stopped first if it answers. There is no undo.";
+
 /** For `plan`: what apply does after the machines, as the numbered steps it runs. Empty when it does nothing. */
 export function describeClusterSteps(spec: Spec, previous: Spec | undefined): string[] {
   const { steps } = planSteps(clusterSteps(spec, previous, { dir: "", run: async () => "", opts: {} }));
@@ -148,7 +188,8 @@ export function describeClusterSteps(spec: Spec, previous: Spec | undefined): st
     "After the machines, apply does these steps inside the cluster, several at once when they do not need each other, and says how long each took:",
     ...numbered(steps).map((line, i) => line + after(steps[i]!)),
     // Of a pair, the line of its role says so only when it applies (pair.ts).
-    ...(spec.standby?.databases.length && !spec.pair ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost. apply refuses to, unless it is given --replace-databases (replaceDatabases: true in the MCP tool)."] : []),
+    ...(spec.standby?.cold ? [coldNote(spec.standby.databases)] : []),
+    ...(spec.standby?.databases.length && !spec.pair && !spec.standby.cold ? ["If the main cluster took over from this one in a failover, apply first deletes this one's databases from before it, disks included, and copies them again from there: anything this cluster wrote after the failover is lost. apply refuses to, unless it is given --replace-databases (replaceDatabases: true in the MCP tool)."] : []),
   ];
 }
 
@@ -199,7 +240,7 @@ async function refuseReplacing(dir: string, baseDir: string | undefined): Promis
   try {
     const planned = parseSpec(await readFile(path.join(dir, "planned.yaml"), "utf8"));
     const role = (await inRole(planned, baseDir)).spec;
-    if (!role?.standby?.databases.length) return;
+    if (!role?.standby?.databases.length || role.standby.cold) return;
     const { retiredDatabases } = await import("./standby.js");
     found = { cluster: planned.name, ...(await retiredDatabases(role, (args, stdin) => engine.kubectl(dir, args, stdin), baseDir)) };
   } catch {
@@ -228,7 +269,16 @@ export async function applyWithApps(dir: string, planId: string, opts: ApplyOpti
   const results = await runPlan(planSteps(clusterSteps(role.spec, previous, { dir, run, opts })), { concurrency: AT_ONCE });
   // Once: a cluster with nothing inside to do would otherwise wait here for what it saved.
   const balancer = await engine.restoreApiBalancer(dir, 0);
-  return { text: [machines, ...role.lines, ...report(results, performance.now() - began), ...(balancer ? [balancer] : [])].join("\n"), appsFailed: results.some((r) => r.status === "failed") };
+  const failed = results.some((r) => r.status === "failed");
+  const after = role.spec.standby?.cold && !failed && opts.baseDir ? await activated(role.spec, opts.baseDir) : [];
+  return { text: [machines, ...role.lines, ...report(results, performance.now() - began), ...(balancer ? [balancer] : []), ...after].join("\n"), appsFailed: failed };
+}
+
+/** Once a cold standby is activated: what to change in the specs. */
+async function activated(spec: Spec, baseDir: string): Promise<string[]> {
+  const { readMain } = await import("./standby.js");
+  const { afterActivating } = await import("./cold.js");
+  return ["", ...afterActivating(spec, await readMain(spec, baseDir))];
 }
 
 /**

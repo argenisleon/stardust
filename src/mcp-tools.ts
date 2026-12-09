@@ -287,22 +287,38 @@ server.registerTool(
     },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
-  async ({ spec, specFile, skipCheck }) => {
-    const { parsed, baseDir } = await specOrFile(spec, specFile);
-    const f = findings(parsed);
-    if (f.hasErrors) return fail(new Error(f.report));
-    await loadCredentials(parsed);
-    const dir = engine.workdir(parsed);
-    // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
-    await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
-    // What would make apply fail stops it, before anything is planned.
-    const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(parsed, baseDir, skipCheck);
-    await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
-    // The warnings of the spec go with the plan: they are part of what the user approves.
-    const warnings = f.report === "No findings." ? [] : [f.report];
-    return text([JSON.stringify(summary, null, 2), ...steps, ...warnings, ...checks].join("\n"));
-  },
+  async ({ spec, specFile, skipCheck }) => planTool(spec, specFile, skipCheck, false),
 );
+
+/** plan, and activate_plan of a cold standby: the same plan, which a cold standby only gets when asked to activate. */
+async function planTool(spec: string | undefined, specFile: string | undefined, skipCheck: boolean | undefined, activate: boolean) {
+  const { parsed, baseDir } = await specOrFile(spec, specFile);
+  const f = findings(parsed);
+  if (f.hasErrors) return fail(new Error(f.report));
+  await loadCredentials(parsed);
+  const dir = engine.workdir(parsed);
+  // On a computer that did not create the cluster, its access from Infisical (docs/ci.md).
+  await (await import("./ci-commands.js")).beforeDeploy("plan", parsed, {});
+  // What would make apply fail stops it, before anything is planned.
+  const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(parsed, baseDir, skipCheck, activate);
+  await writeFile(path.join(dir, PLAN_FOLDER), JSON.stringify({ baseDir }) + "\n");
+  // The warnings of the spec go with the plan: they are part of what the user approves.
+  const warnings = f.report === "No findings." ? [] : [f.report];
+  return text([JSON.stringify(summary, null, 2), ...steps, ...warnings, ...checks].join("\n"));
+}
+
+/** apply, and activate: the machines of a saved plan, then its steps inside the cluster. */
+async function applyTool(cluster: string, planId: string, more: { allowOffline?: boolean; replaceDatabases?: boolean }) {
+  const { registryAuthFor } = await import("./apps.js");
+  const { applyWithApps } = await import("./cluster-steps.js");
+  const dir = engine.workdir({ name: cluster } as Spec);
+  const planned = await plannedSpec(dir);
+  if (planned) await loadCredentials(planned);
+  const baseDir = await planFolder(dir);
+  const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), ...more });
+  if (planned) await (await import("./ci-commands.js")).afterApply(planned);
+  return text(result.text);
+}
 
 server.registerTool(
   "apply",
@@ -317,17 +333,58 @@ server.registerTool(
     },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
-  async ({ cluster, planId, allowOffline, replaceDatabases }) => {
-    const { registryAuthFor } = await import("./apps.js");
-    const { applyWithApps } = await import("./cluster-steps.js");
-    const dir = engine.workdir({ name: cluster } as Spec);
-    const planned = await plannedSpec(dir);
-    if (planned) await loadCredentials(planned);
-    const baseDir = await planFolder(dir);
-    const result = await applyWithApps(dir, planId, { auth: registryAuthFor(planned), ...(baseDir ? { baseDir } : {}), allowOffline, replaceDatabases });
-    if (planned) await (await import("./ci-commands.js")).afterApply(planned);
-    return text(result.text);
+  async ({ cluster, planId, allowOffline, replaceDatabases }) => applyTool(cluster, planId, { allowOffline, replaceDatabases }),
+);
+
+server.registerTool(
+  "standby_ready",
+  {
+    title: "Is the cold standby ready",
+    description: "For a cold standby (a spec with standby: { of, databases, cold: true }, a cluster that does not exist until it is activated): reads from the backups bucket, with the same keys an activation would use, the newest backup of each database of the main cluster and how old it is, which is what an activation would lose if the main cluster were gone. Changes nothing and costs nothing, unless setDns. Call it after setting up a cold standby, whenever the user asks whether it is ready, and before activate_plan; check takes the same spec for its tokens. For a warm standby (no cold) use status instead. With setDns, and traffic: { witness } in the spec, it also makes the witnesses answer the domains of the apps with the main cluster's address, which they must do before the zone is delegated to them and before any activation (an activation only changes that address): use it once when setting up, and again if the main cluster's load balancer changes address. It refuses once the cold standby was activated.",
+    inputSchema: {
+      specFile: z.string().describe("Path of the spec of the cold standby"),
+      setDns: z.boolean().optional().describe("Also send the witnesses the zone with the domains pointing at the main cluster. Only with traffic: { witness } in the spec"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
+  async ({ specFile, setDns }) => {
+    const t = await targetAt(specFile);
+    await loadCredentials(t.spec);
+    const { backupConfig } = await import("./backup.js");
+    const config = backupConfig();
+    if (!config) return fail(new Error("Reading the backups needs the STARDUST_BACKUP_ variables of the main cluster (the same bucket, keys and password): save them with credentials for this spec."));
+    const { pointDnsAtMain, readiness } = await import("./cold.js");
+    const dns = setDns ? ["", "DNS:", ...(await pointDnsAtMain(t.spec, t.baseDir))] : [];
+    return text([...(await readiness(t.spec, config, t.baseDir)).lines, ...dns].join("\n"));
+  },
+);
+
+server.registerTool(
+  "activate_plan",
+  {
+    title: "Activate plan",
+    description: "For a cold standby (standby with cold: true in its spec), when the main cluster is lost or the user wants to move to it on purpose: plans creating it, as plan does for a first deployment, and lists what activate then does inside it: if the main cluster answers, stop its apps and save a last backup of each database; restore each database from the main cluster's newest backup; start every app; send the visitors of the domains only to this cluster (DNS of the witnesses), or say where to point them. It also says how old each backup is, which is what is lost when the main cluster does not answer, and the monthly cost once created. Changes nothing. Show all of it to the user and say plainly that there is no undo. plan refuses a cold standby; this is the only way to create it. Refuses a spec that is not a cold standby.",
+    inputSchema: {
+      specFile: z.string().describe("Path of the spec of the cold standby"),
+      skipCheck: z.boolean().optional().describe("Plan without trying the credentials first. Only when the user says the check is wrong about a token"),
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+  },
+  async ({ specFile, skipCheck }) => planTool(undefined, specFile, skipCheck, true),
+);
+
+server.registerTool(
+  "activate",
+  {
+    title: "Activate the cold standby",
+    description: "Activates a cold standby with the plan id of activate_plan: creates its machines (costs money from now on), then stops the main cluster's apps if it answers, restores the databases from its backups, starts every app and sends the visitors here. There is no undo: the main cluster's databases must not be used again. Only call it after the user saw that plan and said explicitly to activate. Takes 15 to 30 minutes or more, mostly creating the machines and loading the backups. When a step fails, it says which; fix it and run activate_plan and activate again: databases already restored stay. It ends with what to change in the specs: this spec loses its standby section and gets the databases in platform, and the old main cluster is destroyed once it answers.",
+    inputSchema: {
+      cluster: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).describe("Name of the cold standby cluster, as in its spec"),
+      planId: z.string().describe("The id returned by activate_plan"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  },
+  async ({ cluster, planId }) => applyTool(cluster, planId, {}),
 );
 
 /** The spec in that file, and its folder, from which the paths of the spec are read. */

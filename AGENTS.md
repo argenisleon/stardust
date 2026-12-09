@@ -42,4 +42,6 @@ Databases are covered by `database_backups`, `database_backup` and `database_res
 
 `access` (list, grant, revoke, second-person) is covered by `access_list`, `access_grant`, `access_revoke` and `access_second_person`; `gateway` is the MCP server itself over HTTP, so it has no tool. A new tool must get its role in `TOOL_ACCESS` (`src/access.ts`), or `local` if the gateway must never offer it.
 
-`restore-state` is covered by `restore_state_plan`/`restore_state`. Every command a user needs has an MCP tool; keep it so.
+`restore-state` is covered by `restore_state_plan`/`restore_state`.
+
+A cold standby (`standby: { cold: true }`) is activated with `plan --activate` and `apply` from the CLI, and `activate_plan`/`activate` from the MCP (`plan` refuses it without `--activate`). `standby-ready` (and its `--set-dns`) is `standby_ready` (with `setDns`). Every command a user needs has an MCP tool; keep it so.

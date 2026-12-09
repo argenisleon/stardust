@@ -240,7 +240,7 @@ STARDUST_BACKUP_ACCESS_KEY / STARDUST_BACKUP_SECRET_KEY = una llave de R2 con "O
 | Destruir A mientras un programa en B escribía en ella | 33 s. La última fila que A confirmó (31 471) ya estaba en B antes de promoverla |
 | `postgres-promote` en B | 68 s. **0 de las 330 filas confirmadas al programa faltaban**; 31 471 filas sin huecos, y B acepta escrituras |
 
-2026-12-05, segunda prueba ([en mysql.md](mysql.md#prueba-de-la-réplica-en-otro-clúster)): con la contraseña copiada, **el usuario `app` de B entró con la contraseña de A tras promover**, y de nuevo no faltó ninguna de las 291 filas confirmadas.
+2026-12-05, segunda prueba ([en mysql.md](mysql.md#test-of-the-replica-in-another-cluster)): con la contraseña copiada, **el usuario `app` de B entró con la contraseña de A tras promover**, y de nuevo no faltó ninguna de las 291 filas confirmadas.
 
 **Arreglo de kube-proxy.** Con `inbound` en la spec, Talos configura kube-proxy con `--nodeport-addresses=0.0.0.0/0`, para que el puerto responda también en la IP pública. Talos solo escribe kube-proxy al crear el clúster, así que en uno existente `apply` cambia ese parámetro directamente. Probado así en A. El cortafuegos del proveedor sigue dejando pasar solo los puertos y direcciones de `inbound`.
 
@@ -271,7 +271,7 @@ Clúster `pgg-do` (1 nodo de control y 2 `web`, `small`, en `nyc3`) con el agent
 | Al encender el nodo | La instancia caída volvió como réplica, con las mismas 1 018 filas | — |
 
 - **Con 2 instancias el apagado no tocó los discos**: CloudNativePG cambió de principal mientras Talos cerraba el nodo. La instancia caída esperó (`Pending`) hasta que volvió su nodo, porque no puede compartir nodo con la otra.
-- **Con 1 instancia, el disco esperó al vigía**: sin él habrían sido unos 7 minutos, como [MySQL](mysql.md#perder-el-nodo-de-la-base-2026-12-07).
+- **Con 1 instancia, el disco esperó al vigía**: sin él habrían sido unos 7 minutos, como [MySQL](mysql.md#losing-the-database-node-2026-12-07).
 - El vigía quitó la marca 15 s después de encender la máquina.
 - **La prueba encontró un fallo**: el primer `apply` se cortó mientras instalaba PostgreSQL, justo después del plugin de copias. `platform --yes` daba PostgreSQL por instalado y fallaba al crear la base (`namespaces "databases" not found`). Ahora comprueba también el secreto de las copias, que se aplica al final, y termina la instalación.
 

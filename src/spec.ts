@@ -149,8 +149,12 @@ const Traffic = z.union([z.literal("cloudflare"), z.strictObject({ witness: z.ar
 const Platform = z.strictObject({
   /** Volumes on the disks of the provider (DigitalOcean, Vultr); databases need them. */
   storage: z.boolean().default(false),
-  /** One instance each, with a daily encrypted dump (mysql.ts). GiB of disk. */
-  mysql: z.array(z.strictObject({ name: DbName, size: DbSize })).default([]),
+  /**
+   * One instance each, with an encrypted dump (mysql.ts): every day, or every
+   * hour (`backups: hourly`) when losing up to a day of data is too much, as
+   * with a cold standby that is restored from the dumps. GiB of disk.
+   */
+  mysql: z.array(z.strictObject({ name: DbName, size: DbSize, backups: z.enum(["daily", "hourly"]).optional() })).default([]),
   /** With replicas on other nodes and continuous backups (postgres.ts). GiB of disk of each instance. */
   postgres: z.array(z.strictObject({ name: DbName, size: DbSize, instances: z.number().int().min(1).max(5).default(2) })).default([]),
   /** For queues and caches, one instance each, kept on its disk and never evicting (redis.ts). GiB of disk; memory of the instance. */
@@ -227,6 +231,14 @@ const SpecObject = z
        * RDS): the standby then only keeps the apps ready.
        */
       databases: z.array(DbName).default([]),
+      /**
+       * Cold: the cluster is not created until it is activated (cold.ts), so it
+       * costs nothing while it waits. `activate` creates it, restores its
+       * databases from the main cluster's newest backups, starts every app and
+       * sends the visitors to it. Slower than a warm standby, and it loses
+       * what changed after those backups.
+       */
+      cold: z.boolean().optional(),
       /**
        * Who sends the visitors of the domains of the apps to the cluster that works.
        */
@@ -373,6 +385,7 @@ function checkStandby(spec: Raw, ctx: Ctx): void {
   });
   if (standby.databases.length && !platform?.storage) issue(ctx, ["standby"], "the copies of the databases need platform.storage: true for their disks");
   if (standby.traffic && !hasDomain(spec)) issue(ctx, ["standby", "traffic"], "no app has a domain to send visitors to");
+  if (standby.cold && standby.traffic === "cloudflare") issue(ctx, ["standby", "traffic"], "a cold standby sends the visitors with the DNS of witnesses ({ witness: [...] }): Cloudflare's load balancer needs both clusters to exist");
 }
 
 /** The PostgreSQL and MySQL databases of the platform: the ones a pair can share. */

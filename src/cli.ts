@@ -55,7 +55,9 @@ password in STARDUST_SECRETS_PASSWORD). Variables in the environment win over th
 Commands that run OpenTofu (provider tokens in the environment or kept with credentials-set):
   plan       Save a plan and print its id, changes and monthly cost; --save-review <file> also writes what a
              workflow reviews. First tries what check tries and stops if something would make
-             apply fail (--skip-check plans anyway)
+             apply fail (--skip-check plans anyway). A cold standby (standby with cold: true) is only
+             planned with --activate: its apply then stops the main cluster's apps if it answers,
+             restores the databases from its newest backups and sends the visitors here (docs/cold-standby.md)
   apply      Apply a saved plan, then install the platform and deploy the apps of the spec:
              --plan-id <id>, optionally --email <address>; or --reviewed <file of plan --save-review>
              to apply the saved plan only if it is the one reviewed. It refuses, unless told to:
@@ -89,6 +91,9 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   failover   Make the cluster that stands by (a pair or standby section) the main one, when the main
              cluster is lost or on purpose: promotes its databases, starts its apps and sends the
              visitors to it (docs/standby.md). With pair, no spec changes. --yes; there is no undo
+  standby-ready  For a cold standby: the newest backup of each database of the main cluster, and how old
+                 it is, read from the bucket as an activation would (only reads). --set-dns also
+                 makes the witnesses answer the domains with the main cluster's address
   monitor    Watch from outside that the database replicas of this cluster stay in sync, and
              alert when they do not or when the cluster stops reporting (docs/monitor.md): --yes.
              From Cloudflare, or from a witness with monitor: { witness: <file> } in the spec.
@@ -272,6 +277,8 @@ async function main(): Promise<void> {
       "keep-volumes": { type: "boolean" },
       "delete-volumes": { type: "boolean" },
       "skip-check": { type: "boolean", default: false },
+      activate: { type: "boolean", default: false },
+      "set-dns": { type: "boolean", default: false },
       "allow-offline": { type: "boolean", default: false },
       "replace-databases": { type: "boolean", default: false },
       "delete-metrics": { type: "boolean", default: false },
@@ -393,7 +400,7 @@ async function main(): Promise<void> {
     case "plan": {
       check(spec);
       // What would make apply fail (a credential, what the platform needs, a cache without its image) stops it first.
-      const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(spec, baseDir, values["skip-check"]);
+      const { summary, steps, checks } = await (await import("./plan-checks.js")).planCluster(spec, baseDir, values["skip-check"], values.activate);
       console.log(JSON.stringify(summary, null, 2));
       await ci.afterPlan(spec, values);
       for (const line of [...steps, ...checks]) console.error(line);
@@ -434,6 +441,17 @@ async function main(): Promise<void> {
         break;
       }
       console.log(await changes.installPlatformChange(target, (m) => console.error(m)));
+      break;
+    }
+    case "standby-ready": {
+      const { backupConfig } = await import("./backup.js");
+      const config = backupConfig();
+      if (!config) throw new SpecError("Reading the backups needs the STARDUST_BACKUP_ variables of the main cluster: the same bucket, keys and password.");
+      const { pointDnsAtMain, readiness } = await import("./cold.js");
+      const result = await readiness(spec, config, baseDir);
+      console.log(result.lines.join("\n"));
+      if (values["set-dns"]) console.log(["DNS:", ...(await pointDnsAtMain(spec, baseDir))].join("\n"));
+      if (!result.ready) process.exitCode = 1;
       break;
     }
     case "failover": {

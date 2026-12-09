@@ -60,6 +60,13 @@ export async function listKeys(config: BucketConfig, prefix: string, request: ty
   return pages.flatMap((body) => [...body.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1]!.slice(prefix.length)));
 }
 
+/** When the newest file under a folder, which ends in a slash, was written; undefined when there is none. */
+export async function listNewest(config: BucketConfig, prefix: string, request: typeof fetch = fetch, now = () => new Date()): Promise<Date | undefined> {
+  const pages = await listPages(config, { prefix }, request, now);
+  const times = pages.flatMap((body) => [...body.matchAll(/<LastModified>([^<]*)<\/LastModified>/g)].map((m) => Date.parse(m[1]!))).filter((t) => !Number.isNaN(t));
+  return times.length ? new Date(Math.max(...times)) : undefined;
+}
+
 /** A new key takes a few seconds to work everywhere: it is tried until it reads the bucket. */
 export async function waitForKey(config: BucketConfig, request: typeof fetch, sleep: (ms: number) => Promise<void>): Promise<void> {
   let last: unknown;
