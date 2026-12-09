@@ -23,6 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest # the canary pinned in the root package.json has no download
       - run: bun install --frozen-lockfile
         working-directory: site
       - run: bun run build
