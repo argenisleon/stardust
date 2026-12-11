@@ -98,12 +98,12 @@ export async function describePlatformChange(t: Target): Promise<string[]> {
   ];
 }
 
-export async function installPlatformChange(t: Target, log?: Log): Promise<string> {
+export async function installPlatformChange(t: Target, log?: Log, email?: string): Promise<string> {
   const { resolved, role } = await platformOf(t);
   const { dir, run } = await deployed(t.spec);
   for (const line of role) log?.(line);
   const { applyPlatform } = await import("./platform.js");
-  const lines = await applyPlatform(resolved.spec, run, { dir, baseDir: t.baseDir, ...(log ? { log } : {}) });
+  const lines = await applyPlatform(resolved.spec, run, { dir, baseDir: t.baseDir, ...(log ? { log } : {}), ...(email ? { email } : {}) });
   await engine.saveAppliedSection(t.spec, dir, "platform");
   return lines.join("\n");
 }
@@ -113,8 +113,8 @@ export async function previewPlatformChange(t: Target): Promise<string> {
   return [...(await describePlatformChange(t)), idLine(await saveReview(dir, "platform", await inputs(t)), "platform_apply")].join("\n");
 }
 
-export async function applyPlatformChange(t: Target, id: string): Promise<string> {
+export async function applyPlatformChange(t: Target, id: string, email?: string): Promise<string> {
   const { dir } = await deployed(t.spec);
   await takeReview(dir, "platform", id, await inputs(t));
-  return installPlatformChange(t);
+  return installPlatformChange(t, undefined, email);
 }

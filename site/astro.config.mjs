@@ -25,7 +25,7 @@ export default defineConfig({
       sidebar: [
         group("Start", "Empezar", ["first-deployment", "user-flow", "infra-map", "tokens", "inventory"]),
         group("Providers", "Proveedores", ["digitalocean", "vultr", "google-cloud"]),
-        group("Platform", "Plataforma", ["platform", "apps", "environments", "volumes", "postgresql", "mysql", "redis", "cache"]),
+        group("Platform", "Plataforma", ["platform", "apps", "environments", "volumes", "postgresql", "mysql", "redis", "convex", "cache"]),
         group("Surviving a cloud", "Sobrevivir a una nube", ["standby", "cold-standby", "witness", "monitor", "telemetry"]),
         group("Teams", "Equipos", ["remote-access", "ci"]),
         group("Tests", "Pruebas", ["tests"]),

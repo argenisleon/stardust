@@ -599,7 +599,7 @@ server.registerTool(
   "platform_plan",
   {
     title: "Platform plan",
-    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues) would be installed because it is missing, as the numbered steps platform_apply runs in order, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). Use it when platform was added to the spec of a cluster already deployed, the instances of a database changed, or telemetry was added, changed or taken out (with telemetry, an exporter for each MySQL and Redis and a watcher that keeps them as databases come and go; metricsPorts and exporters turn parts off); show it to the user before platform_apply.",
+    description: "For a running cluster: says what of the platform section of the spec (volumes, MySQL and PostgreSQL databases, Redis for queues, self-hosted Convex) would be installed because it is missing, as the numbered steps platform_apply runs in order, and returns an id. Changes nothing; it never deletes a database. An existing PostgreSQL database gets the instances of the spec when they changed (a standby needs 2 on the main). A Convex stores its data in a PostgreSQL database of the same platform and runs as one single-node backend; with cloudDomain and siteDomain it is published over HTTPS. Use it when platform was added to the spec of a cluster already deployed, the instances of a database changed, a Convex was added, or telemetry was added, changed or taken out (with telemetry, an exporter for each MySQL and Redis and a watcher that keeps them as databases come and go; metricsPorts and exporters turn parts off); show it to the user before platform_apply.",
     inputSchema: { specFile: specFileArg },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -613,13 +613,15 @@ server.registerTool(
   "platform_apply",
   {
     title: "Platform apply",
-    description: "Installs in the running cluster what platform_plan described. Only call it with the id of a platform_plan the user has seen and approved; it refuses if the spec changed since. It can take several minutes per database.",
-    inputSchema: { specFile: specFileArg, planId: reviewId },
+    description: "Installs in the running cluster what platform_plan described. Only call it with the id of a platform_plan the user has seen and approved; it refuses if the spec changed since. It can take several minutes per database. Pass email the first time a Convex is published over HTTPS (cloudDomain/siteDomain), for its Let's Encrypt certificate.",
+    inputSchema: { specFile: specFileArg, planId: reviewId, email: z.string().optional().describe("E-mail for the Let's Encrypt certificate of a published Convex's domains, the first time one is published") },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
-  async ({ specFile, planId }) => {
+  async ({ specFile, planId, email }) => {
     const { applyPlatformChange } = await import("./cluster-changes.js");
-    return text(await applyPlatformChange(await targetAt(specFile), planId));
+    const { checkEmail } = await import("./ingress.js");
+    checkEmail(email);
+    return text(await applyPlatformChange(await targetAt(specFile), planId, email));
   },
 );
 
@@ -1253,10 +1255,10 @@ server.registerTool(
   "app_logs",
   {
     title: "Logs of an app",
-    description: "Reads the recent logs of an app of a running cluster, live from its pods: every pod's lines merged in time order and labelled by pod, with values that look like secrets hidden as … (passwords, tokens, keys, Authorization headers, passwords in URLs, and the app's own secret values). It also says which pods restarted, how many times and their last exit reason (OOMKilled, Error with its code). app can also be a MySQL, PostgreSQL or Redis of the platform, or deployer (the stardust deployer that follows the images). Call it when an app fails (500s, CrashLoopBackOff, a deploy that does not become ready, a scheduled command that fails), after status, before guessing at the cause; after restarts, with previous: true for the logs before the crash. Only what the pods still have: a deleted pod, or a cluster that does not answer, has none; logs reads the witness then, and is the one to call when the cluster sends its logs to a witness. Give the cluster by name (cluster) or by specFile. Changes nothing. Never paste secrets to the user even if one slipped through.",
+    description: "Reads the recent logs of an app of a running cluster, live from its pods: every pod's lines merged in time order and labelled by pod, with values that look like secrets hidden as … (passwords, tokens, keys, Authorization headers, passwords in URLs, and the app's own secret values). It also says which pods restarted, how many times and their last exit reason (OOMKilled, Error with its code). app can also be a MySQL, PostgreSQL, Redis or Convex of the platform, or deployer (the stardust deployer that follows the images). Call it when an app fails (500s, CrashLoopBackOff, a deploy that does not become ready, a scheduled command that fails), after status, before guessing at the cause; after restarts, with previous: true for the logs before the crash. Only what the pods still have: a deleted pod, or a cluster that does not answer, has none; logs reads the witness then, and is the one to call when the cluster sends its logs to a witness. Give the cluster by name (cluster) or by specFile. Changes nothing. Never paste secrets to the user even if one slipped through.",
     inputSchema: {
       ...byName,
-      app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
+      app: z.string().describe("An app of the spec, a database, Redis or Convex of its platform, or deployer"),
       lines: z.number().int().min(1).max(5000).optional().describe("Lines per container, from the newest. Default 200 (1000 with since). With errors or grep it counts the matching lines, searched in the last 20,000 lines of each container (or the whole since window)"),
       since: z.string().optional().describe("Only this recent, such as 30s, 15m or 2h"),
       errors: z.boolean().optional().describe("Only the lines that look like errors (ERROR, Exception, FATAL, panic, Traceback, level=error...) and the stack traces under them; heuristic, so read without it when it finds nothing"),
@@ -1276,10 +1278,10 @@ server.registerTool(
   "logs",
   {
     title: "Logs, from wherever they are",
-    description: "The one way to read the logs of an app, a MySQL, PostgreSQL or Redis of the platform (by its name in the spec, such as cache for the Redis named cache) or the deployer, by the cluster's name: it picks where to read them. Live from the pods (as app_logs) when the cluster answers and its pods hold the whole window; from the witness that keeps the cluster's logs (platform.telemetry with logs, as telemetry_logs) when the cluster does not answer, no pod of it is running, a pod started within the window (what the pod before it said is gone from the cluster), or since is longer than 1 hour. The answer starts or ends with which source it used and why, and whether the other may have more: tell the user. Secrets are hidden. Call it when an app fails, after status; with previous: true after restarts; with since: 6h or 2d for what happened earlier. source forces one: live, or witness. Changes nothing. Never paste secrets to the user even if one slipped through.",
+    description: "The one way to read the logs of an app, a MySQL, PostgreSQL, Redis or Convex of the platform (by its name in the spec, such as cache for the Redis named cache) or the deployer, by the cluster's name: it picks where to read them. Live from the pods (as app_logs) when the cluster answers and its pods hold the whole window; from the witness that keeps the cluster's logs (platform.telemetry with logs, as telemetry_logs) when the cluster does not answer, no pod of it is running, a pod started within the window (what the pod before it said is gone from the cluster), or since is longer than 1 hour. The answer starts or ends with which source it used and why, and whether the other may have more: tell the user. Secrets are hidden. Call it when an app fails, after status; with previous: true after restarts; with since: 6h or 2d for what happened earlier. source forces one: live, or witness. Changes nothing. Never paste secrets to the user even if one slipped through.",
     inputSchema: {
       ...byName,
-      app: z.string().describe("An app of the spec, a database or Redis of its platform, or deployer"),
+      app: z.string().describe("An app of the spec, a database, Redis or Convex of its platform, or deployer"),
       since: z.string().regex(/^\d{1,5}[smhd]$/).optional().describe("Only this recent: 30s, 15m, 2h, 7d. Longer than 1h reads the witness"),
       lines: z.number().int().min(1).max(5000).optional().describe("Lines per container live (default 200, 1000 with since); at most 1000 in all from the witness"),
       errors: z.boolean().optional().describe("Only the lines that look like errors; heuristic, so read without it when it finds nothing"),

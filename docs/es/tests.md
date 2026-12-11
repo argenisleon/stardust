@@ -180,3 +180,4 @@ Al terminar una prueba real: escriba su sección en el documento del tema (pasos
 | Tokens limitados en Hetzner | [tokens.md](tokens.md#qué-se-probó-de-verdad) |
 | Google Cloud: un corte de luz de verdad (Google no lo permite provocar) | [google-cloud.md](google-cloud.md#restaurar-bases-mysql-redis-y-el-vigía-de-nodos-apagados) |
 | Hetzner en real: [primer-despliegue.md](first-deployment.md) no anota ningún resultado | [primer-despliegue.md](first-deployment.md) |
+| Convex: toda la función en una nube real — la conexión y permisos de PostgreSQL, el admin key leído del backend, publicar por HTTPS en dos hosts, una app alcanzándolo, standby/failover y almacenamiento de archivos en S3 (solo pruebas unitarias) | [convex.md](convex.md#lo-que-falta-por-probar) |

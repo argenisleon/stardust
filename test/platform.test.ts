@@ -51,8 +51,8 @@ function cluster(opts: { mysql?: string[]; postgres?: string[]; redis?: string[]
 
 test("the platform is checked with the rest of the spec", () => {
   const s = spec("{ storage: true, mysql: [{ name: tienda }], postgres: [{ name: blog, size: 5 }] }");
-  assert.deepEqual(s.platform, { storage: true, mysql: [{ name: "tienda", size: 10 }], postgres: [{ name: "blog", size: 5, instances: 2 }], redis: [] });
-  assert.throws(() => spec("{ mysql: [{ name: tienda }] }"), /databases and Redis need storage: true/);
+  assert.deepEqual(s.platform, { storage: true, mysql: [{ name: "tienda", size: 10 }], postgres: [{ name: "blog", size: 5, instances: 2 }], redis: [], convex: [] });
+  assert.throws(() => spec("{ mysql: [{ name: tienda }] }"), /databases, Redis and Convex need storage: true/);
   assert.throws(() => spec("{ storage: true, mysql: [{ name: x }], postgres: [{ name: x }] }"), /'x' is used twice/);
   assert.throws(() => spec("{ storage: true, postgres: [{ name: blog, instances: 3 }] }"), /3 instances need as many nodes/);
   assert.throws(() => spec("{ storage: true }", "hetzner"), /only available on DigitalOcean/);

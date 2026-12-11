@@ -2,7 +2,7 @@
 
 > **Probado en DigitalOcean el 4 de diciembre de 2026:** un `apply` creó 3 máquinas, los discos, una MySQL, un PostgreSQL de 2 instancias y 2 apps conectadas a ellas (una con secretos cifrados) en **12 minutos**; la mayor parte es instalar el operador de PostgreSQL y su primera copia (los tiempos de cada paso, medidos el 7 de diciembre, están en [los pasos de `apply`](#probado-en-digitalocean-el-7-de-diciembre-de-2026)). Repetir `platform --yes` tardó 12 s y no cambió nada. Quitar el PostgreSQL del spec lo conservó, con aviso.
 
-La sección `platform` de `stardust.yaml` dice qué necesita el clúster además de las máquinas. `apply` lo instala en este orden: **máquinas → discos → MySQL → PostgreSQL → Redis → apps**. `plan` muestra ese orden como una lista numerada de pasos, y `apply` dice al final cuánto tardó cada uno ([los pasos](#los-pasos-de-apply)).
+La sección `platform` de `stardust.yaml` dice qué necesita el clúster además de las máquinas. `apply` lo instala en este orden: **máquinas → discos → MySQL → PostgreSQL → Redis → Convex → apps**. `plan` muestra ese orden como una lista numerada de pasos, y `apply` dice al final cuánto tardó cada uno ([los pasos](#los-pasos-de-apply)).
 
 ```yaml
 platform:
@@ -36,6 +36,7 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 | `mysql` | `storage`, `STARDUST_BACKUP_*` | Una instancia y un volcado diario cifrado; [mysql.md](mysql.md) |
 | `postgres` | `storage`, `STARDUST_BACKUP_*` | Réplicas en otros nodos y copia continua; [postgresql.md](postgresql.md) |
 | `redis` | `storage` | Una instancia de Valkey guardada en su disco, sin copias; [redis.md](redis.md) |
+| `convex` | `storage`, un `postgres` del platform | Un backend de Convex autoalojado y su dashboard, datos en ese PostgreSQL; [convex.md](convex.md) |
 | `telemetry` | Un testigo con `telemetry`, `STARDUST_BACKUP_PASSWORD` | Envía las métricas de nodos, pods y bases al testigo, que las guarda y las muestra en Grafana; [telemetria.md](telemetry.md). Se instala después de las bases, para darle un exporter a cada MySQL y Redis |
 
 ## Los pasos de `apply`
@@ -118,8 +119,8 @@ En el código son dos capas: `src/steps.ts` ordena y ejecuta pasos sin saber nad
 - **`platform` y `apps` dejan su sección en el spec aplicado**, el que comparan el siguiente `plan` y un clúster suplente. Antes solo lo hacía un `apply` completo.
 - **Nunca se borra una base por editar el archivo.** Si una base del clúster ya no está en `platform`, `apply` la conserva y lo dice. Se borra a mano.
 - **Si falla la plataforma, no se despliegan las apps**, que podrían depender de ella. Las máquinas sí quedan creadas. Corrija el problema y ejecute `platform --yes` y luego `apps --yes`.
-- Un nombre no puede repetirse entre MySQL, PostgreSQL y Redis: viven en el mismo espacio de nombres, con un servicio de su nombre.
-- `cost` incluye los discos de las bases y de Redis (0,10 USD por GiB al mes). No incluye lo que ocupan las copias en el bucket.
+- Un nombre no puede repetirse entre MySQL, PostgreSQL, Redis y Convex: viven en el mismo espacio de nombres, con un servicio de su nombre.
+- `cost` incluye los discos de las bases, de Redis y de Convex (0,10 USD por GiB al mes). No incluye lo que ocupan las copias en el bucket.
 
 ## Sin `apply`
 

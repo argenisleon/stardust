@@ -180,3 +180,4 @@ When you finish a real test: write its section in the topic's document (steps, t
 | Limited tokens on Hetzner | [tokens.md](tokens.md#what-was-really-tested) |
 | Google Cloud: a real power outage (Google does not allow causing one) | [google-cloud.md](google-cloud.md#restoring-databases-mysql-redis-and-the-watcher-for-powered-off-nodes) |
 | Hetzner for real: [first-deployment.md](first-deployment.md) records no result | [first-deployment.md](first-deployment.md) |
+| Convex: the whole feature on a real cloud — the PostgreSQL connection and privileges, the admin key read from the backend, publishing over HTTPS on two host names, an app reaching it, standby/failover and S3 file storage (unit tests only) | [convex.md](convex.md#not-tested-yet) |

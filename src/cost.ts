@@ -43,6 +43,18 @@ const round = (n: number) => Math.round(n * 100) / 100;
 /** A GiB of the disks of the platform, per month, where the spec is (disks.ts); DigitalOcean's when it has none yet. */
 const diskGibMonthly = (spec: Spec): number => diskOf(spec.provider, spec.region)?.monthlyPerGib ?? 0.1;
 
+type AddCost = (item: string, provider: Provider, quantity: number, unitMonthly: number) => void;
+
+/** The disks of the databases, Redis and Convex of the platform; their backups are billed apart. */
+function platformDiskCosts(spec: Spec, perGib: number, add: AddCost): void {
+  const p = spec.platform;
+  if (!p) return;
+  for (const db of p.mysql) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, perGib);
+  for (const db of p.postgres) add(`disks of PostgreSQL '${db.name}' (${instances(db.instances)}), GiB`, spec.provider, db.size * db.instances, perGib);
+  for (const r of p.redis) add(`disk of Redis '${r.name}', GiB`, spec.provider, r.size, perGib);
+  for (const c of p.convex) add(`disk of Convex '${c.name}', GiB`, spec.provider, c.storage, perGib);
+}
+
 export function estimate(spec: Spec): Estimate {
   const DISK_GIB_MONTHLY = diskGibMonthly(spec);
   const lines: CostLine[] = [];
@@ -63,10 +75,7 @@ export function estimate(spec: Spec): Estimate {
   const nodeCount = groups.reduce((sum, g) => sum + g.count, 0);
   for (const extra of CATALOG.providers[spec.provider].perNode ?? []) add(`${extra.item}, one per node`, spec.provider, nodeCount, extra.monthly);
   for (const l of expandLbs(spec).flatMap((lb) => balancerCosts(lb, spec.adminCidrs.length + nodeCount))) add(l.item, l.provider, 1, l.monthly);
-  // The disks of the databases of the platform; the storage of their backups is billed apart.
-  for (const db of spec.platform?.mysql ?? []) add(`disk of MySQL '${db.name}', GiB`, spec.provider, db.size, DISK_GIB_MONTHLY);
-  for (const db of spec.platform?.postgres ?? []) add(`disks of PostgreSQL '${db.name}' (${instances(db.instances)}), GiB`, spec.provider, db.size * db.instances, DISK_GIB_MONTHLY);
-  for (const r of spec.platform?.redis ?? []) add(`disk of Redis '${r.name}', GiB`, spec.provider, r.size, DISK_GIB_MONTHLY);
+  platformDiskCosts(spec, DISK_GIB_MONTHLY, add);
 
   const totals: Record<string, number> = {};
   for (const line of lines) totals[line.currency] = round((totals[line.currency] ?? 0) + line.monthly);

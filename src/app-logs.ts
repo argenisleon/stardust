@@ -49,6 +49,7 @@ function platformTarget(spec: Spec, name: string): Target | undefined {
   if (p?.mysql.some((d) => d.name === name)) return { what: `MySQL '${name}'`, namespace: ns, selector: `stardust.dev/mysql=${name}`, secrets: [`${name}-app`], kind: "database" };
   if (p?.postgres.some((d) => d.name === name)) return { what: `PostgreSQL '${name}'`, namespace: ns, selector: `cnpg.io/cluster=${name}`, secrets: [`${name}-app`], kind: "database" };
   if (p?.redis.some((d) => d.name === name)) return { what: `Redis '${name}'`, namespace: ns, selector: `stardust.dev/redis=${name}`, secrets: [redisSecret(name)], kind: "database" };
+  if (p?.convex.some((d) => d.name === name)) return { what: `Convex '${name}'`, namespace: ns, selector: `stardust.dev/convex=${name}`, secrets: [`${name}-convex`, `${name}-convex-backend`], kind: "database" };
   return undefined;
 }
 
@@ -59,8 +60,8 @@ export function logTarget(spec: Spec, name: string): Target {
   if (db) return db;
   if (DEPLOYER.has(name)) return { what: "the stardust deployer", namespace: APPS.namespace, selector: `app.kubernetes.io/name=${APPS.deployer}`, secrets: [], kind: "deployer" };
   const p = spec.platform;
-  const known = [...(spec.apps ?? []).map((a) => a.name), ...(p ? [...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name) : []), "deployer"];
-  throw new SpecError(`'${name}' is not an app, database or Redis of '${spec.name}'. Logs can be read of: ${known.join(", ")}.`);
+  const known = [...(spec.apps ?? []).map((a) => a.name), ...(p ? [...p.mysql, ...p.postgres, ...p.redis, ...p.convex].map((d) => d.name) : []), "deployer"];
+  throw new SpecError(`'${name}' is not an app, database, Redis or Convex of '${spec.name}'. Logs can be read of: ${known.join(", ")}.`);
 }
 
 function checkOptions(o: LogOptions): void {
