@@ -105,6 +105,7 @@ Si alguien compromete el clúster (por ejemplo, una app con una vulnerabilidad),
 | Hetzner | Proyecto, y lectura o lectura/escritura | No hay permisos finos. Recomendar **un proyecto de Hetzner por clúster**: así el token solo alcanza ese clúster. |
 | Vultr | Nada: la API key da acceso a toda la cuenta. Solo admite lista de IPs permitidas. | Avisar a la persona. Restringir la key a las IPs de su máquina y de los nodos. Recomendar una subcuenta aparte. |
 | Google Cloud | Cuenta de servicio con roles | Una cuenta de servicio para desplegar y otra para el clúster, con roles más limitados. |
+| AWS | Usuario de IAM con una política de acciones | Un usuario de IAM para desplegar y otro para el autoscaler, con menos acciones; su llave se da como `<id>:<secret>`. Todavía no medido en una prueba real. |
 | Cloudflare (monitor, balanceador) | Permiso y zona | Token solo para la zona y los servicios que use el spec. |
 | GHCR (apps privadas) | `read:packages` | Ya es así. |
 | Backups (R2, S3) | Bucket | Llave limitada al bucket de backups. |
@@ -266,6 +267,7 @@ No se probó: el despliegue en Vultr (por el límite de usuarios), ni WordPress 
 4. **Hecho.** `check` (MCP y `bun run cli -- check stardust.yaml`), solo con lecturas:
    - DigitalOcean: valida el token, prueba la lectura de cada permiso que el spec usa y avisa si lee lo que ningún clúster necesita (dominios, bases de datos, Kubernetes, apps, facturación). El token de volúmenes, que se guarda en el clúster, no debe leer nada más que lo suyo ni ser el de despliegue. Crear y borrar no se puede comprobar sin crear algo.
    - Google Cloud: `testIamPermissions` con los permisos exactos de los recursos del spec, incluidos los de crear.
+   - AWS: `GetCallerIdentity` (rechaza la llave del usuario root) y algunas llamadas de EC2 con `DryRun`, que responde si la llave puede hacerlas sin hacerlas.
    - Hetzner y Vultr: si el token es válido; en Vultr, los permisos de su usuario que ningún clúster necesita.
    - Backups: que la llave lea el bucket. Registro: que el token baje una imagen de ghcr.io del spec (a Docker Hub nunca se le envía el token).
    - Con el token real de las pruebas de DigitalOcean resultó que el de despliegue no necesita `account: read`: se quitó de `requirements`.

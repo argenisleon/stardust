@@ -45,6 +45,7 @@ Con cada token de proveedor que tiene este computador: los del entorno, y los de
 | Vultr | Instancias, balanceadores, block storage | La etiqueta `stardust-<cluster>`; las etiquetas `stardust-witness-<name>` y `stardust-<cluster>-pvc-<id>`; un balanceador por sus instancias, o etiquetado `<cluster>-api` |
 | Hetzner | Servidores, balanceadores | Las etiquetas `stardust-cluster` y `stardust-witness` |
 | Google Cloud | Instancias, discos (con la llave y el proyecto de `GOOGLE_CREDENTIALS` y `GOOGLE_PROJECT`) | Las etiquetas `stardust-cluster`, `stardust-witness` y `stardust-volumes` |
+| AWS | Instancias, Elastic IPs, balanceadores y discos, en cada región del catálogo (con la llave de `AWS_ACCESS_KEY_ID` y `AWS_SECRET_ACCESS_KEY`) | Las etiquetas `stardust-cluster` y `stardust-volumes` |
 
 No necesita ningún permiso nuevo: cada tipo se lee con los permisos que los tokens ya tienen para crearlo (`droplet:read`, `load_balancer:read`, `block_storage:read`, `image:read` en DigitalOcean). Un token que no puede leer un tipo (el token de DigitalOcean de un testigo no puede listar balanceadores) es una nota, salvo que otro token del mismo proveedor lo haya leído.
 
@@ -80,4 +81,4 @@ Con un clúster de prueba (`tel-do`, DigitalOcean `nyc3`) y su testigo (`vigia`,
 | `destroy` y la eliminación del testigo | Cada uno quitó su línea; `list` no encontró nada sobrante, y la API de DigitalOcean no tenía ninguna dirección reservada |
 | Por el MCP: `inventory`, `status` y `logs` con `cluster: "goliiive-prueba"`, `drift` con un nombre desconocido | Las mismas respuestas que la CLI; el nombre desconocido listó el conocido |
 
-No probado: recursos sobrantes en Vultr, Hetzner y Google Cloud (Google Cloud se leyó, sin nada de stardust), un balanceador que quedó sin sus droplets, dos clústeres con el mismo nombre, y el rechazo de un nombre a través de un gateway real (solo pruebas automáticas).
+No probado: recursos sobrantes en Vultr, Hetzner, Google Cloud y AWS (AWS solo con tests unitarios) (Google Cloud se leyó, sin nada de stardust), un balanceador que quedó sin sus droplets, dos clústeres con el mismo nombre, y el rechazo de un nombre a través de un gateway real (solo pruebas automáticas).

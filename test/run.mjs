@@ -45,9 +45,12 @@ async function providerMirror() {
 const mirror = await providerMirror();
 // What an apply in a test records (the inventory, src/inventory/) must never reach the real ~/.stardust.
 const home = mkdtempSync(path.join(tmpdir(), "stardust-home-"));
-const { status } = spawnSync(process.execPath, ["test", "--no-env-file", ...process.argv.slice(2)], {
-  stdio: "inherit",
-  env: { ...process.env, STARDUST_HOME: home, ...(mirror ? { TF_CLI_CONFIG_FILE: mirror } : {}) },
-});
+// Without the variables of a CI runner: stardust acts differently on a GitHub runner (src/ci.ts), and a test must give
+// the same result on a laptop and in the checks workflow. The tests of that behavior pass GITHUB_ACTIONS themselves.
+const env = { ...process.env, STARDUST_HOME: home };
+delete env.GITHUB_ACTIONS;
+delete env.CI;
+if (mirror) env.TF_CLI_CONFIG_FILE = mirror;
+const { status } = spawnSync(process.execPath, ["test", "--no-env-file", ...process.argv.slice(2)], { stdio: "inherit", env });
 rmSync(home, { recursive: true, force: true });
 process.exit(status ?? 1);

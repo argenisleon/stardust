@@ -104,7 +104,7 @@ export function clusterSteps(spec: Spec, previous: Spec | undefined, { dir, run,
       },
     }]);
   }
-  if (spec.platform) add("platform", of("access"), platformSteps(spec, run, { dir, log: opts.log, baseDir: opts.baseDir }));
+  if (spec.platform) add("platform", of("access"), platformSteps(spec, run, { dir, log: opts.log, baseDir: opts.baseDir, email: opts.email }));
   // After the platform: it installs PostgreSQL too, on the same disks.
   if (spec.standby) add(spec.standby.cold ? "activate" : "standby", of("platform"), standbySteps(spec, { dir, run, opts }));
   if (appsToApply(spec, previous)) {

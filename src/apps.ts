@@ -5,6 +5,7 @@ import path from "node:path";
 import { decryptSecrets, fileDigest, readSecretsFile, secretsPassword } from "./secrets.js";
 import { describeSource, infisicalVars } from "./infisical.js";
 import { redisEnv, secretOf } from "./redis.js";
+import { convexEnv, secretOf as convexSecretOf } from "./convex.js";
 import { domainsOf, SpecError, type App, type Spec } from "./spec.js";
 import { once, planSteps, runPlan, type Step } from "./steps.js";
 
@@ -24,7 +25,7 @@ export const APPS = {
   deployer: "stardust-deployer",
   registrySecret: "stardust-registry",
   // The agent image also carries the deployer.
-  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.24",
+  image: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.25",
   /** How long a replica with a port keeps serving after it is told to stop, while the nodes stop sending it requests. */
   drainSeconds: 10,
   /** On the pods of an app whose variables stardust keeps: changes when they change. */
@@ -311,7 +312,7 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
   const vaults = new Map<string, Held>();
   const secrets = new Map<string, Vars>();
   const none: Vars = { vars: {}, version: "" };
-  for (const app of apps.filter((a) => a.secrets || a.infisical || a.database || a.redis)) {
+  for (const app of apps.filter((a) => a.secrets || a.infisical || a.database || a.redis || a.convex)) {
     const fromVault = await vaultVars(app, vaults);
     const fromFile = await fileVars(app, files, opts);
     const fromDb = app.database
@@ -320,9 +321,12 @@ export async function appEnvs(apps: App[], run: Kubectl, opts: Pick<DeployOption
     const fromRedis = app.redis
       ? await fromCluster(secrets, secretOf(app.redis), run, `App '${app.name}' uses Redis '${app.redis}', which this cluster does not have. Add it to platform.redis and run platform.`, redisEnv)
       : none;
+    const fromConvex = app.convex
+      ? await fromCluster(secrets, convexSecretOf(app.convex), run, `App '${app.name}' uses Convex '${app.convex}', which this cluster does not have. Add it to platform.convex and run platform.`, convexEnv)
+      : none;
     // What the cluster gives wins over a file that names another, and the file over Infisical.
-    const digest = [fromVault.digest, fromFile.digest, fromDb.version && `-${app.database}.${fromDb.version}`, fromRedis.version && `-${app.redis}.r${fromRedis.version}`].join("");
-    out.set(app.name, { vars: { ...fromVault.vars, ...fromFile.vars, ...fromDb.vars, ...fromRedis.vars }, digest });
+    const digest = [fromVault.digest, fromFile.digest, fromDb.version && `-${app.database}.${fromDb.version}`, fromRedis.version && `-${app.redis}.r${fromRedis.version}`, fromConvex.version && `-${app.convex}.c${fromConvex.version}`].join("");
+    out.set(app.name, { vars: { ...fromVault.vars, ...fromFile.vars, ...fromDb.vars, ...fromRedis.vars, ...fromConvex.vars }, digest });
   }
   return out;
 }
@@ -333,10 +337,20 @@ const describeMetrics = (app: App): string => {
   return app.metrics.enabled ? `its metrics read at :${app.metrics.port ?? app.port}${app.metrics.path}` : "its metrics not read";
 };
 
+/** The sources and links of an app, for its one-line description: the variables, database, Redis, Convex and metrics it has. */
+const appExtras = (app: App): string => [
+  app.infisical ? `variables from ${describeSource(app.infisical)}` : "",
+  app.secrets ? `secrets from ${app.secrets}` : "",
+  app.database ? `database ${app.database}` : "",
+  app.redis ? `Redis ${app.redis}` : "",
+  app.convex ? `Convex ${app.convex}` : "",
+  describeMetrics(app),
+].filter(Boolean).join(", ");
+
 const describe = (app: App) => {
   const scale = app.autoscale ? `${app.autoscale.min} to ${app.autoscale.max} replicas` : `${fixedReplicas(app)} replica(s)`;
   const where = published(app) ? `at ${domainsOf(app).map((d) => `https://${d}`).join(", ")}` : app.port === undefined ? "in the background" : "not published";
-  const extra = [app.infisical ? `variables from ${describeSource(app.infisical)}` : "", app.secrets ? `secrets from ${app.secrets}` : "", app.database ? `database ${app.database}` : "", app.redis ? `Redis ${app.redis}` : "", describeMetrics(app)].filter(Boolean).join(", ");
+  const extra = appExtras(app);
   return `${app.name}: ${app.image}, ${scale} of ${app.cpu} CPU and ${app.memory}, ${where}${extra ? `; ${extra}` : ""}`;
 };
 
@@ -570,13 +584,13 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         with:
           registry: ${ref.registry}
           username: \${{ github.actor }}
           password: \${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${dir}${file ? `
           file: ${file}` : ""}

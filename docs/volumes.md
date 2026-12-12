@@ -50,6 +50,17 @@ Clusters with nodes at several providers are out of scope: a DigitalOcean disk d
 
 **Tested on December 7, 2026** in us-central1 ([google-cloud.md](google-cloud.md#apps-resizing-volumes-and-postgresql)): a disk was created and attached in 17 s; it moved to another node with its data in 55 s; it was grown while mounted from 10 to 12 GiB in 66 s; a 2-instance PostgreSQL ran on them and survived losing its primary; `destroy` found the 3 disks by their label and deleted them.
 
+## AWS
+
+[`aws-ebs-csi-driver`](https://github.com/kubernetes-sigs/aws-ebs-csi-driver) v1.69.0, pinned by digest, with the same helper containers as the other providers. **Not tested on a real account yet** ([aws.md](aws.md#tested)). What changes:
+
+- ***gp3* disks, from 1 GiB**, at 0.08 USD per GiB per month in us-east-1, with the 3,000 IOPS and 125 MB/s that gp3 includes.
+- **The key** (`STARDUST_CSI_TOKEN`) is the access key of another IAM user, given as `<access key id>:<secret access key>`; stardust gives it to the driver as the two variables AWS tools read. Its actions are in [tokens.md](tokens.md#aws), from the driver's example policy without snapshots. It reaches every disk of the account.
+- **Tag on each disk:** the driver puts `stardust-volumes=<cluster>` on the disks it creates (`--extra-tags`), and `destroy` looks for them by it in the cluster's region.
+- **The plugin on each node asks the machine's metadata (IMDS)** for its instance and zone, so it uses the node's network. The controller gets the region from the spec instead.
+- **The driver runs on the control plane**, as on the other providers.
+- **The [watcher for powered-off nodes](#watcher-for-powered-off-nodes)** asks AWS since agent 0.1.25, signing each call with the disks key (which can read instances), by the node's `Name` tag. Not tested yet.
+
 ## DigitalOcean
 
 [`csi-digitalocean`](https://github.com/digitalocean/csi-digitalocean) v4.22.0. Its table asks for v4.19 or higher for Kubernetes 1.37.
@@ -126,7 +137,7 @@ Agent 0.1.0 rejects unknown keys. That is why the first version would be a separ
 | 2 | `rollout` and agent wait for the disks; new image | Drain and delete a node with a disk |
 | 3 | Canine (removed) | A PostgreSQL *add-on* and a service with a volume |
 | 4 | [CloudNativePG and backups](postgresql.md) | Lose the cluster and recover |
-| 5 | Hetzner, Vultr and Google Cloud (Vultr and Google Cloud done) | The same on each |
+| 5 | Hetzner, Vultr, Google Cloud and AWS (Vultr and Google Cloud done and tested; AWS written, not tested) | The same on each |
 
 ## Decisions made
 

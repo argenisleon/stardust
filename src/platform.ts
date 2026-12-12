@@ -21,6 +21,8 @@ export interface PlatformOptions {
   env?: Record<string, string | undefined>;
   /** The folder of the spec, which the path to the witness of telemetry starts from. */
   baseDir?: string;
+  /** For the Let's Encrypt issuer a published Convex needs. */
+  email?: string;
 }
 
 const ofKind = async (run: Kubectl, kind: string, namespace: string, label?: string): Promise<string[]> => {
@@ -29,10 +31,11 @@ const ofKind = async (run: Kubectl, kind: string, namespace: string, label?: str
   return ((JSON.parse(raw) as { items?: { metadata: { name: string } }[] }).items ?? []).map((i) => i.metadata.name);
 };
 
-type Existing = { mysql: string[]; postgres: string[]; redis: string[] };
+type Existing = { mysql: string[]; postgres: string[]; redis: string[]; convex: string[] };
 type Redis = NonNullable<Spec["platform"]>["redis"][number];
+type ConvexSpec = NonNullable<Spec["platform"]>["convex"][number];
 type Engine = keyof Existing;
-const ENGINES: Record<Engine, string> = { mysql: "MySQL", postgres: "PostgreSQL", redis: "Redis" };
+const ENGINES: Record<Engine, string> = { mysql: "MySQL", postgres: "PostgreSQL", redis: "Redis", convex: "Convex" };
 
 /** The databases of the cluster, by engine. Empty lists when an engine is not installed. */
 async function existing(run: Kubectl): Promise<Existing> {
@@ -41,6 +44,7 @@ async function existing(run: Kubectl): Promise<Existing> {
     mysql: await ofKind(run, "statefulsets", NS, "stardust.dev/mysql"),
     postgres: crd ? await ofKind(run, "clusters.postgresql.cnpg.io", NS) : [],
     redis: await ofKind(run, "statefulsets", NS, "stardust.dev/redis"),
+    convex: await ofKind(run, "statefulsets", NS, "stardust.dev/convex"),
   };
 }
 
@@ -61,6 +65,25 @@ async function applyRedis(r: Redis, before: Existing, run: Kubectl, log: (messag
   if (before.redis.includes(r.name)) return [await resizeRedis(r, run, { log })];
   await createRedis(r, run, { log });
   return [`Redis '${r.name}': created, ${r.memory} of memory, ${r.size} GiB of disk.`];
+}
+
+async function applyConvex(c: ConvexSpec, spec: Spec, before: Existing, run: Kubectl, log: (message: string) => void, email?: string): Promise<string[]> {
+  const { createConvex, resizeConvex } = await import("./convex.js");
+  // Its memory and published origins follow the spec; its disk and database do not.
+  if (before.convex.includes(c.name)) return [await resizeConvex(c, run, { log })];
+  await createConvex(c, run, { log, email });
+  const warnings = c.cloudDomain ? (await import("./ingress.js")).ingressWarnings(spec).map((w) => `Warning: ${w}`) : [];
+  const where = c.cloudDomain ? `published at https://${c.cloudDomain} (API) and https://${c.siteDomain} (HTTP actions)` : "reachable inside the cluster only";
+  return [
+    `Convex '${c.name}': created, ${c.memory} of memory, ${c.storage} GiB of disk, data in PostgreSQL '${c.postgres}', ${where}.`,
+    "An app of this cluster reaches it with convex: " + c.name + " in the spec (it gets CONVEX_URL and the admin key).",
+    "Its URL and admin key, for CI that runs `npx convex deploy` from outside:",
+    `  kubectl -n ${NS} get secret ${c.name}-convex -o jsonpath='{.data.url}' | base64 -d`,
+    `  kubectl -n ${NS} get secret ${c.name}-convex -o jsonpath='{.data.adminKey}' | base64 -d`,
+    `Its dashboard, inside the cluster only: kubectl -n ${NS} port-forward svc/${c.name}-dashboard 6791:6791 (then open http://127.0.0.1:6791).`,
+    ...(c.cloudDomain ? [`Point ${c.cloudDomain} and ${c.siteDomain} at the cluster's load balancer for its certificates to be issued.`] : []),
+    ...warnings,
+  ];
 }
 
 /** Variables it needs, checked before anything changes. */
@@ -94,6 +117,7 @@ export function describePlatform(spec: Spec): string[] {
     ...p.mysql.map((d) => `MySQL '${d.name}' (${d.size} GiB)`),
     ...p.postgres.map((d) => `PostgreSQL '${d.name}' (${d.instances} x ${d.size} GiB)`),
     ...p.redis.map((r) => `Redis '${r.name}' (${r.memory} of memory, ${r.size} GiB of disk)`),
+    ...p.convex.map((c) => `Convex '${c.name}' (${c.memory} of memory, ${c.storage} GiB of disk, in PostgreSQL '${c.postgres}'${c.cloudDomain ? `, at https://${c.cloudDomain}` : ""})`),
     ...(p.telemetry ? [describeTelemetry(p.telemetry)] : []),
   ];
 }
@@ -113,7 +137,7 @@ async function telemetryStep(spec: Spec, run: Kubectl, opts: PlatformOptions, en
 function keptNote(spec: Spec, before: Existing): string[] {
   const p = spec.platform!;
   // The copies a standby keeps are its standby section's (the old main's own are replaced there).
-  const wanted = new Set([...p.mysql, ...p.postgres, ...p.redis].map((d) => d.name).concat(spec.standby?.databases ?? []));
+  const wanted = new Set([...p.mysql, ...p.postgres, ...p.redis, ...p.convex].map((d) => d.name).concat(spec.standby?.databases ?? []));
   const kept = (Object.keys(ENGINES) as Engine[]).flatMap((e) => before[e].map((n) => `${ENGINES[e]} '${n}'`)).filter((d) => !wanted.has(d.split("'")[1]!));
   return kept.length ? [`Kept, though the spec does not list them: ${kept.join(", ")}. Delete them by hand if they are no longer needed.`] : [];
 }
@@ -126,6 +150,8 @@ interface Shared {
   start: () => Promise<{ config: BackupConfig | undefined; before: Existing }>;
   /** The step of the volumes, when the spec has it: what every database needs. */
   disks: string[];
+  /** For the Let's Encrypt issuer a published Convex needs. */
+  email?: string;
 }
 
 /** In the title of a database's step: its slow queries go to its logs (slow-queries.ts). */
@@ -209,6 +235,15 @@ const redisSteps = ({ spec, run, log, start, disks }: Shared): Step[] =>
     run: async () => applyRedis(r, (await start()).before, run, log),
   }));
 
+// After its PostgreSQL database, which stores Convex's data and which Convex's own step creates inside.
+const convexSteps = ({ spec, run, log, start, disks, email }: Shared): Step[] =>
+  spec.platform!.convex.map((c) => ({
+    id: `convex:${c.name}`,
+    title: `Convex '${c.name}' (${c.memory} of memory, ${c.storage} GiB of disk, in PostgreSQL '${c.postgres}')`,
+    needs: [`postgres:${c.postgres}`, ...disks],
+    run: async () => applyConvex(c, spec, (await start()).before, run, log, email),
+  }));
+
 /**
  * The platform as steps, listed in the order they start; those that do not
  * need each other run at once. Building them reads and changes nothing; each step waits until
@@ -225,7 +260,7 @@ export function platformSteps(spec: Spec, run: Kubectl, opts: PlatformOptions): 
     checkNames(spec, before);
     return { config, before };
   });
-  const shared: Shared = { spec, run, log, start, disks: p.storage ? ["storage"] : [] };
+  const shared: Shared = { spec, run, log, start, disks: p.storage ? ["storage"] : [], email: opts.email };
   const storage: Step = {
     id: "storage", title: `Volumes on ${CATALOG.providers[spec.provider].label} disks`, needs: [],
     run: async () => {
@@ -236,7 +271,7 @@ export function platformSteps(spec: Spec, run: Kubectl, opts: PlatformOptions): 
       return [["Volumes: ready.", ...said.split("\n").slice(1)].join(" ")];
     },
   };
-  const databases = [...mysqlSteps(shared), ...postgresSteps(shared), ...redisSteps(shared)];
+  const databases = [...mysqlSteps(shared), ...postgresSteps(shared), ...redisSteps(shared), ...convexSteps(shared)];
   const telemetry: Step = {
     id: "telemetry",
     title: p.telemetry ? `T${describeTelemetry(p.telemetry).slice(1)}` : "No telemetry: taken out, if the cluster had it",

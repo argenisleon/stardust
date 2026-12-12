@@ -90,7 +90,7 @@ Commands that run OpenTofu (provider tokens in the environment or kept with cred
   power-on   Say which machines of the cluster are off in its provider; --yes turns them on
   destroy    Delete every machine of the cluster: --yes (there is no undo)
   backups-remove  After destroy: say what is in the Spaces bucket of the backups; --yes deletes it and its key
-  platform   Only the platform section: volumes and databases that are missing: --yes
+  platform   Only the platform section: volumes, databases and Convex that are missing: --yes, optionally --email <address> for a published Convex
   apps       Only the apps: deploy them and delete the ones the spec no longer has: --yes, optionally --email <address>
   apps-workflow  Print the GitHub Actions workflow that builds an app: --name <app> [--branch <branch>]
                  [--context <folder of the app in its repository>] [--dockerfile <file>]
@@ -150,7 +150,7 @@ type LogValues = { app?: string; lines?: string; since?: string; errors?: boolea
 
 /** The options of logs, checked. */
 function logRequest(values: LogValues): import("./logs.js").LogsRequest {
-  if (!values.app) throw new SpecError("logs needs --app <name>: an app of the spec, a database or Redis of its platform, or deployer.");
+  if (!values.app) throw new SpecError("logs needs --app <name>: an app of the spec, a database, Redis or Convex of its platform, or deployer.");
   const source = values.source ?? "auto";
   if (source !== "auto" && source !== "live" && source !== "witness") throw new SpecError("--source is auto, live or witness.");
   const { app, since, grep, errors, previous } = values;
@@ -522,7 +522,7 @@ async function main(): Promise<void> {
         console.log("Run it again with --yes to do it.");
         break;
       }
-      console.log(await changes.installPlatformChange(target, (m) => console.error(m)));
+      console.log(await changes.installPlatformChange(target, (m) => console.error(m), values.email));
       break;
     }
     case "standby-ready": {

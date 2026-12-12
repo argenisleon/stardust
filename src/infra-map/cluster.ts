@@ -72,7 +72,7 @@ type Ready = { ready: number; want: number };
 
 /** What the JSON says of an app: what the spec gives, whether a standby stops it, and how many replicas are ready. */
 function appAttributes(app: App, role: ClusterRole, live: Ready | undefined): Record<string, unknown> {
-  const a: Record<string, unknown> = { name: app.name, image: app.image, port: app.port, domains: domainsOf(app), database: app.database, redis: app.redis };
+  const a: Record<string, unknown> = { name: app.name, image: app.image, port: app.port, domains: domainsOf(app), database: app.database, redis: app.redis, convex: app.convex };
   if (app.autoscale) a.autoscale = { min: app.autoscale.min, max: app.autoscale.max };
   else a.replicas = app.replicas ?? 2;
   if (stoppedLine(app, role)) a.stopped = role.stopsWorkers === "yes" ? true : "when standby";
@@ -85,7 +85,7 @@ function addApp(ctx: Ctx, spec: Spec, app: App, parent: string, role: ClusterRol
   return ctx.g.node(`cluster/${spec.name}/app/${app.name}`, { kind: "app", parent, lines: appLines(app, role, live), attributes: appAttributes(app, role, live) });
 }
 
-interface Data { id: string; engine: "MySQL" | "PostgreSQL" | "Redis" }
+interface Data { id: string; engine: "MySQL" | "PostgreSQL" | "Redis" | "Convex" }
 
 /** A database of the platform, with what makes it a copy of another cluster's. */
 function addData(ctx: Ctx, spec: Spec, parent: string, d: { name: string; engine: Data["engine"]; detail: string; copyOf?: string }): [string, Data] {
@@ -112,6 +112,7 @@ function platformData(spec: Spec, role: ClusterRole): { name: string; engine: Da
     ...p.mysql.map((d) => ({ name: d.name, engine: "MySQL" as const, detail: `${d.size} GiB${d.backups === "hourly" ? " · hourly dumps" : ""}`, copyOf: note(d.name) })),
     ...p.postgres.map((d) => ({ name: d.name, engine: "PostgreSQL" as const, detail: `${d.instances}× · ${d.size} GiB`, copyOf: note(d.name) })),
     ...p.redis.map((d) => ({ name: d.name, engine: "Redis" as const, detail: `${d.memory} · ${d.size} GiB` })),
+    ...p.convex.map((d) => ({ name: d.name, engine: "Convex" as const, detail: `${d.memory} · ${d.storage} GiB · in ${d.postgres}${d.cloudDomain ? ` · ${d.cloudDomain}` : ""}` })),
   ];
 }
 
@@ -133,7 +134,7 @@ function standbyData(ctx: Ctx, file: string, spec: Spec): { name: string; engine
 function addVolumes(ctx: Ctx, spec: Spec, parent: string): void {
   const p = spec.platform;
   if (!p?.storage) return;
-  const disks = [...p.mysql, ...p.redis].map((d) => ({ n: 1, gib: d.size })).concat(p.postgres.map((d) => ({ n: d.instances, gib: d.size * d.instances })));
+  const disks = [...p.mysql, ...p.redis].map((d) => ({ n: 1, gib: d.size })).concat(p.postgres.map((d) => ({ n: d.instances, gib: d.size * d.instances }))).concat(p.convex.map((d) => ({ n: 1, gib: d.storage })));
   const count = disks.reduce((s, d) => s + d.n, 0) + (spec.standby?.databases.length ?? 0);
   const gib = disks.reduce((s, d) => s + d.gib, 0);
   ctx.g.node(`cluster/${spec.name}/volumes`, {
@@ -144,7 +145,7 @@ function addVolumes(ctx: Ctx, spec: Spec, parent: string): void {
 
 function linkApp(ctx: Ctx, spec: Spec, app: App, id: string, data: Map<string, Data>): void {
   const { g } = ctx;
-  for (const [field, label] of [["database", "database"], ["redis", "redis"]] as const) {
+  for (const [field, label] of [["database", "database"], ["redis", "redis"], ["convex", "convex"]] as const) {
     const name = app[field];
     if (!name) continue;
     const target = data.get(name);

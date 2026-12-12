@@ -1,4 +1,5 @@
-import { ADDONS, ARMOR_RANGES_PER_RULE, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
+import { ADDONS, ARMOR_RANGES_PER_RULE, awsZone, CATALOG, DETACH_SECONDS, gcpZone, instanceFor } from "./catalog.js";
+import { createHash } from "node:crypto";
 import { CLOUD_PROVIDER, requiredProviders, TOFU_VERSION } from "./tofu-providers.js";
 import { expandLbs, expandNodes, providerId, type Lb, type Node, type Provider, type Spec } from "./spec.js";
 import { cacheImageName, MIRROR_VAR } from "./cache/spec.js";
@@ -25,6 +26,7 @@ const nodeIp: Record<Provider, (n: Node) => string> = {
   vultr: (n) => `\${vultr_instance.${n.key}.main_ip}`,
   digitalocean: (n) => `\${digitalocean_droplet.${n.key}.ipv4_address}`,
   gcp: (n) => `\${google_compute_address.${n.key}.address}`,
+  aws: (n) => `\${aws_eip.${n.key}.public_ip}`,
 };
 
 const lbIp: Record<Provider, (l: Lb) => string> = {
@@ -32,6 +34,7 @@ const lbIp: Record<Provider, (l: Lb) => string> = {
   vultr: (l) => `\${vultr_load_balancer.${l.key}.ipv4}`,
   digitalocean: (l) => `\${digitalocean_loadbalancer.${l.key}.ip}`,
   gcp: (l) => `\${google_compute_global_address.${l.key}.address}`,
+  aws: (l) => `\${aws_eip.${l.key}.public_ip}`,
 };
 
 const ipOf = (n: Node) => nodeIp[n.provider](n);
@@ -69,6 +72,152 @@ function apiAccessPolicy(name: string, allowed: string[]): Obj {
       rule("deny(403)", 2147483647, ["*"], "Everyone else"),
     ],
   };
+}
+
+/** AWS names load balancers and target groups with 32 characters at most: longer ones keep their start and a hash. */
+const awsName = (name: string): string => (name.length <= 32 ? name : `${name.slice(0, 25)}-${createHash("sha256").update(name).digest("hex").slice(0, 6)}`);
+
+/** Where the official Talos images of each release are listed, by cloud, region and architecture. */
+const talosImages = (talosVersion: string) => `https://github.com/siderolabs/talos/releases/download/${talosVersion}/cloud-images.json`;
+
+interface AwsCtx {
+  spec: Spec;
+  nodes: Node[];
+  lbs: Lb[];
+  rules: Rule[];
+  talosVersion: string;
+  res: (type: string, name: string, body: Obj) => void;
+  dat: (type: string, name: string, body: Obj) => void;
+}
+
+/** The ingress rule of a security group for one source of a rule. */
+function awsIngress(group: string, r: Rule, s: Source, i: number): [string, Obj] {
+  const base = { security_group_id: `\${aws_security_group.${group}.id}`, ip_protocol: r.proto, from_port: r.port, to_port: r.port, description: r.note };
+  if (s.kind === "lb") return [`${r.id}_${s.lb.key}`, { ...base, referenced_security_group_id: `\${aws_security_group.${s.lb.key}.id}` }];
+  if (s.kind === "node") return [`${r.id}_${s.node.key}`, { ...base, cidr_ipv4: `${ipOf(s.node)}/32` }];
+  return s.kind === "any" ? [`${r.id}_any`, { ...base, cidr_ipv4: "0.0.0.0/0" }] : [`${r.id}_cidr_${i}`, { ...base, cidr_ipv4: s.cidr }];
+}
+
+/** A network of the cluster's own, with one public subnet in one zone. */
+function awsNetwork({ spec, res }: AwsCtx): void {
+  res("aws_vpc", "cluster", { cidr_block: "10.0.0.0/16", enable_dns_support: true, enable_dns_hostnames: true, tags: { Name: spec.name } });
+  res("aws_internet_gateway", "cluster", { vpc_id: "${aws_vpc.cluster.id}", tags: { Name: spec.name } });
+  res("aws_subnet", "cluster", {
+    vpc_id: "${aws_vpc.cluster.id}", cidr_block: "10.0.0.0/20", availability_zone: awsZone(spec.region, spec.providers.aws?.zone),
+    tags: { Name: spec.name },
+  });
+  res("aws_route_table", "cluster", { vpc_id: "${aws_vpc.cluster.id}", tags: { Name: spec.name } });
+  res("aws_route", "internet", { route_table_id: "${aws_route_table.cluster.id}", destination_cidr_block: "0.0.0.0/0", gateway_id: "${aws_internet_gateway.cluster.id}" });
+  res("aws_route_table_association", "cluster", { subnet_id: "${aws_subnet.cluster.id}", route_table_id: "${aws_route_table.cluster.id}" });
+}
+
+/** A security group that lets out everything; what it lets in is in rules of its own. */
+function awsGroup({ res }: AwsCtx, key: string, name: string, description: string): void {
+  res("aws_security_group", key, { name, description, vpc_id: "${aws_vpc.cluster.id}", tags: { Name: name } });
+  res("aws_vpc_security_group_egress_rule", `${key}_out`, { security_group_id: `\${aws_security_group.${key}.id}`, ip_protocol: "-1", cidr_ipv4: "0.0.0.0/0" });
+}
+
+/** The official Talos image of the region, read from the release when the spec gives none. */
+function awsImage({ spec, talosVersion, dat }: AwsCtx): string {
+  const given = spec.providers.aws?.ami;
+  if (given) return given;
+  const pick = `[for i in jsondecode(self.response_body) : i.id if i.cloud == "aws" && i.region == "${spec.region}" && i.arch == "amd64"]`;
+  dat("http", "talos_images", {
+    url: talosImages(talosVersion),
+    lifecycle: {
+      postcondition: [
+        { condition: "${self.status_code == 200}", error_message: `Could not read the list of Talos ${talosVersion} images (${talosImages(talosVersion)}).` },
+        { condition: `\${length(${pick}) == 1}`, error_message: `Talos ${talosVersion} has no official image in ${spec.region}: choose another region, or give providers.aws.ami.` },
+      ],
+    },
+  });
+  return `\${one([for i in jsondecode(data.http.talos_images.response_body) : i.id if i.cloud == "aws" && i.region == "${spec.region}" && i.arch == "amd64"])}`;
+}
+
+/** The machines: each with a fixed address of its own (an Elastic IP), so it survives the stop and start of a resize. */
+function awsMachines(ctx: AwsCtx): void {
+  const { spec, nodes, res } = ctx;
+  const ami = awsImage(ctx);
+  for (const n of nodes) {
+    const size = instanceFor("aws", n.size);
+    res("aws_eip", n.key, { domain: "vpc", tags: { Name: n.name } });
+    res("aws_instance", n.key, {
+      ami,
+      instance_type: size.type,
+      subnet_id: "${aws_subnet.cluster.id}",
+      vpc_security_group_ids: ["${aws_security_group.nodes.id}"],
+      // Its address is the Elastic IP, associated below; until then it has none.
+      associate_public_ip_address: false,
+      root_block_device: [{ volume_size: size.diskGb, volume_type: "gp3", tags: { Name: n.name, "stardust-cluster": spec.name } }],
+      tags: { Name: n.name, "stardust-role": n.role, "stardust-group": n.group },
+      // A new Talos version is an upgrade in place, not new machines: the image only counts when a machine is made.
+      lifecycle: { ignore_changes: ["ami"] },
+    });
+    res("aws_eip_association", n.key, { instance_id: `\${aws_instance.${n.key}.id}`, allocation_id: `\${aws_eip.${n.key}.id}` });
+  }
+}
+
+/** A Network Load Balancer per load balancer of the spec, with a fixed address and a security group of its own. */
+function awsBalancers(ctx: AwsCtx): void {
+  const { spec, nodes, lbs, res } = ctx;
+  for (const lb of lbs) {
+    awsGroup(ctx, lb.key, `${spec.name}-${lb.key.replace(/_/g, "-")}`, `Load balancer ${lb.name}`);
+    // Who may use the API is decided here: the nodes accept whatever comes through the load balancer.
+    const from = lb.kind === "api" ? [...spec.adminCidrs, ...nodes.map((n) => `${ipOf(n)}/32`)] : ["0.0.0.0/0"];
+    for (const p of lb.ports) {
+      from.forEach((cidr, i) =>
+        res("aws_vpc_security_group_ingress_rule", `${lb.key}_${p.listen}_${i}`, {
+          security_group_id: `\${aws_security_group.${lb.key}.id}`, ip_protocol: "tcp", from_port: p.listen, to_port: p.listen, cidr_ipv4: cidr,
+        }));
+    }
+    res("aws_eip", lb.key, { domain: "vpc", tags: { Name: lb.name } });
+    res("aws_lb", lb.key, {
+      name: awsName(lb.name), load_balancer_type: "network", internal: false,
+      // A load balancer made without a security group can never get one.
+      security_groups: [`\${aws_security_group.${lb.key}.id}`],
+      subnet_mapping: [{ subnet_id: "${aws_subnet.cluster.id}", allocation_id: `\${aws_eip.${lb.key}.id}` }],
+    });
+    for (const p of lb.ports) {
+      const key = `${lb.key}_${p.listen}`;
+      res("aws_lb_target_group", key, {
+        name: awsName(`${lb.name}-${p.listen}`), port: p.target, protocol: "TCP", vpc_id: "${aws_vpc.cluster.id}", target_type: "instance",
+        // Stardust drains a node and waits for the balancer before it leaves, as on Google Cloud.
+        deregistration_delay: String(DETACH_SECONDS),
+        // With the client's address kept, a node cannot reach itself through the balancer, and the control plane
+        // reaches the API through it (AWS: "NAT loopback is not supported when client IP preservation is enabled").
+        preserve_client_ip: "false",
+        health_check: [{ protocol: "TCP", port: String(p.target) }],
+      });
+      res("aws_lb_listener", key, {
+        load_balancer_arn: `\${aws_lb.${lb.key}.arn}`, port: p.listen, protocol: "TCP",
+        default_action: [{ type: "forward", target_group_arn: `\${aws_lb_target_group.${key}.arn}` }],
+      });
+      for (const n of nodes.filter((x) => x.group === lb.group && !x.detached)) {
+        res("aws_lb_target_group_attachment", `${key}_${n.key}`, { target_group_arn: `\${aws_lb_target_group.${key}.arn}`, target_id: `\${aws_instance.${n.key}.id}`, port: p.target });
+      }
+    }
+  }
+}
+
+/** A cluster on AWS: plain EC2 machines with the official Talos image, over a network of its own. */
+function compileAws(ctx: AwsCtx): void {
+  awsNetwork(ctx);
+  awsGroup(ctx, "nodes", `${ctx.spec.name}-nodes`, `Nodes of ${ctx.spec.name}`);
+  // Nodes talk to each other over the private network; nothing else gets in unless a rule below allows it.
+  ctx.res("aws_vpc_security_group_ingress_rule", "internal", { security_group_id: "${aws_security_group.nodes.id}", ip_protocol: "-1", referenced_security_group_id: "${aws_security_group.nodes.id}" });
+  for (const r of ctx.rules.map((x) => ({ ...x, sources: x.sources.filter((s) => s.kind !== "lb" || s.lb.provider === "aws") }))) {
+    r.sources.forEach((s, i) => ctx.res("aws_vpc_security_group_ingress_rule", ...awsIngress("nodes", r, s, i)));
+  }
+  awsMachines(ctx);
+  awsBalancers(ctx);
+}
+
+/** The settings of the OpenTofu provider of the spec's cloud, where it takes the location from the spec. */
+function providerBlock(spec: Spec): Obj {
+  if (spec.provider === "gcp") return { provider: { google: { region: spec.region, zone: gcpZone(spec.region, spec.providers.gcp?.zone) } } };
+  // Every resource carries the tag of its cluster, which power_on and the inventory find it by.
+  if (spec.provider === "aws") return { provider: { aws: { region: spec.region, default_tags: [{ tags: { "stardust-cluster": spec.name } }] } } };
+  return {};
 }
 
 /** The longest a crashing container waits before its next restart (Kubernetes' own is 300 s). */
@@ -470,6 +619,9 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     }
   }
 
+  // ---- AWS -----------------------------------------------------------------
+  if (used.includes("aws")) compileAws({ spec, nodes, lbs, rules, talosVersion, res, dat });
+
   // ---- Talos and Kubernetes -----------------------------------------------
   const cps = nodes.filter((n) => n.role === "controlplane");
   const first = cps[0]!;
@@ -529,10 +681,14 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
           // On a private network the public address is not on the machine, so Talos must be told it answers there.
           ...(mesh ? {} : { certSANs: [ipOf(n)] }),
           network: { hostname: n.name },
+          // AWS keeps a time server on every machine (the Talos guide for AWS).
+          ...(n.provider === "aws" ? { time: { servers: ["169.254.169.123"] } } : {}),
           // Lets the autoscaler match this Kubernetes node to its machine.
           kubelet: { extraArgs: { "provider-id": providerId(spec.name, n.name) } },
         },
       })),
+      // The address answers only once it is associated with the machine.
+      ...(n.provider === "aws" ? { depends_on: [`aws_eip_association.${n.key}`] } : {}),
     });
   }
   res("talos_machine_bootstrap", "this", {
@@ -557,10 +713,10 @@ export function compile(spec: Spec, nodes: Node[] = expandNodes(spec), backend?:
     terraform: {
       ...(backend ? { backend } : {}),
       required_version: TOFU_VERSION,
-      required_providers: requiredProviders("talos", ...used.map((p) => CLOUD_PROVIDER[p]), ...(resource.tls_private_key ? ["tls" as const] : [])),
+      required_providers: requiredProviders("talos", ...used.map((p) => CLOUD_PROVIDER[p]), ...(resource.tls_private_key ? ["tls" as const] : []), ...(data.http ? ["http" as const] : [])),
     },
     // Credentials and project come from the environment; the location comes from the spec.
-    ...(spec.provider === "gcp" ? { provider: { google: { region: spec.region, zone: gcpZone(spec.region, spec.providers.gcp?.zone) } } } : {}),
+    ...providerBlock(spec),
     // The mirrors of the cache's registry come from outside the spec: its address and password exist once it is created.
     ...(spec.cache ? { variable: { [MIRROR_VAR]: { type: "string", default: "", sensitive: true } }, locals: local } : imageVariables(used)),
     ...(Object.keys(data).length ? { data } : {}),

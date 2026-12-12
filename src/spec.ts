@@ -2,7 +2,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import { diskOf } from "./disks.js";
 
-export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp"] as const;
+export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp", "aws"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export const SIZES = ["small", "medium", "large"] as const;
@@ -114,6 +114,8 @@ const App = z.strictObject({
   database: Name.optional(),
   /** A Redis of the platform: the app gets how to reach it as REDIS_URL and REDIS_HOST, REDIS_PORT, REDIS_PASSWORD. */
   redis: Name.optional(),
+  /** A self-hosted Convex of the platform: the app gets CONVEX_URL, CONVEX_SELF_HOSTED_URL and CONVEX_SELF_HOSTED_ADMIN_KEY, so it can call it and so CI can deploy functions. */
+  convex: Name.optional(),
   /**
    * Its own Prometheus metrics, kept with the cluster's when platform.telemetry
    * is on (telemetry.ts): `port` (the app's when not given) and `path`. Pods
@@ -163,6 +165,26 @@ const Platform = z.strictObject({
   /** For queues and caches, one instance each, kept on its disk and never evicting (redis.ts). GiB of disk; memory of the instance. */
   redis: z.array(z.strictObject({ name: DbName, size: DbSize.default(1), memory: Memory.default("256Mi") })).default([]),
   /**
+   * Self-hosted Convex, one single-node backend each, storing its data in a
+   * PostgreSQL database of this platform (convex.ts). The dashboard runs beside
+   * it, reachable only inside the cluster. With `cloudDomain` and `siteDomain`
+   * the backend is also published over HTTPS, for browser clients; without
+   * them it is reachable only inside the cluster.
+   */
+  convex: z.array(z.strictObject({
+    name: DbName,
+    /** A PostgreSQL database of this platform that stores Convex's data: dedicate it to one Convex, as Convex owns its tables. */
+    postgres: DbName,
+    /** GiB of the disk the backend keeps its files on (uploaded files and local state); the database itself is in PostgreSQL. */
+    storage: DbSize.default(10),
+    /** Memory of the backend container, as 512Mi or 2Gi: request and limit. */
+    memory: Memory.default("1Gi"),
+    /** Published at https://<cloudDomain>: the Convex API (port 3210) that clients connect to. Needs siteDomain too. */
+    cloudDomain: Host.optional(),
+    /** Published at https://<siteDomain>: Convex HTTP actions (port 3211) that clients call. Needs cloudDomain too. */
+    siteDomain: Host.optional(),
+  })).default([]),
+  /**
    * Sends the metrics of the nodes, pods and databases to a witness that keeps
    * them (telemetry.ts), by the path to its spec, from the folder of this one.
    */
@@ -208,6 +230,8 @@ const SpecObject = z
         digitalocean: z.strictObject({ sshKeys: z.array(z.string()).default([]) }).optional(),
         /** `zone` defaults to the first zone of the region (`<region>-a`, or `-b` in us-east1 and europe-west1); `image` is the name of the Talos image uploaded to the project. */
         gcp: z.strictObject({ zone: z.string().optional(), image: z.string().optional() }).optional(),
+        /** `zone` defaults to the region's "a" zone (`us-east-1a`); `ami` replaces the official Talos image of the region. */
+        aws: z.strictObject({ zone: z.string().regex(/^[a-z]{2}-[a-z]+-\d[a-z]$/, "an availability zone, such as us-east-1a").optional(), ami: z.string().regex(/^ami-[0-9a-f]{8,17}$/, "an AMI id, such as ami-0123456789abcdef0").optional() }).optional(),
       })
       .default({}),
     /**
@@ -345,21 +369,24 @@ function checkDiskSizes(spec: Raw, platform: NonNullable<Raw["platform"]>, ctx: 
       if (d.size < min) issue(ctx, ["platform", kind, i, "size"], `the smallest disk of ${spec.provider} in ${spec.region} is ${min} GiB; give '${d.name}' size: ${min} or more`);
     });
   }
+  platform.convex.forEach((c, i) => {
+    if (c.storage < min) issue(ctx, ["platform", "convex", i, "storage"], `the smallest disk of ${spec.provider} in ${spec.region} is ${min} GiB; give '${c.name}' storage: ${min} or more`);
+  });
 }
 
 function checkPlatform(spec: Raw, ctx: Ctx): void {
   const platform = spec.platform;
   if (!platform) return;
-  const named = (kind: "mysql" | "postgres" | "redis") => platform[kind].map((d, i) => ({ name: d.name, path: ["platform", kind, i, "name"] }));
-  const dbs = [...named("mysql"), ...named("postgres"), ...named("redis")];
+  const named = (kind: "mysql" | "postgres" | "redis" | "convex") => platform[kind].map((d, i) => ({ name: d.name, path: ["platform", kind, i, "name"] }));
+  const dbs = [...named("mysql"), ...named("postgres"), ...named("redis"), ...named("convex")];
   const names = new Set<string>();
   for (const db of dbs) {
     // All live in one namespace, with a service of their name.
     if (names.has(db.name)) issue(ctx, db.path, `database name '${db.name}' is used twice`);
     names.add(db.name);
   }
-  if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases and Redis need storage: true for their disks");
-  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean, Vultr and Google Cloud for now");
+  if (dbs.length && !platform.storage) issue(ctx, ["platform", "storage"], "databases, Redis and Convex need storage: true for their disks");
+  if (platform.storage && !diskOf(spec.provider, spec.region)) issue(ctx, ["platform", "storage"], "storage is only available on DigitalOcean, Vultr, Google Cloud and AWS for now");
   checkDiskSizes(spec, platform, ctx);
   const nodes = spec.pools.reduce((n, p) => n + p.count, 0);
   platform.postgres.forEach((db, i) => {
@@ -368,12 +395,54 @@ function checkPlatform(spec: Raw, ctx: Ctx): void {
 }
 
 /** An app names a Redis where it wants a database, or the other way round: caught here when the platform lists them. */
+interface PlatformNames { redis: Set<string>; dbs: Set<string>; convex: Set<string> }
+
+/** An app's database, redis and convex each name the right kind of platform piece. */
+function checkAppLink(app: NonNullable<Raw["apps"]>[number], i: number, names: PlatformNames, ctx: Ctx): void {
+  if (app.database && names.redis.has(app.database)) issue(ctx, ["apps", i, "database"], `'${app.database}' is a Redis: give it as redis: ${app.database}`);
+  if (app.redis && names.dbs.has(app.redis)) issue(ctx, ["apps", i, "redis"], `'${app.redis}' is a database: give it as database: ${app.redis}`);
+  if (app.convex && !names.convex.has(app.convex)) issue(ctx, ["apps", i, "convex"], `'${app.convex}' is not a Convex of platform.convex`);
+}
+
+function platformNames(spec: Raw): PlatformNames {
+  const p = spec.platform;
+  return {
+    redis: new Set((p?.redis ?? []).map((r) => r.name)),
+    dbs: new Set([...(p?.mysql ?? []), ...(p?.postgres ?? [])].map((d) => d.name)),
+    convex: new Set((p?.convex ?? []).map((c) => c.name)),
+  };
+}
+
 function checkAppLinks(spec: Raw, ctx: Ctx): void {
-  const redis = new Set((spec.platform?.redis ?? []).map((r) => r.name));
-  const dbs = new Set([...(spec.platform?.mysql ?? []), ...(spec.platform?.postgres ?? [])].map((d) => d.name));
-  (spec.apps ?? []).forEach((app, i) => {
-    if (app.database && redis.has(app.database)) issue(ctx, ["apps", i, "database"], `'${app.database}' is a Redis: give it as redis: ${app.database}`);
-    if (app.redis && dbs.has(app.redis)) issue(ctx, ["apps", i, "redis"], `'${app.redis}' is a database: give it as database: ${app.redis}`);
+  const names = platformNames(spec);
+  (spec.apps ?? []).forEach((app, i) => checkAppLink(app, i, names, ctx));
+}
+
+type ConvexItem = NonNullable<Raw["platform"]>["convex"][number];
+
+/** The two public domains of a Convex, when given, come together, differ, and are not taken by an app or another Convex. */
+function checkConvexDomains(c: ConvexItem, i: number, appDomains: Set<string>, seen: Set<string>, ctx: Ctx): void {
+  const { cloudDomain: cloud, siteDomain: site } = c;
+  if (!!cloud !== !!site) return issue(ctx, ["platform", "convex", i, cloud ? "siteDomain" : "cloudDomain"], "give cloudDomain and siteDomain together, or neither: clients need both the API and the HTTP actions origin");
+  if (cloud && cloud === site) issue(ctx, ["platform", "convex", i, "siteDomain"], "cloudDomain and siteDomain must be different host names");
+  for (const [field, d] of [["cloudDomain", cloud], ["siteDomain", site]] as const) {
+    if (!d) continue;
+    if (appDomains.has(d) || seen.has(d)) issue(ctx, ["platform", "convex", i, field], `domain '${d}' is already used by another app or Convex`);
+    seen.add(d);
+  }
+}
+
+/** Each Convex stores its data in a PostgreSQL database of the platform, and its domains are its own and free. */
+function checkConvex(spec: Raw, ctx: Ctx): void {
+  const platform = spec.platform;
+  if (!platform) return;
+  const pg = new Set(platform.postgres.map((d) => d.name));
+  // Domains already taken by apps: a Convex cannot reuse one.
+  const appDomains = new Set((spec.apps ?? []).flatMap((a) => domainsOf(a)));
+  const seen = new Set<string>();
+  platform.convex.forEach((c, i) => {
+    if (!pg.has(c.postgres)) issue(ctx, ["platform", "convex", i, "postgres"], `'${c.postgres}' is not a PostgreSQL database of platform.postgres: Convex stores its data in one`);
+    checkConvexDomains(c, i, appDomains, seen, ctx);
   });
 }
 
@@ -425,7 +494,7 @@ function checkPools(spec: Raw, ctx: Ctx): void {
 }
 
 export const SpecSchema = SpecObject.superRefine((spec, ctx) => {
-  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkStandby, checkCold, checkPair, checkPools, checkCache]) check(spec, ctx);
+  for (const check of [checkInbound, checkApps, checkPlatform, checkAppLinks, checkConvex, checkStandby, checkCold, checkPair, checkPools, checkCache]) check(spec, ctx);
 });
 
 export type Spec = z.infer<typeof SpecSchema>;
@@ -525,7 +594,7 @@ export function membersFromState(spec: Spec, addresses: string[]): Members {
   const members: Members = {};
   for (const pool of spec.pools.filter((p) => p.autoscale)) {
     const found = addresses.flatMap((address) => {
-      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\.(.+)_(\d+)$/.exec(address.trim());
+      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance|aws_instance)\.(.+)_(\d+)$/.exec(address.trim());
       return m && m[2] === ident(pool.name) ? [Number(m[3])] : [];
     });
     members[pool.name] = found.sort((a, b) => a - b);

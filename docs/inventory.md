@@ -45,6 +45,7 @@ With every provider token this computer has: those in the environment, and those
 | Vultr | Instances, load balancers, block storage | The tag `stardust-<cluster>`; the labels `stardust-witness-<name>` and `stardust-<cluster>-pvc-<id>`; a load balancer by its instances, or labelled `<cluster>-api` |
 | Hetzner | Servers, load balancers | The labels `stardust-cluster` and `stardust-witness` |
 | Google Cloud | Instances, disks (with the key and project of `GOOGLE_CREDENTIALS` and `GOOGLE_PROJECT`) | The labels `stardust-cluster`, `stardust-witness` and `stardust-volumes` |
+| AWS | Instances, Elastic IPs, load balancers and disks, in each region of the catalog (with the key of `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`) | The tags `stardust-cluster` and `stardust-volumes` |
 
 It needs no new permission: each kind is read with the permissions the tokens already have to create it (`droplet:read`, `load_balancer:read`, `block_storage:read`, `image:read` on DigitalOcean). A token that may not read one kind (a witness's DigitalOcean token cannot list load balancers) is a note, unless another token of the same provider read it.
 
@@ -80,4 +81,4 @@ With a test cluster (`tel-do`, DigitalOcean `nyc3`) and its witness (`vigia`, `t
 | `destroy` and the witness's removal | Each took its line out; `list` found nothing left over, and the DigitalOcean API had no reserved address left |
 | Through the MCP: `inventory`, `status` and `logs` with `cluster: "goliiive-prueba"`, `drift` with an unknown name | The same answers as the CLI; the unknown name listed the known one |
 
-Not tested: left-over resources on Vultr, Hetzner and Google Cloud (Google Cloud was read, with nothing of stardust in it), a load balancer left without its droplets, two clusters with the same name, and the refusal of a name through a real gateway (automated tests only).
+Not tested: left-over resources on Vultr, Hetzner, Google Cloud and AWS (AWS only with unit tests) (Google Cloud was read, with nothing of stardust in it), a load balancer left without its droplets, two clusters with the same name, and the refusal of a name through a real gateway (automated tests only).

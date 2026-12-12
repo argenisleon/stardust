@@ -1,0 +1,42 @@
+# Lint, type check and tests on every pull request and every push to master, with Bun, as on a laptop
+# (bun run lint, bun run typecheck, bun run test). OpenTofu is installed so that the generated configuration
+# of each provider and example passes `tofu validate` here too; without it those tests are skipped.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # package.json asks for Bun 1.4.6 or newer, which only the canary channel has (the exact canary it pins has no download).
+          bun-version: canary
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - run: bun install --frozen-lockfile
+      # After the install, so it does not touch them.
+      - name: Cache the OpenTofu providers of the tests
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/stardust-providers
+          key: tofu-providers-${{ hashFiles('src/tofu-providers.ts') }}
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun run test

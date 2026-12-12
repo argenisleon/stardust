@@ -1,20 +1,22 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { AWS_VOLUME_TAG, clusterVolumes, deleteVolume, deployKey, parseAwsKey } from "./aws.js";
 import { diskOf } from "./disks.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { guardManifests, type GuardProvider } from "./node-guard.js";
 import { expandNodes, SpecError, type Spec } from "./spec.js";
 
 /**
- * Volumes on the disks of the provider, through its CSI driver: DigitalOcean, Vultr and Google Cloud.
+ * Volumes on the disks of the provider, through its CSI driver: DigitalOcean, Vultr, Google Cloud and AWS.
  *
- * Adapted from the manifests of csi-digitalocean v4.22.0, vultr-csi v0.19.1 and gcp-compute-persistent-disk-csi-driver v1.29.1:
+ * Adapted from the manifests of csi-digitalocean v4.22.0, vultr-csi v0.19.1, gcp-compute-persistent-disk-csi-driver v1.29.1
+ * and aws-ebs-csi-driver v1.69.0:
  * images pinned by digest, its own namespace, no snapshots, and without the
  * container that deletes a file from the node, which Talos does not have or
  * allow to change.
  *
  * The disks are not in the OpenTofu state, so destroy looks them up: by tag on
- * DigitalOcean, by label on Google Cloud, by the name the driver gives them on Vultr, which has no tags.
+ * DigitalOcean and AWS, by label on Google Cloud, by the name the driver gives them on Vultr, which has no tags.
  */
 
 type Obj = Record<string, unknown>;
@@ -70,6 +72,12 @@ interface Flavor {
   controllerOnControlPlane: boolean;
   /** The guard of powered off machines (node-guard.ts), where it knows how to ask about a machine. */
   guard?: GuardProvider;
+  /** The plugin takes its mode as its first argument: `controller` or `node`. */
+  modeArgument?: boolean;
+  /** What the secret of the token holds besides it, for a driver that reads the token as several variables. */
+  secretData?: (token: string) => Record<string, string>;
+  /** The variables of the controller plugin, instead of the token in tokenVar. */
+  controllerEnv?: (secret: string, region: string) => Obj[];
 }
 
 const DO_URL = "--url=https://api.digitalocean.com/";
@@ -118,6 +126,33 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     controllerOnControlPlane: true,
     guard: "gcp",
   },
+  aws: {
+    id: "aws", label: "AWS", driver: "ebs.csi.aws.com",
+    plugin: "public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.69.0@sha256:acb9f71ee1735a1b9a67cb68c33047c9977ce7140825f1665442c1a4f712e23a",
+    classParameters: () => ({ type: "gp3", "csi.storage.k8s.io/fstype": "ext4" }),
+    provisionerArgs: () => [],
+    tokenVar: "AWS_SECRET_ACCESS_KEY",
+    modeArgument: true,
+    // The key kept in the cluster is <id>:<secret> (aws.ts); the driver reads the two variables of every AWS tool.
+    secretData: (token): Record<string, string> => {
+      const key = parseAwsKey(token);
+      return typeof key === "string" ? {} : { key_id: key.id, access_key: key.secret };
+    },
+    controllerEnv: (secret, region) => [
+      { name: "AWS_ACCESS_KEY_ID", valueFrom: { secretKeyRef: { name: secret, key: "key_id" } } },
+      { name: "AWS_SECRET_ACCESS_KEY", valueFrom: { secretKeyRef: { name: secret, key: "access_key" } } },
+      // Without it the controller asks the machine's metadata, which a pod off the host network may not reach.
+      { name: "AWS_REGION", value: region },
+      { name: "CSI_NODE_NAME", valueFrom: { fieldRef: { fieldPath: "spec.nodeName" } } },
+    ],
+    controllerArgs: (cluster) => [`--extra-tags=${AWS_VOLUME_TAG}=${cluster}`, "--logging-format=text", "--v=2"],
+    // The node plugin asks the machine's metadata (IMDS) for its instance and zone; it runs on the host network, so it reaches it.
+    nodeArgs: ["--csi-mount-point-prefix=/var/lib/kubelet/plugins/kubernetes.io/csi/ebs.csi.aws.com/", "--logging-format=text", "--v=2"],
+    controllerOnHostNetwork: false,
+    controllerOnControlPlane: true,
+    // The guard asks AWS with the disks key, signing each call (node-guard-main.ts); from agent 0.1.25.
+    guard: "aws",
+  },
 };
 
 const CONTROL_PLANE = "node-role.kubernetes.io/control-plane";
@@ -126,7 +161,7 @@ const onControlPlane = { nodeSelector: { [CONTROL_PLANE]: "" }, tolerations: [{ 
 /** The disk driver of the provider of a spec; refuses the providers that have none yet. */
 function storageFlavor(spec: Spec): Flavor {
   const flavor = FLAVORS[spec.provider];
-  if (!flavor) throw new SpecError("Volumes are only available on DigitalOcean, Vultr and Google Cloud for now.");
+  if (!flavor) throw new SpecError("Volumes are only available on DigitalOcean, Vultr, Google Cloud and AWS for now.");
   return flavor;
 }
 
@@ -134,12 +169,13 @@ function storageFlavor(spec: Spec): Flavor {
 const flavorOf = (provider: Spec["provider"] | undefined): Flavor | undefined => (provider ? FLAVORS[provider] : undefined);
 
 /** The credential that creates the machines, by driver: never the one given to the cluster. */
-const DEPLOY_TOKEN: Record<string, string> = { do: "DIGITALOCEAN_TOKEN", vultr: "VULTR_API_KEY", gcp: "GOOGLE_CREDENTIALS" };
+const DEPLOY_TOKEN: Record<string, string> = { do: "DIGITALOCEAN_TOKEN", vultr: "VULTR_API_KEY", gcp: "GOOGLE_CREDENTIALS", aws: "AWS_ACCESS_KEY_ID" };
 /** What the token of each driver is, in the words of its provider. */
 const TOKEN_KIND: Record<string, { what: string; limited: string }> = {
   do: { what: "token", limited: "a token" },
   vultr: { what: "API key", limited: "the key of a user" },
   gcp: { what: "service account key (JSON)", limited: "the key of a service account" },
+  aws: { what: "access key, as <access key id>:<secret access key>", limited: "the key of another IAM user" },
 };
 
 /** The token for the cluster: never the one that creates machines, which reaches much more. */
@@ -152,7 +188,15 @@ export function storageToken(spec: Spec, env: Record<string, string | undefined>
   const kind = TOKEN_KIND[flavor.id]!;
   if (!token) throw new SpecError(`${STORAGE.tokenEnv} is not set. It is a ${flavor.label} ${kind.what} limited to volumes; see docs/volumes.md.`);
   if (token === env[deploy]?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the same as ${deploy}. It is kept in the cluster, so it must be ${kind.limited} limited to volumes.`);
+  if (flavor.id === "aws") awsVolumesKey(token, env);
   return token;
+}
+
+/** On AWS the token is a key of another IAM user, given as <id>:<secret>. */
+function awsVolumesKey(token: string, env: Record<string, string | undefined>): void {
+  const key = parseAwsKey(token);
+  if (typeof key === "string") throw new SpecError(`${STORAGE.tokenEnv}: ${key}`);
+  if (key.id === env.AWS_ACCESS_KEY_ID?.trim()) throw new SpecError(`${STORAGE.tokenEnv} is the key of AWS_ACCESS_KEY_ID. It is kept in the cluster, so it must be the key of another IAM user, limited to volumes.`);
 }
 
 const { namespace } = STORAGE;
@@ -190,7 +234,7 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
     // Deleting a claim keeps the disk, and its cost, unless the other class was asked for.
     storageClass(f, spec.region, "stardust", "Retain", true),
     storageClass(f, spec.region, "stardust-delete", "Delete", false),
-    { apiVersion: "v1", kind: "Secret", metadata: meta(tokenSecret), type: "Opaque", stringData: { "access-token": token } },
+    { apiVersion: "v1", kind: "Secret", metadata: meta(tokenSecret), type: "Opaque", stringData: { "access-token": token, ...f.secretData?.(token) } },
     account(csiName("controller")),
     account(csiName("node")),
     {
@@ -227,8 +271,8 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
               sidecar("csi-resizer", STORAGE.resizer, ["--timeout=30s", "--handle-volume-inuse-error=false"]),
               {
                 name: csiName("plugin"), image: f.plugin,
-                args: ["--endpoint=unix:///csi/csi.sock", ...f.controllerArgs(spec.name)],
-                ...(f.tokenFile
+                args: [...(f.modeArgument ? ["controller"] : []), "--endpoint=unix:///csi/csi.sock", ...f.controllerArgs(spec.name)],
+                ...(f.controllerEnv ? { env: f.controllerEnv(tokenSecret, spec.region), ...socket } : f.tokenFile
                   ? {
                     env: [{ name: f.tokenVar, value: f.tokenFile }],
                     volumeMounts: [...socket.volumeMounts, { name: "token", mountPath: path.posix.dirname(f.tokenFile), readOnly: true }],
@@ -267,7 +311,8 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
               },
               {
                 // Without a token: it only mounts.
-                name: csiName("plugin"), image: f.plugin, args: ["--endpoint=unix:///csi/csi.sock", ...f.nodeArgs],
+                name: csiName("plugin"), image: f.plugin, args: [...(f.modeArgument ? ["node"] : []), "--endpoint=unix:///csi/csi.sock", ...f.nodeArgs],
+                ...(f.modeArgument ? { env: [{ name: "CSI_NODE_NAME", valueFrom: { fieldRef: { fieldPath: "spec.nodeName" } } }] } : {}),
                 securityContext: { privileged: true, allowPrivilegeEscalation: true, capabilities: { add: ["SYS_ADMIN"] } },
                 volumeMounts: [
                   { name: "plugin-dir", mountPath: "/csi" },
@@ -289,7 +334,7 @@ export function storageManifests(spec: Spec, token: string): Obj[] {
       },
     },
     // Lets go of the disks of a machine that is powered off, instead of after 6 minutes.
-    ...(f.guard ? guardManifests(tokenSecret, f.guard) : []),
+    ...(f.guard ? guardManifests(tokenSecret, f.guard, spec.region) : []),
   ];
 }
 
@@ -306,12 +351,17 @@ interface Marker {
   cluster: string;
   /** Missing in the folders written before Vultr had volumes: DigitalOcean. */
   provider?: StorageProvider;
+  /** Where the disks are, for a provider whose API is asked by region (AWS). */
+  region?: string;
 }
 
 /** Written before installing, so that destroy looks for disks even when the cluster does not answer. */
-export async function markStorage(dir: string, cluster: string, provider: StorageProvider = "digitalocean"): Promise<void> {
-  await writeFile(markerFile(dir), JSON.stringify({ cluster, provider }));
+export async function markStorage(dir: string, cluster: string, provider: StorageProvider = "digitalocean", region?: string): Promise<void> {
+  await writeFile(markerFile(dir), JSON.stringify({ cluster, provider, region }));
 }
+
+/** The region of the disks of a folder: what was written when they were installed, else the region of its spec. */
+export const storageRegion = async (dir: string, spec?: Spec): Promise<string | undefined> => (await marker(dir))?.region ?? spec?.region;
 
 async function marker(dir: string): Promise<Marker | undefined> {
   const raw = await readFile(markerFile(dir), "utf8").catch(() => "");
@@ -346,7 +396,7 @@ export async function storageAdvice(spec: Spec, run: Kubectl, env: Record<string
 
 export async function installStorage(spec: Spec, dir: string, run: Kubectl, env: Record<string, string | undefined> = process.env): Promise<string> {
   const token = storageToken(spec, env);
-  await markStorage(dir, spec.name, spec.provider);
+  await markStorage(dir, spec.name, spec.provider, spec.region);
   await run(["apply", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items: storageManifests(spec, token) }));
   const { id } = storageFlavor(spec);
   await run(["rollout", "status", `statefulset/csi-${id}-controller`, "-n", namespace, "--timeout=5m"]);
@@ -443,8 +493,22 @@ function googleVolumeApi(cluster: string, env: Record<string, string | undefined
   };
 }
 
+/** Volumes of the cluster on AWS, by the tag the EBS driver puts on them; with the volumes key, or else the deploy key. */
+function awsVolumeApi(cluster: string, env: Record<string, string | undefined>, request: typeof fetch, region: string): VolumeApi {
+  const key = () => {
+    const own = env[STORAGE.tokenEnv]?.trim() ? parseAwsKey(env[STORAGE.tokenEnv]!) : deployKey(env);
+    if (!own || typeof own === "string") throw new Error(typeof own === "string" ? `${STORAGE.tokenEnv}: ${own}` : `${STORAGE.tokenEnv} is not set`);
+    return own;
+  };
+  return {
+    list: async () => (await clusterVolumes(key(), region, cluster, request)).map((v) => ({ id: v.id, name: v.id, size_gigabytes: v.size })),
+    remove: (id) => deleteVolume(key(), region, id, request),
+  };
+}
+
 /** Volumes of the cluster, through the API of its provider. */
-export function volumeApi(cluster: string, env: Record<string, string | undefined> = process.env, request: typeof fetch = fetch, provider: StorageProvider = "digitalocean"): VolumeApi {
+export function volumeApi(cluster: string, env: Record<string, string | undefined> = process.env, request: typeof fetch = fetch, provider: StorageProvider = "digitalocean", region = ""): VolumeApi {
+  if (provider === "aws") return awsVolumeApi(cluster, env, request, region);
   if (provider === "gcp") return googleVolumeApi(cluster, env, request);
   return provider === "vultr" ? vultrVolumeApi(cluster, env, request) : digitalOceanVolumeApi(cluster, env, request);
 }
@@ -510,7 +574,8 @@ export async function guardVolumes(
       .then((out) => out.trim() !== "", (err: Error) => (/NotFound|not found/i.test(err.message) ? false : undefined));
     if (installed === false) return nothing;
   }
-  const api = (opts.api ?? ((c) => volumeApi(c, undefined, undefined, provider)))(cluster);
+  const region = await storageRegion(dir, spec);
+  const api = (opts.api ?? ((c) => volumeApi(c, undefined, undefined, provider, region)))(cluster);
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let volumes: Volume[];
   try {
@@ -523,7 +588,7 @@ export async function guardVolumes(
     throw new SpecError(`Cluster '${cluster}' has ${volumes.length} disk(s):\n${describeVolumes(volumes)}\nNothing was destroyed. Add --keep-volumes to keep them, still charged, or --delete-volumes to delete them and their data.`);
   }
   // So that destroy can be repeated once the rest of the cluster is gone.
-  if (volumes.length && !marked) await markStorage(dir, cluster, provider);
+  if (volumes.length && !marked) await markStorage(dir, cluster, provider, region);
   return async () => {
     // Again: an application may have asked for one meanwhile.
     const now = await api.list().catch((err: Error) => {

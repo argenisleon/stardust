@@ -39,6 +39,10 @@ async function accountsOf(values: Env, from: string, request: Request, notes: st
     const token = values[name]?.trim();
     if (token) accounts.push({ provider, token, from: [from] });
   }
+  // AWS: the deploy key, as the one value <id>:<secret> the scanner reads.
+  const awsId = values.AWS_ACCESS_KEY_ID?.trim();
+  const awsSecret = values.AWS_SECRET_ACCESS_KEY?.trim();
+  if (awsId && awsSecret) accounts.push({ provider: "aws", token: `${awsId}:${awsSecret}`, from: [from] });
   const key = values.GOOGLE_CREDENTIALS?.trim();
   const project = values.GOOGLE_PROJECT?.trim();
   if (key && project) {
@@ -138,7 +142,7 @@ function presence(e: Entry, scan: Scan | undefined): string {
   if (!scan) return "";
   const mine = scan.found.filter((f) => f.provider === e.provider && f.owner.kind === e.kind && f.owner.name === e.name);
   if (mine.length) return `; in ${e.provider}: ${mine.length} resource(s)`;
-  const machines = { digitalocean: "droplets", vultr: "instances", hetzner: "servers", gcp: "instances" }[e.provider];
+  const machines = { digitalocean: "droplets", vultr: "instances", hetzner: "servers", gcp: "instances", aws: "instances" }[e.provider];
   if (!scan.read.has(`${e.provider}:${machines}`)) return `; not checked in ${e.provider} (no token of that account here)`;
   return e.kind === "cache" ? "" : `; GONE: nothing of it found in ${e.provider}`;
 }
@@ -156,6 +160,7 @@ const CONSOLES: Record<string, string> = {
   vultr: "the Vultr console (Compute, Load Balancers, Block Storage)",
   hetzner: "the Hetzner Cloud console (Servers, Load Balancers)",
   gcp: "the Google Cloud console (Compute Engine: VM instances, Disks)",
+  aws: "the AWS console (EC2: Instances, Elastic IPs, Volumes, Load Balancers; in each region, by the tag stardust-cluster)",
 };
 
 /** What stardust made that no entry of the list owns, grouped by owner. */

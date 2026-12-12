@@ -109,7 +109,7 @@ export function clientAddress(req: Request, peer: string | undefined): string {
  * them (they only plan and apply what runs inside clusters that exist), so the gateway never holds
  * them, even when its environment or the Infisical environment it reads has them.
  */
-const MACHINE_CREDENTIALS = ["DIGITALOCEAN_TOKEN", "HCLOUD_TOKEN", "VULTR_API_KEY", "GOOGLE_CREDENTIALS", "STARDUST_VULTR_SETUP_KEY", "STARDUST_DO_SPACES_SETUP_TOKEN", "STARDUST_CLOUDFLARE_SETUP_TOKEN"];
+const MACHINE_CREDENTIALS = ["DIGITALOCEAN_TOKEN", "HCLOUD_TOKEN", "VULTR_API_KEY", "GOOGLE_CREDENTIALS", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "STARDUST_VULTR_SETUP_KEY", "STARDUST_DO_SPACES_SETUP_TOKEN", "STARDUST_CLOUDFLARE_SETUP_TOKEN"];
 
 /** Takes the machine credentials out of the environment, and says which it found so the owner removes them where they came from. */
 export function dropMachineCredentials(env: Record<string, string | undefined>): string | undefined {

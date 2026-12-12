@@ -1,3 +1,4 @@
+import { parseAwsKey } from "./aws.js";
 import { SpecError, stringifySpec, type Spec } from "./spec.js";
 
 /**
@@ -15,7 +16,7 @@ export const AUTOSCALER = {
   address: "127.0.0.1:8086",
   // Cluster Autoscaler follows Kubernetes minor versions; this one matches the Kubernetes that the default Talos ships.
   clusterAutoscalerImage: process.env.STARDUST_CA_IMAGE ?? "registry.k8s.io/autoscaling/cluster-autoscaler:v1.37.0",
-  agentImage: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.24",
+  agentImage: process.env.STARDUST_AGENT_IMAGE ?? "ghcr.io/argenisleon/stardust-agent:0.1.25",
 };
 
 /**
@@ -31,6 +32,8 @@ export const DEPLOY_CREDENTIAL: Record<Spec["provider"], string> = {
   hetzner: "HCLOUD_TOKEN",
   vultr: "VULTR_API_KEY",
   gcp: "GOOGLE_CREDENTIALS",
+  // With AWS_ACCESS_KEY_ID: the token kept in the cluster is both, as <id>:<secret> (aws.ts).
+  aws: "AWS_SECRET_ACCESS_KEY",
 };
 
 /**
@@ -43,6 +46,7 @@ export function autoscalerCredentials(spec: Spec, credentialEnv: string[], env: 
   const own = env[AUTOSCALER_TOKEN]?.trim();
   if (!own) throw new SpecError(`${AUTOSCALER_TOKEN} is not set: the autoscaler keeps a token of its own in the cluster, limited to machines. See requirements.`);
   if (own === env[deploy]?.trim()) throw new SpecError(`${AUTOSCALER_TOKEN} is the same as ${deploy}. It is kept in the cluster, so it must be a token of its own, limited to what requirements lists.`);
+  if (spec.provider === "aws") return awsAutoscalerCredentials(own, env);
   const credentials: Record<string, string> = {};
   for (const name of credentialEnv) {
     const value = name === deploy ? own : env[name]?.trim();
@@ -50,6 +54,14 @@ export function autoscalerCredentials(spec: Spec, credentialEnv: string[], env: 
     credentials[name] = value;
   }
   return credentials;
+}
+
+/** On AWS the token of the autoscaler is a key of its own, `<id>:<secret>`, given to OpenTofu as the two variables. */
+function awsAutoscalerCredentials(own: string, env: Record<string, string | undefined>): Record<string, string> {
+  const key = parseAwsKey(own);
+  if (typeof key === "string") throw new SpecError(`${AUTOSCALER_TOKEN}: ${key}`);
+  if (key.id === env.AWS_ACCESS_KEY_ID?.trim()) throw new SpecError(`${AUTOSCALER_TOKEN} is the key of AWS_ACCESS_KEY_ID. It is kept in the cluster, so it must be a key of its own, of a user limited to what requirements lists.`);
+  return { AWS_ACCESS_KEY_ID: key.id, AWS_SECRET_ACCESS_KEY: key.secret };
 }
 
 const PROBE = `require('net').connect(${AUTOSCALER.address.split(":")[1]}, '${AUTOSCALER.address.split(":")[0]}').on('connect', () => process.exit(0)).on('error', () => process.exit(1))`;

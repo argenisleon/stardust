@@ -74,6 +74,16 @@ const GCP_FIRST_ZONE: Record<string, string> = { "us-east1": "b", "europe-west1"
 export const gcpZone = (region: string, zone?: string): string => zone ?? `${region}-${GCP_FIRST_ZONE[region] ?? "a"}`;
 
 /**
+ * Whether the agent image (AUTOSCALER.agentImage) was built from code that knows AWS. The autoscaler parses and
+ * compiles the spec inside the cluster, so with an older image it cannot read a spec on AWS. Set it to true in the
+ * same change that bumps the image to one built after AWS was added.
+ */
+export const AGENT_KNOWS_AWS = true;
+
+/** The availability zone of an AWS cluster when the spec names none: the region's "a", which every region of the catalog has. */
+export const awsZone = (region: string, zone?: string): string => zone ?? `${region}a`;
+
+/**
  * Neutral sizes mapped to each provider. Prices are list prices used for
  * estimates only; the provider's invoice is the source of truth.
  */
@@ -147,6 +157,31 @@ export const CATALOG: { asOf: string; talosVersion: string; providers: Record<Pr
       downsize: "any",
       network: "private",
       perNode: [{ item: "public IPv4 address", monthly: 3.65 }, { item: "50 GB disk", monthly: 5 }],
+    },
+    aws: {
+      label: "AWS",
+      currency: "USD",
+      // C6a: AMD, not burstable, and the only family with exactly these shapes. On demand in us-east-1, 730 hours, from
+      // AWS's public price list on 2026-12-11 (0.0765, 0.153 and 0.306 USD an hour).
+      // Talos does not run on T2 (its guide asks for T3 or newer).
+      sizes: {
+        small: { type: "c6a.large", vcpu: 2, ramGb: 4, diskGb: 50, monthly: 55.84 },
+        medium: { type: "c6a.xlarge", vcpu: 4, ramGb: 8, diskGb: 50, monthly: 111.69 },
+        large: { type: "c6a.2xlarge", vcpu: 8, ramGb: 16, diskGb: 50, monthly: 223.38 },
+      },
+      // A Network Load Balancer by the hour, and the fixed address it gets; traffic (LCUs) is billed apart.
+      loadBalancer: { monthly: 20.08 },
+      // Regions with an official Talos image (the cloud-images.json of each release). The factors are C6a's price in
+      // each region over us-east-1, from the same price list; us-east-2 and us-west-2 cost the same.
+      regions: ["us-east-1", "us-east-2", "us-west-2", "ca-central-1", "eu-west-1", "eu-central-1", "sa-east-1"],
+      regionPriceFactor: { "ca-central-1": 1.094, "eu-west-1": 1.073, "eu-central-1": 1.141, "sa-east-1": 1.541 },
+      // The official image is a disk already installed; this is the disk the Talos guide for AWS names.
+      installDisk: "/dev/xvda",
+      credentialEnv: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+      downsize: "any",
+      // The public address of an instance is not on the machine (AWS translates it), as on Google Cloud.
+      network: "private",
+      perNode: [{ item: "public IPv4 address", monthly: 3.65 }, { item: "50 GB gp3 disk", monthly: 4 }],
     },
   },
 };

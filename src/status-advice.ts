@@ -66,7 +66,7 @@ function agentAdvice(pods: AdvicePod[], ctx: AdviceContext): string[] {
 }
 
 /** The providers whose machines the node guard can ask about (node-guard.ts). */
-const GUARDED = new Set(["digitalocean", "vultr", "gcp"]);
+const GUARDED = new Set(["digitalocean", "vultr", "gcp", "aws"]);
 
 /** Volumes installed before the node guard existed (agent 0.1.8) have none: a database then waits about 6 minutes for a disk when its node goes off. */
 function guardAdvice(pods: AdvicePod[], ctx: AdviceContext): string[] {

@@ -105,6 +105,7 @@ If someone compromises the cluster (for example, an app with a vulnerability), t
 | Hetzner | Project, and read or read/write | No fine-grained permissions. Recommend **one Hetzner project per cluster**: this way the token only reaches that cluster. |
 | Vultr | Nothing: the API key gives access to the whole account. It only supports an allowed IP list. | Warn the person. Restrict the key to the IPs of their machine and the nodes. Recommend a separate sub-account. |
 | Google Cloud | Service account with roles | One service account to deploy and another for the cluster, with more limited roles. |
+| AWS | IAM user with a policy of actions | One IAM user to deploy and another for the autoscaler, with fewer actions; its key is given as `<id>:<secret>`. Not measured in a real test yet. |
 | Cloudflare (monitor, load balancer) | Permission and zone | Token only for the zone and the services the spec uses. |
 | GHCR (private apps) | `read:packages` | Already like this. |
 | Backups (R2, S3) | Bucket | Key limited to the backups bucket. |
@@ -266,6 +267,7 @@ Not tested: the deployment on Vultr (because of the user limit), or WordPress wi
 4. **Done.** `check` (MCP and `bun run cli -- check stardust.yaml`), only with reads:
    - DigitalOcean: validates the token, tests the read of each permission the spec uses and warns if it reads what no cluster needs (domains, databases, Kubernetes, apps, billing). The volumes token, which is saved in the cluster, must not read anything but its own nor be the deploy one. Creating and deleting cannot be checked without creating something.
    - Google Cloud: `testIamPermissions` with the exact permissions of the spec's resources, including the create ones.
+   - AWS: `GetCallerIdentity` (refuses the root user's key) and a few EC2 calls with `DryRun`, which answers whether the key may make them without making them.
    - Hetzner and Vultr: whether the token is valid; on Vultr, the permissions of its user that no cluster needs.
    - Backups: that the key reads the bucket. Registry: that the token pulls a ghcr.io image of the spec (the token is never sent to Docker Hub).
    - With the real token from the DigitalOcean tests it turned out that the deploy one does not need `account: read`: it was removed from `requirements`.

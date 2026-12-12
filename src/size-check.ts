@@ -1,4 +1,5 @@
-import { CATALOG, gcpZone, instanceFor } from "./catalog.js";
+import { deployKey, offeredTypes, zonesOffering } from "./aws.js";
+import { awsZone, CATALOG, gcpZone, instanceFor } from "./catalog.js";
 import type { CheckResult, Fetch } from "./check.js";
 import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
@@ -23,9 +24,9 @@ interface Offers {
 }
 
 interface Place {
-  provider: Witness["provider"];
+  provider: Spec["provider"];
   region: string;
-  /** Google Cloud: the zone the machines go in. */
+  /** Google Cloud and AWS: the zone the machines go in. */
   zone?: string;
   /** The provider's types the spec creates. */
   types: string[];
@@ -125,11 +126,19 @@ async function googleOffers(place: Place, env: Env, request: Fetch): Promise<Off
   };
 }
 
+/** AWS: the instance types the zone offers (DescribeInstanceTypeOfferings), with the deployment's key. */
+async function awsOffers(place: Place, env: Env, request: Fetch): Promise<Offers | undefined> {
+  const key = deployKey(env);
+  if (!key || !place.zone) return undefined;
+  const offered = await offeredTypes(key, place.region, place.zone, place.types, request);
+  return { here: (t) => offered.has(t), elsewhere: (t) => zonesOffering(key, place.region, t, request) };
+}
+
 type Lookup = (place: Place, env: Env, request: Fetch) => Promise<Offers | undefined>;
-const OFFERS: Record<Witness["provider"], Lookup> = { digitalocean: digitalOceanOffers, vultr: vultrOffers, hetzner: hetznerOffers, gcp: googleOffers };
+const OFFERS: Record<Spec["provider"], Lookup> = { digitalocean: digitalOceanOffers, vultr: vultrOffers, hetzner: hetznerOffers, gcp: googleOffers, aws: awsOffers };
 
 /** The places a user would pick first: the regions of the catalog (a zone, by its region), then the rest; at most 8. */
-function nearest(provider: Witness["provider"], places: string[]): string[] {
+function nearest(provider: Spec["provider"], places: string[]): string[] {
   const known = CATALOG.providers[provider].regions;
   const rank = (p: string) => (known.some((r) => p === r || p.startsWith(`${r}-`)) ? 0 : 1);
   return [...places].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).slice(0, 8);
@@ -163,8 +172,8 @@ async function sizesIn(place: Place, wanted: Wanted, fix: string, env: Env, requ
 export function checkMachineSizes(holder: Spec | Witness, env: Env = process.env, request: Fetch = fetch): Promise<CheckResult[]> {
   if ("pools" in holder) {
     const wanted = clusterTypes(holder);
-    const zone = holder.provider === "gcp" ? gcpZone(holder.region, holder.providers.gcp?.zone) : undefined;
-    const fix = `Change region${zone ? " (or providers.gcp.zone)" : ""} to one that offers it, or the size (controlPlane.size, pools[].size), and plan again.`;
+    const zone = holder.provider === "gcp" ? gcpZone(holder.region, holder.providers.gcp?.zone) : holder.provider === "aws" ? awsZone(holder.region, holder.providers.aws?.zone) : undefined;
+    const fix = `Change region${zone ? ` (or providers.${holder.provider}.zone)` : ""} to one that offers it, or the size (controlPlane.size, pools[].size), and plan again.`;
     return sizesIn({ provider: holder.provider, region: holder.region, zone, types: [...wanted.keys()] }, wanted, fix, env, request);
   }
   const type = witnessType(holder);

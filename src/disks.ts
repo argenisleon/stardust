@@ -21,6 +21,8 @@ export function diskOf(provider: string, region: string): Disk | undefined {
   if (provider === "digitalocean") return { minGib: 1, monthlyPerGib: 0.1 };
   // Balanced persistent disks, which every machine type of the catalog takes; list price in us-central1.
   if (provider === "gcp") return { minGib: 10, monthlyPerGib: 0.1 };
+  // gp3 EBS disks, from 1 GiB; list price in us-east-1, with its free 3,000 IOPS and 125 MB/s.
+  if (provider === "aws") return { minGib: 1, monthlyPerGib: 0.08 };
   if (provider !== "vultr") return undefined;
   return VULTR_NVME_REGIONS.includes(region) ? { type: "nvme", minGib: 1, monthlyPerGib: 0.1 } : { type: "hdd", minGib: 40, monthlyPerGib: 0.025 };
 }

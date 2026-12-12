@@ -4,7 +4,7 @@
 
 Infrastructure that survives losing a whole cloud, for a small team, on cheap machines, run by talking to your AI agent.
 
-stardust turns a YAML file into your own Kubernetes cluster on Hetzner, Vultr, DigitalOcean or Google Cloud. It can keep a second cluster in another provider, with your databases replicated and your apps running, and move your traffic there in about a minute when the first one goes down. A small machine in a third provider watches both, keeps your metrics and wakes you up.
+stardust turns a YAML file into your own Kubernetes cluster on Hetzner, Vultr, DigitalOcean, Google Cloud or AWS. It can keep a second cluster in another provider, with your databases replicated and your apps running, and move your traffic there in about a minute when the first one goes down. A small machine in a third provider watches both, keeps your metrics and wakes you up.
 
 It ships as an MCP server and two skills, so you design, deploy and operate all of it from an AI agent. The same engine is a CLI for people who prefer to type.
 
@@ -16,7 +16,7 @@ Setting up the infrastructure a large company has (autoscaling, databases replic
 
 - **It survives losing a cloud.** A standby cluster in another provider keeps a synchronous copy of your PostgreSQL or MySQL databases and the same apps. `failover` promotes it in 1 to 3 minutes, with no confirmed write lost in the tests. With `pair`, neither spec says which cluster is the primary, so nothing has to be edited after a failover, and the old primary comes back as the new standby. Or keep the standby **cold**: it does not exist and costs nothing until `activate` creates it from the backups. ([standby](docs/standby.md), [cold standby](docs/cold-standby.md))
 - **Something outside your clusters watches them.** A *witness*, a small machine in a third provider (about 6 USD a month), receives a heartbeat from every cluster, alerts you when one stops answering or a replica falls out of sync, serves the DNS that sends visitors to whichever cluster is alive, and stores your metrics. A cluster that dies does not take with it the metrics that explain why. ([witness](docs/witness.md), [telemetry](docs/telemetry.md))
-- **No managed services, no lock-in.** stardust only uses virtual machines, firewalls and load balancers. Kubernetes runs on [Talos Linux](https://www.talos.dev/), which you own. Databases, Redis and volumes run inside the cluster. The same spec works on any of the four providers, and the state lives in the cluster itself, not in a cloud bucket.
+- **No managed services, no lock-in.** stardust only uses virtual machines, firewalls and load balancers. Kubernetes runs on [Talos Linux](https://www.talos.dev/), which you own. Databases, Redis, Convex and volumes run inside the cluster. The same spec works on any of the five providers, and the state lives in the cluster itself, not in a cloud bucket.
 - **It scales on its own without going offline.** Pods scale with HPA from the first deploy. Nodes scale between a `min` and a `max` with the official Cluster Autoscaler, without any provider autoscaling group, and the `max` is your spending cap. Bigger or smaller machines roll out one node at a time, without lowering capacity.
 - **Secure by default.** Each token gets only the permissions its job needs, measured in real tests and not guessed. Tokens are typed on a local page, never in the chat, and kept encrypted. App secrets are encrypted in the repository or read from Infisical. Database backups are encrypted, with point-in-time recovery for PostgreSQL. Talos has no SSH and no shell. The Kubernetes and Talos APIs only answer the addresses in `adminCidrs`.
 - **Your agent runs it, with guardrails.** Nothing touches the cloud without a reviewed plan and its monthly cost. Destructive actions take two steps with an id, plans expire, and `apply` refuses to restart running machines unless you say so. For a team, the gateway gives each person a role per cluster and can require that a different person applies a plan.
@@ -43,7 +43,7 @@ On real cloud accounts ([full list](docs/tests.md)):
 | Apps: `git push` to the new version | 42 s |
 | Tokens limited to the permissions `requirements` lists | Deploy, autoscaler, volumes, load balancer, witness and telemetry worked |
 
-Most tests ran on DigitalOcean; Vultr and Google Cloud have their own. **Hetzner has not been deployed on a real account yet**: its generated configuration passes `tofu validate`, nothing more. `traffic: cloudflare` is untested because it needs Cloudflare's paid Load Balancing; the witness DNS does the same job and is tested.
+Most tests ran on DigitalOcean; Vultr and Google Cloud have their own. **Hetzner and AWS have not been deployed on a real account yet**: their generated configuration passes `tofu validate` (AWS also a `tofu plan`), nothing more. `traffic: cloudflare` is untested because it needs Cloudflare's paid Load Balancing; the witness DNS does the same job and is tested.
 
 ## How it works
 
@@ -151,6 +151,7 @@ No provider changes the CPU or RAM of a running machine, so each node restarts w
 | DigitalOcean | Only CPU and RAM; the disk stays as it was | Yes, down to the size the node was created with (tested) |
 | Vultr | CPU, RAM and disk | No: it only goes up. `scale` and `rollout` reject it before starting |
 | Google Cloud | CPU and RAM; the disk is separate (50 GB) | Yes, to any size |
+| AWS | CPU and RAM; the disk is separate (50 GB) | Yes, to any size |
 
 On Hetzner and DigitalOcean the disk does not grow when the size goes up, because a grown disk cannot shrink and you could not go back. App data goes on provider disks ([volumes](docs/volumes.md)), not on the machine's. To go smaller on Vultr, or below the creation size, create a new pool of the smaller size, move the workloads and retire the old pool.
 
@@ -158,7 +159,7 @@ On Hetzner and DigitalOcean the disk does not grow when the size goes up, becaus
 
 ```yaml
 name: demo
-provider: hetzner                # hetzner | vultr | digitalocean | gcp
+provider: hetzner                # hetzner | vultr | digitalocean | gcp | aws
 region: nbg1
 adminCidrs: ["203.0.113.7/32"]   # your public IP: who can manage the cluster
 controlPlane:
@@ -173,13 +174,13 @@ pools:
         - { listen: 443, target: 30443 }
 ```
 
-The examples are in [`examples/`](examples): small clusters on Hetzner and DigitalOcean, and high-availability ones on Vultr, DigitalOcean and Google Cloud. Providers with their own guide: [DigitalOcean](docs/digitalocean.md), [Vultr](docs/vultr.md), [Google Cloud](docs/google-cloud.md) (used as plain machines).
+The examples are in [`examples/`](examples): small clusters on Hetzner and DigitalOcean, and high-availability ones on Vultr, DigitalOcean, Google Cloud and AWS. Providers with their own guide: [DigitalOcean](docs/digitalocean.md), [Vultr](docs/vultr.md), [Google Cloud](docs/google-cloud.md) and [AWS](docs/aws.md) (both used as plain machines).
 
 Optional sections:
 
 | Section | What it does | Guide |
 |---|---|---|
-| `platform` | Volumes, PostgreSQL, MySQL and Redis inside the cluster, with encrypted backups, installed by the same `apply` | [platform.md](docs/platform.md) |
+| `platform` | Volumes, PostgreSQL, MySQL, Redis and self-hosted Convex inside the cluster, with encrypted backups, installed by the same `apply` | [platform.md](docs/platform.md) |
 | `apps` | Your apps, with their domains (one or several), resources, replicas and secrets; the cluster deploys every new image GitHub Actions pushes | [apps.md](docs/apps.md) |
 | `standby` / `pair` | A standby cluster in another provider, and failover; with `cold: true`, one that is created only when activated | [standby.md](docs/standby.md), [cold-standby.md](docs/cold-standby.md) |
 | `inbound` | More ports open on every node, each only to the addresses you list (used by cross-cluster replicas) | [postgresql.md](docs/postgresql.md#synchronous-replica-in-another-cluster) |
@@ -188,11 +189,11 @@ Optional sections:
 
 **Staging and production:** each environment is a cluster with its spec in its own folder. `env-new` creates one from another and `env-diff` says how they differ. See [`docs/environments.md`](docs/environments.md).
 
-| Size | Hetzner | Vultr | DigitalOcean | Google Cloud |
-|---|---|---|---|---|
-| `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` |
-| `medium` (4 vCPU / 8 GB) | `cx33` | `vc2-4c-8gb` | `s-4vcpu-8gb` | `e2-custom-4-8192` |
-| `large` (8 vCPU / 16 GB) | `cx43` | `vc2-6c-16gb` (6 vCPU) | `s-8vcpu-16gb` | `e2-custom-8-16384` |
+| Size | Hetzner | Vultr | DigitalOcean | Google Cloud | AWS |
+|---|---|---|---|---|---|
+| `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` | `c6a.large` |
+| `medium` (4 vCPU / 8 GB) | `cx33` | `vc2-4c-8gb` | `s-4vcpu-8gb` | `e2-custom-4-8192` | `c6a.xlarge` |
+| `large` (8 vCPU / 16 GB) | `cx43` | `vc2-6c-16gb` (6 vCPU) | `s-8vcpu-16gb` | `e2-custom-8-16384` | `c6a.2xlarge` |
 
 Prices in the catalog ([`src/catalog.ts`](src/catalog.ts)) are list prices from December 2026 and are only for estimates.
 
@@ -265,8 +266,8 @@ bun run mcp
 | `apply` | Applies the plan with that id, then runs the in-cluster steps one after the other (platform, standby, apps, traffic). Says how long each step took and, if one fails, which one and which were not done. Refuses, changing nothing, a plan that changes running machines all at once (unless `allowOffline`), deleting the databases of a cluster that lost a failover (unless `replaceDatabases`), and an expired plan (one day; one hour if it creates the Talos image on Vultr) | **Yes** |
 | `apps_plan` | On a running cluster, what deploying the apps again would change (images, `env` variables with their value before and after, names of the secret ones, new or deleted apps), with an id | No |
 | `apps_apply` | Deploys the apps with that id, one replica at a time, without touching machines | **Yes** |
-| `platform_plan` | What of the `platform` section (volumes, databases, Redis, telemetry) is missing or changed, as the numbered list of steps `platform_apply` runs in order, and the instances of a PostgreSQL that changed in the spec, with an id | No |
-| `platform_apply` | Installs what is missing, and gives an existing PostgreSQL the spec's instances, with that id; never deletes a database or a Redis | **Yes** |
+| `platform_plan` | What of the `platform` section (volumes, databases, Redis, Convex, telemetry) is missing or changed, as the numbered list of steps `platform_apply` runs in order, and the instances of a PostgreSQL that changed in the spec, with an id | No |
+| `platform_apply` | Installs what is missing, and gives an existing PostgreSQL the spec's instances, with that id; never deletes a database, a Redis or a Convex (`email` for a published Convex's certificate) | **Yes** |
 | `database_backups` | Backups of the PostgreSQL or MySQL databases that can be restored | No |
 | `database_backup` | Takes a full backup of a database now | No (does not change data) |
 | `database_restore_plan` | What restoring a backup into a **new** database would create, and its cost, with an id | No |
@@ -292,8 +293,8 @@ bun run mcp
 | `drift` | By name (`cluster`) or `specFile`. What changed in the provider's account outside stardust since the last apply or rollout (a firewall rule, a machine size, a resource deleted by hand), with the attributes that differ. Changes nothing | No |
 | `inventory` | Everything deployed from this computer (clusters, witnesses, caches): where its spec and state are, whether it answers, whether its provider still has it, what it costs a month and a total; and what stardust made in the providers that is in no entry, still billing. Only reads, never deletes; `folders` adds what was deployed before the list existed ([docs/inventory.md](docs/inventory.md)). Only on the owner's computer | No |
 | `status` | By name (`cluster`) or `specFile`. How the cluster is now: nodes (and whether the watcher marked a machine as off), apps and databases with their ready replicas, and the pods that are not well, with the reason. Ends with what to do when it recognizes the case: parts with an older stardust agent, volumes without a watcher, or a known provider failure | No |
-| `app_logs` | The recent logs of an app (or a database, Redis, or the deployer) live from its pods, merged in time order and labelled by pod, with secrets hidden; says which pods restarted and why; filters `since`, `errors`, `grep`, `previous` ([docs/apps.md](docs/apps.md#logs)). By name (`cluster`) or `specFile`. Changes nothing; `deployer` role through the gateway | No |
-| `logs` | The logs of an app, database, Redis or the deployer by the cluster's name, from wherever they are: live from the pods when the cluster answers and they hold the window, from the witness's VictoriaLogs when the cluster does not answer, no pod runs, a pod is newer than the window, or `since` is over 1 h. Says which source it used and why; `source` forces one ([docs/apps.md](docs/apps.md#logs)). `deployer` role through the gateway | No |
+| `app_logs` | The recent logs of an app (or a database, Redis, Convex, or the deployer) live from its pods, merged in time order and labelled by pod, with secrets hidden; says which pods restarted and why; filters `since`, `errors`, `grep`, `previous` ([docs/apps.md](docs/apps.md#logs)). By name (`cluster`) or `specFile`. Changes nothing; `deployer` role through the gateway | No |
+| `logs` | The logs of an app, database, Redis, Convex or the deployer by the cluster's name, from wherever they are: live from the pods when the cluster answers and they hold the window, from the witness's VictoriaLogs when the cluster does not answer, no pod runs, a pod is newer than the window, or `since` is over 1 h. Says which source it used and why; `source` forces one ([docs/apps.md](docs/apps.md#logs)). `deployer` role through the gateway | No |
 | `power_on_plan` / `power_on` | Which cluster machines are off at the provider, and turn them on with that id | **Yes** (`power_on`) |
 | `backups_remove_plan` / `backups_remove` | After `destroy`: what is in the Spaces backups bucket, and delete it with its key, in two steps | **Yes** (`backups_remove`) |
 | `destroy_plan` | What destroying the cluster would delete, disks included, and what changes first in the Cloudflare load balancers if it has them in front, with an id valid for 15 minutes | No |
@@ -313,10 +314,11 @@ There are step-by-step guides for a first test deploy, with scaling without goin
 
 - **OpenTofu** installed (or `STARDUST_TOFU` with the path to the binary).
 - **kubectl** installed for `rollout` and the in-cluster steps (or `STARDUST_KUBECTL`).
-- **Credentials:** `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, or `GOOGLE_CREDENTIALS` and `GOOGLE_PROJECT`, depending on the provider. `requirements` lists them with their permissions, and `credentials` keeps them encrypted.
+- **Credentials:** `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, `GOOGLE_CREDENTIALS` and `GOOGLE_PROJECT`, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, depending on the provider. `requirements` lists them with their permissions, and `credentials` keeps them encrypted.
 - **Passwords** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): typed on the `credentials` page, or taken from Infisical with the tokens if the folder is linked with `infisical init`; see [`docs/tokens.md`](docs/tokens.md#credentials-in-infisical).
 - **Hetzner:** a Talos image uploaded as a snapshot labeled `os=talos`. Hetzner cannot import images from a URL; it can be uploaded with `hcloud-upload-image`.
 - **Google Cloud:** the Talos image uploaded once to the project (`gcp_setup` does it); see [`docs/google-cloud.md`](docs/google-cloud.md).
+- **AWS:** nothing but the key: the official Talos image of the region is used; see [`docs/aws.md`](docs/aws.md).
 - **DigitalOcean:** nothing but the token. DigitalOcean asks for an SSH key on custom images even though Talos does not use SSH: without `providers.digitalocean.sshKeys`, the cluster creates one nobody uses and `destroy` deletes it.
 - On Vultr and DigitalOcean, stardust registers the Talos image from the Talos Image Factory.
 
@@ -338,9 +340,9 @@ The `.stardust/<name>/` folder holds the cluster's secrets (the state copy and t
 - Resuming an interrupted `rollout` from the step where it stopped; today it runs again from the start (steps already done change nothing).
 - Live progress of `rollout_run` over MCP; a long rollout can exceed the client's timeout, and then the CLI is better.
 - Vertical Pod Autoscaler.
-- AWS as a provider, always with plain machines.
+- AWS: a first real test.
 - Autoscaled pools that go down to zero nodes.
-- The provider's private network between the nodes of a cluster. On Hetzner, Vultr and DigitalOcean they talk over public IPs, encrypted with WireGuard (Talos KubeSpan); on Google Cloud they already use the private network.
+- The provider's private network between the nodes of a cluster. On Hetzner, Vultr and DigitalOcean they talk over public IPs, encrypted with WireGuard (Talos KubeSpan); on Google Cloud and AWS they already use the private network.
 - An interactive diagram viewer, besides Mermaid.
 
 Open work and decisions are in [`TODO.md`](TODO.md).

@@ -2,7 +2,7 @@
 
 > **Tested on DigitalOcean on December 4, 2026:** one `apply` created 3 machines, the disks, a MySQL, a 2-instance PostgreSQL and 2 apps connected to them (one with encrypted secrets) in **12 minutes**; most of it is installing the PostgreSQL operator and its first backup (the time of each step, measured on December 7, is in [the steps of `apply`](#tested-on-digitalocean-on-december-7-2026)). Repeating `platform --yes` took 12 s and changed nothing. Removing the PostgreSQL from the spec kept it, with a warning.
 
-The `platform` section of `stardust.yaml` says what the cluster needs besides the machines. `apply` installs it in this order: **machines → disks → MySQL → PostgreSQL → Redis → apps**. `plan` shows that order as a numbered list of steps, and `apply` says at the end how long each one took ([the steps](#the-steps-of-apply)).
+The `platform` section of `stardust.yaml` says what the cluster needs besides the machines. `apply` installs it in this order: **machines → disks → MySQL → PostgreSQL → Redis → Convex → apps**. `plan` shows that order as a numbered list of steps, and `apply` says at the end how long each one took ([the steps](#the-steps-of-apply)).
 
 ```yaml
 platform:
@@ -32,10 +32,11 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 
 | Piece | Needs | Detail |
 |---|---|---|
-| `storage` | `STARDUST_CSI_TOKEN` | [volumes.md](volumes.md). On DigitalOcean, Vultr and Google Cloud |
+| `storage` | `STARDUST_CSI_TOKEN` | [volumes.md](volumes.md). On DigitalOcean, Vultr, Google Cloud and AWS (not tested there yet) |
 | `mysql` | `storage`, `STARDUST_BACKUP_*` | One instance and an encrypted daily dump; [mysql.md](mysql.md) |
 | `postgres` | `storage`, `STARDUST_BACKUP_*` | Replicas on other nodes and continuous backup; [postgresql.md](postgresql.md) |
 | `redis` | `storage` | A Valkey instance kept on its disk, without backups; [redis.md](redis.md) |
+| `convex` | `storage`, a `postgres` of the platform | A self-hosted Convex backend and its dashboard, data in that PostgreSQL; [convex.md](convex.md) |
 | `telemetry` | A witness with `telemetry`, `STARDUST_BACKUP_PASSWORD` | Sends the metrics of nodes, pods and databases to the witness, which stores them and shows them in Grafana; [telemetry.md](telemetry.md). It is installed after the databases, to give an exporter to each MySQL and Redis |
 
 ## The steps of `apply`
@@ -118,8 +119,8 @@ In the code there are two layers: `src/steps.ts` orders and runs steps without k
 - **`platform` and `apps` leave their section in the applied spec**, the one the next `plan` and a standby cluster compare. Before, only a complete `apply` did that.
 - **A database is never deleted by editing the file.** If a database in the cluster is no longer in `platform`, `apply` keeps it and says so. It is deleted by hand.
 - **If the platform fails, the apps are not deployed**, since they might depend on it. The machines do stay created. Fix the problem and run `platform --yes` and then `apps --yes`.
-- A name cannot be repeated among MySQL, PostgreSQL and Redis: they live in the same namespace, with a service named after them.
-- `cost` includes the disks of the databases and of Redis (0.10 USD per GiB a month). It does not include what the backups take up in the bucket.
+- A name cannot be repeated among MySQL, PostgreSQL, Redis and Convex: they live in the same namespace, with a service named after them.
+- `cost` includes the disks of the databases, of Redis and of Convex (0.10 USD per GiB a month). It does not include what the backups take up in the bucket.
 
 ## Without `apply`
 

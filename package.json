@@ -1,7 +1,7 @@
 {
   "name": "stardust",
   "version": "0.1.0",
-  "description": "Your own Kubernetes on Hetzner, Vultr, DigitalOcean or Google Cloud from a YAML spec, with a standby cluster in another cloud, failover, telemetry and an MCP server to run it all from an AI agent.",
+  "description": "Your own Kubernetes on Hetzner, Vultr, DigitalOcean, Google Cloud or AWS from a YAML spec, with a standby cluster in another cloud, failover, telemetry and an MCP server to run it all from an AI agent.",
   "type": "module",
   "bin": {
     "stardust": "dist/cli.js",

@@ -1,7 +1,7 @@
 import * as engine from "./engine.js";
 import { saveReview, takeReview } from "./reviewed.js";
 import { SpecError, type Spec } from "./spec.js";
-import { describeVolumes, storageInstalled, storageProvider, volumeApi, type Volume, type VolumeChoice } from "./storage.js";
+import { describeVolumes, storageInstalled, storageProvider, storageRegion, volumeApi, type Volume, type VolumeChoice } from "./storage.js";
 
 /**
  * Destroying from the MCP server goes in two steps, like plan and apply:
@@ -24,7 +24,7 @@ export interface DestroyDeps {
 
 const defaults: DestroyDeps = {
   resources: async (dir) => (await engine.tofu(dir, ["state", "list"])).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("data.")),
-  volumes: async (cluster, dir, spec) => volumeApi(cluster, undefined, undefined, await storageProvider(dir, spec)).list().catch(() => undefined),
+  volumes: async (cluster, dir, spec) => volumeApi(cluster, undefined, undefined, await storageProvider(dir, spec), await storageRegion(dir, spec)).list().catch(() => undefined),
   destroy: (dir, volumes) => engine.destroy(dir, volumes),
   now: () => Date.now(),
   answers: (dir) => engine.kubectl(dir, ["get", "--raw", "/readyz", "--request-timeout=10s"]).then(() => true, () => false),
@@ -32,7 +32,7 @@ const defaults: DestroyDeps = {
 };
 
 /** The providers whose clusters may have disks stardust does not keep in the state. */
-const HAS_VOLUMES = new Set<Spec["provider"]>(["digitalocean", "vultr"]);
+const HAS_VOLUMES = new Set<Spec["provider"]>(["digitalocean", "vultr", "aws"]);
 
 function volumesText(volumes: Volume[] | undefined): string {
   if (volumes === undefined) return "Whether it has disks cannot be told: the cluster does not answer, or its disks could not be listed (is STARDUST_CSI_TOKEN saved?). Destroy needs volumes: keep to go on; any disks stay, still charged, and can be deleted in the provider's panel.";
@@ -41,7 +41,7 @@ function volumesText(volumes: Volume[] | undefined): string {
 }
 
 /**
- * The disks to show. Without volumes installed from here, a DigitalOcean or Vultr cluster
+ * The disks to show. Without volumes installed from here, a DigitalOcean, Vultr or AWS cluster
  * that does not answer may still have them (installed from another computer):
  * destroy then needs a choice, so say so now.
  */

@@ -101,6 +101,24 @@ What is needed to bring a production app like those on Sevalla or Heroku to star
 
 - **The texts the monitor and the witness send are in Spanish** (`src/monitor/decide.ts`, `src/monitor/check.ts`, `src/witness/alerts.ts`, `src/witness/server.ts`): "no responde", "sin sincronía", "resuelto" and the titles of the telemetry rules. `docs/monitor.md` quotes them in Spanish, as they arrive; `docs/telemetry.md` gives the rule titles in English. Translating them changes code that runs in the clusters and the witness, so it needs a new agent image and a witness `apply`; then update the quotes in `docs/monitor.md`, `docs/telemetry.md` and `docs/standby.md` and their Spanish translations.
 
+## Self-hosted Convex (2026-12-11)
+
+First version in place (`src/convex.ts`, `platform.convex` in the spec, the app's `convex:` field, docs/convex.md); it has **not** been run on a real cloud. Apart from the tests in [docs/tests.md](docs/tests.md#not-tested-yet):
+
+- **Confirm the PostgreSQL wiring on a real cluster.** Convex connects to CloudNativePG with a URL built from the `<pg>-app` secret (no database name), and stardust creates the database Convex owns via `psql -U postgres` in the primary. Check the TLS handshake (whether `DO_NOT_REQUIRE_SSL=1` is needed), that the `app` user owns and can write the database, and that Convex needs no extension that requires superuser.
+- **Confirm the admin key.** stardust runs `./generate_admin_key.sh` in the backend pod and stores the result. Confirm the script path and working directory in the image, and that the key is stable across restarts (it should be, derived from `INSTANCE_NAME`+`INSTANCE_SECRET`); otherwise store it another way.
+- **S3 file storage.** The backend keeps uploaded files on its local disk, which is not replicated to a standby. Wire the `AWS_*`/`S3_*` variables (R2 or Spaces) through the spec so files survive losing a cluster, and so a standby serves them after a failover.
+- **Pin the images to a version, not `:latest@sha256:`.** `CONVEX.backendImage`/`dashboardImage` in `src/convex.ts` pin a digest under the `:latest` tag; move to a specific Convex release tag when one is chosen, and decide how to update it.
+- **Standby/failover and telemetry.** Confirm Convex comes back against the replicated database after a `failover`; decide whether the backend exposes metrics worth scraping (it has a `/metrics` endpoint behind `DISABLE_METRICS_ENDPOINT`).
+
+## AWS as a provider (2026-12-11)
+
+Delivery 1 is in place (`provider: aws`: EC2 machines with the official Talos image, a VPC of the cluster's own, Elastic IPs, Network Load Balancers, `check`, `power_on`, the machine sizes, the autoscaler's key; docs/aws.md). It has **not** been run on a real account: it needs an AWS account where a test cluster can be created and destroyed, with its keys entered through `credentials`.
+
+- **A first real test**, following "What a first real test must confirm" in docs/aws.md; then measure the IAM actions of the deploy and autoscaler keys and correct `AWS_ACTIONS` in `src/requirements.ts`, docs/tokens.md and the policy in docs/aws.md.
+- **Volumes on a real account.** The EBS driver (v1.69.0) is written and unit-tested only: confirm the node plugin reaches IMDS from Talos, the disks appear on Nitro machines, and `destroy` finds them by tag. Then Convex's files in S3, which is what started this.
+- **Witness on AWS**, if wanted: `WITNESS_PROVIDERS` in `src/witness/spec.ts`.
+
 ## Logs on the witness (2026-12-09)
 
 - **Telemetry on a Hetzner witness.** With the big boot files gzipped, the witness with telemetry and logs takes about 28 KiB of user data, under Hetzner's 32 KiB; what is missing is the volume (`hcloud_volume`) in `src/witness/machines.ts` and finding it in `findVolume` (`src/witness/telemetry.ts`), plus its token permissions and a real test.
