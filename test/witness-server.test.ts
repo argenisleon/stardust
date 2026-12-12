@@ -135,25 +135,33 @@ test("witness server: answers over TLS, and only with the key", async () => {
   assert.equal((await call("GET", "/status")).status, 200);
 });
 
+/**
+ * The emails and notices about cluster 'a' alone. The server also watches the disk of TELEMETRY_DATA, a folder of this
+ * computer: where that disk is over 90 % full, it sends its own alert too (seen on 2026-12-12, at 93 %).
+ */
+const subjectOf = (data: string) => Buffer.from(/Subject: =\?utf-8\?B\?([^?]+)/.exec(data)?.[1] ?? "", "base64").toString();
+const mailsOfA = () => smtp.mails.filter((m) => subjectOf(m.data).startsWith("[stardust] a:"));
+const notesOfA = () => notes.filter((n) => n.title.startsWith("[stardust] a:"));
+
 test("witness server: a cluster out of sync sends one email and one ntfy, and another when it is over", async () => {
   assert.equal((await call("POST", "/ping/a", { ok: false, detail: "PostgreSQL shop: la réplica b no está en sincronía" })).status, 200);
-  await until(() => smtp.mails.length >= 1 && notes.length >= 1);
-  const [mail] = smtp.mails;
+  await until(() => mailsOfA().length >= 1 && notesOfA().length >= 1);
+  const [mail] = mailsOfA();
   assert.equal(mail!.auth, "\0user@x\0p:ss");
   assert.equal(mail!.to, "RCPT TO:<ops@example.com>");
   assert.match(mail!.data, /Subject: =\?utf-8\?B\?/);
   const body = Buffer.from(mail!.data.split("\n\n")[1]!.replaceAll("\n", ""), "base64").toString();
   assert.match(body, /la réplica b no está en sincronía/);
-  assert.deepEqual([notes[0]!.topic, notes[0]!.title], ["stardust-alerts", "[stardust] a: sin sincronía"]);
+  assert.deepEqual([notesOfA()[0]!.topic, notesOfA()[0]!.title], ["stardust-alerts", "[stardust] a: sin sincronía"]);
 
   // The same problem again: no second email.
   await call("POST", "/ping/a", { ok: false, detail: "otra vez" });
   await new Promise((r) => setTimeout(r, 400));
-  assert.equal(smtp.mails.length, 1);
+  assert.equal(mailsOfA().length, 1);
 
   await call("POST", "/ping/a", { ok: true, detail: "" });
-  await until(() => notes.length >= 2);
-  assert.equal(notes[1]!.title, "[stardust] a: resuelto");
+  await until(() => notesOfA().length >= 2);
+  assert.equal(notesOfA()[1]!.title, "[stardust] a: resuelto");
   // The server marks it resolved once every channel is done, the email too: ntfy can arrive first.
   const alerted = async () => ((await (await call("GET", "/status")).json()) as { checks: { name: string; alerted: number }[] }).checks.map((c) => [c.name, c.alerted]);
   for (let end = Date.now() + 3000; JSON.stringify(await alerted()) !== '[["a",0]]' && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
