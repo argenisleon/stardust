@@ -167,18 +167,20 @@ try {
   hasTofu = false;
 }
 
+/** OpenTofu loads the provider of each cloud; the AWS one alone took 3.6 s on a laptop and over 5 s, Bun's default, on a runner. */
+const TOFU_MS = 60_000;
 for (const provider of PROVIDERS) {
-  test(`generated configuration passes tofu validate: ${provider}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
+  test(`generated configuration passes tofu validate: ${provider}`, { skip: !hasTofu && "OpenTofu not installed", timeout: TOFU_MS }, async () => {
     await engine.validate(allOn(provider, REGION[provider]), tempDir("stardust-"));
   });
 }
 for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "digitalocean-apps", "gcp-ha", "aws-ha"]) {
-  test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
+  test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed", timeout: TOFU_MS }, async () => {
     await engine.validate(example(name), tempDir("stardust-"));
   });
 }
 
-test("Talos config is a single document, so the patches cannot conflict with it", { skip: !hasTofu && "OpenTofu not installed" }, async () => {
+test("Talos config is a single document, so the patches cannot conflict with it", { skip: !hasTofu && "OpenTofu not installed", timeout: TOFU_MS }, async () => {
   const tf = compile(example("digitalocean-small")) as any;
   const dir = tempDir("stardust-talos-");
   const data = tf.data.talos_machine_configuration;
