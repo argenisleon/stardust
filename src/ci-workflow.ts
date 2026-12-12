@@ -22,11 +22,11 @@ const indent = (text: string, n: number) => text.split("\n").map((l) => (l ? " "
 
 function setupSteps(file: string): string {
   return `- uses: oven-sh/setup-bun@v2
-- uses: opentofu/setup-opentofu@v1
+- uses: opentofu/setup-opentofu@v2
   with:
     tofu_version: ${TOFU_VERSION}
     tofu_wrapper: false
-- uses: azure/setup-kubectl@v4
+- uses: azure/setup-kubectl@v5
 - name: Install stardust and the Infisical CLI
   run: |
     git clone --quiet ${STARDUST_REPO} "$RUNNER_TEMP/stardust"
@@ -82,7 +82,7 @@ export function deployWorkflow(spec: Spec, o: DeployWorkflowOptions): string {
   run: gh pr comment \${{ github.event.pull_request.number }} --body-file comment.md --edit-last || gh pr comment \${{ github.event.pull_request.number }} --body-file comment.md
 - name: Keep the plan that was reviewed
   if: github.event_name == 'push'
-  uses: actions/upload-artifact@v4
+  uses: actions/upload-artifact@v7
   with:
     name: reviewed
     path: ${dir === "." ? "" : `${dir}/`}reviewed.json
@@ -103,10 +103,10 @@ ${closeStep(file)}`;
     test "$(echo "$run" | jq -r .conclusion)" = success || { echo "Run \${{ inputs.reviewed_run }} did not plan successfully."; exit 1; }
     case "$(echo "$run" | jq -r .path)" in *${workflowFile}) ;; *) echo "Run \${{ inputs.reviewed_run }} is not of this workflow."; exit 1;; esac
     echo "sha=$(echo "$run" | jq -r .head_sha)" >> "$GITHUB_OUTPUT"
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
   with:
     ref: \${{ steps.reviewed.outputs.sha }}
-- uses: actions/download-artifact@v4
+- uses: actions/download-artifact@v8
   with:
     name: reviewed
     path: ${dir}
@@ -153,7 +153,7 @@ jobs:
       run:
         working-directory: ${dir}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 ${indent(plan, 6)}
   apply:
     if: github.event_name == 'workflow_dispatch'
