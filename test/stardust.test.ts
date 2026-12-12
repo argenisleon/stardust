@@ -26,10 +26,10 @@ pools:
   - { name: web-app, count: 2, size: medium, loadBalancer: { ports: [{ listen: 443, target: 30443 }] } }
 providers: { digitalocean: { sshKeys: ["1"] } }
 `);
-const REGION: Record<Provider, string> = { hetzner: "nbg1", vultr: "ewr", digitalocean: "nyc3", gcp: "us-central1" };
+const REGION: Record<Provider, string> = { hetzner: "nbg1", vultr: "ewr", digitalocean: "nyc3", gcp: "us-central1", aws: "us-east-1" };
 
 test("rejects invalid specs with a readable message", () => {
-  assert.throws(() => parseSpec("name: Bad_Name\nprovider: aws\nregion: x\nadminCidrs: []\ncontrolPlane: {}"), (err: Error) => {
+  assert.throws(() => parseSpec("name: Bad_Name\nprovider: azure\nregion: x\nadminCidrs: []\ncontrolPlane: {}"), (err: Error) => {
     assert.ok(err instanceof SpecError);
     assert.match(err.message, /name/);
     assert.match(err.message, /provider/);
@@ -172,7 +172,7 @@ for (const provider of PROVIDERS) {
     await engine.validate(allOn(provider, REGION[provider]), tempDir("stardust-"));
   });
 }
-for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "digitalocean-apps", "gcp-ha"]) {
+for (const name of ["hetzner-small", "vultr-ha", "digitalocean-ha", "digitalocean-small", "digitalocean-autoscale", "digitalocean-apps", "gcp-ha", "aws-ha"]) {
   test(`example passes tofu validate: ${name}`, { skip: !hasTofu && "OpenTofu not installed" }, async () => {
     await engine.validate(example(name), tempDir("stardust-"));
   });
@@ -296,7 +296,8 @@ providers: { digitalocean: { sshKeys: ["1"] } }
 `);
   for (const provider of PROVIDERS) {
     const tf = compile(withInbound(provider)) as any;
-    const firewalls = JSON.stringify(Object.entries(tf.resource).filter(([type]) => /firewall/.test(type)));
+    // AWS calls its firewall rules security group rules.
+    const firewalls = JSON.stringify(Object.entries(tf.resource).filter(([type]) => /firewall|security_group/.test(type)));
     assert.match(firewalls, /30432/, provider);
     // Vultr keeps the mask apart, in subnet_size.
     assert.match(firewalls, /198\.51\.100\.4(\/32|","subnet_size":32)/, provider);

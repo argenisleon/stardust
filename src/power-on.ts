@@ -3,6 +3,7 @@
  * two steps like destroy: power_on_plan says which are off and saves an id; power_on turns on only those, with
  * that id. Machines are found by the cluster's tag or label, so the ones the autoscaler made count too.
  */
+import { clusterInstances, deployKey, startInstances } from "./aws.js";
 import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
 import { saveReview, takeReview } from "./reviewed.js";
@@ -89,7 +90,20 @@ function gcp(env: Env, request: Fetch): Cloud {
   };
 }
 
-const CLOUDS: Record<Spec["provider"], (env: Env, request: Fetch) => Cloud> = { digitalocean, vultr, hetzner, gcp };
+function aws(env: Env, request: Fetch): Cloud {
+  const key = deployKey(env);
+  if (!key) throw new SpecError("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set: save them with credentials (they are the key that deploys this cluster).");
+  let region = "";
+  return {
+    list: async (spec) => {
+      region = spec.region;
+      return (await clusterInstances(key, spec.region, spec.name, request)).map((i) => ({ id: i.id, name: i.name || i.id, off: i.state === "stopped" }));
+    },
+    start: (m) => startInstances(key, region, [m.id], request),
+  };
+}
+
+const CLOUDS: Record<Spec["provider"], (env: Env, request: Fetch) => Cloud> = { digitalocean, vultr, hetzner, gcp, aws };
 
 export interface PowerDeps { env?: Env; request?: Fetch }
 

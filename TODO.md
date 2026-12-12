@@ -111,6 +111,17 @@ First version in place (`src/convex.ts`, `platform.convex` in the spec, the app'
 - **Pin the images to a version, not `:latest@sha256:`.** `CONVEX.backendImage`/`dashboardImage` in `src/convex.ts` pin a digest under the `:latest` tag; move to a specific Convex release tag when one is chosen, and decide how to update it.
 - **Standby/failover and telemetry.** Confirm Convex comes back against the replicated database after a `failover`; decide whether the backend exposes metrics worth scraping (it has a `/metrics` endpoint behind `DISABLE_METRICS_ENDPOINT`).
 
+## AWS as a provider (2026-12-11)
+
+Delivery 1 is in place (`provider: aws`: EC2 machines with the official Talos image, a VPC of the cluster's own, Elastic IPs, Network Load Balancers, `check`, `power_on`, the machine sizes, the autoscaler's key; docs/aws.md). It has **not** been run on a real account: it needs an AWS account where a test cluster can be created and destroyed, with its keys entered through `credentials`.
+
+- **A first real test**, following "What a first real test must confirm" in docs/aws.md; then measure the IAM actions of the deploy and autoscaler keys and correct `AWS_ACTIONS` in `src/requirements.ts`, docs/tokens.md and the policy in docs/aws.md.
+- **Volumes (EBS).** The EBS CSI driver in `src/storage.ts` with a key of its own (`STARDUST_CSI_TOKEN` as `<id>:<secret>`), `diskOf("aws")` in `src/disks.ts`, its IAM actions, and a test; with it PostgreSQL, MySQL, Redis and Convex on AWS. Then Convex's files in S3, which is what started this.
+- **Node guard on AWS.** `GUARD_PROVIDERS` in `src/node-guard.ts` reads the provider with a bearer token; AWS needs signed calls (`src/aws.ts`), so the guard needs a new agent image.
+- **Inventory.** `src/inventory/` does not read AWS accounts: list instances, Elastic IPs, load balancers and VPCs with the tag `stardust-cluster` in each region of the catalog.
+- **Witness on AWS**, if wanted: `WITNESS_PROVIDERS` in `src/witness/spec.ts`.
+- **Prices from AWS's price list**, instead of the list prices in `src/catalog.ts`, and the factors of the other regions.
+
 ## Logs on the witness (2026-12-09)
 
 - **Telemetry on a Hetzner witness.** With the big boot files gzipped, the witness with telemetry and logs takes about 28 KiB of user data, under Hetzner's 32 KiB; what is missing is the volume (`hcloud_volume`) in `src/witness/machines.ts` and finding it in `findVolume` (`src/witness/telemetry.ts`), plus its token permissions and a real test.

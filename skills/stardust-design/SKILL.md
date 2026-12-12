@@ -1,6 +1,6 @@
 ---
 name: stardust-design
-description: Design, diagram, cost and scale self-managed Kubernetes clusters (Talos Linux on plain virtual machines) on Hetzner, Vultr, DigitalOcean and Google Cloud, one cluster per provider, using the stardust MCP tools. Use when the user wants to design or change cloud infrastructure with stardust, asks for an infrastructure diagram or cost estimate of a stardust spec, or wants to scale a cluster horizontally (more nodes) or vertically (bigger nodes). To deploy the spec, use the stardust-deploy skill.
+description: Design, diagram, cost and scale self-managed Kubernetes clusters (Talos Linux on plain virtual machines) on Hetzner, Vultr, DigitalOcean, Google Cloud and AWS, one cluster per provider, using the stardust MCP tools. Use when the user wants to design or change cloud infrastructure with stardust, asks for an infrastructure diagram or cost estimate of a stardust spec, or wants to scale a cluster horizontally (more nodes) or vertically (bigger nodes). To deploy the spec, use the stardust-deploy skill.
 ---
 
 # Designing infrastructure with stardust
@@ -10,6 +10,8 @@ Stardust describes a whole cluster in one YAML spec. Every tool takes that spec 
 Stardust uses only cloud primitives: virtual machines, firewalls, load balancers. Kubernetes itself is installed and owned by the user (Talos Linux). Never propose managed Kubernetes or managed databases.
 
 Reply in the user's language.
+
+**AWS** (`provider: aws`) is new and not deployed on a real account yet: say so when the user picks it. It runs plain EC2 machines with the official Talos image of the region (regions in `catalog`; `providers.aws.zone` and `providers.aws.ami` are optional). It has no volumes yet, so no `platform` databases, Redis or Convex on AWS: for a design that needs them, propose another provider for the cluster with the data, or a database outside the cluster. Its load balancers do not pass the visitor's address to the apps (docs/aws.md).
 
 ## Before designing
 
@@ -45,7 +47,7 @@ Scaling pods (replicas, CPU and memory requests) is done inside Kubernetes, not 
 
 ## Databases and queues
 
-What the apps need inside the cluster goes in `platform` (DigitalOcean, Vultr and Google Cloud, with `storage: true` for the disks; on Google Cloud a disk is at least 10 GiB, so give databases and Redis `size: 10` or more there; on Vultr only the regions `ewr` and `ams` have NVMe disks, and elsewhere a disk is at least 40 GiB, so give databases and Redis `size: 40` or more there); apps point at it by name:
+What the apps need inside the cluster goes in `platform` (DigitalOcean, Vultr and Google Cloud, not Hetzner or AWS yet, with `storage: true` for the disks; on Google Cloud a disk is at least 10 GiB, so give databases and Redis `size: 10` or more there; on Vultr only the regions `ewr` and `ams` have NVMe disks, and elsewhere a disk is at least 40 GiB, so give databases and Redis `size: 40` or more there); apps point at it by name:
 
 ```yaml
 platform:

@@ -77,6 +77,43 @@ const GCP_ROLES: Record<string, string> = {
   google_compute_target_tcp_proxy: "roles/compute.loadBalancerAdmin",
 };
 
+/**
+ * The IAM actions each OpenTofu resource of AWS needs to be created, changed and deleted. Written from the
+ * AWS provider and the IAM reference, not measured in a real test yet (docs/aws.md).
+ */
+const AWS_ACTIONS: Record<string, string> = {
+  aws_vpc: "ec2:CreateVpc, ec2:DeleteVpc, ec2:ModifyVpcAttribute",
+  aws_internet_gateway: "ec2:CreateInternetGateway, ec2:DeleteInternetGateway, ec2:AttachInternetGateway, ec2:DetachInternetGateway",
+  aws_subnet: "ec2:CreateSubnet, ec2:DeleteSubnet, ec2:ModifySubnetAttribute",
+  aws_route_table: "ec2:CreateRouteTable, ec2:DeleteRouteTable",
+  aws_route: "ec2:CreateRoute, ec2:DeleteRoute, ec2:ReplaceRoute",
+  aws_route_table_association: "ec2:AssociateRouteTable, ec2:DisassociateRouteTable",
+  // A new group comes with a rule that lets everything out, which the provider takes away.
+  aws_security_group: "ec2:CreateSecurityGroup, ec2:DeleteSecurityGroup",
+  aws_vpc_security_group_ingress_rule: "ec2:AuthorizeSecurityGroupIngress, ec2:RevokeSecurityGroupIngress, ec2:ModifySecurityGroupRules, ec2:UpdateSecurityGroupRuleDescriptionsIngress",
+  aws_vpc_security_group_egress_rule: "ec2:AuthorizeSecurityGroupEgress, ec2:RevokeSecurityGroupEgress, ec2:UpdateSecurityGroupRuleDescriptionsEgress",
+  aws_eip: "ec2:AllocateAddress, ec2:ReleaseAddress",
+  aws_eip_association: "ec2:AssociateAddress, ec2:DisassociateAddress",
+  // A change of size stops the machine, changes its type and starts it again.
+  aws_instance: "ec2:RunInstances, ec2:TerminateInstances, ec2:StopInstances, ec2:StartInstances, ec2:ModifyInstanceAttribute",
+  aws_lb: "elasticloadbalancing:CreateLoadBalancer, elasticloadbalancing:DeleteLoadBalancer, elasticloadbalancing:ModifyLoadBalancerAttributes, elasticloadbalancing:SetSecurityGroups",
+  aws_lb_target_group: "elasticloadbalancing:CreateTargetGroup, elasticloadbalancing:DeleteTargetGroup, elasticloadbalancing:ModifyTargetGroup, elasticloadbalancing:ModifyTargetGroupAttributes",
+  aws_lb_listener: "elasticloadbalancing:CreateListener, elasticloadbalancing:DeleteListener, elasticloadbalancing:ModifyListener",
+  aws_lb_target_group_attachment: "elasticloadbalancing:RegisterTargets, elasticloadbalancing:DeregisterTargets",
+};
+
+/** What every AWS key reads and tags, besides what its resources need. */
+const AWS_READS = ["ec2:Describe*", "ec2:CreateTags", "ec2:DeleteTags"];
+const AWS_LB_READS = ["elasticloadbalancing:Describe*", "elasticloadbalancing:AddTags", "elasticloadbalancing:RemoveTags"];
+/** The first load balancer of an account creates the role AWS uses for them. */
+const AWS_LB_ROLE = "iam:CreateServiceLinkedRole (only for elasticloadbalancing.amazonaws.com)";
+
+/** The policy of the deploy key: what the spec creates, what it reads and tags. */
+const awsDeployActions = (resources: string[]) => {
+  const lb = resources.includes("aws_lb");
+  return [...used(AWS_ACTIONS, resources), ...AWS_READS, ...(lb ? [...AWS_LB_READS, AWS_LB_ROLE] : [])];
+};
+
 /** Vultr resources, in the words of its panel. */
 const VULTR_ITEMS: Record<string, string> = {
   vultr_instance: "instances",
@@ -109,6 +146,7 @@ const TABLES: Record<Spec["provider"], Record<string, string>> = {
   hetzner: HETZNER_ITEMS,
   vultr: VULTR_ITEMS,
   gcp: GCP_ROLES,
+  aws: AWS_ACTIONS,
 };
 
 const unique = (items: (string | undefined)[]) => [...new Set(items.filter((i): i is string => !!i))];
@@ -180,6 +218,18 @@ const PROVIDER_TOKENS: Record<Spec["provider"], (d: Deploy) => Requirement[]> = 
     },
     { name: "GOOGLE_PROJECT", purpose: "Id of the Google Cloud project the cluster goes in.", kept: "local", secret: false, permissions: [] },
   ],
+  aws: (d) => [
+    {
+      name: "AWS_ACCESS_KEY_ID",
+      purpose: `Access key of an IAM user that creates the network, machines, ${d.resources.includes("aws_lb") ? "load balancers, " : ""}addresses and security groups of '${d.spec.name}' in ${d.label}.`,
+      ...d.base,
+      secret: false,
+      permissions: awsDeployActions(d.resources),
+      create: "https://console.aws.amazon.com/iam/home#/users",
+      note: d.note("Create an IAM user only for stardust, attach to it a policy with only these actions, and create an access key for it (\"Application running outside AWS\"). Not the root user's key."),
+    },
+    { name: "AWS_SECRET_ACCESS_KEY", purpose: "Secret of that access key.", ...d.base, permissions: [] },
+  ],
 };
 
 /** The token that creates the machines, limited to what this spec creates. */
@@ -240,6 +290,17 @@ const AUTOSCALER_PERMISSIONS: Record<Spec["provider"], (d: Deploy) => { permissi
     permissions: ["roles/compute.instanceAdmin.v1", "roles/compute.publicIpAdmin", "roles/compute.viewer", GCP_FIREWALL_ROLE.name],
     create: "https://console.cloud.google.com/iam-admin/serviceaccounts",
     note: `The JSON key of another service account, with only these roles: it creates machines and their addresses, updates the firewall rules to let them in, and reads the rest. ${GCP_FIREWALL_ROLE.name} is a custom role of the project with only ${GCP_FIREWALL_ROLE.permissions.join(" and ")}: it cannot create or delete firewalls.`,
+  }),
+  aws: (d) => ({
+    // A node added or removed: its machine and address, the rules that list its address, its place in the
+    // balancer of its pool. It never creates or deletes the network, the groups or the balancers.
+    permissions: [
+      AWS_ACTIONS.aws_instance!, AWS_ACTIONS.aws_eip!, AWS_ACTIONS.aws_eip_association!, AWS_ACTIONS.aws_vpc_security_group_ingress_rule!,
+      ...(has(d, "aws_lb") ? [AWS_ACTIONS.aws_lb_target_group_attachment!, "elasticloadbalancing:Describe*"] : []),
+      ...AWS_READS,
+    ],
+    create: "https://console.aws.amazon.com/iam/home#/users",
+    note: "The access key of another IAM user with only these actions, given as <access key id>:<secret access key>. It cannot create or delete the network, the security groups or the load balancers.",
   }),
 };
 

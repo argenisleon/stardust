@@ -8,7 +8,7 @@ import { parseSpec } from "../src/spec.js";
 const spec = (extra = "", provider = "digitalocean", pools = "[{ name: web, count: 2 }]") => parseSpec(`
 name: shop
 provider: ${provider}
-region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1" }[provider]}
+region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1", aws: "us-east-1" }[provider]}
 adminCidrs: ["203.0.113.7/32"]
 controlPlane: {}
 pools: ${pools}
@@ -24,11 +24,11 @@ test("every resource a spec creates has a permission asked for it", () => {
     const s = parseSpec(readFileSync(`examples/${f}`, "utf8"));
     assert.ok(requirements(s)[0]!.permissions.length, f);
   }
-  for (const provider of ["digitalocean", "hetzner", "vultr", "gcp"]) {
+  for (const provider of ["digitalocean", "hetzner", "vultr", "gcp", "aws"]) {
     assert.doesNotThrow(() => requirements(parseSpec(`
 name: big
 provider: ${provider}
-region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1" }[provider]}
+region: ${{ digitalocean: "nyc3", hetzner: "nbg1", vultr: "ewr", gcp: "us-central1", aws: "us-east-1" }[provider]}
 adminCidrs: ["203.0.113.7/32"]
 controlPlane: { count: 3 }
 pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }, { name: jobs, count: 1 }]
@@ -96,7 +96,7 @@ test("each provider asks for its own credentials, with how to limit them", () =>
   assert.equal(byName(spec("", "gcp"), "GOOGLE_PROJECT").secret, false);
 });
 
-test("docs/tokens.md lists every DigitalOcean, Vultr, Cloudflare and witness permission asked for", async () => {
+test("docs/tokens.md lists every DigitalOcean, Vultr, AWS, Cloudflare and witness permission asked for", async () => {
   // The page people read to create their tokens must not fall behind the code.
   const doc = readFileSync("docs/tokens.md", "utf8");
   const big = spec("providers: { digitalocean: { sshKeys: ['1'] } }\nplatform: { storage: true }", "digitalocean", "[{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]");
@@ -115,7 +115,8 @@ pools: [{ name: web, count: 2, autoscale: { min: 2, max: 3 } }]`);
   ]);
   const vultrDisks = requirements(spec("platform: { storage: true }", "vultr"));
   assert.equal(vultrDisks.find((r) => r.name === "STARDUST_CSI_TOKEN")!.create, "https://my.vultr.com/settings/#settingsapi");
-  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...vultrDisks, ...witness]) {
+  const aws = requirements(parseSpec(readFileSync("examples/aws-ha.yaml", "utf8")));
+  for (const r of [...requirements(big), ...requirements(withLb), ...requirements(spec("monitor: cloudflare")), ...vultrDisks, ...witness, ...aws]) {
     for (const p of r.permissions) assert.ok(doc.includes(`\`${p}\``), `${r.name}: ${p} is not in docs/tokens.md`);
   }
 });

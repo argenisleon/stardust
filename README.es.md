@@ -4,7 +4,7 @@
 
 Infraestructura que sobrevive a la pérdida de una nube entera, para un equipo pequeño, en máquinas baratas, manejada hablando con su agente de IA.
 
-stardust convierte un archivo YAML en su propio clúster de Kubernetes en Hetzner, Vultr, DigitalOcean o Google Cloud. Puede mantener un segundo clúster en otro proveedor, con sus bases de datos replicadas y sus apps en marcha, y llevar su tráfico allí en cerca de un minuto cuando el primero se cae. Una máquina pequeña en un tercer proveedor vigila a los dos, guarda sus métricas y lo despierta.
+stardust convierte un archivo YAML en su propio clúster de Kubernetes en Hetzner, Vultr, DigitalOcean, Google Cloud o AWS. Puede mantener un segundo clúster en otro proveedor, con sus bases de datos replicadas y sus apps en marcha, y llevar su tráfico allí en cerca de un minuto cuando el primero se cae. Una máquina pequeña en un tercer proveedor vigila a los dos, guarda sus métricas y lo despierta.
 
 Se entrega como un servidor MCP y dos skills, así que usted diseña, despliega y opera todo desde un agente de IA. El mismo motor es una CLI para quien prefiere escribir.
 
@@ -16,7 +16,7 @@ Montar la infraestructura de una empresa grande (autoescalado, bases de datos re
 
 - **Sobrevive a la pérdida de una nube.** Un clúster suplente en otro proveedor guarda una copia síncrona de sus bases PostgreSQL o MySQL y las mismas apps. `failover` lo promueve en 1 a 3 minutos, sin perder ninguna escritura confirmada en las pruebas. Con `pair`, ningún spec dice cuál clúster es el principal, así que no hay que editar nada tras un failover, y el antiguo principal vuelve como el nuevo suplente. O mantenga el suplente **en frío**: no existe y no cuesta nada hasta que `activate` lo crea desde las copias. ([suplente](docs/es/standby.md), [suplente en frío](docs/es/cold-standby.md))
 - **Algo fuera de sus clústeres los vigila.** Un *testigo*, una máquina pequeña en un tercer proveedor (unos 6 USD al mes), recibe un latido de cada clúster, le avisa cuando uno deja de responder o una réplica se desincroniza, sirve el DNS que lleva a los visitantes al clúster que esté vivo, y guarda sus métricas. Un clúster que muere no se lleva consigo las métricas que explican por qué. ([testigo](docs/es/witness.md), [telemetría](docs/es/telemetry.md))
-- **Sin servicios gestionados, sin dependencia de un proveedor.** stardust solo usa máquinas virtuales, firewalls y balanceadores de carga. Kubernetes corre sobre [Talos Linux](https://www.talos.dev/), que es suyo. Las bases de datos, Redis, Convex y los volúmenes corren dentro del clúster. El mismo spec sirve en los cuatro proveedores, y el estado vive en el propio clúster, no en un bucket de una nube.
+- **Sin servicios gestionados, sin dependencia de un proveedor.** stardust solo usa máquinas virtuales, firewalls y balanceadores de carga. Kubernetes corre sobre [Talos Linux](https://www.talos.dev/), que es suyo. Las bases de datos, Redis, Convex y los volúmenes corren dentro del clúster. El mismo spec sirve en los cinco proveedores, y el estado vive en el propio clúster, no en un bucket de una nube.
 - **Escala solo y sin salir de línea.** Los pods escalan con HPA desde el primer despliegue. Los nodos escalan entre un `min` y un `max` con el Cluster Autoscaler oficial, sin ningún grupo de autoescalado del proveedor, y el `max` es su tope de gasto. Las máquinas más grandes o más pequeñas se cambian de un nodo a la vez, sin bajar la capacidad.
 - **Seguro por defecto.** Cada token recibe solo los permisos que su trabajo necesita, medidos en pruebas reales y no adivinados. Los tokens se escriben en una página local, nunca en el chat, y se guardan cifrados. Los secretos de las apps van cifrados en el repositorio o se leen de Infisical. Las copias de las bases de datos van cifradas, con recuperación a un punto en el tiempo para PostgreSQL. Talos no tiene SSH ni shell. Las APIs de Kubernetes y de Talos solo responden a las direcciones de `adminCidrs`.
 - **Su agente lo maneja, con barandas.** Nada toca la nube sin un plan revisado y su costo mensual. Las acciones destructivas van en dos pasos con un id, los planes caducan, y `apply` se niega a reiniciar máquinas en marcha salvo que usted lo diga. Para un equipo, el gateway da a cada persona un rol por clúster y puede exigir que otra persona aplique el plan.
@@ -43,7 +43,7 @@ En cuentas reales de nubes ([lista completa](docs/es/tests.md)):
 | Apps: `git push` hasta la nueva versión | 42 s |
 | Tokens limitados a los permisos que lista `requirements` | El despliegue, el autoscaler, los volúmenes, el balanceador de carga, el testigo y la telemetría funcionaron |
 
-La mayoría de las pruebas corrieron en DigitalOcean; Vultr y Google Cloud tienen las suyas. **Hetzner todavía no se ha desplegado en una cuenta real**: su configuración generada pasa `tofu validate`, nada más. `traffic: cloudflare` no está probado porque necesita el Load Balancing de pago de Cloudflare; el DNS del testigo hace el mismo trabajo y sí está probado.
+La mayoría de las pruebas corrieron en DigitalOcean; Vultr y Google Cloud tienen las suyas. **Hetzner y AWS todavía no se han desplegado en una cuenta real**: su configuración generada pasa `tofu validate` (AWS también un `tofu plan`), nada más. `traffic: cloudflare` no está probado porque necesita el Load Balancing de pago de Cloudflare; el DNS del testigo hace el mismo trabajo y sí está probado.
 
 ## Cómo funciona
 
@@ -151,6 +151,7 @@ Ningún proveedor cambia la CPU ni la RAM de una máquina en marcha, así que ca
 | DigitalOcean | Solo CPU y RAM; el disco queda como estaba | Sí, hasta el tamaño con que se creó el nodo (probado) |
 | Vultr | CPU, RAM y disco | No: solo sube. `scale` y `rollout` lo rechazan antes de empezar |
 | Google Cloud | CPU y RAM; el disco es aparte (50 GB) | Sí, a cualquier tamaño |
+| AWS | CPU y RAM; el disco es aparte (50 GB) | Sí, a cualquier tamaño |
 
 En Hetzner y DigitalOcean el disco no crece cuando sube el tamaño, porque un disco que creció no puede encogerse y no se podría volver atrás. Los datos de las apps van en discos del proveedor ([volúmenes](docs/es/volumes.md)), no en el de la máquina. Para bajar de tamaño en Vultr, o por debajo del tamaño de creación, cree un pool nuevo del tamaño menor, mueva las cargas de trabajo y retire el pool viejo.
 
@@ -158,7 +159,7 @@ En Hetzner y DigitalOcean el disco no crece cuando sube el tamaño, porque un di
 
 ```yaml
 name: demo
-provider: hetzner                # hetzner | vultr | digitalocean | gcp
+provider: hetzner                # hetzner | vultr | digitalocean | gcp | aws
 region: nbg1
 adminCidrs: ["203.0.113.7/32"]   # su IP pública: quién puede administrar el clúster
 controlPlane:
@@ -173,7 +174,7 @@ pools:
         - { listen: 443, target: 30443 }
 ```
 
-Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean y Google Cloud. Proveedores con guía propia: [DigitalOcean](docs/es/digitalocean.md), [Vultr](docs/es/vultr.md), [Google Cloud](docs/es/google-cloud.md) (usado como máquinas simples).
+Los ejemplos están en [`examples/`](examples): clústeres pequeños en Hetzner y DigitalOcean, y de alta disponibilidad en Vultr, DigitalOcean, Google Cloud y AWS. Proveedores con guía propia: [DigitalOcean](docs/es/digitalocean.md), [Vultr](docs/es/vultr.md), [Google Cloud](docs/es/google-cloud.md) y [AWS](docs/es/aws.md) (los dos usados como máquinas simples).
 
 Secciones opcionales:
 
@@ -188,11 +189,11 @@ Secciones opcionales:
 
 **Staging y producción:** cada entorno es un clúster con su spec en su propia carpeta. `env-new` crea uno a partir de otro y `env-diff` dice en qué se diferencian. Vea [`docs/environments.md`](docs/es/environments.md).
 
-| Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud |
-|---|---|---|---|---|
-| `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` |
-| `medium` (4 vCPU / 8 GB) | `cx33` | `vc2-4c-8gb` | `s-4vcpu-8gb` | `e2-custom-4-8192` |
-| `large` (8 vCPU / 16 GB) | `cx43` | `vc2-6c-16gb` (6 vCPU) | `s-8vcpu-16gb` | `e2-custom-8-16384` |
+| Tamaño | Hetzner | Vultr | DigitalOcean | Google Cloud | AWS |
+|---|---|---|---|---|---|
+| `small` (2 vCPU / 4 GB) | `cx23` | `vc2-2c-4gb` | `s-2vcpu-4gb` | `e2-custom-2-4096` | `c6a.large` |
+| `medium` (4 vCPU / 8 GB) | `cx33` | `vc2-4c-8gb` | `s-4vcpu-8gb` | `e2-custom-4-8192` | `c6a.xlarge` |
+| `large` (8 vCPU / 16 GB) | `cx43` | `vc2-6c-16gb` (6 vCPU) | `s-8vcpu-16gb` | `e2-custom-8-16384` | `c6a.2xlarge` |
 
 Los precios del catálogo ([`src/catalog.ts`](src/catalog.ts)) son precios de lista de diciembre de 2026 y sirven solo para estimaciones.
 
@@ -313,10 +314,11 @@ Hay guías paso a paso para un primer despliegue de prueba, con escalado sin sal
 
 - **OpenTofu** instalado (o `STARDUST_TOFU` con la ruta al binario).
 - **kubectl** instalado para `rollout` y los pasos dentro del clúster (o `STARDUST_KUBECTL`).
-- **Credenciales:** `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, o `GOOGLE_CREDENTIALS` y `GOOGLE_PROJECT`, según el proveedor. `requirements` las lista con sus permisos, y `credentials` las guarda cifradas.
+- **Credenciales:** `HCLOUD_TOKEN`, `VULTR_API_KEY`, `DIGITALOCEAN_TOKEN`, `GOOGLE_CREDENTIALS` y `GOOGLE_PROJECT`, o `AWS_ACCESS_KEY_ID` y `AWS_SECRET_ACCESS_KEY`, según el proveedor. `requirements` las lista con sus permisos, y `credentials` las guarda cifradas.
 - **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o se toman de Infisical junto con los tokens si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/es/tokens.md#credenciales-en-infisical).
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no puede importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **Google Cloud:** la imagen de Talos subida una vez al proyecto (`gcp_setup` lo hace); vea [`docs/google-cloud.md`](docs/es/google-cloud.md).
+- **AWS:** nada más que la llave: se usa la imagen oficial de Talos de la región; vea [`docs/aws.md`](docs/es/aws.md). Los volúmenes, y con ellos las bases de datos, todavía no están en AWS.
 - **DigitalOcean:** nada más que el token. DigitalOcean pide una llave SSH en las imágenes personalizadas aunque Talos no use SSH: sin `providers.digitalocean.sshKeys`, el clúster crea una que nadie usa y `destroy` la borra.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde el Talos Image Factory.
 
@@ -338,9 +340,9 @@ La carpeta `.stardust/<name>/` guarda los secretos del clúster (la copia del es
 - Reanudar un `rollout` interrumpido desde el paso donde se detuvo; hoy corre otra vez desde el principio (los pasos ya hechos no cambian nada).
 - Progreso en vivo de `rollout_run` por MCP; un rollout largo puede pasar el tiempo límite del cliente, y entonces es mejor la CLI.
 - Vertical Pod Autoscaler.
-- AWS como proveedor, siempre con máquinas simples.
+- AWS: volúmenes (EBS), el vigilante de nodos, el inventario y una primera prueba real.
 - Pools con autoescalado que bajan a cero nodos.
-- La red privada del proveedor entre los nodos de un clúster. En Hetzner, Vultr y DigitalOcean hablan por IPs públicas, cifradas con WireGuard (KubeSpan de Talos); en Google Cloud ya usan la red privada.
+- La red privada del proveedor entre los nodos de un clúster. En Hetzner, Vultr y DigitalOcean hablan por IPs públicas, cifradas con WireGuard (KubeSpan de Talos); en Google Cloud y AWS ya usan la red privada.
 - Un visor interactivo de diagramas, además de Mermaid.
 
 El trabajo pendiente y las decisiones están en [`TODO.md`](TODO.md).

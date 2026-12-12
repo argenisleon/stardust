@@ -2,7 +2,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import { diskOf } from "./disks.js";
 
-export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp"] as const;
+export const PROVIDERS = ["hetzner", "vultr", "digitalocean", "gcp", "aws"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export const SIZES = ["small", "medium", "large"] as const;
@@ -230,6 +230,8 @@ const SpecObject = z
         digitalocean: z.strictObject({ sshKeys: z.array(z.string()).default([]) }).optional(),
         /** `zone` defaults to the first zone of the region (`<region>-a`, or `-b` in us-east1 and europe-west1); `image` is the name of the Talos image uploaded to the project. */
         gcp: z.strictObject({ zone: z.string().optional(), image: z.string().optional() }).optional(),
+        /** `zone` defaults to the region's "a" zone (`us-east-1a`); `ami` replaces the official Talos image of the region. */
+        aws: z.strictObject({ zone: z.string().regex(/^[a-z]{2}-[a-z]+-\d[a-z]$/, "an availability zone, such as us-east-1a").optional(), ami: z.string().regex(/^ami-[0-9a-f]{8,17}$/, "an AMI id, such as ami-0123456789abcdef0").optional() }).optional(),
       })
       .default({}),
     /**
@@ -592,7 +594,7 @@ export function membersFromState(spec: Spec, addresses: string[]): Members {
   const members: Members = {};
   for (const pool of spec.pools.filter((p) => p.autoscale)) {
     const found = addresses.flatMap((address) => {
-      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance)\.(.+)_(\d+)$/.exec(address.trim());
+      const m = /^(hcloud_server|vultr_instance|digitalocean_droplet|google_compute_instance|aws_instance)\.(.+)_(\d+)$/.exec(address.trim());
       return m && m[2] === ident(pool.name) ? [Number(m[3])] : [];
     });
     members[pool.name] = found.sort((a, b) => a - b);

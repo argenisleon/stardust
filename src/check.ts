@@ -1,4 +1,5 @@
 import { AUTOSCALER_TOKEN, DEPLOY_CREDENTIAL } from "./autoscaler.js";
+import { callerArn, deployKey, missingEc2Actions, parseAwsKey, type AwsKey } from "./aws.js";
 import { compile } from "./compile.js";
 import { digitalOcean } from "./digitalocean-api.js";
 import { googleToken, parseServiceAccount } from "./google.js";
@@ -158,7 +159,38 @@ async function checkAutoscalerToken(spec: Spec, env: Env, permissions: string[],
     }
     case "gcp":
       return checkGoogle(AUTOSCALER_TOKEN, token, spec, env, request, autoscalerAsks);
+    case "aws": {
+      const key = parseAwsKey(token);
+      return typeof key === "string" ? result(AUTOSCALER_TOKEN, "failed", key) : checkAws(AUTOSCALER_TOKEN, key, spec.region, request, true);
+    }
   }
+}
+
+/**
+ * EC2 calls asked with DryRun, which say whether the key may make them without doing anything. A key that
+ * may create a network has more than the autoscaler needs.
+ */
+const AWS_DRY_RUNS = { AllocateAddress: { Domain: "vpc" }, DescribeInstances: {} };
+const AWS_BEYOND_AUTOSCALER = { CreateVpc: { CidrBlock: "10.0.0.0/16" } };
+
+/** An AWS key: whether AWS knows it, whose it is, and what DryRun says it may do. */
+async function checkAws(name: string, key: AwsKey, region: string, request: Fetch, inCluster = false): Promise<CheckResult> {
+  const who = await callerArn(key, region, request);
+  if (who.error) return result(name, "failed", who.error);
+  if (who.arn?.endsWith(":root")) return result(name, "failed", "It is the key of the root user of the account, which can do everything: create an IAM user for stardust with only the actions requirements lists, and use its key.");
+  const missing = await missingEc2Actions(key, region, inCluster ? AWS_DRY_RUNS : { ...AWS_DRY_RUNS, ...AWS_BEYOND_AUTOSCALER }, request);
+  if (missing.length) return result(name, "failed", `${who.arn} may not ${missing.join(", ")}. Attach to it a policy with the actions requirements lists.`);
+  if (inCluster && !(await missingEc2Actions(key, region, AWS_BEYOND_AUTOSCALER, request)).length) {
+    return result(name, "warning", `${who.arn} is valid, but it may also create networks, which the autoscaler never does: give its user only the actions requirements lists.`);
+  }
+  return result(name, "ok", `${who.arn} is valid and may make the calls tried without creating anything. AWS cannot tell every action of a policy from outside it; apply tells the rest.`);
+}
+
+/** The key of the deployment, from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. */
+function checkAwsDeploy(c: Ctx): Promise<CheckResult> {
+  const key = deployKey(c.env)!;
+  if (/^(AKIA|ASIA)/.test(key.id)) return checkAws("AWS_ACCESS_KEY_ID", key, c.spec.region, c.request);
+  return Promise.resolve(result("AWS_ACCESS_KEY_ID", "failed", "It is not an AWS access key id (it starts with AKIA): copy it again from the IAM user."));
 }
 
 async function checkHetzner(name: string, token: string, request: Fetch): Promise<CheckResult> {
@@ -312,6 +344,7 @@ const CHECKS: Array<{ name: string; needs: string[]; run: (c: Ctx) => Promise<Ch
   { name: "HCLOUD_TOKEN", needs: ["HCLOUD_TOKEN"], run: (c) => checkHetzner("HCLOUD_TOKEN", c.env.HCLOUD_TOKEN!, c.request) },
   { name: "VULTR_API_KEY", needs: ["VULTR_API_KEY"], run: (c) => checkVultr("VULTR_API_KEY", c.env.VULTR_API_KEY!, c.request) },
   { name: "GOOGLE_CREDENTIALS", needs: ["GOOGLE_CREDENTIALS"], run: (c) => checkGoogle("GOOGLE_CREDENTIALS", c.env.GOOGLE_CREDENTIALS!, c.spec, c.env, c.request) },
+  { name: "AWS_ACCESS_KEY_ID", needs: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"], run: checkAwsDeploy },
   { name: AUTOSCALER_TOKEN, needs: [AUTOSCALER_TOKEN], run: (c) => checkAutoscalerToken(c.spec, c.env, c.perms(AUTOSCALER_TOKEN), c.request) },
   { name: "STARDUST_BACKUP_ACCESS_KEY", needs: BACKUP_VARS, run: (c) => checkBackups(c.env, c.request) },
   { name: "STARDUST_CLOUDFLARE_TOKEN", needs: ["STARDUST_CLOUDFLARE_TOKEN", "STARDUST_CLOUDFLARE_ACCOUNT"], run: (c) => checkCloudflare(c.env, c.request) },
