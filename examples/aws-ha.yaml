@@ -1,6 +1,5 @@
 # Highly available cluster on AWS, on plain EC2 machines: three control plane
-# nodes behind a Network Load Balancer, and a pool of two workers behind another
-# (autoscaling on AWS waits for a new agent image; see docs/aws.md).
+# nodes behind a Network Load Balancer, and a pool that grows with load.
 # Nodes talk over a network of the cluster's own; each has an Elastic IP.
 # The official Talos image of the region is used: nothing to upload (see docs/aws.md).
 name: orbit-aws
@@ -14,6 +13,7 @@ pools:
   - name: web
     size: small
     count: 2
+    autoscale: { min: 2, max: 6 }
     loadBalancer:
       ports:
         - { listen: 443, target: 30443 }

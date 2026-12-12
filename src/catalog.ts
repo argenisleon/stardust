@@ -78,7 +78,7 @@ export const gcpZone = (region: string, zone?: string): string => zone ?? `${reg
  * compiles the spec inside the cluster, so with an older image it cannot read a spec on AWS. Set it to true in the
  * same change that bumps the image to one built after AWS was added.
  */
-export const AGENT_KNOWS_AWS = false;
+export const AGENT_KNOWS_AWS = true;
 
 /** The availability zone of an AWS cluster when the spec names none: the region's "a", which every region of the catalog has. */
 export const awsZone = (region: string, zone?: string): string => zone ?? `${region}a`;

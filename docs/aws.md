@@ -2,7 +2,7 @@
 
 stardust uses AWS as flat machines: EC2 instances in a network of the cluster's own, security groups, Elastic IPs and Network Load Balancers. It does not use EKS or Auto Scaling groups.
 
-> **Not tested on a real account yet** (see [Tested](#tested)). The configuration passes `tofu validate` and a `tofu plan` with the AWS provider, the official Talos image of the region is found, and the unit tests pass. Nothing has been created on AWS: the IAM permissions are written from the AWS provider, the EBS driver and the IAM reference, not measured. Autoscaling and the node guard wait for a new agent image ([What is not there yet](#what-is-not-there-yet)).
+> **Not tested on a real account yet** (see [Tested](#tested)). The configuration passes `tofu validate` and a `tofu plan` with the AWS provider, the official Talos image of the region is found, and the unit tests pass. Nothing has been created on AWS: the IAM permissions are written from the AWS provider, the EBS driver and the IAM reference, not measured. Autoscaling and the node guard run from agent 0.1.25, published on 2026-12-12.
 
 ## How it differs from the other clouds
 
@@ -75,7 +75,7 @@ The second statement lets the first load balancer of the account create the role
 
 </details>
 
-With autoscaling (once it is available, below) the autoscaler has a key of its own, and with volumes the disk driver another, each of another IAM user: [tokens.md](tokens.md#aws).
+With autoscaling the autoscaler has a key of its own, and with volumes the disk driver another, each of another IAM user: [tokens.md](tokens.md#aws).
 
 ## 2. Deploy
 
@@ -90,8 +90,6 @@ Or `plan` and `apply` from the agent. The first `plan` downloads the AWS provide
 
 | Piece | State |
 |---|---|
-| Autoscaling (`autoscale` in a pool) | `plan` refuses it on AWS: the agent that runs it in the cluster parses the spec with the published agent image, which does not know AWS. It works once a new image is published and stardust points to it |
-| Node guard (marks a node whose machine is off) | Written (it asks AWS with the disks key), but off for the same reason: it runs from the agent image. Until then a database on a machine that goes off waits about 6 minutes for its disk |
 | Witness on AWS | A witness goes on Hetzner, Vultr, DigitalOcean or Google Cloud; it can watch a cluster on AWS |
 | Cache (`cache`) | Only on DigitalOcean, as before |
 | Deploy from a workflow (`ci`) | Only on DigitalOcean, as before |
@@ -113,7 +111,7 @@ Nothing on a real AWS account yet. What was checked, on 2026-12-11:
 2. The control plane reaches the API through its balancer with `preserve_client_ip` off, and the nodes accept the balancer's health checks through the rule that names its security group.
 3. A resize with `rollout` keeps the address and the disk.
 4. With `platform.storage`: a PostgreSQL gets its gp3 disk, the disk moves to another node with its data, grows while mounted, and `destroy` finds it by its tag and deletes it.
-5. After a new agent image: the autoscaler creates and deletes nodes with its key, and the node guard marks a stopped machine. Then the permissions of the three keys are measured, as the repository asks, and this page and `requirements` are corrected.
+5. The autoscaler (agent 0.1.25) creates and deletes nodes with its key, and the node guard marks a stopped machine. Then the permissions of the three keys are measured, as the repository asks, and this page and `requirements` are corrected.
 6. `destroy` leaves nothing billing: `inventory` finds nothing of the cluster in AWS.
 
 ## The most uncertain

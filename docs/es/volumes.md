@@ -59,7 +59,7 @@ Los clústeres con nodos en varios proveedores quedan fuera: un disco de Digital
 - **Etiqueta en cada disco:** el driver pone `stardust-volumes=<clúster>` en los discos que crea (`--extra-tags`), y `destroy` los busca por ella en la región del clúster.
 - **El plugin de cada nodo le pregunta a los metadatos de la máquina (IMDS)** su instancia y su zona, así que usa la red del nodo. El controlador toma la región del spec.
 - **El driver corre en el plano de control**, como en los otros proveedores.
-- **Todavía sin [vigilante de nodos apagados](#vigilante-de-nodos-apagados).** Su código le pregunta a AWS (llamadas firmadas, con la llave de los discos), pero corre desde la imagen del agente, y la publicada no conoce AWS. Hasta que se publique una imagen nueva, una base de datos en una máquina que se apaga espera unos 6 minutos por su disco.
+- **El [vigilante de nodos apagados](#vigilante-de-nodos-apagados)** le pregunta a AWS desde el agente 0.1.25, firmando cada llamada con la llave de los discos (que puede leer instancias), por la etiqueta `Name` del nodo. Todavía sin probar.
 
 ## DigitalOcean
 

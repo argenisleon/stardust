@@ -150,9 +150,8 @@ const FLAVORS: Partial<Record<Spec["provider"], Flavor>> = {
     nodeArgs: ["--csi-mount-point-prefix=/var/lib/kubelet/plugins/kubernetes.io/csi/ebs.csi.aws.com/", "--logging-format=text", "--v=2"],
     controllerOnHostNetwork: false,
     controllerOnControlPlane: true,
-    // The guard knows AWS from the agent image after 0.1.x that has src/node-guard-main.ts with AWS: until that image is
-    // published and AUTOSCALER.agentImage points to it, a guard here would stop at once ("does not know the provider").
-    // Then: guard: "aws", and "aws" in GUARDED (status-advice.ts).
+    // The guard asks AWS with the disks key, signing each call (node-guard-main.ts); from agent 0.1.25.
+    guard: "aws",
   },
 };
 

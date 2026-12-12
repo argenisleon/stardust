@@ -14,8 +14,8 @@ import { requirements } from "../src/requirements.js";
 import { parseSpec } from "../src/spec.js";
 
 const example = () => parseSpec(readFileSync("examples/aws-ha.yaml", "utf8"));
-/** The example with its pool autoscaled and volumes: what lint refuses on AWS until the new agent image, but requirements and check still describe. */
-const full = () => parseSpec(readFileSync("examples/aws-ha.yaml", "utf8").replace("    count: 2\n", "    count: 2\n    autoscale: { min: 2, max: 4 }\n") + "platform: { storage: true }\n");
+/** The example with volumes and its pool autoscaled. */
+const full = () => parseSpec(readFileSync("examples/aws-ha.yaml", "utf8") + "platform: { storage: true }\n");
 const KEY = (id: string) => `AKIA${id.padEnd(16, "X").slice(0, 16)}:${"s".repeat(40)}`;
 type Tf = { resource: Record<string, Record<string, Record<string, unknown>>>; data?: Record<string, Record<string, unknown>>; provider: Record<string, unknown>; output: Record<string, { value: unknown }> };
 const tf = (extra = "") => compile(parseSpec(readFileSync("examples/aws-ha.yaml", "utf8") + extra)) as unknown as Tf;
@@ -95,10 +95,9 @@ test("AWS: Talos is told its public address and AWS's time server, and is config
   assert.deepEqual(patch.machine.time, { servers: ["169.254.169.123"] });
 });
 
-test("AWS: the spec refuses an availability zone or AMI that is not one, and lint autoscaling until the agent knows AWS", () => {
+test("AWS: the spec refuses an availability zone or AMI that is not one, and lint lets autoscaling through with agent 0.1.25", () => {
   const base = readFileSync("examples/aws-ha.yaml", "utf8");
-  assert.ok(lint(full()).some((f) => f.level === "error" && /Autoscaling is not available on AWS yet/.test(f.message)));
-  assert.ok(!lint(example()).some((f) => f.level === "error"), "the example deploys as it is");
+  assert.ok(!lint(full()).some((f) => f.level === "error"), "autoscaling and volumes deploy, with agent 0.1.25");
   assert.throws(() => parseSpec(`${base}providers: { aws: { zone: us-east-1 } }\n`), /availability zone/);
   assert.throws(() => parseSpec(`${base}providers: { aws: { ami: talos } }\n`), /AMI id/);
 });
@@ -164,7 +163,10 @@ test("AWS volumes: the EBS driver in its controller and node modes, the key as t
   assert.equal(node.hostNetwork, true, "the node plugin asks the machine's metadata for its instance");
   assert.doesNotMatch(JSON.stringify(node), /secretKeyRef|key_id/, "the node plugin never sees the key");
   assert.deepEqual(items.find((i) => i.kind === "StorageClass").parameters, { type: "gp3", "csi.storage.k8s.io/fstype": "ext4" });
-  assert.ok(!items.some((i) => i.metadata?.name === "stardust-node-guard"), "the guard waits for an agent image that knows AWS");
+  const guard = items.find((i) => i.kind === "Deployment" && i.metadata.name === "stardust-node-guard");
+  const guardEnv = guard.spec.template.spec.containers[0].env;
+  assert.deepEqual(guardEnv.find((e: { name: string }) => e.name === "STARDUST_GUARD_PROVIDER").value, "aws");
+  assert.equal(guardEnv.find((e: { name: string }) => e.name === "AWS_REGION").value, "us-east-1");
   assert.throws(() => storageToken(full(), { STARDUST_CSI_TOKEN: "nope" }), /not an AWS access key/);
   assert.throws(() => storageToken(full(), { STARDUST_CSI_TOKEN: KEY("SAME"), AWS_ACCESS_KEY_ID: KEY("SAME").split(":")[0] }), /another IAM user/);
 });

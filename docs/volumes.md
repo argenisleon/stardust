@@ -59,7 +59,7 @@ Clusters with nodes at several providers are out of scope: a DigitalOcean disk d
 - **Tag on each disk:** the driver puts `stardust-volumes=<cluster>` on the disks it creates (`--extra-tags`), and `destroy` looks for them by it in the cluster's region.
 - **The plugin on each node asks the machine's metadata (IMDS)** for its instance and zone, so it uses the node's network. The controller gets the region from the spec instead.
 - **The driver runs on the control plane**, as on the other providers.
-- **No [watcher for powered-off nodes](#watcher-for-powered-off-nodes) yet.** Its code asks AWS (signed calls, with the disks key), but it runs from the agent image, and the published one does not know AWS. Until a new image is published, a database on a machine that goes off waits about 6 minutes for its disk.
+- **The [watcher for powered-off nodes](#watcher-for-powered-off-nodes)** asks AWS since agent 0.1.25, signing each call with the disks key (which can read instances), by the node's `Name` tag. Not tested yet.
 
 ## DigitalOcean
 

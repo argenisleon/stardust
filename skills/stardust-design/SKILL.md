@@ -11,7 +11,7 @@ Stardust uses only cloud primitives: virtual machines, firewalls, load balancers
 
 Reply in the user's language.
 
-**AWS** (`provider: aws`) is new and not deployed on a real account yet: say so when the user picks it. It runs plain EC2 machines with the official Talos image of the region (regions in `catalog`; `providers.aws.zone` and `providers.aws.ami` are optional). Volumes (EBS gp3, from 1 GiB) work there, so `platform` databases, Redis and Convex do too. **No `autoscale` on AWS yet**: `plan` refuses it until a new agent image is published, so give AWS pools a fixed count and tell the user why. Its load balancers do not pass the visitor's address to the apps (docs/aws.md).
+**AWS** (`provider: aws`) is new and not deployed on a real account yet: say so when the user picks it. It runs plain EC2 machines with the official Talos image of the region (regions in `catalog`; `providers.aws.zone` and `providers.aws.ami` are optional). Volumes (EBS gp3, from 1 GiB) work there, so `platform` databases, Redis and Convex do too. Its load balancers do not pass the visitor's address to the apps (docs/aws.md).
 
 ## Before designing
 
