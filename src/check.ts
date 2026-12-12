@@ -109,6 +109,7 @@ async function checkVolumesToken(c: Ctx): Promise<CheckResult> {
   if (token === c.env[deploy]?.trim()) return result("STARDUST_CSI_TOKEN", "failed", `It is the same as ${deploy}. It is kept in the cluster, so it must be limited to volumes.`);
   if (c.spec.provider === "vultr") return checkVultrVolumes(token, c.request);
   if (c.spec.provider === "gcp") return checkGooglePermissions("STARDUST_CSI_TOKEN", token, GCP_DISK_PERMISSIONS, c.env, c.request);
+  if (c.spec.provider === "aws") return checkAwsVolumes(token, c);
   return checkDigitalOcean("STARDUST_CSI_TOKEN", token, c.perms("STARDUST_CSI_TOKEN"), c.request, true);
 }
 
@@ -184,6 +185,23 @@ async function checkAws(name: string, key: AwsKey, region: string, request: Fetc
     return result(name, "warning", `${who.arn} is valid, but it may also create networks, which the autoscaler never does: give its user only the actions requirements lists.`);
   }
   return result(name, "ok", `${who.arn} is valid and may make the calls tried without creating anything. AWS cannot tell every action of a policy from outside it; apply tells the rest.`);
+}
+
+/** What the disk driver does, asked with DryRun; a disk key that may create networks has too much. */
+const AWS_DISK_DRY_RUNS = { CreateVolume: { AvailabilityZone: "us-east-1a", Size: "1" }, DescribeVolumes: {} };
+
+async function checkAwsVolumes(token: string, c: Ctx): Promise<CheckResult> {
+  const name = "STARDUST_CSI_TOKEN";
+  const key = parseAwsKey(token);
+  if (typeof key === "string") return result(name, "failed", key);
+  if (key.id === c.env.AWS_ACCESS_KEY_ID?.trim()) return result(name, "failed", "It is the key of AWS_ACCESS_KEY_ID. It is kept in the cluster, so it must be the key of another IAM user, limited to volumes.");
+  const who = await callerArn(key, c.spec.region, c.request);
+  if (who.error) return result(name, "failed", who.error);
+  const zone = `${c.spec.region}a`;
+  const missing = await missingEc2Actions(key, c.spec.region, { ...AWS_DISK_DRY_RUNS, CreateVolume: { AvailabilityZone: zone, Size: "1" } }, c.request);
+  if (missing.length) return result(name, "failed", `${who.arn} may not ${missing.join(", ")}. Attach to it a policy with the actions requirements lists.`);
+  if (!(await missingEc2Actions(key, c.spec.region, AWS_BEYOND_AUTOSCALER, c.request)).length) return result(name, "warning", `${who.arn} is valid, but it may also create networks, which the disk driver never does: give its user only the actions requirements lists.`);
+  return result(name, "ok", `${who.arn} is valid and may create disks (tried with DryRun, nothing created).`);
 }
 
 /** The key of the deployment, from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. */

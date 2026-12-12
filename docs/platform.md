@@ -32,7 +32,7 @@ bun run cli -- apply stardust.yaml --plan-id <id>
 
 | Piece | Needs | Detail |
 |---|---|---|
-| `storage` | `STARDUST_CSI_TOKEN` | [volumes.md](volumes.md). On DigitalOcean, Vultr and Google Cloud |
+| `storage` | `STARDUST_CSI_TOKEN` | [volumes.md](volumes.md). On DigitalOcean, Vultr, Google Cloud and AWS (not tested there yet) |
 | `mysql` | `storage`, `STARDUST_BACKUP_*` | One instance and an encrypted daily dump; [mysql.md](mysql.md) |
 | `postgres` | `storage`, `STARDUST_BACKUP_*` | Replicas on other nodes and continuous backup; [postgresql.md](postgresql.md) |
 | `redis` | `storage` | A Valkey instance kept on its disk, without backups; [redis.md](redis.md) |

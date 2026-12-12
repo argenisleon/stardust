@@ -1,4 +1,5 @@
 import { AUTOSCALER } from "./autoscaler.js";
+import { parseInstances } from "./aws.js";
 
 /**
  * Lets go of the disks of a machine that is powered off.
@@ -127,6 +128,16 @@ export function googleMachine(json: string): Machine {
   return status === "TERMINATED" || status === "STOPPED" || status === "SUSPENDED" ? "off" : status === "RUNNING" ? "on" : "unknown";
 }
 
+/** The state of an AWS instance, from DescribeInstances filtered by its Name tag; a terminated one is gone. */
+export function awsMachine(xml: string): Machine {
+  if (!xml.includes("DescribeInstancesResponse")) return "unknown";
+  const found = parseInstances(xml).filter((i) => i.state !== "terminated");
+  if (found.length === 0) return "gone";
+  if (found.length > 1) return "unknown";
+  // "stopping" or "shutting-down" might still write; only a stopped machine cannot.
+  return found[0]!.state === "stopped" ? "off" : found[0]!.state === "running" ? "on" : "unknown";
+}
+
 /**
  * Where the guard asks about a machine, by provider: the address for a node, how to read the answer, and the
  * variable of its token. `serviceAccount`: the variable holds the JSON key of a Google service account, whose
@@ -140,6 +151,12 @@ export const GUARD_PROVIDERS = {
     label: "Google Cloud", tokenVar: "GOOGLE_CREDENTIALS_JSON",
     url: (node: string, project = "") => `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(project)}/aggregated/instances?filter=${encodeURIComponent(`name=${node}`)}`,
     read: googleMachine, onlyControlPlane: false, serviceAccount: true,
+  },
+  // AWS signs each call with the key (<id>:<secret>) instead of sending it: node-guard-main.ts asks through aws.ts.
+  aws: {
+    label: "AWS", tokenVar: "STARDUST_AWS_KEY",
+    url: (node: string, region = "") => `https://ec2.${region}.amazonaws.com/?Action=DescribeInstances&Filter.1.Name=tag:Name&Filter.1.Value.1=${encodeURIComponent(node)}`,
+    read: awsMachine, onlyControlPlane: false, serviceAccount: false,
   },
 } as const;
 export type GuardProvider = keyof typeof GUARD_PROVIDERS;
@@ -155,7 +172,7 @@ function onControlPlane(only: boolean): Obj {
 }
 
 /** Runs from the agent image next to the disk driver, with its token, which can read the machines. */
-export function guardManifests(tokenSecret: string, provider: GuardProvider = "digitalocean"): Obj[] {
+export function guardManifests(tokenSecret: string, provider: GuardProvider = "digitalocean", region = ""): Obj[] {
   const { name, namespace } = GUARD;
   const labels = { app: name, "app.kubernetes.io/managed-by": "stardust" };
   const metadata = { name, namespace, labels };
@@ -191,6 +208,8 @@ export function guardManifests(tokenSecret: string, provider: GuardProvider = "d
               env: [
                 { name: "STARDUST_GUARD_PROVIDER", value: provider },
                 { name: GUARD_PROVIDERS[provider].tokenVar, valueFrom: { secretKeyRef: { name: tokenSecret, key: "access-token" } } },
+                // AWS is asked by region.
+                ...(provider === "aws" ? [{ name: "AWS_REGION", value: region }] : []),
                 { name: "NODE_EXTRA_CA_CERTS", value: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" },
               ],
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },

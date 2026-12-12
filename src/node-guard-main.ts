@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { awsQuery, parseAwsKey } from "./aws.js";
 import { googleToken, parseServiceAccount, type ServiceAccount } from "./google.js";
 import { kubernetesApi, runRounds } from "./in-cluster.js";
 import { decide, GUARD, GUARD_PROVIDERS, guardPatch, parseNodes, suspects, type GuardAction, type GuardProvider, type Machine, type NodeView } from "./node-guard.js";
@@ -28,9 +29,20 @@ async function bearer(): Promise<string> {
   return google.token;
 }
 
+/** AWS: DescribeInstances by the node's Name tag, signed with the key of the disk driver. */
+async function awsAnswer(name: string): Promise<string> {
+  const aws = parseAwsKey(secret);
+  if (typeof aws === "string") throw new Error(aws);
+  const region = process.env.AWS_REGION ?? "";
+  const { status, xml } = await awsQuery(aws, { service: "ec2", region, params: { Action: "DescribeInstances", "Filter.1.Name": "tag:Name", "Filter.1.Value.1": name } });
+  if (status !== 200) throw new Error(`HTTP ${status}`);
+  return xml;
+}
+
 /** Whether the machine of a node is on, off or gone. Any doubt is "unknown", which never marks. */
 async function machine(name: string): Promise<Machine> {
   try {
+    if (named === "aws") return provider.read(await awsAnswer(name));
     const project = typeof key === "object" ? (process.env.GOOGLE_PROJECT || key.project_id) : undefined;
     const res = await fetch(provider.url(name, project), {
       headers: { authorization: `Bearer ${await bearer()}` },

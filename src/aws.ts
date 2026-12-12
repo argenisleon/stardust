@@ -60,9 +60,12 @@ function awsError(xml: string): { code: string; message: string } {
 }
 
 /** A call to a Query API (EC2, STS): the HTTP status and the XML it answered. */
-export async function awsQuery(key: AwsKey, o: { service: "ec2" | "sts"; region: string; params: Record<string, string> }, request: Fetch = fetch): Promise<{ status: number; xml: string }> {
-  const host = o.service === "sts" ? `sts.${o.region}.amazonaws.com` : `ec2.${o.region}.amazonaws.com`;
-  const version = o.service === "sts" ? "2011-06-15" : EC2_VERSION;
+/** The Query API version of each service stardust calls. */
+const VERSIONS = { ec2: EC2_VERSION, sts: "2011-06-15", elasticloadbalancing: "2015-12-01" };
+
+export async function awsQuery(key: AwsKey, o: { service: keyof typeof VERSIONS; region: string; params: Record<string, string> }, request: Fetch = fetch): Promise<{ status: number; xml: string }> {
+  const host = `${o.service}.${o.region}.amazonaws.com`;
+  const version = VERSIONS[o.service];
   const body = new URLSearchParams({ ...o.params, Version: version }).toString();
   const res = await request(`https://${host}/`, {
     method: "POST",
@@ -155,4 +158,28 @@ export async function missingEc2Actions(key: AwsKey, region: string, actions: Re
     if (awsError(xml).code === "UnauthorizedOperation") missing.push(`ec2:${action}`);
   }
   return missing;
+}
+
+/** The tag the EBS driver puts on every disk of a cluster (its --extra-tags), which destroy finds them by. */
+export const AWS_VOLUME_TAG = "stardust-volumes";
+
+/** The disks in the answer of DescribeVolumes. An attachment also names its disk, but is followed by its machine, not a size. */
+export function parseVolumes(xml: string): { id: string; size: number }[] {
+  return [...xml.matchAll(/<volumeId>(vol-[0-9a-f]+)<\/volumeId>\s*<size>(\d+)<\/size>/g)].map((m) => ({ id: m[1]!, size: Number(m[2]) }));
+}
+
+/** The disks the driver made for a cluster, by their tag. */
+export async function clusterVolumes(key: AwsKey, region: string, cluster: string, request: Fetch = fetch): Promise<{ id: string; size: number }[]> {
+  const { status, xml } = await awsQuery(key, {
+    service: "ec2", region,
+    params: { Action: "DescribeVolumes", "Filter.1.Name": `tag:${AWS_VOLUME_TAG}`, "Filter.1.Value.1": cluster, MaxResults: "500" },
+  }, request);
+  if (status !== 200) throw new Error(`AWS answered HTTP ${status} ${awsError(xml).code} about disks`);
+  return parseVolumes(xml);
+}
+
+/** Deletes a disk; one already gone is not an error. */
+export async function deleteVolume(key: AwsKey, region: string, id: string, request: Fetch = fetch): Promise<void> {
+  const { status, xml } = await awsQuery(key, { service: "ec2", region, params: { Action: "DeleteVolume", VolumeId: id } }, request);
+  if (status !== 200 && awsError(xml).code !== "InvalidVolume.NotFound") throw new Error(`AWS did not delete ${id} (HTTP ${status} ${awsError(xml).code})`);
 }

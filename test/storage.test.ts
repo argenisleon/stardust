@@ -36,7 +36,7 @@ test("volumes need their own limited token and nodes that can share disks", () =
   assert.equal(storageToken(spec, env), "volumes-only");
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "main" }), /STARDUST_CSI_TOKEN is not set/);
   assert.throws(() => storageToken(spec, { DIGITALOCEAN_TOKEN: "x", STARDUST_CSI_TOKEN: "x" }), /same as/);
-  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean, Vultr and Google Cloud/);
+  assert.throws(() => storageToken(example("hetzner-small"), env), /DigitalOcean, Vultr, Google Cloud and AWS/);
 });
 
 test("the token only reaches the controller, and disks are tagged and kept by default", () => {

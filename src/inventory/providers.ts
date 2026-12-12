@@ -1,4 +1,5 @@
 import { CATALOG } from "../catalog.js";
+import { scanAws } from "./aws.js";
 import { STORAGE } from "../storage.js";
 import { TELEMETRY_MACHINES, WITNESS_MACHINES } from "../witness/spec.js";
 import { REGISTRY_MACHINE } from "../cache/registry.js";
@@ -28,7 +29,7 @@ export interface Found {
 export interface Scan { found: Found[]; notes: string[]; read: Set<string> }
 
 /** A provider's tokens and the files they came from, for the notes. */
-export interface Account { provider: "digitalocean" | "vultr" | "hetzner" | "gcp"; token: string; project?: string; from: string[] }
+export interface Account { provider: "digitalocean" | "vultr" | "hetzner" | "gcp" | "aws"; token: string; project?: string; from: string[] }
 
 /** Who a resource is of, from its tags and its name; undefined when it is not stardust's. */
 export function ownerOf(tags: string[], name: string): Owner | undefined {
@@ -168,7 +169,7 @@ async function google(a: Account, scan: Scan, request: Request): Promise<void> {
   ]);
 }
 
-const SCANNERS: Record<Account["provider"], (a: Account, scan: Scan, request: Request) => Promise<void>> = { digitalocean: digitalOcean, vultr, hetzner, gcp: google };
+const SCANNERS: Record<Account["provider"], (a: Account, scan: Scan, request: Request) => Promise<void>> = { digitalocean: digitalOcean, vultr, hetzner, gcp: google, aws: scanAws };
 
 /** Reads every account; a resource seen through two tokens of one account counts once. */
 export async function scanAccounts(accounts: Account[], request: Request = fetch): Promise<Scan> {

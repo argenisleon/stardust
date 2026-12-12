@@ -318,7 +318,7 @@ There are step-by-step guides for a first test deploy, with scaling without goin
 - **Passwords** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): typed on the `credentials` page, or taken from Infisical with the tokens if the folder is linked with `infisical init`; see [`docs/tokens.md`](docs/tokens.md#credentials-in-infisical).
 - **Hetzner:** a Talos image uploaded as a snapshot labeled `os=talos`. Hetzner cannot import images from a URL; it can be uploaded with `hcloud-upload-image`.
 - **Google Cloud:** the Talos image uploaded once to the project (`gcp_setup` does it); see [`docs/google-cloud.md`](docs/google-cloud.md).
-- **AWS:** nothing but the key: the official Talos image of the region is used; see [`docs/aws.md`](docs/aws.md). Volumes, and with them the databases, are not available on AWS yet.
+- **AWS:** nothing but the key: the official Talos image of the region is used; see [`docs/aws.md`](docs/aws.md). Autoscaling there waits for a new agent image.
 - **DigitalOcean:** nothing but the token. DigitalOcean asks for an SSH key on custom images even though Talos does not use SSH: without `providers.digitalocean.sshKeys`, the cluster creates one nobody uses and `destroy` deletes it.
 - On Vultr and DigitalOcean, stardust registers the Talos image from the Talos Image Factory.
 
@@ -340,7 +340,7 @@ The `.stardust/<name>/` folder holds the cluster's secrets (the state copy and t
 - Resuming an interrupted `rollout` from the step where it stopped; today it runs again from the start (steps already done change nothing).
 - Live progress of `rollout_run` over MCP; a long rollout can exceed the client's timeout, and then the CLI is better.
 - Vertical Pod Autoscaler.
-- AWS: volumes (EBS), the node guard, the inventory and a first real test.
+- AWS: a first real test, and a new agent image for its autoscaling and node guard.
 - Autoscaled pools that go down to zero nodes.
 - The provider's private network between the nodes of a cluster. On Hetzner, Vultr and DigitalOcean they talk over public IPs, encrypted with WireGuard (Talos KubeSpan); on Google Cloud and AWS they already use the private network.
 - An interactive diagram viewer, besides Mermaid.

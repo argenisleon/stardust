@@ -116,11 +116,9 @@ First version in place (`src/convex.ts`, `platform.convex` in the spec, the app'
 Delivery 1 is in place (`provider: aws`: EC2 machines with the official Talos image, a VPC of the cluster's own, Elastic IPs, Network Load Balancers, `check`, `power_on`, the machine sizes, the autoscaler's key; docs/aws.md). It has **not** been run on a real account: it needs an AWS account where a test cluster can be created and destroyed, with its keys entered through `credentials`.
 
 - **A first real test**, following "What a first real test must confirm" in docs/aws.md; then measure the IAM actions of the deploy and autoscaler keys and correct `AWS_ACTIONS` in `src/requirements.ts`, docs/tokens.md and the policy in docs/aws.md.
-- **Volumes (EBS).** The EBS CSI driver in `src/storage.ts` with a key of its own (`STARDUST_CSI_TOKEN` as `<id>:<secret>`), `diskOf("aws")` in `src/disks.ts`, its IAM actions, and a test; with it PostgreSQL, MySQL, Redis and Convex on AWS. Then Convex's files in S3, which is what started this.
-- **Node guard on AWS.** `GUARD_PROVIDERS` in `src/node-guard.ts` reads the provider with a bearer token; AWS needs signed calls (`src/aws.ts`), so the guard needs a new agent image.
-- **Inventory.** `src/inventory/` does not read AWS accounts: list instances, Elastic IPs, load balancers and VPCs with the tag `stardust-cluster` in each region of the catalog.
+- **A new agent image, for autoscaling and the node guard on AWS.** The agent parses and compiles the spec in the cluster, and the published image (0.1.24) does not know `provider: aws`, so `lint` refuses `autoscale` on AWS (`AGENT_KNOWS_AWS` in `src/catalog.ts`) and the EBS flavor has no guard. Needs the owner: push a `vX.Y.Z` tag from this code, wait for the `agent-image` workflow, check it pulls without credentials, bump the image in `src/apps.ts` and `src/autoscaler.ts`, then set `AGENT_KNOWS_AWS = true`, `guard: "aws"` in the AWS flavor of `src/storage.ts` and `"aws"` in `GUARDED` of `src/status-advice.ts`, and put `autoscale` back in `examples/aws-ha.yaml`.
+- **Volumes on a real account.** The EBS driver (v1.69.0) is written and unit-tested only: confirm the node plugin reaches IMDS from Talos, the disks appear on Nitro machines, and `destroy` finds them by tag. Then Convex's files in S3, which is what started this.
 - **Witness on AWS**, if wanted: `WITNESS_PROVIDERS` in `src/witness/spec.ts`.
-- **Prices from AWS's price list**, instead of the list prices in `src/catalog.ts`, and the factors of the other regions.
 
 ## Logs on the witness (2026-12-09)
 

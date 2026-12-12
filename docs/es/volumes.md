@@ -50,6 +50,17 @@ Los clústeres con nodos en varios proveedores quedan fuera: un disco de Digital
 
 **Probado el 7 de diciembre de 2026** en us-central1 ([google-cloud.md](google-cloud.md#apps-cambio-de-tamaño-volúmenes-y-postgresql)): un disco se creó y se conectó en 17 s; pasó a otro nodo con sus datos en 55 s; se amplió montado de 10 a 12 GiB en 66 s; un PostgreSQL de 2 instancias corrió sobre ellos y sobrevivió a perder su principal; `destroy` encontró los 3 discos por su etiqueta y los borró.
 
+## AWS
+
+[`aws-ebs-csi-driver`](https://github.com/kubernetes-sigs/aws-ebs-csi-driver) v1.69.0, fijado por digest, con los mismos contenedores auxiliares que en los otros proveedores. **Todavía no probado en una cuenta real** ([aws.md](aws.md#probado)). Lo que cambia:
+
+- **Discos *gp3*, desde 1 GiB**, a 0,08 USD por GiB al mes en us-east-1, con los 3.000 IOPS y 125 MB/s que gp3 incluye.
+- **La llave** (`STARDUST_CSI_TOKEN`) es la llave de acceso de otro usuario de IAM, dada como `<access key id>:<secret access key>`; stardust se la da al driver como las dos variables que leen las herramientas de AWS. Sus acciones están en [tokens.md](tokens.md#aws), tomadas de la política de ejemplo del driver sin las instantáneas. Alcanza todos los discos de la cuenta.
+- **Etiqueta en cada disco:** el driver pone `stardust-volumes=<clúster>` en los discos que crea (`--extra-tags`), y `destroy` los busca por ella en la región del clúster.
+- **El plugin de cada nodo le pregunta a los metadatos de la máquina (IMDS)** su instancia y su zona, así que usa la red del nodo. El controlador toma la región del spec.
+- **El driver corre en el plano de control**, como en los otros proveedores.
+- **Todavía sin [vigilante de nodos apagados](#vigilante-de-nodos-apagados).** Su código le pregunta a AWS (llamadas firmadas, con la llave de los discos), pero corre desde la imagen del agente, y la publicada no conoce AWS. Hasta que se publique una imagen nueva, una base de datos en una máquina que se apaga espera unos 6 minutos por su disco.
+
 ## DigitalOcean
 
 [`csi-digitalocean`](https://github.com/digitalocean/csi-digitalocean) v4.22.0. Su tabla pide v4.19 o más para Kubernetes 1.37.
@@ -126,7 +137,7 @@ El agente 0.1.0 rechaza claves desconocidas. Por eso la primera versión sería 
 | 2 | `rollout` y agente esperan a los discos; imagen nueva | Vaciar y borrar un nodo con un disco |
 | 3 | Canine (retirado) | Un *add-on* de PostgreSQL y un servicio con volumen |
 | 4 | [CloudNativePG y copias](postgresql.md) | Perder el clúster y recuperar |
-| 5 | Hetzner, Vultr y Google Cloud (hechos Vultr y Google Cloud) | Lo mismo en cada uno |
+| 5 | Hetzner, Vultr, Google Cloud y AWS (Vultr y Google Cloud hechos y probados; AWS escrito, sin probar) | Lo mismo en cada uno |
 
 ## Decisiones tomadas
 

@@ -1,5 +1,5 @@
 import { appWarnings } from "./apps.js";
-import { CATALOG } from "./catalog.js";
+import { AGENT_KNOWS_AWS, CATALOG } from "./catalog.js";
 import { expandLbs, expandNodes, type Spec } from "./spec.js";
 
 export interface Finding {
@@ -19,6 +19,9 @@ export function lint(spec: Spec): Finding[] {
     if (info.noLoadBalancerRegions?.includes(lb.region)) {
       findings.push({ level: "error", message: `Load balancer '${lb.name}': ${info.label} offers no load balancers in region '${lb.region}'.` });
     }
+  }
+  if (spec.provider === "aws" && !AGENT_KNOWS_AWS && spec.pools.some((p) => p.autoscale)) {
+    findings.push({ level: "error", message: "Autoscaling is not available on AWS yet: the agent that runs it in the cluster comes from an image that does not know AWS. Give the pool a fixed count (no autoscale) for now; docs/aws.md says when it changes." });
   }
   // Without sshKeys the cluster gets an SSH key of its own (compile.ts): DigitalOcean asks for one on custom images.
   if (spec.controlPlane.count === 1) {

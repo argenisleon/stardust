@@ -339,8 +339,22 @@ const vultrStorageCredential = (): Requirement => ({
 });
 
 /** Volumes: a separate token, kept in the cluster by the disk driver. */
-const storageCredential = (provider: Spec["provider"]): Requirement =>
-  provider === "vultr" ? vultrStorageCredential() : provider === "gcp" ? googleStorageCredential() : digitalOceanStorageCredential();
+const STORAGE_CREDENTIALS: Partial<Record<Spec["provider"], () => Requirement>> = { vultr: () => vultrStorageCredential(), gcp: () => googleStorageCredential(), aws: () => awsStorageCredential() };
+const storageCredential = (provider: Spec["provider"]): Requirement => (STORAGE_CREDENTIALS[provider] ?? digitalOceanStorageCredential)();
+
+/**
+ * Volumes on AWS: the key of another IAM user, which the EBS driver and the node guard use from the cluster.
+ * From the driver's example policy, without its snapshots; not measured in a real test yet.
+ */
+const awsStorageCredential = (): Requirement => ({
+  name: STORAGE.tokenEnv,
+  purpose: "Lets the cluster create, attach, grow and delete its disks (volumes), and tells the node guard whether a machine is off.",
+  kept: "cluster",
+  secret: true,
+  permissions: ["ec2:CreateVolume, ec2:DeleteVolume, ec2:AttachVolume, ec2:DetachVolume, ec2:ModifyVolume", "ec2:CreateTags (only on volumes, when they are created)", "ec2:Describe*"],
+  create: "https://console.aws.amazon.com/iam/home#/users",
+  note: "The access key of another IAM user, apart from AWS_ACCESS_KEY_ID, given as <access key id>:<secret access key>. It reaches every disk of the account; an account only for this cluster isolates it.",
+});
 
 /** Volumes on Google Cloud: the key of another service account, which the disk driver uses from the cluster. */
 const googleStorageCredential = (): Requirement => ({

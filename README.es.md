@@ -318,7 +318,7 @@ Hay guías paso a paso para un primer despliegue de prueba, con escalado sin sal
 - **Contraseñas** (`STARDUST_SECRETS_PASSWORD`, `STARDUST_BACKUP_PASSWORD`): se escriben en la página de `credentials`, o se toman de Infisical junto con los tokens si la carpeta está enlazada con `infisical init`; vea [`docs/tokens.md`](docs/es/tokens.md#credenciales-en-infisical).
 - **Hetzner:** una imagen de Talos subida como snapshot con la etiqueta `os=talos`. Hetzner no puede importar imágenes desde una URL; se puede subir con `hcloud-upload-image`.
 - **Google Cloud:** la imagen de Talos subida una vez al proyecto (`gcp_setup` lo hace); vea [`docs/google-cloud.md`](docs/es/google-cloud.md).
-- **AWS:** nada más que la llave: se usa la imagen oficial de Talos de la región; vea [`docs/aws.md`](docs/es/aws.md). Los volúmenes, y con ellos las bases de datos, todavía no están en AWS.
+- **AWS:** nada más que la llave: se usa la imagen oficial de Talos de la región; vea [`docs/aws.md`](docs/es/aws.md). El autoescalado allí espera una imagen nueva del agente.
 - **DigitalOcean:** nada más que el token. DigitalOcean pide una llave SSH en las imágenes personalizadas aunque Talos no use SSH: sin `providers.digitalocean.sshKeys`, el clúster crea una que nadie usa y `destroy` la borra.
 - En Vultr y DigitalOcean, stardust registra la imagen de Talos desde el Talos Image Factory.
 
@@ -340,7 +340,7 @@ La carpeta `.stardust/<name>/` guarda los secretos del clúster (la copia del es
 - Reanudar un `rollout` interrumpido desde el paso donde se detuvo; hoy corre otra vez desde el principio (los pasos ya hechos no cambian nada).
 - Progreso en vivo de `rollout_run` por MCP; un rollout largo puede pasar el tiempo límite del cliente, y entonces es mejor la CLI.
 - Vertical Pod Autoscaler.
-- AWS: volúmenes (EBS), el vigilante de nodos, el inventario y una primera prueba real.
+- AWS: una primera prueba real, y una imagen nueva del agente para su autoescalado y su vigilante de nodos.
 - Pools con autoescalado que bajan a cero nodos.
 - La red privada del proveedor entre los nodos de un clúster. En Hetzner, Vultr y DigitalOcean hablan por IPs públicas, cifradas con WireGuard (KubeSpan de Talos); en Google Cloud y AWS ya usan la red privada.
 - Un visor interactivo de diagramas, además de Mermaid.
